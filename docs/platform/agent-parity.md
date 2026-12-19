@@ -1237,6 +1237,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
   - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
+- Action: automation-rules
+  - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
+  - State: done
+- Action: automation-task
+  - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
+  - State: done
 - Action: task-rank
   - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
   - Command: `task rank --task --before --after`
@@ -1626,6 +1634,24 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
+- Route: `GET /v1/orgs/{org}/rule-catalog`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Actions: automation-rules
+- Route: `GET /v1/tasks/{task}/rule-runs`
+  - Actions: automation-task
+- Route: `GET /v1/tasks/{task}/offers`
+  - Actions: automation-task
+- Route: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Actions: automation-task
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

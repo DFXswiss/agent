@@ -1,0 +1,55 @@
+{
+  "catalog": {
+    "triggers": [
+      "task_created",
+      "status_changed",
+      "field_changed",
+      "children_done",
+      "pull_opened",
+      "pull_merged",
+      "due_reached"
+    ],
+    "trigger_fields": [
+      "status",
+      "urgency"
+    ],
+    "actions": [
+      "status",
+      "assign",
+      "field",
+      "watch",
+      "notify",
+      "offer"
+    ],
+    "set_fields": [
+      "urgency"
+    ],
+    "notify_to": [
+      "assignee"
+    ],
+    "actor": [
+      "person",
+      "nobody"
+    ],
+    "actions_max": 10,
+    "templates": [
+      {
+        "template": "pull_merged_task_done",
+        "rule": {
+          "topic_id": null,
+          "trigger": {
+            "kind": "pull_merged"
+          },
+          "condition": {},
+          "actions": [
+            {
+              "kind": "status",
+              "status": "completed"
+            }
+          ],
+          "enabled": true
+        }
+      }
+    ]
+  }
+}

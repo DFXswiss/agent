@@ -1917,6 +1917,67 @@ Settled by the package WM-14 in its own pull request (the pages by WM-15): route
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
+#### Built by WM-14
+
+Work package WM-14 built the rules - the hub with its contracts, its migration and the agent tool's side.
+The contracts are `contracts/changes/WM-14.md`; the routes are 03-api.md §4.6.15, the tables 02-data-model.md §2.4.12.
+What it settled beyond the decision above:
+
+- **The rule** (`hub.automation_rule`, `agent_hub.automation.catalog` and `.store`) is trigger, condition and 1 to 10
+  actions in codes and IDs, of one topic or of the whole organization.
+  Triggers: `task_created`, `status_changed`, `field_changed` (one field of the registry of task fields, not the
+  rank), `children_done`, `pull_opened` (a session of the task opened a pull request, `session.pr_linked`),
+  `pull_merged` (`pr.outcome` `merged`), `due_reached`.
+  Actions: `status` (a category or an own status), `assign` (a person, the actor or nobody), `field` (urgency, topic,
+  resolution, sprint, points, the dates and the estimates), `watch`, `notify`, `offer`.
+  The catalog refuses every function of a reader (`QueryFunction.reader`), every field of kind `task`, every function
+  with an argument or a result of kind `task`, and a clause over `parent`, `epic`, `number` or `key` other than for a
+  missing value (invariant 4).
+  The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
+- **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
+  task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
+  workgroup is read only).
+  A support release gives a rule nothing (invariant 16).
+  At most 200 rules of an organization are not archived and 2000 stored.
+- **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
+  chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
+  its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
+  The record of a due day is read through its audit row `task.due` for that reason: `hub.task_due_day.at` is the due-day
+  job's clock taken before its insert, so a cursor over `at` could pass a row a slower pass committed later.
+  A trigger therefore adds nothing to the write it rides on.
+  A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
+  it moves the cursor to the newest row.
+- **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
+  together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
+  on no run twice.
+  A status change is one event per task and request time (a close writes `task.close` and `task.fields`).
+  Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
+  two hub processes run rules one at a time and the loop protection reads every earlier run.
+- **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
+  and its audit rows `task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`.
+  Its notifications leave nobody out.
+- **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
+  `depth`, a rule that ran on the task in the chain already is `loop`, a rule that ran 100 times within an hour is
+  `throttled`, each recorded without acting.
+- **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
+  topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
+  `throttled`.
+  `GET /v1/orgs/{org}/rules/{rule}/runs` lists the runs on the tasks the caller reads, one index probe per workgroup
+  the caller reads; `GET /v1/tasks/{task}/rule-runs` those on a task.
+  The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
+  run on a task the caller cannot read (invariant 2).
+- **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
+  else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
+  (`taken` or `dismissed`, once).
+  The hub starts nothing: after `taken` the person starts the agent with a prompt.
+- **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
+  `<rule>:<offer>` and `<rule>:<run>`.
+- **The sealed kind** `rule.profile` `{name, description?}` of the organization, written by an admin.
+- **The agent tool** (`agent_platform.automation`): `automation catalog|list|show|save|archive|runs`, `task rule-runs`,
+  `task offers`, `task offer-answer`; `task history` names the rule and the run of a change a rule made.
+
 ### 9. Watchers, notifications, mentions, time logging and estimates
 
 **Decision.**
@@ -2206,8 +2267,9 @@ Work package WM-09 built the notification kind of a due day and the one due-day 
   row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
 - **Once.**
   The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
-  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
-  of `at`, then `task_id`, and builds no second job.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 builds no second job and
+  reads the row through its audit row `task.due`, written in the same transaction, in the order of the audit chain
+  (section 8, "Built by WM-14": the order of `at` is not the order of the commits).
 - **Bounded.**
   A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
 - **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did

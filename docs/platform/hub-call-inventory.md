@@ -1683,6 +1683,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
 - #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
 
+### M61
+
+- Calls: the nine routes of the automation rules (ADR-906 section 8, WM-14), the write of `PUT /v1/tasks/{task}/fields` a rule's action goes through, and the statements of the job `automation.rules`.
+- Volume: a topic of 100,000 tasks, 2,000 rules of the organization (200 not archived), 500,000 runs (250,000 of the measured rule), 20,000 offers; the seeded tables vacuumed and analysed by the superuser, the heap frozen as the served hub freezes it (`freeze_start_heap`).
+- Each route: the three first requests, then 1,000 warm ones answered 200 (archive: 195, the rules the seed keeps), longest request by the hub's own figures (`agent_hub.http.timing`) in ms, first / warm: rule catalog 5.4 / 12.1, rules 14.6 / 14.8, archived rules 12.3 / 14.1, one rule 3.9 / 9.1, the runs of a rule 7.4 / 12.0, the runs of a task 8.8 / 9.7, the offers of a task 8.1 / 9.9.
+- Writes, first / warm: a save of a rule (a new version each time) 8.7 / 13.3, an answer to an offer 8.2 / 14.8, an archive 6.1 / 6.8, `PUT /v1/tasks/{task}/fields` (a real change each time) 12.8 / 12.0.
+- The job: 200 passes, each after a change that fired a rule, longest statement 1.7 ms.
+- 0 requests and 0 statements over 100 ms; a trigger adds no statement to the write it rides on (the job reads the audit chain after the commit).
+- The runs of a rule read one index probe per workgroup the caller reads, with the workgroup as a value: the first form, a join with the workgroup as a parameter, took the primary key backwards and read every run of the rule for a workgroup without one (307,000 buffers, 57.6 ms for one statement) and was replaced before the figures above.
+- Measured: 2026-12-19 by WM-14 at the hub, in `tests/platform/hub/automation/test_volume.py` (`-m volume`), in process with the test client, on a work VM with 2 cores (aarch64) and PostgreSQL 16; CI has not reported a figure of them.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2252,6 +2263,12 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/rule-catalog` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/rules` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M61](#m61) |
+| PUT | `/v1/orgs/{org}/rules/{rule}` | browser | plain | holds [M61](#m61) |
+| POST | `/v1/orgs/{org}/rules/{rule}/archive` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | holds [M61](#m61) |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
 | PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
@@ -2350,6 +2367,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/logs/{object}` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/offers` | browser | plain | holds [M61](#m61) |
+| POST | `/v1/tasks/{task}/offers/{offer}/answer` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/tasks/{task}/rule-runs` | browser | plain | holds [M61](#m61) |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | violation [V25](#v25) |
 | POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M58](#m58) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |

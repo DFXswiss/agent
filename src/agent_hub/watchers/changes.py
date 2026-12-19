@@ -140,14 +140,16 @@ def changed(
     task: TaskRow,
     before: Snapshot | None,
     *,
-    user: UUID,
+    user: UUID | None,
     now: datetime,
     effects: Effects,
     after: Mapping[str, Any] | None = None,
+    actor: Actor | None = None,
 ) -> None:
     """The write of `user` between `snapshot` and now changed the task (module docstring). `after`: the stored values
     of the registered fields as the writer read them once its writes of the task's row were done
-    (`agent_hub.tasks.fields.update`); None: read here."""
+    (`agent_hub.tasks.fields.update`); None: read here. `actor`: who made the change when it is not the person `user`
+    - the hub for a rule's change (ADR-906 section 8), with `user` None: no person is left out."""
     if before is None:
         return
     after = fields.stored(connection, task.id) if after is None else after
@@ -155,7 +157,7 @@ def changed(
     names = [name for name, entry in known.items() if entry.notifies and before[0][name] != after[name]]
     if not names:
         return
-    actor = Actor("user", user)
+    actor = Actor("user", user) if actor is None else actor
     assignee = after[ASSIGNEE] if ASSIGNEE in names else None
     if assignee is not None:
         store.add(connection, task, assignee, store.ASSIGNEE, actor=actor, now=now)

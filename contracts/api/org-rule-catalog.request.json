@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-catalog.request.json",
+  "title": "GET /v1/orgs/{org}/rule-catalog request",
+  "description": "Query of GET /v1/orgs/{org}/rule-catalog (03-api.md section 4.6.15, ADR-906 section 8): none.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

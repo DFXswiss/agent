@@ -5048,6 +5048,27 @@
       ],
       "additionalProperties": false
     },
+    "body_rule_profile": {
+      "type": "object",
+      "description": "The name and the description of an automation rule (ADR-906 section 8; contracts/changes/WM-14.md); header ref = the rule ID, the newest verified event of a ref wins. Written by an admin of the organization, who saves the rule (D-906-2). The hub holds the rule in codes and IDs and never sees its name. A reader who cannot open the organization's sealed events sees a neutral built-in label instead (invariant 16). Sizes: a name of 100 and a description of 2000 characters keep the body far below the event size limit (invariant 9).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line",
+          "pattern": "^[^\r\n]{1,100}$"
+        },
+        "description": {
+          "type": "string",
+          "description": "what the rule is for, 1-2000 characters",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
     "body_board_profile": {
       "type": "object",
       "description": "The names of a board and of its columns and the board's quick filters (ADR-906 section 3); header ref = the board ID, the newest verified event of a ref wins. The computed default board of a topic (board ID default-<topic ID>) has no event: its name is the client's and its columns are named by their statuses. A quick filter is a query of ADR-906 section 6 under a name; the client resolves and splits it when it applies it (WM-20) and edits it on the board's configuration page (WM-19). Sizes: 50 stored columns and 10 quick filters of at most 2000 characters each keep the largest body far below the event size limit (invariant 9).",

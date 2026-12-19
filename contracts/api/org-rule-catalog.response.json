@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-catalog.response.json",
+  "title": "GET /v1/orgs/{org}/rule-catalog response",
+  "description": "The catalogs of a rule and the three ready rules.",
+  "type": "object",
+  "properties": {
+    "catalog": {
+      "$ref": "objects.json#/$defs/automation_catalog"
+    }
+  },
+  "required": [
+    "catalog"
+  ],
+  "additionalProperties": false
+}

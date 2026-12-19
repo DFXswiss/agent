@@ -268,6 +268,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "task.worklog",
             # the name and the goal of a sprint (ADR-906 section 4)
             "sprint.profile",
+            # the name and the description of an automation rule (ADR-906 section 8)
+            "rule.profile",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

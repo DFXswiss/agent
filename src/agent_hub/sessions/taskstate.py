@@ -27,6 +27,7 @@ system's (`complete_if_done`): the global audit lock serialises these writers, s
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -52,6 +53,12 @@ from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
+RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
+"""The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
+outside them."""
+RULE_ACTIONS = frozenset({"task.fields", "task.close", "task.watch", "task.offer"})
+"""The audit actions of the changes a rule's actions make on a task (ADR-906 section 8): each names the rule and the
+run while one acts (`audit_row`); their detail schemas take `rule_id` and `run_id`."""
 
 
 @dataclass(frozen=True)
@@ -177,8 +184,13 @@ def audit_row(
     target: tuple[str, UUID] | None = None,
     on_behalf_of: UUID | None = None,
 ) -> AuditRow:
-    """The row `audit` appends, for a writer that appends several rows together (`append_audits`)."""
+    """The row `audit` appends, for a writer that appends several rows together (`append_audits`). While a rule's run
+    acts (`RULE_RUN`), a row of the changes a rule makes (`RULE_ACTIONS`) names the rule and the run in its detail
+    (ADR-906 section 8): the record that the change was the rule's, and the link of a chain of rules."""
     kind, target_id = target or ("task", task.id)
+    running = RULE_RUN.get()
+    if running is not None and action in RULE_ACTIONS:
+        detail = {**detail, "rule_id": str(running[0]), "run_id": str(running[1])}
     return AuditRow(
         at=now,
         actor_kind=actor.kind,

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/rule.put.json",
+  "title": "audit detail rule.put",
+  "description": "detail of audit rows with action rule.put: an admin created or replaced an automation rule (ADR-906 section 8); the target is the rule; its topic (null: the whole organization), trigger, the field of field_changed, its state, the number of its actions, its version after the save and whether the save created it. The condition and the actions stay in the rule's row, codes and IDs; the name is the sealed rule.profile. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "topic_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "trigger": {
+      "type": "string",
+      "enum": [
+        "task_created",
+        "status_changed",
+        "field_changed",
+        "children_done",
+        "pull_opened",
+        "pull_merged",
+        "due_reached"
+      ]
+    },
+    "trigger_field": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "enabled",
+        "disabled"
+      ]
+    },
+    "actions": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "created": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "topic_id",
+    "trigger",
+    "trigger_field",
+    "state",
+    "actions",
+    "version",
+    "created"
+  ],
+  "additionalProperties": false
+}

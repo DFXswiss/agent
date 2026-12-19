@@ -182,6 +182,14 @@
             "sprint": {
               "type": "boolean",
               "description": "sprint.state (WM-07): the start and the end of a sprint"
+            },
+            "offer": {
+              "type": "boolean",
+              "description": "task.agent_offer (contracts/changes/WM-14.md): an offer to start an agent"
+            },
+            "rule": {
+              "type": "boolean",
+              "description": "automation.notice (contracts/changes/WM-14.md): a rule's notice"
             }
           },
           "required": [
@@ -2679,7 +2687,9 @@
         "message.direct",
         "pr.conflict_unfixable",
         "task.due",
-        "sprint.state"
+        "sprint.state",
+        "task.agent_offer",
+        "automation.notice"
       ]
     },
     "notification_ref": {
@@ -2759,6 +2769,11 @@
           "type": "string",
           "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?:(started|completed):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "sprint.state (ADR-906 section 9, WM-07): <by>:<started|completed>:<sprint ID>, by the person who started or completed the sprint"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "task.agent_offer and automation.notice (ADR-906 section 9, WM-14): <rule ID>:<offer ID> and <rule ID>:<run ID>"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3322,6 +3337,40 @@
             "sprint_id"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "offer_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "rule_id",
+            "offer_id"
+          ],
+          "additionalProperties": false,
+          "description": "task.agent_offer (WM-14): the rule and the offer"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "run_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "rule_id",
+            "run_id"
+          ],
+          "additionalProperties": false,
+          "description": "automation.notice (WM-14): the rule and the run"
         }
       ]
     },
@@ -11577,6 +11626,606 @@
         "disputed"
       ],
       "additionalProperties": false
+    },
+    "automation_trigger": {
+      "type": "object",
+      "description": "the trigger of a rule (ADR-906 section 8; contracts/changes/WM-14.md): kind, and for field_changed the field of the registry of task fields it watches",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "task_created",
+            "status_changed",
+            "field_changed",
+            "children_done",
+            "pull_opened",
+            "pull_merged",
+            "due_reached"
+          ]
+        },
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "automation_condition": {
+      "type": "object",
+      "description": "the condition of a rule: where, a node of the hub part of a query (query_node) judged on the task of the run, without a function of the reader and without a task (invariant 4); actor, who caused the change - person, nobody, or one person by ID",
+      "properties": {
+        "where": {
+          "$ref": "objects.json#/$defs/query_node"
+        },
+        "actor": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "person",
+                "nobody"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "automation_action": {
+      "description": "one action of a rule, run in order: status (a category or an own status, judged per topic at run time), assign (a person, the actor or nobody), field (one field of the closed list with the value of PUT /v1/tasks/{task}/fields), watch, notify (automation.notice), offer (task.agent_offer; the hub starts nothing)",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "status"
+            },
+            "status": {
+              "$ref": "../common.json#/$defs/task_status"
+            }
+          },
+          "required": [
+            "kind",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "status"
+            },
+            "status_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "status_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "assign"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "actor",
+                    "nobody"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "field"
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "urgency",
+                "topic_id",
+                "resolution_id",
+                "sprint_id",
+                "points",
+                "start_date",
+                "due_date",
+                "estimate_seconds",
+                "remaining_seconds"
+              ]
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "field",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "watch"
+            },
+            "who": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "actor"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "who"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "notify"
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "assignee",
+                    "reporter",
+                    "watchers",
+                    "actor"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "offer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "automation_rule_spec": {
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "$ref": "objects.json#/$defs/automation_trigger"
+        },
+        "condition": {
+          "$ref": "objects.json#/$defs/automation_condition"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/automation_action"
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "topic_id",
+        "trigger",
+        "condition",
+        "actions",
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "description": "a rule as PUT /v1/orgs/{org}/rules/{rule} takes it: codes and IDs only, never a task (invariant 4); its name and description are the sealed rule.profile"
+    },
+    "automation_rule": {
+      "type": "object",
+      "properties": {
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "topic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "$ref": "objects.json#/$defs/automation_trigger"
+        },
+        "condition": {
+          "$ref": "objects.json#/$defs/automation_condition"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/automation_action"
+          },
+          "minItems": 1,
+          "maxItems": 10
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "enabled",
+            "disabled",
+            "archived"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "saved_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "saved_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule_id",
+        "org_id",
+        "topic_id",
+        "trigger",
+        "condition",
+        "actions",
+        "state",
+        "version",
+        "saved_by",
+        "saved_at",
+        "created_by",
+        "created_at",
+        "archived_by",
+        "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "an automation rule of an organization (ADR-906 section 8, hub.automation_rule): it acts with the rights of saved_by, the person who last saved it; a rule of the whole organization has topic_id null; the name and description are the sealed rule.profile whose ref is rule_id"
+    },
+    "automation_run": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "task_created",
+            "status_changed",
+            "field_changed",
+            "children_done",
+            "pull_opened",
+            "pull_merged",
+            "due_reached"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "done",
+            "unchanged",
+            "not_matched",
+            "skipped",
+            "no_access",
+            "failed",
+            "depth",
+            "loop",
+            "throttled"
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "run_id",
+        "rule_id",
+        "rule_version",
+        "task_id",
+        "trigger",
+        "outcome",
+        "depth",
+        "at"
+      ],
+      "additionalProperties": false,
+      "description": "one run of a rule on a task (ADR-906 section 8, hub.automation_run), also one that changed nothing or that the loop protection stopped (depth, loop, throttled); it names no task but its own (invariant 4)"
+    },
+    "automation_offer": {
+      "type": "object",
+      "properties": {
+        "offer_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "rule_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "run_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "offered_to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "taken",
+            "dismissed"
+          ]
+        },
+        "answered_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answered_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "offer_id",
+        "rule_id",
+        "run_id",
+        "task_id",
+        "offered_to",
+        "created_at",
+        "state",
+        "answered_by",
+        "answered_at"
+      ],
+      "additionalProperties": false,
+      "description": "an offer to start an agent on a task, recorded by a rule's action (ADR-906 section 8, hub.automation_offer): offered_to the person who may start it (null: nobody of the task may write it); answered once, taken or dismissed; the hub starts nothing"
+    },
+    "automation_catalog": {
+      "type": "object",
+      "properties": {
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "task_created",
+              "status_changed",
+              "field_changed",
+              "children_done",
+              "pull_opened",
+              "pull_merged",
+              "due_reached"
+            ]
+          },
+          "maxItems": 20
+        },
+        "trigger_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "maxItems": 100
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "status",
+              "assign",
+              "field",
+              "watch",
+              "notify",
+              "offer"
+            ]
+          },
+          "maxItems": 20
+        },
+        "set_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "notify_to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        },
+        "actor": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        },
+        "actions_max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "templates": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "template": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              "rule": {
+                "$ref": "objects.json#/$defs/automation_rule_spec"
+              }
+            },
+            "required": [
+              "template",
+              "rule"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "triggers",
+        "trigger_fields",
+        "actions",
+        "set_fields",
+        "notify_to",
+        "actor",
+        "actions_max",
+        "templates"
+      ],
+      "additionalProperties": false,
+      "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     }
   }
 }

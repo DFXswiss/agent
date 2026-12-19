@@ -1,0 +1,403 @@
+"""The rules, their runs and the offers to start an agent (ADR-906 section 8; work package WM-14).
+
+**Who.** Every member of the organization reads its rules (a rule names no task, invariant 4; D-906-9); only an admin
+of the organization saves and archives one (D-906-2, by its recommendation). The person who last saved a rule is the
+one whose rights it acts with (`saved_by`, D-906-7): the job checks them at every run (`agent_hub.automation.engine`).
+
+**A rule** (`hub.automation_rule`) is saved whole: `PUT /v1/orgs/{org}/rules/{rule}` creates it under the client's
+ID or replaces its trigger, condition, actions and state; each save counts its `version` and makes the caller its
+`saved_by`. A save that changes nothing leaves it as it is (its saver too). An archived rule is never saved again
+(`409 conflict` `state`). Bounds: `LIVE_MAX` rules per organization that are not archived and `STORED_MAX` in all
+(`413 quota_exceeded`, scope `object`). The topic, and every person the rule names, is checked when the rule is saved
+(a topic of the organization, active members of the organization); a status is judged at run time, per topic
+(ADR-906 section 8).
+
+**Runs** (`hub.automation_run`) are listed newest first, only on the tasks the reader reads (invariant 2): the
+workgroups the reader reads are joined into the statement, so neither a page nor its cursor tells of another run.
+
+**Offers** (`hub.automation_offer`): a task has at most one open offer; a person who may write the task answers it
+once, `taken` - the person starts the agent the way every agent is started, with a prompt - or `dismissed`.
+
+Every stored change is an audit row (invariant 5): `rule.put` and `rule.archive` of the organization for the rule, and
+`task.offer_answer` of the task.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from agent_hub.attention.read import READABLE
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.automation import catalog
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.orgs import rights
+from agent_hub.sessions.taskstate import Actor, audit, lock_task
+from agent_hub.tasks.fields import topic_known
+
+Connection = psycopg.Connection[Any]
+ENABLED, DISABLED, ARCHIVED = "enabled", "disabled", "archived"
+STATES = (ENABLED, DISABLED, ARCHIVED)
+LIVE_MAX = 200
+"""Rules of an organization that are not archived, at most."""
+STORED_MAX = 2000
+"""Rules of an organization in all, the archived ones included (invariant 8)."""
+LIST_DEFAULT, LIST_MAX = 50, 200
+RUNS_DEFAULT, RUNS_MAX = 50, 200
+OFFERS_DEFAULT, OFFERS_MAX = 20, 200
+OPEN, TAKEN, DISMISSED = "open", "taken", "dismissed"
+ANSWERS = (TAKEN, DISMISSED)
+_RULE = (
+    "id, org_id, topic_id, trigger, trigger_field, condition, actions, state, version, saved_by, saved_at,"
+    " created_by, created_at, archived_by, archived_at"
+)
+_RUN = "id, rule_id, rule_version, task_id, trigger, outcome, depth, at"
+_OFFER = "id, rule_id, run_id, task_id, offered_to, created_at, state, answered_by, answered_at"
+
+
+def _invalid(pointer: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+def _id(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _time(value: datetime | None) -> str | None:
+    return None if value is None else format_time(value)
+
+
+def rule_json(row: Sequence[Any]) -> dict[str, Any]:
+    """A stored rule in the form of the API (`automation_rule`)."""
+    (rule, org, topic, trigger, field, condition, actions, state, version, saved_by, saved_at, created_by, created_at,
+     archived_by, archived_at) = row  # fmt: skip
+    kind: dict[str, Any] = {"kind": trigger}
+    if field is not None:
+        kind["field"] = field
+    return {
+        "rule_id": str(rule),
+        "org_id": str(org),
+        "topic_id": _id(topic),
+        "trigger": kind,
+        "condition": condition,
+        "actions": actions,
+        "state": state,
+        "version": version,
+        "saved_by": str(saved_by),
+        "saved_at": format_time(saved_at),
+        "created_by": str(created_by),
+        "created_at": format_time(created_at),
+        "archived_by": _id(archived_by),
+        "archived_at": _time(archived_at),
+    }
+
+
+def run_json(row: Sequence[Any]) -> dict[str, Any]:
+    """A stored run in the form of the API (`automation_run`): no chain ID and no person it acted as - a run names no
+    task but its own (invariant 4)."""
+    run, rule, version, task, trigger, outcome, depth, at = row
+    return {
+        "run_id": str(run),
+        "rule_id": str(rule),
+        "rule_version": version,
+        "task_id": str(task),
+        "trigger": trigger,
+        "outcome": outcome,
+        "depth": depth,
+        "at": format_time(at),
+    }
+
+
+def offer_json(row: Sequence[Any]) -> dict[str, Any]:
+    """A stored offer in the form of the API (`automation_offer`)."""
+    offer, rule, run, task, offered_to, created_at, state, answered_by, answered_at = row
+    return {
+        "offer_id": str(offer),
+        "rule_id": str(rule),
+        "run_id": str(run),
+        "task_id": str(task),
+        "offered_to": _id(offered_to),
+        "created_at": format_time(created_at),
+        "state": state,
+        "answered_by": _id(answered_by),
+        "answered_at": _time(answered_at),
+    }
+
+
+def _org_audit(
+    connection: Connection, user: UUID, action: str, place: tuple[UUID, UUID], now: datetime, **detail: Any
+) -> None:
+    """One audit row of the organization for a change of a rule (`place`: the organization and the rule; IDs, codes
+    and numbers only)."""
+    org, rule = place
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=action,
+            result="ok",
+            org_id=org,
+            target_kind="rule",
+            target_id=str(rule),
+            detail=detail,
+        ),
+    )
+
+
+def find(connection: Connection, org: UUID, rule: UUID, lock: str = "") -> tuple[Any, ...] | None:
+    """The stored rule of the organization (None for none), `lock` e.g. ` FOR UPDATE`."""
+    return connection.execute(
+        f"SELECT {_RULE} FROM hub.automation_rule WHERE id = %s AND org_id = %s{lock}", (rule, org)
+    ).fetchone()
+
+
+def list_rules(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    *,
+    topic: UUID | None,
+    archived: bool,
+    before: UUID | None,
+    limit: int,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/rules?topic&archived&before&limit`: the rules of the organization, newest ID first - those
+    of one topic and those of the whole organization when `topic` is named -, the archived ones only with `archived`;
+    at most `limit`, with the cursor of the next page."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
+    values: dict[str, Any] = {"org": org, "limit": limit + 1}
+    if topic is not None:
+        clauses.append("(topic_id = %(topic)s OR topic_id IS NULL)")
+        values["topic"] = topic
+    if before is not None:
+        clauses.append("id < %(before)s")
+        values["before"] = before
+    rows = connection.execute(
+        f"SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT %(limit)s",
+        values,
+    ).fetchall()
+    page = rows[:limit]
+    more = len(rows) > limit
+    return {"rules": [rule_json(row) for row in page], "next_before": str(page[-1][0]) if more else None}
+
+
+def get_rule(connection: Connection, user: UUID, org: UUID, rule: UUID) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/rules/{rule}`."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    found = find(connection, org, rule)
+    if found is None:
+        raise HubError("not_found")
+    return {"rule": rule_json(found)}
+
+
+def _check_names(connection: Connection, org: UUID, topic: UUID | None, spec: catalog.Spec) -> None:
+    """The topic and the people a rule names, against the organization (module docstring)."""
+    if topic is not None and not topic_known(connection, org, topic):
+        raise _invalid("/topic_id")
+    for pointer, person in catalog.people(spec):
+        if rights.org_role(connection, org, person) not in ("admin", "member"):
+            raise _invalid(pointer)
+
+
+def _quota(connection: Connection, org: UUID) -> None:
+    """`LIVE_MAX` and `STORED_MAX` for a new rule (module docstring)."""
+    live, stored = cast(
+        tuple[int, int],
+        connection.execute(
+            "SELECT count(*) FILTER (WHERE state <> 'archived'), count(*) FROM"
+            " (SELECT state FROM hub.automation_rule WHERE org_id = %s LIMIT %s) r",
+            (org, STORED_MAX + 1),
+        ).fetchone(),
+    )
+    for scope_used, limit in ((live, LIVE_MAX), (stored, STORED_MAX)):
+        if scope_used >= limit:
+            raise HubError("quota_exceeded", detail={"quota": {"scope": "object", "limit": limit, "used": scope_used}})
+
+
+def put_rule(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    rule: UUID,
+    *,
+    topic: UUID | None,
+    spec: catalog.Spec,
+    enabled: bool,
+    now: datetime,
+) -> dict[str, Any]:
+    """`PUT /v1/orgs/{org}/rules/{rule}` (module docstring)."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    _check_names(connection, org, topic, spec)
+    state = ENABLED if enabled else DISABLED
+    held = connection.execute(
+        f"SELECT {_RULE} FROM hub.automation_rule WHERE id = %s FOR NO KEY UPDATE", (rule,)
+    ).fetchone()
+    if held is not None and held[1] != org:
+        # the ID is taken by a rule of another organization: told like any taken ID, never which one
+        raise HubError("id_conflict")
+    detail = {
+        "topic_id": _id(topic),
+        "trigger": spec.trigger,
+        "trigger_field": spec.field,
+        "state": state,
+        "actions": len(spec.actions),
+    }
+    if held is None:
+        _quota(connection, org)
+        connection.execute(
+            "INSERT INTO hub.automation_rule (id, org_id, topic_id, trigger, trigger_field, condition, actions, state,"
+            " version, saved_by, saved_at, created_by, created_at) VALUES"
+            " (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s)",
+            (rule, org, topic, spec.trigger, spec.field, Jsonb(spec.condition), Jsonb(spec.actions), state, user, now,
+             user, now),
+        )  # fmt: skip
+        _org_audit(connection, user, "rule.put", (org, rule), now, version=1, created=True, **detail)
+        return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
+    if held[7] == ARCHIVED:
+        raise HubError("conflict", detail={"reason": "state"})
+    same = (held[2], held[3], held[4], held[5], held[6], held[7]) == (
+        topic,
+        spec.trigger,
+        spec.field,
+        spec.condition,
+        spec.actions,
+        state,
+    )
+    if same:
+        unchanged()
+        return {"rule": rule_json(held)}
+    version = int(held[8]) + 1
+    connection.execute(
+        "UPDATE hub.automation_rule SET topic_id = %s, trigger = %s, trigger_field = %s, condition = %s, actions = %s,"
+        " state = %s, version = %s, saved_by = %s, saved_at = %s WHERE id = %s",
+        (topic, spec.trigger, spec.field, Jsonb(spec.condition), Jsonb(spec.actions), state, version, user, now, rule),
+    )
+    _org_audit(connection, user, "rule.put", (org, rule), now, version=version, created=False, **detail)
+    return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
+
+
+def archive_rule(connection: Connection, user: UUID, org: UUID, rule: UUID, *, now: datetime) -> dict[str, Any]:
+    """`POST /v1/orgs/{org}/rules/{rule}/archive`: the rule runs no more and is listed only among the archived ones;
+    archiving an archived rule changes nothing."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    held = find(connection, org, rule, " FOR NO KEY UPDATE")
+    if held is None:
+        raise HubError("not_found")
+    if held[7] == ARCHIVED:
+        unchanged()
+        return {"rule": rule_json(held)}
+    connection.execute(
+        "UPDATE hub.automation_rule SET state = 'archived', archived_by = %s, archived_at = %s WHERE id = %s",
+        (user, now, rule),
+    )
+    _org_audit(connection, user, "rule.archive", (org, rule), now)
+    return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
+
+
+def _page(rows: Sequence[Sequence[Any]], limit: int, shape: Any) -> tuple[list[dict[str, Any]], str | None]:
+    page = rows[:limit]
+    more = len(rows) > limit
+    return [shape(row) for row in page], (str(page[-1][0]) if more and page else None)
+
+
+def _before(before: UUID | None) -> tuple[str, dict[str, Any]]:
+    """The keyset of a page: the IDs below `before`. A run's and an offer's ID is a UUIDv7 of the hub's clock, so the
+    order of the IDs is the order of their times; the cursor is a position, not a row the hub looks up, so a cursor
+    of a run the caller cannot read tells nothing of it (invariant 2)."""
+    if before is None:
+        return "", {}
+    return " AND id < %(before)s", {"before": before}
+
+
+def rule_runs(
+    connection: Connection, user: UUID, org: UUID, rule: UUID, *, before: UUID | None, limit: int
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/rules/{rule}/runs?before&limit`: the runs of the rule on the tasks the caller reads, newest
+    first (module docstring)."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    if find(connection, org, rule) is None:
+        raise HubError("not_found")
+    page, values = _before(before)
+    # one probe of the index `automation_run_rule` per workgroup the caller reads, each at most a page, with the
+    # workgroup's ID as a value the planner sees (never prepared): with a workgroup as a parameter of a join the
+    # planner took the primary key backwards and filtered, which read every run of the rule for a workgroup that has
+    # none (307 000 buffers, 50 ms at 500 000 runs). The work is the caller's workgroups times a page, never the runs
+    # of the rule the caller cannot read (ADR-1191)
+    readable = [row[0] for row in connection.execute(READABLE + " ORDER BY a.wg_id", (org, user)).fetchall()]
+    rows: list[Any] = []
+    for wg in readable:
+        rows += connection.execute(
+            f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
+            " ORDER BY id DESC LIMIT %(limit)s",
+            {"rule": rule, "wg": wg, "limit": limit + 1, **values},
+            prepare=False,
+        ).fetchall()
+    rows.sort(key=lambda row: row[0], reverse=True)
+    runs, after = _page(rows[: limit + 1], limit, run_json)
+    return {"runs": runs, "next_before": after}
+
+
+def task_runs(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/rule-runs?before&limit`: the runs of every rule on a task the caller reads (the route
+    checked `task:read`), newest first."""
+    page, values = _before(before)
+    rows = connection.execute(
+        f"SELECT {_RUN} FROM hub.automation_run WHERE task_id = %(task)s{page} ORDER BY id DESC LIMIT %(limit)s",
+        {"task": task.id, "limit": limit + 1, **values},
+    ).fetchall()
+    runs, after = _page(rows, limit, run_json)
+    return {"runs": runs, "next_before": after}
+
+
+def task_offers(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/offers?before&limit`: the offers on a task the caller reads, newest first."""
+    page, values = _before(before)
+    rows = connection.execute(
+        f"SELECT {_OFFER} FROM hub.automation_offer WHERE task_id = %(task)s{page} ORDER BY id DESC LIMIT %(limit)s",
+        {"task": task.id, "limit": limit + 1, **values},
+    ).fetchall()
+    offers, after = _page(rows, limit, offer_json)
+    return {"offers": offers, "next_before": after}
+
+
+def answer_offer(
+    connection: Connection, user: UUID, task_id: UUID, offer: UUID, answer: str, *, now: datetime
+) -> dict[str, Any]:
+    """`POST /v1/tasks/{task}/offers/{offer}/answer {answer}` on a task the caller may write (the route checked the
+    right): an open offer is answered once; an answered one is `409 conflict` `state`. Starting nothing: a `taken`
+    offer is followed by the person's own prompt."""
+    task = lock_task(connection, task_id)
+    if task is None:
+        raise HubError("not_found")
+    held = connection.execute(
+        f"SELECT {_OFFER} FROM hub.automation_offer WHERE id = %s AND task_id = %s FOR NO KEY UPDATE",
+        (offer, task_id),
+    ).fetchone()
+    if held is None:
+        raise HubError("not_found")
+    if held[6] != OPEN:
+        raise HubError("conflict", detail={"reason": "state"})
+    connection.execute(
+        "UPDATE hub.automation_offer SET state = %s, answered_by = %s, answered_at = %s WHERE id = %s",
+        (answer, user, now, offer),
+    )
+    audit(
+        connection,
+        Actor("user", user),
+        "task.offer_answer",
+        task,
+        now,
+        detail={"offer_id": str(offer), "rule_id": str(held[1]), "outcome": answer},
+    )
+    found = connection.execute(f"SELECT {_OFFER} FROM hub.automation_offer WHERE id = %s", (offer,)).fetchone()
+    return {"offer": offer_json(cast(tuple[Any, ...], found))}
