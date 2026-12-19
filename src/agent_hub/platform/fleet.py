@@ -72,8 +72,8 @@ A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS
 The count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts
 work reserved on a device before it has a VM.
 
-Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary
-counts in the database.
+Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary of
+an answer that cuts a list counts in the database, that of an uncut answer counts its lists (`summary_of`).
 """
 
 from __future__ import annotations

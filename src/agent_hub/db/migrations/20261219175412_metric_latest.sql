@@ -1,4 +1,4 @@
--- 20261219175412_metric_latest: the newest sample of every device, VM and work VM, kept by the hub as it stores the samples
+-- 20261219175412_metric_latest: the newest sample of every device, VM, session and work VM, kept as the hub stores them
 -- requires: 20261219132049_wg_merge_constraints
 --
 -- `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) lists every work VM sampled within the last 15 minutes and its

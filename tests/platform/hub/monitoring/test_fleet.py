@@ -599,6 +599,55 @@ def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watc
     assert asyncio.run(scenario()) == (b"answer", False)
 
 
+class Ended:
+    """A computation that has ended but is still registered (its done callback has not run yet)."""
+
+    def done(self) -> bool:
+        return True
+
+
+class StillRegistered(dict[Any, Any]):
+    """`_FLEET_RUNNING` in which every loop still names an ended computation until a new one takes its place."""
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        return super().get(key, Ended())
+
+
+def test_a_read_after_an_ended_computation_computes_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A computation that ended but is still registered is not joined: the read starts a new one, which takes its
+    place and is forgotten when it ends."""
+    reader = admin(watch)
+    registered = StillRegistered()
+    monkeypatch.setattr(routes, "_FLEET_RUNNING", registered)
+    held = HeldOverview()
+    held.released.set()
+    monkeypatch.setattr(fleet, "overview", held)
+    assert read(reader)["devices"]
+    assert held.calls == 1
+    assert dict(registered) == {}
+
+
+def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
+    """`_fleet_ended` of a computation that a newer one replaced already removes nothing."""
+
+    async def scenario() -> bool:
+        loop = asyncio.get_running_loop()
+
+        async def compute() -> bytes:
+            return b"answer"
+
+        older, newer = loop.create_task(compute()), loop.create_task(compute())
+        await asyncio.gather(older, newer)
+        routes._FLEET_RUNNING[loop] = newer
+        try:
+            routes._fleet_ended(loop, older)
+            return routes._FLEET_RUNNING.get(loop) is newer
+        finally:
+            routes._FLEET_RUNNING.pop(loop, None)
+
+    assert asyncio.run(scenario())
+
+
 MIGRATIONS = Path(__file__).parents[4] / "src/agent_hub/db/migrations"
 
 
