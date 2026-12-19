@@ -12,13 +12,14 @@ import pytest
 from agent_hub import signals
 from agent_hub.device import signals as device_signals
 from agent_hub.device import state
+from agent_hub.features import Switches
 from agent_hub.orgs import logs
 from agent_hub.scheduler import signals as scheduler_signals
 from tests.platform.hub.conftest import HubDatabase, hub_db, migrated_db
 
 from .support import RealHub, real_hub
 
-__all__ = ["fresh_state", "hub_db", "migrated_db", "real"]
+__all__ = ["fresh_state", "hub_db", "migrated_db", "real", "switches"]
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +39,14 @@ def fresh_state() -> Iterator[None]:
 
 
 @pytest.fixture
-def real(migrated_db: HubDatabase, tmp_path: Path) -> Iterator[RealHub]:
+def switches() -> Switches | None:
+    """The feature switches of the served hub. None: those of its environment (`local`, every feature on); a test
+    replaces it with `pytest.mark.parametrize("switches", ...)`, as the hub suites do."""
+    return None
+
+
+@pytest.fixture
+def real(migrated_db: HubDatabase, tmp_path: Path, switches: Switches | None) -> Iterator[RealHub]:
     """The hub on the migrated test database, served on loopback."""
-    with real_hub(migrated_db, tmp_path) as served:
+    with real_hub(migrated_db, tmp_path, switches) as served:
         yield served

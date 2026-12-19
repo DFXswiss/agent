@@ -31,7 +31,7 @@ from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
 from tests.platform.tool.conftest import make_tool
 
-from .support import Person, RealHub, pair, person, run_ok
+from .support import STEP_CONFIRMATION_OFF, Person, RealHub, pair, person, run_ok
 
 GITHUB = {
     "token": "ghp_example",
@@ -152,6 +152,7 @@ def test_a_replacement_from_another_computer_orphans_nothing_either(real: RealHu
     assert identities(moved)[ids["github"]]["status"] == "verified"
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # not the confirmation
 def test_further_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -> None:
     """A revocation, not a replacement: the further records the agent wrote stay unverifiable, with no repair named.
     The primary records follow the rotation's rule of ADR-082 section 9.5, which section 9.14 leaves as it is: they are

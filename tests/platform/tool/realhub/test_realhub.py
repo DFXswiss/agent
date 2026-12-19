@@ -11,7 +11,7 @@ import pytest
 
 from agent_platform import remote
 
-from .support import RealHub, confirm_remote, opens, pair, person, ring, run_ok, stored_event
+from .support import STEP_CONFIRMATION_OFF, RealHub, confirm_remote, opens, pair, person, ring, run_ok, stored_event
 
 
 def scopes(document: dict[str, Any]) -> set[tuple[str, str]]:
@@ -87,6 +87,7 @@ def test_an_org_its_members_and_the_rotations(real: RealHub) -> None:
     assert run_ok(carol.tool, "whiteboard", "list", "--org", org)["items"][0]["text"] == "after the removal"
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # not the confirmation
 def test_tasks_and_credentials(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
