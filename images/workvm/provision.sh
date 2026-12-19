@@ -137,6 +137,24 @@ for tool in node npm npx corepack; do
   ln -sf "/usr/local/lib/nodejs/bin/$tool" "/usr/local/bin/$tool"
 done
 
+# Further pinned runtimes side by side, never on PATH: a job chooses one with `workvm-node` (images/README.md,
+# "Node.js runtimes"). The directory is named by the exact version, so a consumer that pins the same version and
+# digest (the backend's CI, scripts/agent_ci_check.py for web/.nvmrc) finds it instead of downloading it again.
+log "Node $(version node24) side by side"
+node24_version=$(version node24)
+node24_sha256=$(version node24_tarball_sha256)
+fetch "$(version node24_tarball_url)" "$node24_sha256" "node-$node24_version.tar.xz"
+node24_dir=/opt/node-v$node24_version
+rm -rf "$node24_dir" "$node24_dir.part"
+install -d -m 0755 "$node24_dir.part"
+tar -xJf "$CACHE/node-$node24_version.tar.xz" -C "$node24_dir.part" --strip-components=1 --no-same-owner
+echo "$node24_sha256  node-v$node24_version-linux-arm64.tar.xz" >"$node24_dir.part/.workvm-tarball.sha256"
+chmod -R go-w "$node24_dir.part"
+mv "$node24_dir.part" "$node24_dir"
+[ "$("$node24_dir/bin/node" --version)" = "v$node24_version" ] || die "node $node24_version version mismatch"
+install -m 0755 "$FILES/usr/local/bin/workvm-node" /usr/local/bin/workvm-node
+/usr/local/bin/workvm-node selftest
+
 log "browser (Playwright $PLAYWRIGHT_VERSION with Chromium)"
 export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 npm install -g --no-fund --no-audit "playwright@$PLAYWRIGHT_VERSION"

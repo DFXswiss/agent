@@ -77,8 +77,12 @@ The check runs after the build VM was stopped and started again (step `reboot`),
 boot, as in a clone; it fails when there is no virtio disk or one still reports `write back` (`grep -l` names it in
 the log). No quotes and no `$` in this check itself; `SMOKE_SCRIPT` as a whole has both (HOT-60), which is fine:
 `limactl shell` quotes each argument before `sh -c` sees it."""
+NODE_RUNTIMES_CHECK = "/usr/local/bin/workvm-node selftest"
+"""The Node.js runtimes (images/README.md, "Node.js runtimes"): the default stays the one on PATH, every side-by-side
+runtime answers with its exact version and npm, and an untrusted version spec is refused."""
 SMOKE_SCRIPT = (
-    f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
+    f"python3 --version && node --version && {NODE_RUNTIMES_CHECK} && {WRITE_THROUGH_CHECK}"
+    " && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
     ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
     f" && {INSTALLED_UPDATES_CHECK}"
@@ -113,7 +117,14 @@ def bundle_members(images: Path) -> list[tuple[str, Path]]:
 TAG_LENGTH = 12
 SOURCE_FILES = frozenset({"images/workvm.yaml", NO_AUTO_UPDATES_CHECK})
 SOURCE_DIR = "images/workvm/"
-SOURCE_PINS = ("node", "node_tarball_url", "node_tarball_sha256")
+SOURCE_PINS = (
+    "node",
+    "node_tarball_url",
+    "node_tarball_sha256",
+    "node24",
+    "node24_tarball_url",
+    "node24_tarball_sha256",
+)
 """The pins of `images/versions.json` that `images/workvm/provision.sh` reads (`$(version ...)`)."""
 _TAG_RE = re.compile(rf"wimg-[0-9]{{8}}-([0-9a-f]{{{TAG_LENGTH}}})$")
 CURRENT, OUTDATED, MISSING = "current", "outdated", "missing"

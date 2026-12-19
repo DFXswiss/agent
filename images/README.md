@@ -191,3 +191,20 @@ standard library, so the golden gives that process - and nothing else - pyca `cr
   fails when `platform`, `agent-orch` or `nobody` can read or enter the directory.
 - A wheel moved to a new version in `versions.json` moves for both uses; keep `GUEST_WHEELS` the complete set of
   `cryptography` with its dependencies (checked by `tests/platform/images/test_provisioning.py`).
+
+## Node.js runtimes
+
+The work image (work, test and CI VMs) carries more than one Node.js runtime.
+The default runtime (`versions.json` `node`) stays the one on `PATH` (`/usr/local/bin/node`); its callers do not change.
+Every further runtime is pinned in `versions.json` by version, URL and SHA-256 (today `node24`), installed by `workvm/provision.sh` after the digest check into `/opt/node-v<version>` and never put on `PATH`.
+Its directory keeps the checked digest in `.workvm-tarball.sha256`, so a consumer that pins the same version and digest can compare both before it skips its own download.
+A job chooses a runtime explicitly with `workvm-node`:
+
+- `workvm-node dir 24` prints the directory of the newest runtime of that major; `24.24` and `24.24.0` select more narrowly, `default` names the default.
+- `workvm-node exec 24 -- npm ci` runs a command with that runtime first on `PATH`.
+- `workvm-node list` names every runtime with its version.
+- A spec the image does not carry ends with exit 3, and a spec that is no version (`lts/*`, a range, a path) ends with exit 2; the caller then takes its own verified download, as an image without `workvm-node` does.
+- Only a directory owned by root that nobody else may write counts, and only when its node answers with the version of the directory's name.
+
+The pins are part of the work image's source tag (`agent_runner.workvm.image.SOURCE_PINS`), so a changed pin builds a new image, and the smoke test runs `workvm-node selftest`.
+The consumers are the Node.js step of `scripts/agent_ci_check.py` for `web/.nvmrc` and the backend's CI script for its exact pin.

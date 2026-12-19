@@ -60,6 +60,23 @@ BROWSERS = "/opt/agent-ci/ms-playwright"
 HUB_PG = "postgresql://postgres:postgres@127.0.0.1:5432/postgres"
 LEGACY_PG = "host=127.0.0.1 port=5432 user=agent dbname=postgres"
 RECORD_PG = "host=127.0.0.1 port=5433 user=agent dbname=postgres"
+NODE_SCRIPT = (
+    'set -euo pipefail; dir=$1 spec=$2; mkdir -p "$(dirname "$dir")"; '
+    'if found=$(workvm-node dir "$spec" 2>/dev/null); then '
+    'ln -sfn "$found" "$dir"; echo "agent-ci: Node.js $("$dir/bin/node" --version) of the work image"; exit 0; fi; '
+    '[[ $spec =~ ^[0-9]+$ ]] || { echo "agent-ci: web/.nvmrc names no major: $spec" >&2; exit 2; }; '
+    'arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); base="https://nodejs.org/dist/latest-v$spec.x"; '
+    'tmp=$(mktemp -d); sums=$(curl -fsSL --retry 3 "$base/SHASUMS256.txt"); '
+    'line=$(grep -E "^[0-9a-f]{64}  node-v[0-9.]+-linux-$arch\\.tar\\.xz$" <<<"$sums" | head -n 1); '
+    '[ -n "$line" ] || { echo "agent-ci: no Node.js $spec for $arch" >&2; exit 1; }; file=${line##* }; '
+    'curl -fsSL --retry 3 -o "$tmp/$file" "$base/$file"; (cd "$tmp" && sha256sum -c --quiet <<<"$line"); '
+    'rm -rf "$dir"; mkdir -p "$dir"; tar -xJf "$tmp/$file" --strip-components=1 --no-same-owner -C "$dir"; '
+    'rm -rf "$tmp"'
+)
+"""The Node.js of `web/.nvmrc` at `NODE_DIR` (`$1`, spec `$2`): the work image's runtime when it has one for the spec
+(`workvm-node`, images/README.md "Node.js runtimes"), linked and not copied; on an image without it (an image before
+the side-by-side runtimes, or a `.nvmrc` the image does not carry) the newest release of that major from nodejs.org,
+checked against the SHA-256 of its `SHASUMS256.txt` before it is unpacked."""
 PG_VERSION = "16"
 """PostgreSQL of Ubuntu 24.04, the CI image's base, as in the workflows' `postgres:16` service containers."""
 STATIC_PATHS = (
@@ -304,20 +321,7 @@ def _install(steps: Steps, suite: str) -> None:
         )
     if suite in ("platform", "web"):
         version = (ROOT / "web/.nvmrc").read_text(encoding="utf-8").strip()
-        steps(
-            [
-                "bash",
-                "-c",
-                'set -euo pipefail; arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); mkdir -p "$1"; '
-                'curl -fsSL "https://nodejs.org/dist/latest-v$2.x/node-v$(curl -fsSL '
-                'https://nodejs.org/dist/latest-v$2.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-linux-$arch.tar.xz" '
-                '| head -1 | sed "s/node-v//;s/-linux.*//")-linux-$arch.tar.xz" | tar -xJ --strip-components=1 -C "$1"',
-                "node",
-                NODE_DIR,
-                version,
-            ],
-            what=f"Node.js {version}",
-        )
+        steps(["bash", "-c", NODE_SCRIPT, "node", NODE_DIR, version], what=f"Node.js {version}")
     if suite == "web":
         return
     steps(["python3", "-m", "venv", VENV], what="virtual environment")
