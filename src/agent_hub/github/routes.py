@@ -133,6 +133,15 @@ class EnablementBody(BaseModel):
     wg_ids: list[Uuid] = Field(max_length=identities.MAX_ENABLED)
 
 
+class InstallationBody(BaseModel):
+    """Body of `PUT /v1/github-identities/{id}/installation`: the installation of the record's App the organization
+    chose and the ID of the GitHub account it is on, both null to clear the choice (ADR-1759 section 1)."""
+
+    model_config = ConfigDict(extra="forbid")
+    installation_id: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)] | None
+    account_id: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)] | None
+
+
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
@@ -298,6 +307,29 @@ async def put_enablement(
     for device in await _in_transaction(context, work):
         hint(device, "reconcile", {})
     return {}
+
+
+@router.put("/v1/github-identities/{id}/installation", auth="browser", right="user")
+async def put_installation(
+    context: Context, principal: CurrentPrincipal, id: str, body: InstallationBody
+) -> dict[str, Any]:
+    """The organization's choice of the installation of its record's App (`identities.set_installation`): one row
+    locked and written, no GitHub call (ADR-1191)."""
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    if (body.installation_id is None) != (body.account_id is None):
+        raise HubError("request_invalid", detail={"pointers": ["/installation_id", "/account_id"]})
+
+    def work(connection: Any) -> dict[str, Any]:
+        return identities.set_installation(
+            connection,
+            identity_id=record_id,
+            installation_id=body.installation_id,
+            account_id=body.account_id,
+            user=user,
+            now=now,
+        )
+
+    return await _in_transaction(context, work)
 
 
 def set_task_identity(
