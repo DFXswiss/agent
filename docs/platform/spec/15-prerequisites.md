@@ -103,7 +103,7 @@ packages that add them.
 - Code: `cargo_unlocked`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: a cargo build of the recipe's Dockerfile, in a `RUN` of the shell or the exec form and also after cargo's global options, does not pass `--locked` in its own command (not after a pipe, `&`, a comment or outside the script of `sh -c`), so the build would not be reproducible (ADR-538 §4c point 11)
+  - Why it is needed: a cargo build of the recipe's Dockerfile, in a `RUN` of the shell or the exec form and also after cargo's global options, does not pass `--locked` as a word of its own command (not after a pipe, `&`, a comment, inside another argument, or after the scripts of a shell run with `-c`), so the build would not be reproducible (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner adds `--locked`; the next head is built
   - Started by: operator
 - Code: `context_overflow`
