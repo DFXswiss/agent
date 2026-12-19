@@ -312,7 +312,7 @@ class Channel:
             header, key = handover.open_envelope(
                 self.kem, envelope, operation_id=build_id, session_id=device, executor=self.executor
             )
-        except (ValueError, KeyError, TypeError, CryptoError):
+        except (ValueError, KeyError, TypeError, RecursionError, CryptoError):  # also JSON nested too deep
             raise builds.Refused(REQUEST_INVALID) from None
         if header["kind"] != IMAGE:
             raise builds.Refused(REQUEST_INVALID)

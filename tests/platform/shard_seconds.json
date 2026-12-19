@@ -523,6 +523,7 @@
   "hub/dfx_app/test_identity_file.py": 0.1,
   "hub/dfx_app/test_provider.py": 0.4,
   "hub/dfx_app/test_provider_failures.py": 0.2,
+  "hub/dfx_app/test_socket_key.py": 4.1,
   "hub/dfx_app/test_tokens.py": 0.2,
   "hub/dfx_app/test_writer_contract.py": 0.1,
   "hub/directmessages/test_routes.py": 16.6,
