@@ -90,7 +90,8 @@ unless the hub can tell that the new version is a login of the same account (a r
 device, or an upload that names the account the current version was named with,
 `agent_hub.subscriptions.accounts.same`): a new login of another account (a
 setup token above all, whose quota no reading shows) is tried at once instead of waiting until the former login's
-release. If it is used up too, its provider's next `429` marks it again by the rules above. The automatic re-store of
+release. If it is used up too, the rules above mark it again: at once by a `429` whose `retry_after` is longer than
+`STREAK_WINDOW`, else by a streak of `STREAK` counted `429` within it. The automatic re-store of
 the same login (a device's renewal, the owner tool's sync every few hours) keeps the marks: ending them would place
 every waiting session of the owner on it again at each re-store, for nothing.
 
@@ -395,10 +396,12 @@ def refusals_in(held: dict[str, list[Limit]], *, model: str | None) -> dict[str,
 
 
 _RENEWED_MARKS = (
-    "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = 'exhausted'"
-    " AND ended_at IS NULL AND (until IS NULL OR until > %s)"
+    "UPDATE hub.access_limit SET ended_at = GREATEST(at, %s), ended_by = %s WHERE access_key = %s"
+    " AND kind = 'exhausted' AND ended_at IS NULL AND (until IS NULL OR until > %s)"
 )
-"""End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed_marks`)."""
+"""End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed_marks`), never
+before a mark's own `at`: the write takes its time before it waits for the owner's principal, and a push that held
+that row may have marked the access with a later hub time meanwhile."""
 
 
 def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> int:

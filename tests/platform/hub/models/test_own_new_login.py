@@ -269,6 +269,20 @@ def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Ke
     assert [row[2] for row in _marks(keys, OWN(writer))] == [None, now, now]
 
 
+def test_a_mark_made_while_the_write_waited_never_ends_before_its_own_time(keys: Keys) -> None:
+    """The write takes its time before it waits for the owner's principal; a push that held that row may commit a mark
+    with a later hub time meanwhile. The write ends it at the mark's own `at`, never before, so the refusal history
+    never shows an end before the begin."""
+    writer = keys.bill.scene.writer.id
+    session = _session(keys)
+    now = _now(keys)
+    marked = now + timedelta(seconds=2)
+    _limit(keys, OWN(writer), "exhausted", session, at=marked, until=marked + limits.PROBE)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.renewed_marks(connection, writer, now) == 1
+    assert _marks(keys, OWN(writer)) == [("exhausted", None, marked, limits.ENDED_BY_VERSION)]
+
+
 def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
     """The automatic re-store of the same login (the owner tool's sync, a device's renewal) keeps the marks: the
     waiting sessions are not placed on a used-up account at every re-store. Its block still ends."""
