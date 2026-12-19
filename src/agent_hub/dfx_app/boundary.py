@@ -1,9 +1,10 @@
 """The containment of real credentials outside the production hub (ADR-1759 section 0, the owner's rules of
 2026-12-19 and their corrections).
 
-This is no authorization decision. Which organization the App acts for and which repositories it reaches is decided by
-the organization: its company record that holds the App (`binding`), its installation and the repositories it selected
-there, checked in the trusted hub for every token (`provider`). This module only keeps a fail-closed protection in
+This is no authorization decision. Which organization the App acts for is decided by the organization (its company
+record that holds the App, `binding`), and which repositories it reaches by the installation's selection on GitHub,
+checked in the trusted hub for every token (`provider`; tying the installation to the organization's record is open,
+ADR-1759 section 1). This module only keeps a fail-closed protection in
 place until the isolation of DEV and STG is verified: DEV and STG never receive real DFX access or real credentials,
 they are isolated through their own organization configuration, their own identities and authorized test fixtures, and
 a configuration mistake must not reach a real repository meanwhile. It never stops a hub or a feature: a DEV, STG or

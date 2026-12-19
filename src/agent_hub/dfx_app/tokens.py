@@ -4,8 +4,9 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
 `merging.policy.TokenSource`):
 
 - `HubTokens.token(repo, permissions) -> str`: a short-lived installation token of App 6080269 for exactly one
-  repository (`owner/name`, any case) of the account of the installation of the organization the App acts for, and
-  only one that organization selected for its installation (ADR-1759 section 1), and exactly `permissions`, which must
+  repository (`owner/name`, any case) of the configured installation's account, only one selected for that
+  installation, only while the organization the App acts for holds it (ADR-1759 section 1), and exactly `permissions`,
+  which must
   equal the permissions of one operation of
   the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`); any other set - a reader's, the
   approval check's, a coordination write's, a wider or a narrower one - is refused (`scope_refused`), never widened

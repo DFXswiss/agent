@@ -4,8 +4,8 @@
 of the approval check that only the approval role may write (`approval_names`, ADR-871), and every operation the hub
 may mint a token for with its role and its exact permissions (the least-privilege catalogue). It names no
 organization, account, repository or host: which organization the App acts for and which repositories it reaches are
-decisions of the organization (ADR-1759 section 1, the owner's rule of 2026-12-19) - its company record that holds the
-App (`binding`), its installation of the App and the repositories it selected there - never of this file. No setting of
+never decisions of this file (ADR-1759 section 1, the owner's rule of 2026-12-19) - the organization's company record
+that holds the App (`binding`) and the installation's selection of repositories on GitHub decide them. No setting of
 the environment widens an operation; the environment holds only the organization's ID, the installation's ID and where
 the hub's own key comes from (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 

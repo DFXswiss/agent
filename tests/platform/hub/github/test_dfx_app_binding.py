@@ -15,7 +15,9 @@ from agent_hub.dfx_app.binding import org_bound
 from agent_hub.dfx_app.identity import load
 from tests.platform.hub.github.support import Studio
 
-APP = {"app_id": load().app_id, "slug": load().slug}
+APP_ID: int = load().app_id
+SLUG: str = load().slug
+APP: dict[str, Any] = {"app_id": APP_ID, "slug": SLUG}
 
 
 def _put(studio: Studio, record: dict[str, Any], expected: int, app: dict[str, Any] | None) -> None:
@@ -38,7 +40,7 @@ def _org_of(studio: Studio, user: str) -> str:
 
 def test_only_the_organization_that_holds_the_app_is_bound(studio: Studio) -> None:
     bound = org_bound(studio.hub.pool)
-    app_id = APP["app_id"]
+    app_id = APP_ID
     other = _org_of(studio, studio.scene.stranger.id)
     assert not bound(studio.org, app_id)  # no record at all
     studio.announce(features=(GITHUB_IDENTITIES, GITHUB_ENABLEMENT, GITHUB_APP))
@@ -56,7 +58,7 @@ def test_only_the_organization_that_holds_the_app_is_bound(studio: Studio) -> No
         "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, %s, %s, %s, %s)",
         other_record,
         app_id,
-        APP["slug"],
+        SLUG,
         studio.scene.stranger.id,
         studio.hub.clock(),
     )
@@ -79,9 +81,9 @@ def test_a_personal_record_never_binds(studio: Studio) -> None:
     studio.execute(
         "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at) VALUES (%s, %s, %s, %s, %s)",
         personal,
-        APP["app_id"],
-        APP["slug"],
+        APP_ID,
+        SLUG,
         studio.scene.admin.id,
         studio.hub.clock(),
     )
-    assert not bound(studio.org, APP["app_id"])
+    assert not bound(studio.org, APP_ID)

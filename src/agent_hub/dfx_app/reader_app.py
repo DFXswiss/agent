@@ -9,10 +9,11 @@ checks, statuses and actions at read, nothing else.
 
 - The repository of a read is named by the read itself: a GraphQL query by its variables `owner` and `name` (every
   query of the reader has them), a REST read by its path `/repos/{owner}/{name}/...`. A read without one or of a
-  repository outside the installation's account is refused before any request, and one of a repository the
-  organization did not select for its installation by GitHub's token exchange (`forbidden`, with the provider's code
+  repository outside the installation's account is refused before any request, and one of a repository not
+  selected for the installation by GitHub's token exchange (`forbidden`, with the provider's code
   as GitHub's message, which the reader records on the repository as it records every refused read). Which
-  repositories the reader reads is its inventory (`core_repos.json`); which it may read is the organization's decision.
+  repositories the reader reads is its inventory (`core_repos.json`); which it may read is decided by the
+  installation's selection on GitHub (ADR-1759 sections 1 and 3).
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App.
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers; `keep` false keeps
   nothing, E-67); GraphQL keeps the reader's rules (`rateLimit` asked, never `markPullRequestReadyForReview`) and the

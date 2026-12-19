@@ -10,6 +10,7 @@ error, a repr or a log line.
 
 from __future__ import annotations
 
+import argparse
 import logging
 import re
 from pathlib import Path
@@ -140,15 +141,20 @@ def test_the_hubs_start_prints_the_line_and_serves(
     from agent_hub import cli  # noqa: PLC0415
 
     served: list[object] = []
-    monkeypatch.setattr(cli, "serve", lambda config: served.append(config) or 0)
+
+    def serve(config: object) -> int:
+        served.append(config)
+        return 0
+
+    monkeypatch.setattr(cli, "serve", serve)
     for name, value in _environ(url="https://stg-agent.dfx.swiss").items():
         monkeypatch.setenv(name, value)
-    assert cli.serve_command(SimpleNamespace()) == 0
+    assert cli.serve_command(argparse.Namespace()) == 0
     assert len(served) == 1
     assert "agent-hub: dfx_app.disabled reason=not_production ignored=" in capsys.readouterr().err
     for name, value in _environ().items():
         monkeypatch.setenv(name, value)
-    assert cli.serve_command(SimpleNamespace()) == 0
+    assert cli.serve_command(argparse.Namespace()) == 0
     assert "dfx_app.disabled" not in capsys.readouterr().err
 
 

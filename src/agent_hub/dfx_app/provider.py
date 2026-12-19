@@ -8,15 +8,16 @@ the merge writer, the coordination writes and the approval check - takes its tok
   section 1). The provider acts for one organization (`tenant`, its ID from `AGENT_HUB_CORE_REPOS_ORG`) and only while
   that organization holds the App in a company record (`binding`, `org_not_bound` otherwise). With the App JWT,
   `GET /app` must name exactly the App of `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` the configured
-  installation of that App, on an account of type Organization, not suspended. The installation's account (its ID and
-  login) is pinned at the first verification; another account later is a stale or swapped binding
-  (`installation_mismatch`). Its granted permissions are kept. A verification older than `VERIFY_SECONDS` is stale and
-  is renewed before the next token; any mismatch drops every kept token and refuses every operation until a
-  verification passes again (`refusal`).
+  installation of that App (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, the operator's setting), on an account of type
+  Organization, not suspended. The installation's account (its ID and login) is pinned in memory at the process's first
+  verification; another account later is a stale or swapped binding (`installation_mismatch`). Tying the installation
+  to a decision of the organization is open (ADR-1759 section 1). Its granted permissions are kept. A verification
+  older than `VERIFY_SECONDS` is stale and is renewed before the next token; any mismatch drops every kept token and
+  refuses every operation until a verification passes again (`refusal`).
 - **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
   provider's organization (`cross_tenant` for any other); only for a repository of the installation's account
-  (`repo_outside_account`), and only for one the organization selected for its installation - GitHub refuses the token
-  of any other (`forbidden`, `permission_missing`) and the echo check refuses a token of another repository; no list
+  (`repo_outside_account`), and only for one the account's owners selected for the installation - GitHub refuses the
+  token of any other (`forbidden`, `not_granted`) and the echo check refuses a token of another repository; no list
   in this code narrows or widens it (the core repository list is an inventory, never a grant). Only when the
   installation grants every permission of the operation at its level (a missing one is refused, never silently
   narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and
@@ -469,7 +470,7 @@ class DfxAppProvider:
         return ScopedClient(self, operation, canonical, key, authorization)
 
     def writer_token(self, name: str, repo: str) -> tuple[str, TokenKey]:
-        """A token of the writer's operation `name` for one repository of the organization's installation, for the
+        """A token of the writer's operation `name` for one repository of the configured installation, for the
         hub's own merge writer (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7): only the role `writer`, only
         the provider's organization, with every check of `RoleView.client` but the client's own path rules, which the
         merge executor's writer keeps itself (the pinned head as GitHub's expected head SHA, ADR-1660). Never offered
