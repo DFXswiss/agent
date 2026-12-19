@@ -1502,7 +1502,7 @@ board).
     computed by the job `subscriptions.courses` from `subscription_sample` and `operator_sample` and replaced by its next computation (class `3c`, §2.10), never exported (derived)
 - Table: `subscription_course_ask`
   - Columns: (`user_id`, `range_id`) PK, `names` jsonb (`<record>: <key>`), `asked_at`, `handled_at`; index (`asked_at`) where `handled_at` is null or older than `asked_at`
-  - Notes: the newest ask of a read of the summary whose stored course was missing or not current, with the keys of the sealed names it sent, and when the job handled it (class `cursor`, §2.10; never exported)
+  - Notes: the newest ask of a read of the summary whose stored course was missing or not current, with the keys of the sealed names it sent (emptied when the job handled it), and when the job handled it (class `cursor`, §2.10; never exported)
 - Table: `dfx_issuer`
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device

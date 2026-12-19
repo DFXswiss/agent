@@ -45,6 +45,8 @@ from tests.platform.hub.models.test_subscription_summary_program import PROGRAM,
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import window
 
+SUMMARY_ROUTE = "/v1/me/subscriptions/summary"
+
 # --- the reads of the base (develop 23f7b0cd), for the reference ---
 
 _FIRST_RECORDS = "SELECT r.id FROM hub.credential r WHERE {which} AND r.kind = 'claude_subscription'"
@@ -80,7 +82,8 @@ BASE_OPERATOR_BEFORE = (
 
 _SAMPLES = """
 INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)
-SELECT c.id, c.owner_id, b, b, jsonb_build_object('fetched_at', to_char(b AT TIME ZONE 'UTC',
+SELECT c.id, c.owner_id, to_timestamp(floor(extract(epoch FROM b) / 300) * 300), b,
+  jsonb_build_object('fetched_at', to_char(b AT TIME ZONE 'UTC',
   'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'device_id', %(device)s::text, 'unreadable', false, 'windows', jsonb_build_array(
   jsonb_build_object('window', 'five_hour', 'used_percent', (extract(epoch FROM b)::bigint / 60) %% 97,
   'resets_at', to_char((b + interval '3 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
@@ -91,11 +94,23 @@ SELECT c.id, c.owner_id, b, b, jsonb_build_object('fetched_at', to_char(b AT TIM
       to_char((b + interval '2 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
     ELSE '{"usable": true, "binding": "five_hour", "release": null}'::jsonb END,
   '{"usable": true, "binding": "seven_day", "release": null}'::jsonb
-FROM hub.credential c CROSS JOIN generate_series(%(start)s::timestamptz, %(end)s::timestamptz, %(every)s::interval) b
+FROM hub.credential c CROSS JOIN LATERAL (SELECT to_timestamp(floor(extract(epoch FROM g) / 300) * 300)
+  + %(into)s::interval AS b FROM generate_series(%(start)s::timestamptz, %(end)s::timestamptz, %(every)s::interval) g) t
 WHERE c.id = ANY(%(ids)s::uuid[])
 ON CONFLICT DO NOTHING
 """
-"""Samples of the records `ids` every `every` from `start` to `end`, with windows, resets and releases that change."""
+"""Samples of the records `ids` every `every` from `start` to `end`, each `into` after the start of its 5-minute bucket,
+with windows, resets and releases that change; each in the bucket of its time (`bucket_start`), as the hub writes
+them."""
+_SERIES = (
+    # (from now, every, into): 90 days every 2 hours 7 s into their bucket; an hour later at 299.9 s, the end of their
+    # bucket; 30 minutes later 0.1 s before the next bucket, so also just before every step boundary; the last day every
+    # 15 minutes at the start of the bucket
+    (timedelta(days=95), "2 hours", "7 seconds"),
+    (timedelta(days=95, hours=-1), "2 hours", "299.9 seconds"),
+    (timedelta(days=95, minutes=-30), "2 hours", "-0.1 seconds"),
+    (timedelta(days=1), "15 minutes", "0 seconds"),
+)
 
 
 @pytest.fixture(autouse=True)
@@ -189,13 +204,21 @@ def test_the_stored_course_is_the_course_of_the_base_for_every_range(keys: Keys)
     _program_reading(keys, window("five_hour", 40, later), window("seven_day", 20, later))
     shared = _shared(keys)
     clock = keys.hub.clock()
-    # 90 days of samples of the caller's records, the second program's login and the shared one (every 2 hours, and
-    # every 15 minutes in the last day), the newest before the span of each range too
+    # 90 days of samples of the caller's records, the second program's login and the shared one (`_SERIES`), the newest
+    # before the span of each range too
     ids = [PRIMARY, POOL, NAMED, VIEW, PROGRAM, shared]
     with keys.hub.pool.connection() as connection:
-        for start, every in ((clock - timedelta(days=95), "2 hours"), (clock - timedelta(days=1), "15 minutes")):
-            params = {"ids": ids, "start": start, "end": clock - timedelta(minutes=20), "every": every}
-            connection.execute(_SAMPLES, {**params, "device": meter.low.id})
+        for back, every, into in _SERIES:
+            params = {"ids": ids, "start": clock - back, "end": clock - timedelta(minutes=20), "every": every}
+            connection.execute(_SAMPLES, {**params, "into": into, "device": meter.low.id})
+    # every sample lies in the bucket of its time (`bucket_start`), many at its very end
+    [(late, inside)] = keys.rows(
+        "SELECT count(*) FILTER (WHERE at - bucket >= interval '299 seconds'),"
+        " bool_and(at >= bucket AND at < bucket + interval '5 minutes') FROM hub.subscription_sample"
+        " WHERE credential_id = %s",
+        PRIMARY,
+    )
+    assert (late > 1000, inside) == (True, True)
     names = dict(item.split(":") for item in query["names"].split(","))
     user = UUID(writer.id)
     for range_id, found in course.RANGES.items():
@@ -303,6 +326,116 @@ def test_a_pass_takes_the_oldest_asks_and_stops_in_time(keys: Keys, monkeypatch:
     assert (jobs.JOBS[1].interval_seconds, jobs.JOBS[1].initial_delay_seconds) == (jobs.COURSE_SECONDS, 5.0)
 
 
+def test_a_client_of_an_older_release_asks_with_its_span_and_always_gets_a_course(keys: Keys) -> None:
+    """The web client and the agent tool of an older release ask with the window of a range (the web with its lead step,
+    the tool without): they get the stored course of that range - and while none is stored the steps of its window
+    without a line, since that tool refused an answer without a course."""
+    writer = keys.bill.meter.scene.writer
+    _record(keys.bill.meter, writer, PRIMARY, primary=True)
+    now = keys.hub.clock()
+    span = course.window(course.RANGES["90d"], now)
+    tool = {
+        "since": format_time(span.since + timedelta(hours=6)),
+        "until": format_time(span.until),
+        "step": "21600",
+    }
+    web = {**tool, "since": format_time(span.since), "ahead": "7776000"}
+    for query in (tool, web):
+        answer = _summary(writer, **query).json()
+        assert answer["course"] == {"range": "90d", "as_of": None, "current": False}
+        for variant in ("general", "fable"):
+            empty = answer[variant]["history"]
+            assert (empty["since"], empty["until"], empty["step"], empty["lines"]) == (
+                format_time(span.since),
+                format_time(span.until),
+                21600,
+                [],
+            )
+            assert len(empty["x"]) == 361
+            assert empty["x"][:2] == [format_time(span.since), format_time(span.since + timedelta(hours=6))]
+    assert jobs.courses(keys.hub) == 1
+    stored = _summary(writer, **tool).json()
+    assert stored["course"]["current"] is True
+    assert stored["general"]["history"] == _summary(writer, range="90d").json()["general"]["history"]
+    # a range and a span at once, or a span of no range, are refused
+    for refused in ({**tool, "range": "90d"}, {**tool, "step": "7200"}):
+        response = writer.browser.get(SUMMARY_ROUTE, params=refused, extensions={"contract": False})
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_handled_ask_keeps_no_name_and_a_removed_account_gets_no_course(keys: Keys) -> None:
+    """The keys of the names stay only while the ask waits (ADR-091 section 3e: the names stay sealed); an ask made
+    while the job computed keeps them. A course whose ask was removed meanwhile - the account's removal takes the asks
+    and the courses - is not stored."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    query = _scene(keys)
+    query = {**query, "range": "24h"}
+    _summary(writer, **query)
+    names = dict(item.split(":") for item in query["names"].split(","))
+    assert (_ask(keys, writer.id, "24h") or ())[0] == names
+    assert jobs.courses(keys.hub) == 1
+    assert (_ask(keys, writer.id, "24h") or ())[0] == {}
+    # an ask made after the time of the course keeps its keys until the job handled it
+    keys.hub.clock.advance(300)
+    _summary(writer, **query)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        [ask] = course.due(connection, 10)
+        span = course.window(ask.range, keys.hub.clock())
+        charts = {False: course.empty(ask.range, keys.hub.clock()), True: course.empty(ask.range, keys.hub.clock())}
+        connection.execute("UPDATE hub.subscription_course_ask SET asked_at = asked_at + interval '1 second'")
+        course.store(connection, ask, span, computed_at=keys.hub.clock(), rows_digest="0" * 64, charts=charts)
+    assert (_ask(keys, writer.id, "24h") or ())[0] == names
+    # the reader's ask is removed while the job computes its course: nothing is stored
+    _summary(reader, range="24h")
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        [ask] = [found for found in course.due(connection, 10) if str(found.user) == reader.id]
+        connection.execute("DELETE FROM hub.subscription_course_ask WHERE user_id = %s", (reader.id,))
+        course.store(connection, ask, span, computed_at=keys.hub.clock(), rows_digest="0" * 64, charts=charts)
+    assert keys.rows("SELECT count(*) FROM hub.subscription_course WHERE user_id = %s", reader.id) == [(0,)]
+
+
+def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A computation that fails is logged; its ask stays due for the next pass, and the asks after it are computed in
+    the same pass."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    _summary(writer, range="7d")
+    keys.hub.clock.advance(1)
+    _summary(reader, range="7d")
+    real = jobs.compute
+
+    def failing(context: Any, ask: course.Ask, platform: Any) -> None:
+        if str(ask.user) == writer.id:
+            raise RuntimeError("the database went away")
+        real(context, ask, platform)
+
+    monkeypatch.setattr(jobs, "compute", failing)
+    assert jobs.courses(keys.hub) == 1
+    assert "the course of an ask failed" in caplog.text
+    assert keys.rows("SELECT user_id::text FROM hub.subscription_course") == [(reader.id,)]
+    monkeypatch.undo()
+    assert jobs.courses(keys.hub) == 1
+    assert _summary(writer, range="7d").json()["course"]["current"] is True
+
+
+def test_the_job_rests_after_each_bit_of_work() -> None:
+    """`Pace`: after `WORK_SECONDS` of work the job sleeps `REST_SECONDS`, and counts its work anew from then on."""
+    clock = iter([0.0, 0.001, 0.002, 0.012, 0.013, 0.0145, 0.0245])
+    slept: list[float] = []
+    pace = jobs.Pace(clock=lambda: next(clock), sleep=slept.append)
+    pace()  # 1 ms of work: no rest
+    assert slept == []
+    pace()  # 2 ms: rest, then the work counts from 12 ms on
+    assert slept == [jobs.REST_SECONDS]
+    pace()  # 1 ms since then
+    assert slept == [jobs.REST_SECONDS]
+    pace()  # 2.5 ms
+    assert slept == [jobs.REST_SECONDS, jobs.REST_SECONDS]
+
+
 def test_the_ranges_their_windows_and_the_spans_of_older_clients() -> None:
     now = summary.EPOCH + timedelta(milliseconds=1_764_331_627_123)  # 2025-11-28T12:07:07.123Z
     hour = course.window(course.RANGES["1h"], now)
@@ -324,7 +457,11 @@ def test_the_ranges_their_windows_and_the_spans_of_older_clients() -> None:
         assert history.checked(format_time(span.since), format_time(span.until), str(found.step), span.until) == span
     # a record's samples are chosen by their buckets: only in a span that starts on a bucket and steps in whole ones
     odd = history.Query(hour.since + timedelta(milliseconds=1), hour.until, 300)
-    assert (history.aligned(hour), history.aligned(odd), history.aligned(history.Query(hour.since, hour.until, 450))) == (
+    assert (
+        history.aligned(hour),
+        history.aligned(odd),
+        history.aligned(history.Query(hour.since, hour.until, 450)),
+    ) == (
         True,
         False,
         False,

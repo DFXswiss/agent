@@ -23,7 +23,10 @@ within 100 ms; longer work leaves the request path and its status is shown throu
   same keys still waits; so a page that is read again while nothing changed writes nothing.
 - `due(connection, limit)`, `store(connection, ...)`: the asks the job has not handled since they were made (oldest
   first) and the stored course with the ask marked handled at the time it was computed (an ask made after that time
-  stays due).
+  stays due); a handled ask keeps no key of a name, and an ask removed meanwhile (the account's removal) stores
+  nothing.
+- `empty(range, now)`: the chart an older client gets for its span while no course is stored: the steps of the window
+  without a line (its tool refused an answer without a course).
 
 The answer gives the stored course as it is (`general` and `fable` are the charts `course_charts` gave at
 `computed_at`) and its status in `course {range, as_of, current}`: the page shows what the database holds, with its
@@ -91,6 +94,20 @@ def window(found: Range, now: datetime) -> history.Query:
     until = ((now - EPOCH) // timedelta(milliseconds=1) // step + 1) * step
     end = EPOCH + timedelta(milliseconds=until)
     return history.Query(end - timedelta(seconds=found.seconds + found.step), end, found.step)
+
+
+def empty(found: Range, now: datetime) -> dict[str, Any]:
+    """The chart of the window of `found` at `now` without a line (module docstring): `since`, `until`, `step` and the
+    start of every step, as `summary.course_charts` gives them."""
+    span = window(found, now)
+    steps = (span.until - span.since) // timedelta(seconds=found.step)
+    return {
+        "since": format_time(span.since),
+        "until": format_time(span.until),
+        "step": found.step,
+        "x": [format_time(span.since + index * timedelta(seconds=found.step)) for index in range(steps)],
+        "lines": [],
+    }
 
 
 def matching(span: history.Query) -> Range:
@@ -196,14 +213,22 @@ DUE = (
 """The asks not handled since they were made, oldest first, from the partial index `subscription_course_ask_due`."""
 STORE = (
     "INSERT INTO hub.subscription_course (user_id, range_id, since, until, step, computed_at, rows_digest, general,"
-    " fable) VALUES (%(user)s, %(range)s, %(since)s, %(until)s, %(step)s, %(at)s, %(digest)s, %(general)s, %(fable)s)"
+    " fable) SELECT a.user_id, a.range_id, %(since)s, %(until)s, %(step)s, %(at)s, %(digest)s, %(general)s, %(fable)s"
+    " FROM hub.subscription_course_ask a WHERE a.user_id = %(user)s AND a.range_id = %(range)s"
     " ON CONFLICT (user_id, range_id) DO UPDATE SET since = EXCLUDED.since, until = EXCLUDED.until,"
     " step = EXCLUDED.step, computed_at = EXCLUDED.computed_at, rows_digest = EXCLUDED.rows_digest,"
     " general = EXCLUDED.general, fable = EXCLUDED.fable"
 )
-"""The course the job computed replaces the stored one of the user and range."""
-HANDLED = "UPDATE hub.subscription_course_ask SET handled_at = %(at)s WHERE user_id = %(user)s AND range_id = %(range)s"
-"""The ask is handled at the time of the course: one made after that time stays due (`DUE`)."""
+"""The course the job computed replaces the stored one of the user and range - only while the ask is there: an account
+removed while the job computed its course (`agent_hub.auth.jobs.USER_ROWS`, which removes the asks too) gets no row."""
+HANDLED = (
+    "UPDATE hub.subscription_course_ask SET handled_at = %(at)s,"
+    " names = CASE WHEN asked_at <= %(at)s THEN '{}'::jsonb ELSE names END"
+    " WHERE user_id = %(user)s AND range_id = %(range)s"
+)
+"""The ask is handled at the time of the course: one made after that time stays due (`DUE`) with its keys of the names;
+a handled ask keeps no key of a name (the keys stay sealed, ADR-091 section 3e: the hub keeps them only while it needs
+them for the job)."""
 
 
 def status(

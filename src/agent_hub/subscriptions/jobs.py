@@ -8,12 +8,17 @@
   the samples of each counted record and each token file of a granted organization in the window of its range at the
   time of the computation (`history.record_rows`, `history.label_rows`: one subscription per statement, each in a
   short transaction of its own), the course of both variants from them (`summary.course_charts_of`, outside every
-  transaction) and the stored course with the ask marked handled (one short transaction). A pass takes at most
-  `ASKS_PER_PASS` asks and starts none after `PASS_SECONDS`; the rest waits for the next pass.
+  transaction, paced by `Pace` so the requests of the hub's process keep their share of the interpreter) and the stored
+  course with the ask marked handled (one short transaction). A pass takes at most
+  `ASKS_PER_PASS` asks and starts none after `PASS_SECONDS`; the rest waits for the next pass. An ask whose
+  computation fails is logged and stays due for the next pass; the asks after it are computed.
 """
 
 from __future__ import annotations
 
+import logging
+import time
+from collections.abc import Callable
 from time import monotonic
 from typing import Any
 from uuid import UUID
@@ -25,6 +30,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import course, history, summary
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
+LOG = logging.getLogger(__name__)
 COURSE_SECONDS = 10.0
 """How often the job looks for asks: a page reads its figures every minute, so an ask is computed before its next
 read."""
@@ -49,13 +55,43 @@ def courses(context: Any) -> int:
     for ask in asks:
         if monotonic() - started >= PASS_SECONDS:
             break
-        compute(context, ask, platform)
+        try:
+            compute(context, ask, platform)
+        except Exception:
+            # the ask stays due and is tried again by the next pass; the asks after it are not held up by it
+            LOG.exception("subscriptions.courses: the course of an ask failed; it stays due")
+            continue
         done += 1
     return done
 
 
+WORK_SECONDS = 0.002
+REST_SECONDS = 0.008
+"""How the job shares the interpreter with the requests of the hub's process (`Pace`)."""
+
+
+class Pace:
+    """The job's computation in the hub's process leaves the interpreter to its requests now and then: after
+    `WORK_SECONDS` of work it sleeps `REST_SECONDS`, so a request beside it shares the interpreter with it for at most
+    about a fifth of the time (the course of 200 subscriptions over 90 days is about a second of work). On a work VM
+    with 4 cores, 40 requests of 200 subscriptions beside the course of 90 days of samples every 15 minutes took up to
+    91.4 ms unpaced and up to 75.6 ms paced (mean 29.2 ms), against up to 27.5 ms alone; the rest is the unpaced read
+    of the rows (`summary.rows_of`), as long as one such request."""
+
+    def __init__(self, clock: Callable[[], float] = monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+        self.clock = clock
+        self.sleep = sleep
+        self.since = clock()
+
+    def __call__(self) -> None:
+        if self.clock() - self.since >= WORK_SECONDS:
+            self.sleep(REST_SECONDS)
+            self.since = self.clock()
+
+
 def compute(context: Any, ask: course.Ask, platform: Any) -> None:
     """The course of one ask, stored (module docstring)."""
+    pace = Pace()
     now = context.clock()
     span = course.window(ask.range, now)
     programs = context.config.features.enabled(MULTI_AGENT)
@@ -68,6 +104,7 @@ def compute(context: Any, ask: course.Ask, platform: Any) -> None:
             if row.source in history.RECORD_SOURCES and not summary.unverifiable(row):
                 with connection.transaction():
                     records += history.record_rows(connection, row.source, UUID(row.key), ask.user, span)
+                pace()
         for org in orgs:
             with connection.transaction():
                 labels = history.labels(connection, org)
@@ -76,7 +113,7 @@ def compute(context: Any, ask: course.Ask, platform: Any) -> None:
                 with connection.transaction():
                     found += history.label_rows(connection, org, label, span)
             files.append(found)
-    charts = summary.course_charts_of(rows, records, files, span, now)
+    charts = summary.course_charts_of(rows, records, files, span, now, pace=pace)
     with transaction(context.pool) as connection:
         course.store(connection, ask, span, computed_at=now, rows_digest=course.digest(rows), charts=charts)
 

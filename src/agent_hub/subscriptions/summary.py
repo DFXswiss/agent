@@ -101,7 +101,7 @@ import hashlib
 import re
 import threading
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -192,6 +192,9 @@ class Query:
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
+    spanned: bool = False
+    """The range came as the span of a client of an older release (`since`, `until`, `step`): while no course is
+    stored its answer has the steps of the window without a line (`course.empty`), as its tool refuses none."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -224,21 +227,25 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         if ID_RE.fullmatch(record) is None or KEY_RE.fullmatch(key) is None or record in names:
             raise HubError("request_invalid", detail={"pointers": ["/names"]})
         names[record] = key
-    found = _range(params, now)
-    return Query(names, found, _ahead(params.get("ahead"), found), _variants(params.get("variant")))
+    found, spanned = _range(params, now)
+    ahead, variants = _ahead(params.get("ahead"), found), _variants(params.get("variant"))
+    return Query(names, found, ahead, variants, spanned)
 
 
-def _range(params: Mapping[str, str | None], now: datetime) -> courses.Range | None:
-    """The range of the course: `range`, or - from a client of an older release - the range of the span `since`,
-    `until`, `step` (`course.matching`); both at once is `400 request_invalid` at `/range`."""
+def _range(params: Mapping[str, str | None], now: datetime) -> tuple[courses.Range | None, bool]:
+    """The range of the course and whether it came as a span: `range`, or - from a client of an older release - the
+    range of the span `since`, `until`, `step` (`course.matching`); both at once is `400 request_invalid` at
+    `/range`."""
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     spanned = not (since is None and until is None and step is None)
     value = params.get("range")
     if value is not None:
         if spanned:
             raise HubError("request_invalid", detail={"pointers": ["/range"]})
-        return courses.by_id(value)
-    return courses.matching(history.checked(since, until, step, now)) if spanned else None
+        return courses.by_id(value), False
+    if not spanned:
+        return None, False
+    return courses.matching(history.checked(since, until, step, now)), True
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -1143,12 +1150,14 @@ def course_charts(
     now: int,
     *,
     variants: tuple[bool, ...] = (False, True),
+    pace: Callable[[], None] = lambda: None,
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
     (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
     Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
     its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
-    value."""
+    value. `pace` is called before every step (the job's `Pace`: it leaves the interpreter to the requests of the
+    process now and then); it changes no value."""
     found = sources(course, rows)
     figures = _Figures(rows, variants)
     members: dict[tuple[str, str], list[int]] = {}
@@ -1159,6 +1168,7 @@ def course_charts(
     values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
+        pace()
         at = min(start + step, now)
         samples = [source.before(at) for source in found]
         measuring = (
@@ -1194,12 +1204,15 @@ def course_charts(
     }
 
 
-def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
-    """Per record its samples from the rows of `history.own_rows` and `history.shared_rows` (its sample before the
-    span first, then oldest first), each with its reading and both states; the time of a sample is the database's,
-    never formatted and parsed again."""
+def _record_rows(
+    rows: Iterable[tuple[Any, ...]], pace: Callable[[], None] = lambda: None
+) -> dict[str, list[RecordSample]]:
+    """Per record its samples from the rows of `history.record_rows` (its sample before the span first, then oldest
+    first), each with its reading and both states; the time of a sample is the database's, never formatted and parsed
+    again. `pace` is called before every row (`course_charts`)."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
+        pace()
         found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
     return found
 
@@ -1605,12 +1618,15 @@ def owner_requests(
 
 
 def course_of(
-    records: Iterable[tuple[Any, ...]], files: Iterable[list[tuple[Any, ...]]], span: history.Query
+    records: Iterable[tuple[Any, ...]],
+    files: Iterable[list[tuple[Any, ...]]],
+    span: history.Query,
+    pace: Callable[[], None] = lambda: None,
 ) -> Course:
     """The samples of the course, built from the database's rows: of the records (`history.record_rows`) and per
-    granted organization of its token files (`history.label_rows`)."""
+    granted organization of its token files (`history.label_rows`); `pace` as `course_charts`."""
     per_org = (history.operator_grouped(rows, span.until) for rows in files)
-    return Course(_record_rows(records), _file_samples(per_org, ms_of(span.since), span.step * 1000))
+    return Course(_record_rows(records, pace), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
 @dataclass(frozen=True)
@@ -1687,11 +1703,14 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     status = inputs.course
-    # the stored course of each variant as the job computed it (`course.Stored`), none without one
+    # the stored course of each variant as the job computed it (`course.Stored`), none without one; an older client's
+    # span gets the steps of its window without a line while none is stored (`Query.spanned`)
     stored = None if status is None else status.stored
-    charts: dict[bool, dict[str, Any] | None] = (
-        {False: None, True: None} if stored is None else {False: stored.general, True: stored.fable}
-    )
+    charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
+    if stored is not None:
+        charts = {False: stored.general, True: stored.fable}
+    elif status is not None and query.spanned:
+        charts = {False: courses.empty(status.range, now), True: courses.empty(status.range, now)}
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     return {
@@ -1709,11 +1728,14 @@ def course_charts_of(
     files: Iterable[list[tuple[Any, ...]]],
     span: history.Query,
     now: datetime,
+    *,
+    pace: Callable[[], None] = lambda: None,
 ) -> dict[bool, dict[str, Any]]:
     """The course of both variants of the switch "Fable" from the rows of the caller (`rows_of`) and the database's
     rows of their samples in `span` (`course_of`), at `now` (module docstring): what the job `subscriptions.courses`
-    stores, computed with the collector of cycles paused (`_CollectorPause`)."""
+    stores, computed with the collector of cycles paused (`_CollectorPause`); `pace` as `course_charts`."""
     with _PAUSE:
         at = ms_of(now)
         countable = [row for row in rows if not unverifiable(row)]
-        return course_charts(course_of(records, files, span), countable, lines_of(rows, at), span, at)
+        found = course_of(records, files, span, pace)
+        return course_charts(found, countable, lines_of(rows, at), span, at, pace=pace)

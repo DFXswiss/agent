@@ -13,7 +13,8 @@
 -- - `subscription_course_ask`: per user and range the newest ask of a read whose stored course was missing or not
 --   current, with the keys of the sealed names that read sent (`names`, `<record>: <key>`, as `summary.checked` takes
 --   them: the hub matches a token file to the record of its name by them, ADR-091 section 3e) and when the job handled
---   it (`handled_at`); the job computes the asks whose `handled_at` is missing or older than `asked_at`.
+--   it (`handled_at`); the job computes the asks whose `handled_at` is missing or older than `asked_at`, and a handled
+--   ask keeps no key (`names` is empty again): the keys stay only while the job needs them.
 --
 -- Neither table keeps a copy of what it overwrites: the course is derived again from the samples, and an ask is passing
 -- (both `EXEMPT` in `agent_hub.storage.history`). Every change is additive: the previous hub code starts on this schema

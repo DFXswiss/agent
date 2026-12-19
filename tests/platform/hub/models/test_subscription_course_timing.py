@@ -14,7 +14,10 @@ Two volumes of samples of the 200 records over 90 days (`hub.subscription_sample
   to 2.6 s.
 
 Each record is sealed and signed as the hub stores it and has a reading (`hub.subscription_quota`), so the rows of the
-answer are those of production: 200 verdicts, readings and states. The order of the calls is the page's: the first read
+answer are those of production: 200 verdicts, readings and states. The caller also holds the platform role `operator`
+with a granted organization, whose two platform devices list `FILES` token files with samples at the same cadence
+(`hub.operator_sample`, 2 x 30 files: about 21,700 and 520,000 rows), so the job reads every token file of a granted
+organization as well (`history.labels`, `history.label_rows`). The order of the calls is the page's: the first read
 of a range asks the job for its course, the job computes it, and the following reads give the stored course; every call
 is timed, also the first of each kind. The figures are printed for the record of the run (`E-87 ...`)."""
 
@@ -36,7 +39,8 @@ from agent_hub.subscriptions import course, jobs
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits_timing import TRIES
-from tests.platform.hub.models.test_subscription_summary import _record
+from tests.platform.hub.models.test_quotas import _subscription
+from tests.platform.hub.models.test_subscription_summary import _operator, _record
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import window
@@ -52,6 +56,18 @@ CROSS JOIN hub.credential c WHERE c.owner_id = %(owner)s ORDER BY b, c.id
 """
 """The samples of every record of the owner, in the order of time as the devices write them (each round of the 200
 records on the same pages, so a record's samples are spread over the table), each 7 seconds into its bucket."""
+FILES = 30
+"""Token files of the operator's granted organization, each listed by both of its platform devices."""
+_FILE_SAMPLES = """
+INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)
+SELECT d, l, b, b + interval '9 seconds', jsonb_set(jsonb_set(%(entry)s, '{name}', to_jsonb(l)), '{fetched_at}',
+  to_jsonb(to_char((b + interval '9 seconds') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+FROM generate_series(%(start)s::timestamptz, %(end)s::timestamptz, make_interval(secs => %(every)s)) b
+CROSS JOIN unnest(%(devices)s::uuid[]) d CROSS JOIN unnest(%(labels)s::text[]) l
+ORDER BY b, d, l
+ON CONFLICT DO NOTHING
+"""
+"""The samples of every token file of every device, in the order of time, each 9 seconds into its bucket."""
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +114,38 @@ def _estate(keys: Keys, every: int) -> None:
                 "owner": writer.id,
             },
         )
+    _files(keys, every, newest)
+
+
+def _files(keys: Keys, every: int, newest: datetime) -> None:
+    """The writer holds the platform role `operator` with an organization the platform log grants the operator's
+    subscriptions: `FILES` token files listed by each of the two platform devices of the organization, with 90 days of
+    samples of every device and file (`hub.operator_sample`), in the order of time (module docstring)."""
+    meter = keys.bill.meter
+    _operator(keys, meter.scene.writer.id)
+    clock = keys.hub.clock()
+    read = format_time(clock - timedelta(minutes=2))
+    later = format_time(clock + timedelta(hours=2))
+    entries = [
+        _subscription(f"seat-{index:02d}", "usable", fetched_at=read, windows=[window("five_hour", 30, later)])
+        for index in range(FILES)
+    ]
+    devices = (keys.issuer, keys.device)
+    for device in devices:
+        keys.bill.platform(device)
+        assert keys.status("operator_quota", {"at": read, "subscriptions": entries}, device) == ("ok", None)
+    with keys.hub.pool.connection() as connection:
+        connection.execute(
+            _FILE_SAMPLES,
+            {
+                "devices": [device.id for device in devices],
+                "labels": [entry["name"] for entry in entries],
+                "entry": Jsonb(entries[0]),
+                "start": newest - timedelta(days=90, hours=6),
+                "end": newest - timedelta(minutes=5),
+                "every": every,
+            },
+        )
 
 
 def _slowest(call: Any) -> list[float]:
@@ -118,7 +166,8 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
 ) -> None:
     _estate(keys, VOLUMES[volume])
     # the seed's checkpoints and autovacuum before the first timed call
-    quiet(migrated_db, "hub.credential", "hub.subscription_quota", "hub.subscription_sample")
+    quiet(migrated_db, "hub.credential", "hub.subscription_quota", "hub.subscription_sample", "hub.operator_sample")
+    assert keys.rows("SELECT count(*) FROM hub.operator_sample")[0][0] >= 2 * FILES * 361
     writer = keys.bill.meter.scene.writer
     fresh = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", fresh)
@@ -147,7 +196,7 @@ def test_the_summary_of_200_subscriptions_answers_within_100_ms_with_the_stored_
         steps = (found.seconds + found.step) // found.step
         assert all(len(line["values"]) == steps for line in lines)
         assert all(any(value is not None for value in line["values"]) for line in lines), lines
-        assert len(answers[0]["general"]["subscriptions"]) == MAX_SUBSCRIPTIONS
+        assert len(answers[0]["general"]["subscriptions"]) == MAX_SUBSCRIPTIONS + FILES
 
     # the hub's first request on the route, without a course, then the page's reads of every range
     figures["without a course"] = _slowest(read)
