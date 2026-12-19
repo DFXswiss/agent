@@ -20,10 +20,12 @@ only counts. When the window ends - the sweeper runs every `sweep` seconds, `flu
 with repeats gets one row `audit.repeat` with the IDs of the first row and the detail
 `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
 beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
-counts of its open windows, never the first row of a key. A stop chains the waiting first rows first: its final flush
-waits for the audit lock (`flush(final=True)`), as its writes of the repeats always did. A sweep while more windows
-wait than `max_keys` waits for the lock too, so the windows that wait for their place stay bounded. The reads a runner
-reports through its outbox count in a window whose first row waits like in any other (`_recorded`).
+counts of its open windows, never the first row of a key, and a stop loses those of a window whose first row began to
+wait after its final passes began, which it names in the log (`unplaced`). A stop chains the waiting first rows
+first: its final flush waits for the audit lock (`flush(final=True)`), as its writes of the repeats always did. A
+sweep while more windows wait than `max_keys` waits for the lock too, so the windows that wait for their place stay
+bounded. The reads a runner reports through its outbox count in a window whose first row waits like in any other
+(`_recorded`).
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -429,7 +431,8 @@ class ReadLog:
         )
 
     async def stop(self) -> None:
-        """Stop the sweeper and write the repeats of every window."""
+        """Stop the sweeper and write the repeats of every window whose first row has its place in the chain; name in
+        the log the repeats of the windows whose first row still waits (`unplaced`), which are lost."""
         task, self._task = self._task, None
         if task is not None:
             task.cancel()

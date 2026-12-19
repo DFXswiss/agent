@@ -103,6 +103,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   Distinct keys are bounded
   (`MAX_KEYS`, 50 000): beyond that the oldest windows are closed early – nothing is dropped.
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped).
+  Since the amendment of 2026-12-18 below, also at a clean stop the repeat count of a window whose first row began to wait after the final passes began; the hub's log names each such loss (`unplaced`).
   The fact that the
   actor read that target in that window is durable; documented as accepted.
   Also lost: a repeat of an outbox read

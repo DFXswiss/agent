@@ -83,7 +83,13 @@ _CHAINED: LiteralString = (
 _FOUND: LiteralString = (
     "SELECT id, chained_seq FROM hub.audit_read_wait WHERE id = ANY(%s::bigint[]) AND chained_seq IS NOT NULL"
 )
-_STATUS: LiteralString = "SELECT count(*), min(at) FROM hub.audit_read_wait WHERE chained_seq IS NULL"
+STATUS_LIMIT = 10_000
+"""Waiting rows `status` counts at most: its statement reads at most one more, so its work does not grow with the
+backlog (ADR-1191); `more` tells that more wait."""
+_STATUS: LiteralString = (
+    "SELECT count(*), min(at) FROM (SELECT at FROM hub.audit_read_wait WHERE chained_seq IS NULL"
+    " ORDER BY id LIMIT %s) AS w"
+)
 
 
 def store(connection: Connection, row: AuditRow) -> int:
@@ -216,9 +222,14 @@ def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, i
 
 
 def status(connection: Connection) -> dict[str, Any]:
-    """`{waiting, oldest_at}`: the rows that wait for their place now and the read time of the oldest of them (null
-    when none waits); in the caller's transaction, reading only the waiting rows by an index (`audit_read_wait_open`, or
-    the unique index of `chained_seq` by `IS NULL`, as the planner chooses), never the chained rows."""
-    found = connection.execute(_STATUS).fetchone()
+    """`{waiting, more, oldest_at}`: the rows that wait for their place now, counted up to `STATUS_LIMIT` (`more`:
+    more wait), and the read time of the oldest of them by `id` (null when none waits); in the caller's transaction,
+    reading at most `STATUS_LIMIT` + 1 waiting rows by an index (`audit_read_wait_open`), never the chained rows."""
+    found = connection.execute(_STATUS, (STATUS_LIMIT + 1,)).fetchone()
     assert found is not None
-    return {"waiting": int(found[0]), "oldest_at": None if found[1] is None else format_time(found[1])}
+    counted = int(found[0])
+    return {
+        "waiting": min(counted, STATUS_LIMIT),
+        "more": counted > STATUS_LIMIT,
+        "oldest_at": None if found[1] is None else format_time(found[1]),
+    }

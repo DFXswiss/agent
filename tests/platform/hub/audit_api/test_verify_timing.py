@@ -39,9 +39,10 @@ APPENDED = 2_500
 WAIT_CHAINED = 2_000_000
 """Rows of `hub.audit_read_wait` already chained: reads whose first row once waited for the audit lock (ADR-063
 section 3 amendment of 2026-12-18); the table keeps them (E-66), so it only grows."""
-WAIT_OPEN = 5_000
-"""Rows of `hub.audit_read_wait` that still wait: a backlog, of an action this release does not know, so the hub's own
-sweeper leaves it waiting while the test measures."""
+WAIT_OPEN = 50_000
+"""Rows of `hub.audit_read_wait` that still wait: a backlog of five times `readwait.STATUS_LIMIT`, as many as the read
+log's bound of open windows (`MAX_KEYS`), of an action this release does not know, so the hub's own sweeper leaves it
+waiting while the test measures; `reads_waiting` counts up to the limit and says that more wait."""
 SEEDED = ("hub.audit", "hub.audit_verify", "hub.audit_read_wait")
 """The tables `_chain` and the appended rows fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
@@ -139,7 +140,7 @@ def test_the_verification_answers_within_100_ms_at_production_length(
     body = _ok(watch.admin.browser.get(path))
     assert body["verified"]["seq"] == stand_ins
     assert body["unverified"] >= APPENDED
-    assert body["reads_waiting"]["waiting"] == WAIT_OPEN
+    assert (body["reads_waiting"]["waiting"], body["reads_waiting"]["more"]) == (readwait.STATUS_LIMIT, True)
     figures: dict[str, float] = {}
     with watch.hub.pool.connection() as connection:
         connection.autocommit = True  # each statement on its own, as `stored_verification` needs no open transaction

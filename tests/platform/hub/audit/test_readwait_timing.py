@@ -23,6 +23,8 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audits
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from tests.platform.hub import statement_budget
 from tests.platform.hub.audit_api.test_verify_timing import _CHAIN
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
@@ -72,6 +74,12 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
+def _store(pool: Pool, row: AuditRow) -> int:
+    """`readwait.store` in a transaction of its own, as the read's own transaction stores and commits it."""
+    with transaction(pool) as connection:
+        return readwait.store(connection, row)
+
+
 def _rows(connection: psycopg.Connection[Any], query: str, params: Any) -> list[Any]:
     return connection.execute(query, params).fetchall()
 
@@ -101,7 +109,7 @@ def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(seeded: P
             ("_WAITING", readwait._WAITING, every),
             ("_OPEN", readwait._OPEN, every),
             ("_NEWEST", readwait._NEWEST, None),
-            ("_STATUS", readwait._STATUS, None),
+            ("_STATUS", readwait._STATUS, (readwait.STATUS_LIMIT + 1,)),
         ):
             # the waiting rows only, never the chained ones: the partial index, or the unique index of `chained_seq`
             # by `chained_seq IS NULL`, as the planner chooses at this size; never a scan of the table
@@ -132,9 +140,16 @@ def test_a_pass_of_the_waiting_reads_holds_the_audit_lock_below_100_ms(seeded: P
     assert set(readwait.chained(hub_pool, found)) == set(found)
     with hub_pool.connection() as connection:
         connection.autocommit = True
-        assert readwait.status(connection) == {"waiting": 0, "oldest_at": None}
+        assert readwait.status(connection) == {"waiting": 0, "more": False, "oldest_at": None}
         head = connection.execute(_HEAD).fetchone()
         assert head is not None
         assert int(head[0]) == max(appended.values())
+    # the read's own statement while the lock is held (`readlog._store_first`): one row, in its own transaction,
+    # beside the chained rows, which the table keeps (E-66)
+    row = AuditRow(at=FIXED_NOW, actor_kind="hub", action="read.me", result="ok")
+    figures["_STORE (a read's waiting row, its transaction)"] = _slowest(partial(_store, hub_pool, row))
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        assert readwait.status(connection) == {"waiting": TRIES, "more": False, "oldest_at": format_time(FIXED_NOW)}
     print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures

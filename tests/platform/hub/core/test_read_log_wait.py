@@ -69,7 +69,7 @@ def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: 
         # committed before the answer: the read's record, outside the chain while the lock is held
         [(waiting_id, action, chained_seq)] = waiting_rows(hub_pool)
         assert (action, chained_seq) == ("read.me", None)
-        assert status(hub_pool) == {"waiting": 1, "oldest_at": "2026-11-21T12:00:00.123Z"}
+        assert status(hub_pool) == {"waiting": 1, "more": False, "oldest_at": "2026-11-21T12:00:00.123Z"}
         # the sweeper does not wait for the lock either: nothing is appended, the window stays open
         assert worker.submit(log.flush, all_windows=False).result(timeout=10) == 0
         assert log.pending() == 1
@@ -82,7 +82,7 @@ def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: 
     assert repeat.row.action == "audit.repeat"
     assert dict(repeat.row.detail) == {"action": "read.me", "repeats": 1, "first_seq": first.seq, "window_s": 300}
     assert waiting_rows(hub_pool) == [(waiting_id, "read.me", first.seq)]
-    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
     with hub_pool.connection() as connection:
         assert verify_chain(connection).ok
 
@@ -160,7 +160,7 @@ def test_the_final_flush_waits_for_the_lock_and_chains_every_waiting_row(hub_poo
             assert still_waiting(hub_pool, final)
         assert final.result(timeout=10) == 3
     assert log.pending() == 0
-    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
 
 
 def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
@@ -192,7 +192,7 @@ def test_a_regular_sweep_passes_on_while_the_lock_is_free_and_never_waits(
     monkeypatch.setattr(readwait, "chain_all", recorded)
     log.flush(all_windows=False)
     assert calls == [False]
-    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
 
 
 def test_the_places_of_the_waiting_rows_are_read_in_batches(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,7 +281,7 @@ def test_a_row_this_release_cannot_append_waits_and_holds_up_no_other(
     assert found == {appended[0]: appended[2]}
     assert "does not pass this release's check" in caplog.text
     assert readwait.chain(hub_pool) == {}  # neither is read again by this process
-    assert status(hub_pool) == {"waiting": 2, "oldest_at": "2026-11-21T12:00:00.123Z"}
+    assert status(hub_pool) == {"waiting": 2, "more": False, "oldest_at": "2026-11-21T12:00:00.123Z"}
     assert readwait._skipped == {unaccepted[0]}
 
 
