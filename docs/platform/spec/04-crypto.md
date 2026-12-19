@@ -1344,7 +1344,7 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
 - **Body.**
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
-  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
+  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
   The relay's bound of 256 KiB is measured on the value as it travels, the b64u text of its seal, never on the raw content: a result or git metadata answer whose encoded seal would exceed it takes the chunked form, while a pre-check answer and a `params` item of §4.15g have no chunked path yet (the pre-check pull request decides).
   The sender refuses such a value above the bound with `size_exceeded`, and the relay refuses an oversized value with `400 params_invalid` (03-api.md §4.16a).
   Its descriptor travels inside this seal to the boot key, as an archive is named: the body is `{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, and next to the seal the relay holds only the key item of `K` (ciphertext as well).
