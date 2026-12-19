@@ -4713,7 +4713,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:session
   - Request → Response: `{build_id,outcome,reason?,size?,sha256?,placement?}` → `{state}`: the runner device's report of a build placed on it - `started`, `built` with the size and SHA-256 of the image archive, or `failed` with `exit`, `timeout`, `oversized` or `error` (the head's download or the VM failed) (`400 params_invalid` for another combination).
     `failed` with `refused` comes with the `placement` it was ordered, and a `placement` comes only with `refused` (ADR-1774 §1.4): the device refused the VM before it existed, nothing ran.
-    The build goes back to `placing` with the reason `refused` and is placed on another eligible device, the refusing one left out until it reported again; after the fourth placement it ends `error` with `refused`.
+    The build goes back to `placing` with the reason `refused` and is placed on another eligible device; every device that refused the head stays out of its placements until it reports another capacity.
+    While no eligible device can take it, it waits `placing`; the fourth refused placement ends it `error` with `refused`, and the next poll judges the same head again, since nothing ran.
     Only from the build's device (else `404 not_found`); a report that does not fit changes nothing - also a `refused` of another placement (`agent_hub.centralbuilds.store.device_report`).
     A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**

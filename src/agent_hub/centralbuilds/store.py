@@ -30,9 +30,10 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
    core). Without one the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774
    section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
-   in its row, and its placement leaves that device out until the device reported again (`still_refused`, the refusal
-   rule of `agent_hub.scheduler.load`): just that VM goes to another eligible device, nothing else moves, and while no
-   device can take it, it shows `refused` and is placed as soon as one can, at most four placements per head.
+   in its row, and every placement of its head leaves out each device that refused it and reported no other capacity
+   since (`refusing`): just that VM goes to another eligible device, nothing else moves, and while no device can take
+   it, it shows `refused` and is placed as soon as one can. The fourth refused placement ends the build `error` with
+   `refused`, and the next poll judges the same head again (`loop.judged_again`): nothing ran, so nothing repeats.
 5. **Retries.** A step the executor reported `unreachable` is ordered again by the next pass, which raises its attempt
    (`loop.retry`) and tells the executor; the report itself orders nothing new, so the step repeats only with the
    hub's poll, and the sixth report ends the build `error` with `unreachable`.
@@ -172,14 +173,17 @@ TASK_OWNERS = (
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 REFUSALS = (
-    "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT device_id, at FROM hub.central_build"
-    " WHERE id = r.id ORDER BY seq DESC LIMIT 1) AS b LEFT JOIN hub.device_presence p ON p.device_id = b.device_id"
-    " WHERE p.device_id IS NULL OR b.at >= CASE WHEN p.last_heartbeat_at > p.connected_at THEN p.last_heartbeat_at"
-    " ELSE p.connected_at - make_interval(secs => %s) END"
+    "SELECT r.rule_id::text, b.device_id::text FROM unnest(%s::uuid[], %s::text[]) AS r(rule_id, head)"
+    " JOIN hub.central_build b ON b.rule_id = r.rule_id AND b.head = r.head"
+    " JOIN hub.device d ON d.id = b.device_id"
+    " WHERE b.state = 'placing' AND b.reason = 'refused'"
+    " GROUP BY r.rule_id, b.device_id, d.updated_at"
+    " HAVING max(b.at) >= coalesce(d.updated_at, '-infinity'::timestamptz)"
 )
-"""The placing builds, of those named, whose refusing device has not reported since its refusal (`still_refused`): the
-newest row of each build by its primary key, and the device's presence row by its own (the rule of the refusals of
-`agent_hub.scheduler.load`: until the device's next heartbeat after the refusal)."""
+"""The devices that refused a VM of a rule's head and reported no other capacity since their newest refusal
+(`refusing`): the rule's rows through its index (`central_build_rule`), the device by its primary key. A device's
+`updated_at` moves only when its reported capacity changes (`agent_hub.stream.presence.heartbeat`), so a heartbeat
+with the same capacity - which the device's refusal already contradicted - brings no device back."""
 REPLACES = "replace_refused"
 """The field of every device order by which the hub says it takes `refused` with the placement (`device_orders`,
 `agent_runner.ci.central_build.REPLACES`): a runner reports `refused` only to a hub that sends it."""
@@ -426,12 +430,13 @@ def device_for(
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
     *,
-    refused: str | None = None,
+    refused: frozenset[str] = frozenset(),
 ) -> str | None:
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
     rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
-    placed on each device and not ended, which its report may not count yet: they take their room. `refused` is the
-    device that refused the build's VM and has not reported since (`_place`): no candidate, whatever its report says."""
+    placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
+    devices that refused a VM of the build's head and reported no other capacity since (`refusing`): no candidates,
+    whatever their report says."""
     from agent_hub.scheduler import load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -453,7 +458,7 @@ def device_for(
         and not candidate.below_minimum
         and not candidate.unpaid
         and not candidate.refused
-        and candidate.device_id != refused
+        and candidate.device_id not in refused
         and room(candidate)
     ]
     announced = {
@@ -705,17 +710,15 @@ def _place(
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
-    held = still_refused(
-        connection,
-        [build.id for build in builds.values() if loop.refused_by(build) is not None and build.id not in changes.busy],
-        online_seconds,
+    held = refusing(
+        connection, [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy]
     )
     for rule_id, build in sorted(builds.items()):
         if build.state != loop.PLACING or build.id in changes.busy:
             continue
         version = own[rule_id]  # a placing build without a held version or owners ended in `_advance`
         assert version is not None
-        refused = loop.refused_by(build) if build.id in held else None  # ADR-1774 section 1.4: another device
+        refused = held.get(rule_id, frozenset())  # ADR-1774 section 1.4: never back to a device that refused it
         device = device_for(connection, version, now, online_seconds, placed, refused=refused)  # its workgroup, cores
         if device is None:
             continue
@@ -726,17 +729,20 @@ def _place(
             placed[device] = (count + 1, cores + int(version.field("cpus")))
 
 
-def still_refused(connection: Connection, build_ids: list[str], online_seconds: int) -> set[str]:
-    """The placing builds of `build_ids` whose refusing device (`loop.refused_by`) has not reported since its refusal,
-    in one statement (`REFUSALS`), none without a refused build: their next placement leaves that device out. A device
-    that reported since is judged from its report again, like after every refusal of `agent_hub.scheduler.load`, so a
-    build whose only eligible device refused waits `placing` with the reason `refused` and is placed as soon as a
-    device - another one, or that one after its next report - has room (ADR-1774 section 1.4); a device that never
-    reported its presence stays left out."""
-    if not build_ids:
-        return set()
-    rows = connection.execute(REFUSALS, (sorted(build_ids), online_seconds)).fetchall()
-    return {str(row[0]) for row in rows}
+def refusing(connection: Connection, placing: list[loop.Build]) -> dict[str, frozenset[str]]:
+    """The devices each placing build's placement leaves out, by rule ID, in one statement (`REFUSALS`), none without a
+    placing build: every device that refused a VM of the build's head - of this build or of an earlier build of the same
+    head (`loop.judged_again`) - and reported no other capacity since its newest refusal (ADR-1774 section 1.4). So a
+    build goes to an eligible device that did not refuse it, and while there is none it waits `placing` and is placed
+    as soon as a device can take it: another one, or a refusing one once its reported capacity changed."""
+    if not placing:
+        return {}
+    wanted = sorted({(build.rule_id, build.head) for build in placing})
+    rows = connection.execute(REFUSALS, ([rule for rule, _ in wanted], [head for _, head in wanted])).fetchall()
+    found: dict[str, set[str]] = {}
+    for rule_id, device in rows:
+        found.setdefault(str(rule_id), set()).add(str(device))
+    return {rule_id: frozenset(devices) for rule_id, devices in found.items()}
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------

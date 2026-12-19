@@ -44,6 +44,7 @@ def test_a_newer_head_replaces_a_waiting_build_but_never_a_running_one() -> None
         (build(loop.ERROR, reason="lost"), False),
         (build(loop.SUPERSEDED, reason="head_moved"), True),
         (build(loop.ERROR, reason="executor_lost"), True),
+        (build(loop.ERROR, reason="refused"), True),  # every placement refused before a VM existed: nothing ran
         (build(loop.PUBLISHED, head=NEWER), True),  # a new head of the branch
         (build(loop.FAILED, reason="exit", version=0), True),  # the rule was signed again since
     ],
@@ -147,7 +148,8 @@ OTHER_DEVICE = "01a27e33-0000-7000-8000-0000000000f3"
 
 def test_a_refused_vm_is_placed_again_on_another_device_at_most_four_times() -> None:
     """ADR-1774 section 1.4: the device refused the VM before it existed, so nothing ran - the build is `placing` again
-    with the refusing device kept for the next placement to leave out; after the fourth placement it ends `error`."""
+    with the refusing device kept in its row; after the fourth placement it ends `error`, and the next poll judges the
+    same head again, so the head waits for a device instead of ending."""
     current = loop.place(build(loop.PLACING, executor=EXECUTOR), DEVICE)
     assert current is not None
     devices = [DEVICE, OTHER_DEVICE]
@@ -157,25 +159,20 @@ def test_a_refused_vm_is_placed_again_on_another_device_at_most_four_times() -> 
         assert (refused.state, refused.reason, refused.device, refused.placements) == (
             loop.PLACING,
             loop.REFUSED,
-            devices[0],  # kept: the next placement leaves it out
+            devices[0],  # kept in the row: `store.refusing` leaves it out of the head's placements
             placement,
         )
-        assert loop.refused_by(refused) == devices[0]
         assert refused.step is None  # the executor orders nothing new while it is placed again
         devices.reverse()
-        placed = loop.place(refused, devices[0])  # A -> B -> A ... (`store.still_refused` decides who is eligible)
+        placed = loop.place(refused, devices[0])  # A -> B -> A ... (`store.refusing` decides who is eligible)
         assert placed is not None
-        assert (placed.state, placed.device, placed.reason, loop.refused_by(placed)) == (
-            loop.BUILDING,
-            devices[0],
-            None,
-            None,
-        )
+        assert (placed.state, placed.device, placed.reason) == (loop.BUILDING, devices[0], None)
         current = placed
     last = loop.on_device(current, devices[0], "failed", reason=loop.REFUSED, placement=loop.MAX_PLACEMENTS)
     assert last is not None
     assert (last.state, last.reason) == (loop.ERROR, loop.REFUSED)
-    assert not loop.on_head(RULE, HEAD, None, last, "new")  # judged again only on a new head, like `lost`
+    [again] = loop.on_head(RULE, HEAD, None, last, "new")  # nothing ran: the same head waits for a device again
+    assert (again.state, again.head, again.placements) == (loop.WAITING, HEAD, 0)
 
 
 def test_a_refusal_of_another_placement_or_without_one_changes_nothing() -> None:
@@ -200,7 +197,7 @@ def test_every_other_failure_still_ends_the_build(reason: str) -> None:
         ended = loop.on_device(placed, DEVICE, "failed", reason=reason, placement=placement)
         assert ended is not None
         assert (ended.state, ended.reason) == (loop.FAILED, reason)
-    assert loop.refused_by(build(loop.PLACING, device=DEVICE, reason=loop.LOST)) is None
+        assert not loop.on_head(RULE, HEAD, None, ended, "new")  # a real failure is never judged again
 
 
 def test_a_lost_executor_ends_every_running_build() -> None:

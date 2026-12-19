@@ -9,7 +9,9 @@ and what happened, without a database, so every rule of the section is one funct
   is built after it ended. A head whose build ended `published`, `retagged`, `unchanged`, `failed` or `error` is not
   built again until the branch has a new head - unless the rule was signed again since (a higher version: the operator
   has the hub judge the current head again), the build ended `superseded` (the executor saw another head, so the
-  current head is judged at the next poll) or ended `error` with `executor_lost` (judged again with another executor).
+  current head is judged at the next poll) or ended `error` with `executor_lost` (judged again with another executor)
+  or with `refused` (every placement was refused before a VM existed, so nothing ran: the head waits for a device
+  again, ADR-1774 section 1.4).
 - `start` - a waiting build goes to the executor's step `judge` once an executor serves it and no build of another
   rule of the same image runs on the same head (two rules whose branches stand on one commit build it once: the second
   waits and is judged once the first ended).
@@ -25,9 +27,10 @@ and what happened, without a database, so every rule of the section is one funct
   archive) or `failed` with its reason (`exit`, `timeout`, `oversized`, `error`), which ends the build. `refused` with
   the placement it was ordered (ADR-1774 section 1.4: the device provably refused the build's VM before it existed, so
   nothing ran) gives just that VM to another device: the build is `placing` again with the reason `refused` and keeps
-  the refusing device in the row, which the next placement leaves out until that device reported again
-  (`agent_hub.centralbuilds.store`); after the fourth placement it ends `error` with `refused`. A refusal of another
-  placement (late, repeated, of an earlier device) changes nothing.
+  the refusing device in the row, which every placement of the head leaves out until that device reports another
+  capacity (`agent_hub.centralbuilds.store.refusing`); the fourth placement's refusal ends it `error` with `refused`,
+  and the next poll judges the same head again (`on_head`), so the head waits for a device instead of ending. A refusal
+  of another placement (late, repeated, of an earlier device) changes nothing.
 - `on_device_lost` - the device went offline before it reported `failed` or before the executor confirmed the complete
   upload (`building`, `upload`): the build is `lost` and placed again (`placing`), after the fourth placement it ends
   `error` with the reason `lost`.
@@ -153,7 +156,7 @@ def judged_again(last: Build, head: str, rule: Rule) -> bool:
         last.head != head
         or last.version < rule.version
         or last.state == SUPERSEDED
-        or (last.state == ERROR and last.reason == EXECUTOR_LOST)
+        or (last.state == ERROR and last.reason in (EXECUTOR_LOST, REFUSED))
     )
 
 
@@ -254,19 +257,13 @@ def on_device(
 
 def on_refused(build: Build, placement: int | None) -> Build | None:
     """The build's device refused its VM before it existed, for the placement `placement` (module docstring): `placing`
-    again with the refusing device kept in the row, or after the fourth placement `error` with `refused`; None for a
-    refusal of another placement or without one."""
+    again with the refusing device kept in the row, or after the fourth placement `error` with `refused`, which the
+    next poll judges again (`judged_again`); None for a refusal of another placement or without one."""
     if build.state != BUILDING or placement is None or placement != build.placements:
         return None
     if build.placements >= MAX_PLACEMENTS:
         return ended(build, ERROR, REFUSED)
     return replace(build, state=PLACING, size=None, sha256=None, reason=REFUSED)
-
-
-def refused_by(build: Build) -> str | None:
-    """The device a placing build was refused by, which its next placement leaves out (module docstring); None for every
-    other build."""
-    return build.device if build.state == PLACING and build.reason == REFUSED else None
 
 
 def on_device_lost(build: Build) -> Build | None:

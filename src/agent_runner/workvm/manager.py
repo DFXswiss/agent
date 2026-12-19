@@ -219,9 +219,10 @@ GRANT_YIELD = "grant_yield"
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 PLACED_REFUSED = "placed_refused"
-"""The `cause` of the device's refusal of a VM the hub placed (`hub_placed`, a central image build) when its one
-physical check finds no room (`_queued`): no VM exists and nothing ran, so the build reports `refused` and the hub
-places just that VM elsewhere (`agent_runner.ci.central_build`, ADR-1774 section 1.4). No other refusal carries it."""
+"""The `cause` of the device's refusal of a VM the hub placed (`hub_placed`, a central image build) in `_queued`: its
+one physical check found no room, or a move of its task held it before any look. No VM exists and nothing ran, so the
+build reports `refused` and the hub places just that VM elsewhere (`agent_runner.ci.central_build`, ADR-1774 section
+1.4). No other refusal carries it."""
 ASK_AGAIN_S = 61.0
 """Above the pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`): the `retry_after`
 of a central time-out and of a capacity refusal of a device-bound VM (05-runner.md section 3.7); a queue time-out of a

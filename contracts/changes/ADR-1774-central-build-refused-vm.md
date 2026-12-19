@@ -7,7 +7,9 @@ It changes no executor selection, no central record, no credential and no build 
 
 - `POST /v1/device/central-builds/reports`: `reason` also takes `refused`, and the new optional field `placement` (1 to 4) comes with `refused` and only with it (`device-central-builds-reports-post.request.json`).
   `refused` says that the device refused the build's VM before it existed (`agent_runner.workvm.manager.PLACED_REFUSED`, the device's one physical check of a VM the hub placed found no room): no VM, no command.
-  The hub puts the build back to `placing` with the reason `refused`, keeps the refusing device in the row and leaves that device out of the next placement until it reported again (`agent_hub.centralbuilds.store.still_refused`, the refusal rule of `agent_hub.scheduler.load`); after the fourth placement the build ends `error` with `refused`.
+  The hub puts the build back to `placing` with the reason `refused` and keeps the refusing device in the row.
+  Every placement of the head leaves out each device that refused it and reported no other capacity since its newest refusal (`agent_hub.centralbuilds.store.refusing`); a heartbeat with the same capacity brings no device back.
+  While no eligible device can take the build, it waits `placing`; the fourth refused placement ends it `error` with `refused`, and the next poll judges the same head again (`loop.judged_again`), because nothing ran.
   A `refused` of another placement than the build's current one (late, repeated, sent again after a lost answer) changes nothing and answers the build's state.
 - `GET /v1/device/state`: every order of `central_builds` names `replace_refused: true` (optional in the schema).
   A runner reports `refused` only for an order that names it; for an order without it (an older hub, which refuses the reason) it reports `error` as before.
