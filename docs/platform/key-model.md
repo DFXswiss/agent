@@ -1359,8 +1359,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-88](KONZEPT.md#e-88)
   - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-18, gives the hub a second GitHub App that merges ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
-    One new key, held by the hub alone; no new key holder.
+    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-19, gives the production hub its own key of the one existing App "DFX Agent" instead of a second App ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md)).
+    One new key of that App, held by the production hub alone and delivered through its per-device secrets socket; DEV, STG and local hubs hold no real DFX key; no new key holder.
   - Status: none
   - Section: –
 - Concept: [E-89](KONZEPT.md#e-89)

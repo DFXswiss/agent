@@ -1355,7 +1355,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
     ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
-    # and the installation the organization chose for it (ADR-1759 section 1, 20261219114810_github_app_installation)
+    # and the installation the organization chose for it (ADR-1759 section 1, 20261219114809_github_app_installation)
     "github_app": [
         ("identity_id", U),
         ("app_id", BI),

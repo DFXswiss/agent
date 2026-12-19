@@ -81,7 +81,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
-from agent_runner.sessions import failure, harness, records
+from agent_runner.sessions import failure, lifetime, records
 from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -125,14 +125,8 @@ RESTART_LINE = (
 
 
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
-    """The raw entry of the session in the last desired state, None when it is not listed."""
-    desired = env.desired
-    if desired is None:
-        return None
-    for item in desired.get("sessions") or []:
-        if isinstance(item, dict) and item.get("session_id") == session_id:
-            return item
-    return None
+    """The raw entry of the session in the last desired state, None when it is not listed (`lifetime.entry`)."""
+    return lifetime.entry(env.desired, session_id)
 
 
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
@@ -403,7 +397,9 @@ class Resumer:
                 "depth": session.depth,
                 "harness": {"context_markdown": await self.starter._context(desired)},
                 "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
-                "limits": harness.MAIN_LIMITS.body(),
+                # on the VM it resumes on: the hosted orchestrator's main session keeps no lifetime across a pause,
+                # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
+                "limits": await lifetime.limits(env, session.id, session.depth, row.id),
                 **program_fields(desired),  # the pinned program on every resume (ADR-1027)
             }
             if amend is not None:
