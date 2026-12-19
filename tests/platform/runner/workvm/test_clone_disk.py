@@ -100,13 +100,25 @@ def test_a_base_lima_does_not_know_leaves_the_disk_of_the_cores(world: World) ->
 
 
 def test_a_pool_entry_keeps_the_disk_of_a_larger_base(world: World) -> None:
+    """Review 1 of #1858: a base larger than the known one (an older base whose replacement failed) gives the pool
+    entry 70 GiB. The entry records the 70 GiB its clone got, the next pass keeps it (not cloned again and again), and
+    its assignment books 70 GiB - never the 60 GiB of the pool's 4 cores."""
     on_class(world, vm_size.M6, pool_size=1)
     assert world.image is not None
-    world.bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores
+    world.bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores; the known base is not raised
 
-    assert world.run(lambda vms: vms.pool_pass()) == 1
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        started = await vms.pool_pass()
+        [entry] = await records.pool(vms.deps.db)
+        again = await vms.pool_pass()
+        kept = [found.lima_name for found in await records.pool(vms.deps.db)]
+        assigned = await vms.request(session(), {"cpus": 4})
+        return started, entry, again, kept, assigned
+
+    started, entry, again, kept, assigned = world.run(body)
     assert disk_set(world) == '.disk="70GiB"'
-    assert disks(world) == []  # a pool entry has no row before it is assigned
+    assert (started, entry.disk_gib, again, kept) == (1, 70, 0, [entry.lima_name])
+    assert (assigned["disk_gib"], disks(world)) == (70, [70])
 
 
 def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> None:

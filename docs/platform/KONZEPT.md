@@ -3858,7 +3858,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       (c) 2 GiB RAM je Kern für 1 bis 8 Kerne: das sind die heutigen Formen 4/8 und 8/16, und die Geräte halten so viele VMs wie heute (gemessen etwa 152 und 248 vCPU auf 36 Kernen).
       (d) 16 Kerne bekommen 48 GiB: das Gegenstück zu „die grösste Grösse bekommt den RAM, den das Gerät übrig hat“; die Speicherlast der Klasse M5 liegt bei etwa 41 %, und schwere Tests hängen am RAM (etwa 6 GiB je Jest-Worker, etwa 44 GiB für 8 Worker).
       Würden 48 GiB verringern, wie viele solche VMs gleichzeitig passen, bleiben es 32 GiB; das wird geprüft.
-      (e) Festplatte 25, 25, 50, 100 und 200 GiB für 1, 2, 4, 8 und 16 Kerne: die heutigen 50, 100 und 200 GiB; 25 GiB ist die kleinste Festplatte, mit der eine VM arbeitet, das wird geprüft.
+      (e) Festplatte 15, 30, 60, 120 und 240 GiB für 1, 2, 4, 8 und 16 Kerne: 15 GiB je Kern wie auf M6, Entscheid des Owners vom 2026-12-19 (ADR-1085, Nachtrag dieses Tages; vorher 25, 25, 50, 100 und 200 GiB).
       (f) Session-VMs auf M5 haben 4 Kerne und 8 GiB: derselbe RAM wie heute; Sessions brauchen etwa 245 der 49'932 reservierten Kernstunden.
       (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 soll verkauft werden, ohne mehr Kerne zu vergeben, als ein Gerät hat (entschieden, für die Kerne noch nicht gebaut, Punkt 6).
       (h) Der schwere Backend-Test behält seinen Platz ohne Änderung: 16 Kerne auf M5, auf M6 12 Kerne mit 28 GiB.
@@ -4068,8 +4068,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
   3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
-  Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
-  Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
+     Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
+     Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
 - **Wortlaut:** „Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
   Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota).“
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
@@ -4128,11 +4128,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Keine VM hängt an gemeinsamen Pfaden des Hosts, an stillem Zugriff auf den Host oder eine Nachbar-VM, an lokalem Zustand des Runners, am Ort einer anderen VM oder an Zugangsdaten, die zufällig auf ihrem Host liegen.
   6. **Dasselbe Arbeitsverzeichnis, genau einmal.**
      Eine VM, die am Arbeitsverzeichnis einer Session arbeitet, sieht es auf einem anderen Gerät genau wie auf demselben, auch mit nicht committeten Änderungen; nichts läuft doppelt, nichts geht verloren, und keine Platzierung verlangt eine Handlung der Person (keinen Push, keinen Commit).
-  Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
-  die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
-  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
-  Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
-  Die Regel wählt keine Technik.
+     Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
+     die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
+     das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
+     Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
+     Die Regel wählt keine Technik.
 - **Wortlaut:** „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
   Zur Reihenfolge: „erst die regeln als pr, danach die umsetzung“.
   (Entscheid des Auftraggebers vom 2026-12-19, über den Agenten erteilt.)

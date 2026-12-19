@@ -295,8 +295,8 @@ Each point with its reason:
 4. 16 cores get 48 GiB RAM.
    Reason: the analogue of "the largest size gets the RAM the device has to spare"; the memory load of the M5 devices is about 41 %, and heavy tests are bound by RAM (about 6 GiB per Jest worker, about 44 GiB for 8 workers).
    If 48 GiB would reduce how many such VMs fit at once, it stays at 32 GiB; this is being verified.
-5. Disk 25, 25, 50, 100 and 200 GiB for 1, 2, 4, 8 and 16 cores.
-   Reason: today's 50, 100 and 200 GiB stay; 25 GiB is the smallest disk a VM works with, which is being verified.
+5. Disk 15, 30, 60, 120 and 240 GiB for 1, 2, 4, 8 and 16 cores: 15 GiB per core, as on class M6.
+   Replaced by the owner's decision of 2026-12-19 (addendum of that day); before, 25, 25, 50, 100 and 200 GiB.
 6. Session VMs on M5 have 4 cores and 8 GiB.
    Reason: the same RAM as now; sessions use about 245 of the 49'932 reserved core-hours.
 7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is to be sold without handing out more cores than a device has (decided, not built: "What stays open").
@@ -478,3 +478,21 @@ Decision, for every guest:
 - A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
   Its `size` is refused like every size name; it asks again without a size and gets 1 core.
   A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.
+
+## Addendum 2026-12-19: 15 GiB of disk per vCPU on every class
+
+The owner's decision, in the owner's words: "15 GiB per vCPU for M5 (15/30/60/120/240) and M6 (15/30/60/120/180), all
+VM kinds", confirmed the same evening: "The owner explicitly confirms implementation now of the 15 GiB per vCPU rule as
+evaluated."
+
+1. Every newly provisioned VM - session, pool, work, test and every other kind - gets exactly 15 GiB of disk per vCPU on
+   class M5 as on class M6 (`contracts/vm/packages.json`); CPU, RAM, pricing and eligibility stay as they are.
+   Point 5 of D15 is replaced.
+2. The images (`images/workvm.yaml`, `images/golden.yaml`) are built at 15 GiB, the smallest disk of every class, so a
+   clone of 1 vCPU gets exactly 15 GiB and every larger size grows to exactly 15 GiB per vCPU.
+3. Lima grows a clone's disk and never shrinks it: a clone of an older, larger base keeps that base's disk, and every
+   booking and every recorded disk names that larger disk, never the smaller one of the cores (pull request #1858).
+   No existing VM is shrunk or recreated.
+4. A one-core work VM of 15 GiB holds the measured workloads because what a task installs lies on its encrypted task
+   volume as overlays and the reserve beside it is 1.5 GiB (`workvm-job crypt`, 13-work-vm.md).
+

@@ -140,8 +140,8 @@ def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:
             return dataclasses.replace(ROW, lima_name=lima_name, slot=slot)
 
         assert await records.pool_assign(db, "img", 8192, 60, build) is None  # still starting
-        assert await records.pool_ready(db, entry.lima_name, START) is True
-        assert await records.pool_ready(db, "wp-t-wvm-00000099", START) is False
+        assert await records.pool_ready(db, entry.lima_name, START, 60) is True
+        assert await records.pool_ready(db, "wp-t-wvm-00000099", START, 60) is False
         assert await records.pool_assign(db, "other", 8192, 60, build) is None
         assert await records.pool_assign(db, "img", 16384, 60, build) is None
         assert await records.pool_assign(db, "img", 8192, 100, build) is None  # another disk: never this entry
@@ -200,8 +200,9 @@ def test_disk_in_use_counts_live_vms_and_pool_entries(dsn: str) -> None:
 
 def test_a_pool_entry_is_assigned_only_with_the_disk_its_clone_got(dsn: str) -> None:
     """15 GiB per vCPU (2026-12-19): an entry made before the runner recorded its disk (an upgrade, also with the same
-    image) is never assigned, and an entry of another disk neither; the row a matching entry becomes holds exactly its
-    disk, and the disk in use counts each entry with its own disk (a legacy one with the fallback given)."""
+    image) is never assigned, and an entry of less disk than a clone gets now neither; the row an entry becomes holds
+    exactly its recorded disk, also a larger one, and the disk in use counts each entry with its own disk (a legacy one
+    with the fallback given)."""
 
     def build(lima_name: str, slot: int) -> WorkVm:
         return dataclasses.replace(ROW, lima_name=lima_name, slot=slot, disk_gib=60)
@@ -219,5 +220,13 @@ def test_a_pool_entry_is_assigned_only_with_the_disk_its_clone_got(dsn: str) -> 
         assert vm is not None
         assert (vm.lima_name, vm.disk_gib) == ("wp-t-wvm-000000c3", 60)
         assert {entry.lima_name for entry in await records.pool(db)} == {"wp-t-wvm-000000c1", "wp-t-wvm-000000c2"}
+        # an entry cloned from a larger base records its larger disk and is booked with exactly that, never less
+        await records.pool_add(db, records.Pooled("wp-t-wvm-000000c4", 4, "img", 8192, "ready", START, 70))
+        other_task = lambda name, slot: dataclasses.replace(  # noqa: E731 - a second scope: one live VM per scope
+            build(name, slot), id="wvm-000000c4", task_id=TASK_B
+        )
+        larger = await records.pool_assign(db, "img", 8192, 60, other_task)
+        assert larger is not None
+        assert (larger.lima_name, larger.disk_gib) == ("wp-t-wvm-000000c4", 70)
 
     run(dsn, body)

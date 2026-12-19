@@ -439,3 +439,27 @@ def test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk(
     assert b"SECRET OF THE TASK" not in disk
     assert b"INSTALLED BY THE TASK" not in disk
     assert not (installed / "tool").exists()  # the image's tree itself never got it
+
+
+IMAGES = HELPER.parents[5]
+
+
+def test_the_journal_beside_the_volume_is_capped_by_the_image() -> None:
+    """Review 1 of #1858: the reserve of 1.5 GiB beside the task volume holds what grows outside it - the journal
+    first -, so the image caps the journal (`SystemMaxUse=256M`) and `provision.sh` installs that drop-in."""
+    conf = (IMAGES / "workvm" / "files" / "etc" / "systemd" / "journald.conf.d" / "workvm.conf").read_text()
+    lines = [line.strip() for line in conf.splitlines() if line.strip() and not line.startswith("#")]
+    assert lines[0] == "[Journal]"
+    assert "SystemMaxUse=256M" in lines
+    provision = (IMAGES / "workvm" / "provision.sh").read_text()
+    assert '"$FILES/etc/systemd/journald.conf.d/workvm.conf" /etc/systemd/journald.conf.d/workvm.conf' in provision
+    assert load_helper().RESERVE_BYTES > 256 * 1024**2  # the capped journal fits the reserve with room to spare
+
+
+def test_the_work_image_is_built_at_15_gib_the_smallest_disk_of_every_class() -> None:
+    """Review 1 of #1858: a work VM of 1 vCPU gets exactly 15 GiB only while the work image is built at 15 GiB (Lima
+    never shrinks a clone); the golden has the same pin (`test_golden_template.py`)."""
+    import yaml  # noqa: PLC0415 - only this test reads a template
+
+    template = yaml.safe_load((IMAGES / "workvm.yaml").read_text())
+    assert template["disk"] == "15GiB"

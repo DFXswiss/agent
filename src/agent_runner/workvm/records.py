@@ -15,6 +15,7 @@ of the code, never input.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -309,12 +310,14 @@ async def pool_add(db: Any, entry: Pooled) -> None:
         raise RunnerError("workvm_exists") from None
 
 
-async def pool_ready(db: Any, lima_name: str, at: datetime) -> bool:
-    """Mark the entry `ready`; False when it no longer exists."""
+async def pool_ready(db: Any, lima_name: str, at: datetime, disk_gib: int) -> bool:
+    """Mark the entry `ready` with the disk its clone really got (`WorkVms._clone_disk`: a larger base's own disk);
+    False when it no longer exists."""
     rows = await _rows(
         db,
-        "UPDATE runner.workvm_pool SET state = 'ready', ready_at = %s WHERE lima_name = %s RETURNING lima_name",
-        (at, lima_name),
+        "UPDATE runner.workvm_pool SET state = 'ready', ready_at = %s, disk_gib = %s WHERE lima_name = %s"
+        " RETURNING lima_name",
+        (at, disk_gib, lima_name),
     )
     return bool(rows)
 
@@ -328,10 +331,11 @@ async def pool_remove(db: Any, lima_name: str) -> bool:
 async def pool_assign(
     db: Any, image: str, memory_mib: int, disk_gib: int, build: Callable[[str, int], WorkVm]
 ) -> WorkVm | None:
-    """Take the oldest `ready` entry of `image`, size `memory_mib` and disk `disk_gib` (the disk its clone really got;
-    an entry without a recorded disk never matches) and turn it into a work VM row of that disk in one transaction
-    (`build(lima_name, slot)` returns the row); None when the pool has none. A second live VM of the scope raises
-    `workvm_exists` and leaves the entry in the pool."""
+    """Take the oldest `ready` entry of `image` and size `memory_mib` whose recorded disk - the disk its clone really
+    got - is at least `disk_gib` (a clone of today's base; an entry without a recorded disk never matches) and turn it
+    into a work VM row of exactly that recorded disk in one transaction (`build(lima_name, slot)` returns the row, its
+    disk set here): never booked at a smaller disk than it holds. None when the pool has none. A second live VM of the
+    scope raises `workvm_exists` and leaves the entry in the pool."""
     try:
         return await _assign(db, image, memory_mib, disk_gib, build)
     except psycopg.errors.UniqueViolation:
@@ -345,14 +349,14 @@ async def _assign(
         cursor = conn.cursor(row_factory=dict_row)
         await cursor.execute(
             "DELETE FROM runner.workvm_pool WHERE lima_name = (SELECT lima_name FROM runner.workvm_pool"
-            " WHERE state = 'ready' AND image = %s AND memory_mib = %s AND disk_gib = %s"
-            " ORDER BY created_at, lima_name LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING lima_name, slot",
+            " WHERE state = 'ready' AND image = %s AND memory_mib = %s AND disk_gib >= %s"
+            " ORDER BY created_at, lima_name LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING lima_name, slot, disk_gib",
             (image, memory_mib, disk_gib),
         )
         taken = await cursor.fetchone()
         if taken is None:
             return None
-        vm = build(str(taken["lima_name"]), int(taken["slot"]))
+        vm = dataclasses.replace(build(str(taken["lima_name"]), int(taken["slot"])), disk_gib=int(taken["disk_gib"]))
         await cursor.execute(
             "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit,"
             " org_id, wg_id, owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at,"
