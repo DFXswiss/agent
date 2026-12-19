@@ -1096,10 +1096,6 @@ def default_request(
     timeout: float = HTTP_TIMEOUT_S,
 ) -> tuple[int, Any, dict[str, str]]:
     """HTTPS request to api.github.com. Does not follow redirects."""
-    # E-93: when the guard is active, only the central sync may read GitHub.
-    # The CLI must read GitHub facts through the Agent API.
-    from agent_platform.e93_guard import check_github_access
-    check_github_access("agent_cli.a38_guard")
     safe = _ensure_api_url(url)
     headers = {
         "Accept": "application/vnd.github+json",

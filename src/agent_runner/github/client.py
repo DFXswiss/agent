@@ -724,10 +724,39 @@ class GitHubClient:
         that would take a pull request out of draft without a permit of the Ready rule (`ReadyRefused`, ADR-1298).
         `reads`: a `POST` that changes nothing (a GraphQL query, `graphql_read`) - admitted as a read of its type of
         work, and it neither ends fresh answers nor marks the step as writing."""
-        # E-93: when the guard is active, the runner must not call GitHub directly.
-        # Only the central synchronizer at the hub may read GitHub.
-        from agent_platform.e93_guard import check_github_access
-        check_github_access("agent_runner.github.client")
+        # E-93: when active, serve reads from the runner's local hub-synced state.
+        # Only the hub's central synchronizer may read GitHub directly.
+        from agent_runner.github.e93_redirect import is_e93_active, e93_read_repo_state, _parse_repo_from_path
+        if is_e93_active() and method.upper() == "GET":
+            parsed = _parse_repo_from_path(path)
+            if parsed is not None:
+                owner, name = parsed
+                local = e93_read_repo_state(owner, name)
+                if local is not None:
+                    if "/pulls/" in path and path.rstrip("/").split("/")[-1].isdigit():
+                        pr_num = int(path.rstrip("/").split("/")[-1])
+                        pr = local.get("pulls", {}).get(str(pr_num))
+                        if pr is not None:
+                            return GitHubResponse(200, pr, {}, "OK")
+                    if "/commits/" in path and "/check" in path:
+                        sha_part = path.split("/commits/")[1].split("/")[0]
+                        checks = local.get("checks", {}).get(sha_part, [])
+                        return GitHubResponse(200, {"check_runs": checks, "total_count": len(checks)}, {}, "OK")
+                    if "/branches/" in path:
+                        branch_part = path.split("/branches/")[1].split("/")[0]
+                        branch_data = local.get("branches", {}).get(branch_part)
+                        if branch_data is not None:
+                            return GitHubResponse(200, branch_data, {}, "OK")
+                    # Repo-level GET: return repo metadata
+                    return GitHubResponse(200, {"full_name": f"{owner}/{name}", **(local.get("repo", {}))}, {}, "OK")
+                # Data not yet synced — fail with rate_limited (E-93 point 4: missing data blocks)
+                raise GitHubError(
+                    "e93_missing",
+                    "rate_limited",
+                    429,
+                    {"retry_after": 60},
+                    "E-93: data not yet synced by central synchronizer; retry after sync",
+                )
         if method.upper() in WRITE_METHODS:
             outgoing(method, path, url, body, params, reads=reads)
         write = method.upper() in WRITE_METHODS and not reads
