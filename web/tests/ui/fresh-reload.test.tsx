@@ -4,13 +4,14 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../../src/core/store';
-import { useFreshReload } from '../../src/ui/hooks/useFreshReload';
+import { SAME_RETURN_MS, useFreshReload } from '../../src/ui/hooks/useFreshReload';
 
 const visibility = (state: 'visible' | 'hidden') =>
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   visibility('visible');
 });
 
@@ -70,5 +71,30 @@ describe('useFreshReload', () => {
     view.unmount();
     act(() => void window.dispatchEvent(new Event('focus')));
     expect(focused).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads once for one return to the page that fires both the change of visibility and the focus', () => {
+    const store = createStore();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const focused = vi.fn();
+    renderHook(() => useFreshReload(store, focused, 60_000, { focus: true }));
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(focused).toHaveBeenCalledTimes(1);
+    // a later return is a read of its own
+    clock.mockReturnValue(start + SAME_RETURN_MS);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(focused).toHaveBeenCalledTimes(2);
+    // without `focus` every change of visibility reads, as before
+    const plain = vi.fn();
+    renderHook(() => useFreshReload(store, plain, 60_000));
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(plain).toHaveBeenCalledTimes(2);
   });
 });

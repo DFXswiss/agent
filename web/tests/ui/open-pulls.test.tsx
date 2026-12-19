@@ -22,6 +22,7 @@ import { frames } from '../../src/core/store/slices/repos';
 import { navEntries } from '../../src/ui/nav';
 import { screenRoutes } from '../../src/ui/router';
 import { AllOpenPullsScreen, FALLBACK_MS, OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -350,6 +351,11 @@ describe('the fallback read of "Open pull requests"', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
   const focus = () => act(() => void window.dispatchEvent(new Event('focus')));
+  /** Lets every read that started answer and every follow-up start, so a count after it is exact. */
+  const settle = () =>
+    act(async () => {
+      for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
   it('reads through the shared fresh reload every 20 s, on focus and when visible again, never hidden', async () => {
     // the page's interval, taken from the shared hook instead of waiting for it
@@ -362,19 +368,27 @@ describe('the fallback read of "Open pull requests"', () => {
     const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
     expect(tick).toBeDefined();
     act(() => tick!());
-    await waitFor(() => expect(state.reads).toBe(2));
+    await settle();
+    expect(state.reads).toBe(2);
     // hidden: neither the interval, the change nor a focus reads
     visibility('hidden');
     act(() => tick!());
     focus();
+    await settle();
     expect(state.reads).toBe(2);
-    // visible again: one read at once
+    // back to the tab: the browser fires the change of visibility and then the focus, one read for both
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     visibility('visible');
-    await waitFor(() => expect(state.reads).toBe(3));
-    // the window gets the focus again: one read
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     focus();
-    await waitFor(() => expect(state.reads).toBe(4));
+    await settle();
+    expect(state.reads).toBe(3);
+    // a later focus of the window: exactly one read
+    clock.mockReturnValue(start + SAME_RETURN_MS);
+    focus();
+    await settle();
+    expect(state.reads).toBe(4);
+    expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3);
   });
 
   it('adds no read beside a read that still runs, and one follow-up after it', async () => {
@@ -400,8 +414,10 @@ describe('the fallback read of "Open pull requests"', () => {
       release!();
       await Promise.resolve();
     });
-    await waitFor(() => expect(calls).toBe(2));
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    // exactly one follow-up, however many asks came while the first read ran
+    await settle();
+    expect(calls).toBe(2);
   });
 });
 

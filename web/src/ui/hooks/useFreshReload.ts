@@ -4,10 +4,15 @@
 // there itself. The interval is the caller's, one that already serves the same data elsewhere (the credit badge's for
 // the balance, the subscription list's for quotas and credential records, the presence's for agents) or the page's own
 // fallback beside its live frames (the open pull request overview's 20 s). With `focus` it also reads when the window
-// gets the focus again while visible (a page shown beside other windows, which changes no visibility).
+// gets the focus again while visible (a page shown beside other windows, which changes no visibility); a browser that
+// fires both on one return to the tab (the change of visibility, then the focus) asks once, since asks of one return
+// within `SAME_RETURN_MS` count as one.
 import { useEffect, useRef } from 'react';
 import type { Store } from '../../core/store/store';
 import { useLiveReload } from './useLiveReload';
+
+/** With `focus`: a change of visibility and a focus this close together are one return to the page, one read. */
+export const SAME_RETURN_MS = 1_000;
 
 export interface FreshReloadOptions {
   /** Read also when the window gets the focus again while the page is visible. */
@@ -33,13 +38,23 @@ export function useFreshReload(
     const again = () => {
       if (document.visibilityState !== 'hidden') latest.current();
     };
+    // with `focus`, one return to the page asks once (module comment); without it a change of visibility reads as before
+    let returned = Number.NEGATIVE_INFINITY;
+    const back = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - returned < SAME_RETURN_MS) return;
+      returned = now;
+      latest.current();
+    };
+    const onReturn = focus ? back : again;
     const timer = setInterval(again, every);
-    document.addEventListener('visibilitychange', again);
-    if (focus) window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', onReturn);
+    if (focus) window.addEventListener('focus', back);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', again);
-      if (focus) window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', onReturn);
+      if (focus) window.removeEventListener('focus', back);
     };
   }, [every, focus]);
 }
