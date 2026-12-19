@@ -1468,6 +1468,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.
 - Cause, not known: the wait is the durable commit of the read log, which every read route with a read action makes (the flush of a commit, as in [V51](#v51)); whether the work VM's disk or the code decides is not known.
 - Measured: 2026-12-19 by #1834 (method and scene in [M61](#m61)); it stays a violation until a run of CI measures it within the bound.
+- Repair: none yet; the flush of the read log's commit is the open decision named in [V51](#v51).
 - #1834 named this entry V50, which #1844 took on develop first; the ID is V53.
 
 ## Held

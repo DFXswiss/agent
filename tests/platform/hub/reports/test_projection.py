@@ -100,6 +100,27 @@ def test_a_row_before_the_newest_quarter_reaches_every_later_quarter(desk: Desk)
     ]
 
 
+def test_the_hour_a_clock_goes_back_is_one_quarter_per_instant(desk: Desk) -> None:
+    """A session in a zone with a clock change answers the quarters of the repeated hour with `fold`; a second step in
+    such a quarter adds to its stored row instead of writing it twice (found at 2,000,000 audit rows over two years)."""
+    topic_id, wg = UUID(new_id()), UUID(desk.wg)
+    repeated = datetime(2026, 10, 25, 1, 5, tzinfo=UTC)  # 02:05 CET, the second 02:05 of Europe/Zurich that night
+
+    def row(seq: int, task: UUID) -> Row:
+        return Row(seq, repeated, "task.create", wg, task, None, {"origin": "browser", "topic_id": str(topic_id)})
+
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL TimeZone = 'Europe/Zurich'")
+        projection.apply(connection, [row(1, UUID(new_id()))])
+        projection.apply(connection, [row(2, UUID(new_id()))])
+        found = connection.execute(
+            "SELECT bucket, created FROM hub.report_topic WHERE topic_id = %s AND wg_id = %s", (topic_id, wg)
+        ).fetchall()
+    assert [(bucket.astimezone(UTC), created) for bucket, created in found] == [
+        (datetime(2026, 10, 25, 1, 0, tzinfo=UTC), 2)
+    ]
+
+
 def test_a_step_waits_for_no_other_step(desk: Desk) -> None:
     with desk.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (projection.REPORT_LOCK,))

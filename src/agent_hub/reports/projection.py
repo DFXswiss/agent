@@ -384,20 +384,23 @@ def _write_series(connection: Connection, series: _Series, changes: Mapping[tupl
     ).fetchall()
     held: dict[int, list[tuple[datetime, Vector]]] = defaultdict(list)
     for found in stored:
-        held[int(found[0]) - 1].append((found[1], series.decode(found[2:])))
+        # in UTC: the session's zone answers the instants of the hour a clock goes back with `fold`, and Python then
+        # takes such an instant and the same instant in UTC for two different keys
+        held[int(found[0]) - 1].append((found[1].astimezone(UTC), series.decode(found[2:])))
     out: list[tuple[Any, ...]] = []
     for index, key in enumerate(keys):
         rows = sorted(held[index], key=lambda item: item[0])
-        added = changes[key]
+        added = {bucket.astimezone(UTC): vector for bucket, vector in changes[key].items()}
         buckets = sorted(set(added) | {bucket for bucket, _ in rows if bucket >= firsts[index]})
         running: Vector = {}
+        base: Vector = {}
+        position = 0
         for bucket in buckets:
             if bucket in added:
                 running = _plus(running, added[bucket])
-            base: Vector = {}
-            for at, vector in rows:
-                if at <= bucket:
-                    base = vector
+            while position < len(rows) and rows[position][0] <= bucket:
+                base = rows[position][1]
+                position += 1
             out.append((key[0], key[1], bucket, *series.encode(_plus(base, running))))
     columns = list(zip(*out, strict=True))
     types = ("uuid", "uuid", "timestamptz", *series.types)
