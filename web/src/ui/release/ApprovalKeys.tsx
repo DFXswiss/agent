@@ -112,7 +112,7 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
     try {
       const signIn = passkeysOf(profile).map((row) => row.credentialId);
       await enrollApprovalKey(request, credentials, new URL(origin).hostname, place, signIn);
-      // after the second key the page's own line says that both are ready: no notice says it twice
+      // after the second key the page's own line says that both are registered: no notice says it twice
       setNotice(count === 0 ? t('release.keys.first.done') : null);
     } catch (caught) {
       if (caught instanceof CeremonyCancelled) setNotice(t('release.keys.cancelled'));

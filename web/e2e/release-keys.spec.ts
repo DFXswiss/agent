@@ -53,7 +53,7 @@ test('a person with a release grant sets up two distinct approval keys in two st
   await page.getByTestId('release.keys.create').click();
   await expect(keys).toHaveAttribute('data-step', 'second');
   await expect(page.getByTestId('release.keys.notice')).toHaveText(
-    'Your first approval key is ready. Now create the second one.',
+    'Your first approval key is registered. Now create the second one.',
   );
   expect(await platform.credentials()).toHaveLength(2);
 
