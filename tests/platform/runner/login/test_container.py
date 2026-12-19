@@ -1221,6 +1221,40 @@ def test_the_container_cannot_hold_more_than_a_few_dialed_connections(tmp_path: 
     assert dropped == 20
 
 
+def test_ended_or_stale_waiting_connections_make_room_for_a_new_dial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Connections the browser server ended (or that waited too long) are dropped before the count, so a long login
+    never fills the queue with dead ones and refuses every new dial."""
+
+    async def fill_and_dial(end_them: bool) -> tuple[int, bool]:
+        control = container.Control(tmp_path / f"{end_them}.sock")
+        await control.start()
+        opened = [await asyncio.open_unix_connection(str(control.path)) for _ in range(container.MAX_DIALED)]
+        await asyncio.sleep(0.05)
+        if end_them:
+            for _, writer in opened:
+                writer.close()  # the server ended each idle connection
+            await asyncio.sleep(0.05)
+        reader, writer = await asyncio.open_unix_connection(str(control.path))
+        await asyncio.sleep(0.05)
+        refused = False
+        with contextlib.suppress(TimeoutError):
+            refused = await asyncio.wait_for(reader.read(1), 0.2) == b""
+        queued = control.dialed.qsize()
+        writer.close()
+        for _, other in opened:
+            other.close()
+        await control.close()
+        return queued, refused
+
+    assert asyncio.run(fill_and_dial(end_them=True)) == (1, False)  # the four ended ones dropped, the new one waits
+    monkeypatch.setattr(container, "DIAL_FRESH_S", 0.0)
+    assert asyncio.run(fill_and_dial(end_them=False)) == (1, False)  # the four stale ones dropped
+    monkeypatch.setattr(container, "DIAL_FRESH_S", 20.0)
+    assert asyncio.run(fill_and_dial(end_them=False)) == (container.MAX_DIALED, True)  # four live ones: refused
+
+
 def test_closing_parts_that_never_started_changes_nothing(tmp_path: Path) -> None:
     async def go() -> None:
         control = container.Control(tmp_path / container.CONTROL_SOCKET)

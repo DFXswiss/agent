@@ -529,10 +529,24 @@ class Control:
         os.chmod(self.path, 0o666)  # the container's user connects; only this login's directory holds it
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        now = asyncio.get_running_loop().time()
+        self._prune(now)  # a waiting connection the server ended, or a stale one, is no longer counted
         if self.dialed.qsize() >= MAX_DIALED:  # the container's dialers keep two; more only exhaust our descriptors
             writer.close()
             return
-        self.dialed.put_nowait((asyncio.get_running_loop().time(), (reader, writer)))
+        self.dialed.put_nowait((now, (reader, writer)))
+
+    def _prune(self, now: float) -> None:
+        """Close and drop every waiting connection that ended or is older than `DIAL_FRESH_S`."""
+        kept: list[tuple[float, Stream]] = []
+        while not self.dialed.empty():
+            at, stream = self.dialed.get_nowait()
+            if now - at <= DIAL_FRESH_S and not stream[0].at_eof():
+                kept.append((at, stream))
+            else:
+                stream[1].close()
+        for item in kept:
+            self.dialed.put_nowait(item)
 
     async def take(self, timeout: float) -> Stream:
         """A fresh connection to the browser server (`TimeoutError` when none comes within `timeout`)."""
