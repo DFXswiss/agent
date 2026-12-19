@@ -752,6 +752,18 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN cargo build # --locked\n",
         f"FROM rust{PIN}\nRUN cargo build | tee --locked\n",
         f"FROM rust{PIN}\nRUN cargo build & echo --locked\n",
+        # Review 1 of #1771 at 838ba3ea: `-c` takes no argument, and a shell may come after other words
+        f"FROM rust{PIN}\nRUN sh -c -- 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN sh -c -e 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN bash -c -x 'cargo build'\n",
+        f"FROM rust{PIN}\nRUN sh -c -o pipefail 'cargo build'\n",
+        f'FROM rust{PIN}\nRUN ["sh","-c","--","cargo build"]\n',
+        f"FROM rust{PIN}\nRUN env sh -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN zsh -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN 'sh' -c 'cargo build' --locked\n",
+        f"FROM rust{PIN}\nRUN sh -c 'echo; cargo build' --locked\n",  # a separator inside the script's quotes
+        f'FROM rust{PIN}\nRUN cargo build "x --locked y"\n',  # one argument, not the flag
+        f'FROM rust{PIN}\nRUN ["cargo","build","x --locked"]\n',
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -763,10 +775,20 @@ def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["sh","-c","cargo build --locked && echo ok"]\n'.encode())
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["/bin/bash","-ec","cargo build --frozen","x"]\n'.encode())
-    assert external.shell_script(["/usr/bin/dash", "-x", "-c", "s", "a"]) == "s"
-    assert external.shell_script(["sh", "-c"]) == ""
-    assert external.shell_script(["sh", "--login", "s"]) is None
-    assert external.shell_script(["cargo", "-c", "s"]) is None
+    for command in (
+        "sh -c -- 'cargo build --locked'",
+        "sh -ec 'cargo build --locked'",
+        "env CARGO_HOME=/c /bin/sh -c 'cargo build --locked; echo ok' x",
+        "sh -c 'cargo build --locked # a comment; with a separator'",
+    ):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+    assert external.shell_parts(["/usr/bin/dash", "-x", "-c", "s", "a"]) == ["s", "a"]
+    assert external.shell_parts(["env", "A=1", "sh", "-ec", "--", "s"]) == ["env A=1", "--", "s"]
+    assert external.shell_parts(["sh", "-c"]) == []
+    assert external.shell_parts(["sh", "--login", "s"]) is None
+    assert external.shell_parts(["cargo", "-c", "s"]) is None
+    assert external.shell_commands("a 'b;c' && d|e;f&g\nh # i; j\nk") == ["a 'b;c' ", " d", "e", "f", "g", "h ", "k"]
+    assert external.shell_commands("a#b 'c") == ["a#b 'c"]
     assert external.shell_words('sh -c "a \\"b\\" \\x" \'c d\'e\\ f ""') == ["sh", "-c", 'a "b" \\x', "c de f", ""]
     for broken in ('a "b', "a 'b", "a\\"):
         with pytest.raises(ValueError, match="does not close"):

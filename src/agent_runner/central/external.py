@@ -105,12 +105,14 @@ CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen`
 (`LOCKED_RE`)."""
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
-COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
-"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline."""
-COMMENT_RE = re.compile(r"(?:^|\s)#.*", re.DOTALL)
-"""A shell comment: a word starting with `#` to the end of the command; its `--locked` counts for nothing."""
-SHELLS = frozenset({"sh", "bash", "ash", "dash"})
-"""The shells whose `-c` script `shell_script` reads."""
+LOCKED_WORDS = frozenset({"--locked", "--frozen"})
+COMMAND_RE = re.compile(
+    r"""(?:[^;&|\n'"\\# \t\r\f\v]|[ \t\r\f\v]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|(?<=[^ \t\r\f\v\n;&|])#)*"""
+)
+"""One command of a shell text (`shell_commands`): everything up to a `;`, `&`, `|` or newline outside quotes or a `#`
+that starts a word there (a comment); its alternatives start with different characters, so it never backtracks."""
+SHELLS = frozenset({"sh", "bash", "ash", "dash", "zsh", "ksh", "mksh"})
+"""The shells whose `-c` makes `shell_parts` check every later word."""
 SHELL_SPACE_RE = re.compile(r"[ \t\r\n]*")
 SHELL_WORD_RE = re.compile(r"""(?:[^ \t\r\n'"\\]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+""")
 SHELL_PART_RE = re.compile(r"""\\([\s\S])|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)\"""")
@@ -475,36 +477,62 @@ def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     words = exec_words(remaining)
     if words is None:
         _check_cargo([rest])
-    else:  # the exec form: the words BuildKit runs, of a shell with `-c` its script alone
-        script = shell_script(words)
-        _check_cargo([" ".join(words) if script is None else script])
+        return
+    parts = shell_parts(words)  # the exec form runs no shell of its own: its words go to the program as they are
+    if parts is not None:
+        _check_cargo(parts)
+    elif cargo_build(" ".join(words)) and not LOCKED_WORDS.intersection(words):
+        raise Refused(CARGO_UNLOCKED)
 
 
 def _check_cargo(texts: list[str]) -> None:
-    """Every cargo build (`cargo_build`) of the shell texts passes `--locked` or `--frozen` (`cargo_unlocked`), fail
-    closed (Review 1 of #1771 at 9d5963cf): a text is split into commands at `&&`, `||`, `;`, `|`, `&` and a newline
-    (`COMMAND_SPLIT_RE`), a shell comment is dropped before `LOCKED_RE` looks (`COMMENT_RE`), and of a shell with `-c`
-    (`shell_script`) only its script is checked, as a text of its own."""
+    """Every cargo build (`cargo_build`) of the shell texts passes `--locked` or `--frozen` as a word of its own command
+    (`cargo_unlocked`), fail closed (Reviews 1 of #1771 at 9d5963cf and 838ba3ea): a text is split into commands
+    outside quotes, a comment dropped (`shell_commands`); a command's words are read as the shell reads them
+    (`shell_words`), and of a command that runs a shell with a `c` option every later word is checked as a text of its
+    own (`shell_parts`), so a `--locked` after a script counts for nothing. A command whose quotes do not close is a
+    syntax error that runs nothing; it is checked by `LOCKED_RE` as it is."""
     pending = list(texts)
     while pending:
-        for part in COMMAND_SPLIT_RE.split(pending.pop()):
-            command = COMMENT_RE.sub("", part)
+        for command in shell_commands(pending.pop()):
             if not cargo_build(command):
                 continue
             try:
-                script = shell_script(shell_words(command)) if _starts_a_shell(command) else None
-            except ValueError:  # quotes that do not close: the command is checked as it is
-                script = None
-            if script is not None:
-                pending.append(script)  # the shell runs only its script: a `--locked` after it is the shell's
-            elif LOCKED_RE.search(command) is None:
+                words: list[str] | None = shell_words(command)
+            except ValueError:
+                words = None
+            parts = shell_parts(words) if words is not None else None
+            if parts is not None:
+                pending.extend(parts)
+            elif not (LOCKED_WORDS.intersection(words) if words is not None else LOCKED_RE.search(command)):
                 raise Refused(CARGO_UNLOCKED)
 
 
-def _starts_a_shell(command: str) -> bool:
-    """The first word of the command names a shell of `SHELLS` (unquoted, by any path): only then are its words read."""
-    first = command.split(None, 1)
-    return bool(first) and first[0].rsplit("/", 1)[-1] in SHELLS
+def shell_commands(text: str) -> list[str]:
+    """The commands of a shell text in linear time (`COMMAND_RE`): split at `&&`, `||`, `;`, `|`, `&` and a newline
+    outside quotes, a comment (a word starting with `#` outside quotes) dropped to the end of its line. From a quote
+    that does not close or a final `\\`, the rest is one command."""
+    commands: list[str] = []
+    pos, end = 0, len(text)
+    while True:
+        found = COMMAND_RE.match(text, pos)  # `*`: it always matches
+        stop = found.end() if found is not None else pos
+        if stop == end:
+            commands.append(text[pos:])
+            return commands
+        char = text[stop]
+        if char == "#":
+            commands.append(text[pos:stop])
+            newline = text.find("\n", stop)
+            if newline < 0:
+                return commands
+            pos = newline + 1
+        elif char in ";&|\n":
+            commands.append(text[pos:stop])
+            pos = stop + (2 if text.startswith(("&&", "||"), stop) else 1)
+        else:  # a quote that does not close or a final backslash
+            commands.append(text[pos:])
+            return commands
 
 
 def shell_words(text: str) -> list[str]:
@@ -535,15 +563,26 @@ def _unquoted(part: re.Match[str]) -> str:
     return SHELL_DOUBLE_ESCAPE_RE.sub(r"\1", double)
 
 
-def shell_script(words: list[str]) -> str | None:
-    """The script of `sh -c <script>` (also `bash`, `ash`, `dash`, by any path, and an option word holding `c` such as
-    `-ec`), an empty script after a final `-c`; None for any other command."""
-    if not words or words[0].rsplit("/", 1)[-1] not in SHELLS:
+def shell_parts(words: list[str]) -> list[str] | None:
+    """The texts to check of a command that runs a shell of `SHELLS` with a `c` option (`-c`, `-ec`, ...): the words
+    before the first word naming a shell (by any path, after `env`, `exec`, `nohup`, `busybox` or any other word) as one
+    text, and every word after the first `c` option word after it, each as a text of its own - whichever of them the
+    shell runs as its script, its cargo builds must be locked within it (fail closed: `-c` takes no argument, so `--`,
+    `-e` or `-o pipefail` may come before the script). None for any other command."""
+    shell = next((index for index, word in enumerate(words) if word.rsplit("/", 1)[-1] in SHELLS), None)
+    if shell is None:
         return None
-    for index, word in enumerate(words[1:], start=1):
-        if word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
-            return words[index + 1] if index + 1 < len(words) else ""
-    return None
+    option = next(
+        (
+            index
+            for index in range(shell + 1, len(words))
+            if words[index].startswith("-") and not words[index].startswith("--") and "c" in words[index][1:]
+        ),
+        None,
+    )
+    if option is None:
+        return None
+    return ([" ".join(words[:shell])] if shell else []) + words[option + 1 :]
 
 
 def cargo_build(command: str) -> bool:
