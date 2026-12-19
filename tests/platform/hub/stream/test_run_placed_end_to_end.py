@@ -1,72 +1,54 @@
-"""Placed test runs end to end (rule E-92, ADR-1774 section 6, ADR-1776): the real hub with PostgreSQL, signed device
-requests and signed stream WebSockets, and the production runner code on two devices, in one test.
+"""Placed test runs end to end (rule E-92, ADR-1774 section 6, ADR-1776): the real hub with PostgreSQL and the
+production runner code of every device, each device a process of its own.
 
-Joined in each test, all real:
+Real in each test:
 
-- the hub: the app of the test harness (signed device requests, contract checks of every answer) and the same hub
-  served by uvicorn on a loopback port for the stream WebSockets (`live`), one database;
-- the devices `A` (the session's) and `B` with their registered device keys: every request and every WebSocket upgrade
-  is signed with them, and each runner seals to and verifies its peer by those keys;
-- the runner code of production on each device: `agent_runner.runplace.Source` and `Target`, `TestRuns` and
-  `WorkVms` over a migrated runner store of that device alone (two databases), the target's reconcile pass fed from
-  its real desired state (`GET /v1/device/state`, `run_placements`).
+- the hub: the app of the test harness (for the scene) and the same hub served by uvicorn on a loopback port, one
+  database; every device reaches it only over that port;
+- every device in its own process (`runplace_side.run_device`, multiprocessing `spawn`): its own runner home, its own
+  store of task keys below it, its own runner database, its registered device keys, the production `HubClient`
+  (signed requests, answers verified with the hub's key), signed stream WebSockets, and the production runner code -
+  `Target` following its real desired state, and on the session's device `TestRuns` with `Source`.
+  Nothing passes between two devices' processes but through the hub; no key, file or store is shared.
 
-Stubbed, because a work VM cannot run them: Lima, the VMs' job helper and the session's guest (the fakes of
-`tests/platform/runner/workvm/kit.py`; the guest exports the workspace below with its executable bit, the helper
-applies the mirror and runs the scripted command). Everything above them - admission, mirror, job, tail, teardown -
-is the production code. One limit of a single test process: both runners share its one store of task keys
-(`agent_runner.taskkeys`), which seals each device's scratch files; on two devices each has its own.
+Stubbed, because a work VM cannot run them: Lima, the VMs' job helper and the session's guest, per device (the fakes of
+`tests/platform/runner/workvm/kit.py`: the guest exports the workspace below with its executable bit, the helper
+applies the mirror and runs the scripted command). Everything above them is the production code.
 
 The scene of #4234, controlled: `A` reports a work VM disk quota of 100 GiB taken by two VMs of 50 GiB (no room for a
-new work VM now), `B` has room. Fresh runs of 1 and 2 cores go to `B` at once; `A` and its session stay. The same run
-on `A` (one device: `B` busier, `A` with room) gives the same result and the same workspace in the VM. A target whose
-runner refuses the VM physically leaves no run anywhere. Every hub request of these runs is recorded by the hub's own
-timing (`agent_hub.http.timing.Timings.request`): each single one within 100 ms, the stream WebSockets up to their
-accept and the device states included.
+new work VM now). Fresh runs of 1 and 2 cores go to `B`; `A` and its session stay. The same run on `A` (one device:
+`B` busier, `A` with room) gives the same result and the same workspace in the VM. A handoff: `B`, the least occupied,
+refuses the VM physically, and the hub gives the run to `C`, which runs it. Every hub request of these runs is
+recorded by the hub's own timing: each single one within 100 ms, the stream WebSockets up to their accept included.
 """
 
 from __future__ import annotations
 
-import asyncio
-import dataclasses
-import io
+import json
+import multiprocessing
 import os
-import tarfile
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.pg import create_database, drop_database
 from agent_hub.capacity import disk
 from agent_hub.http import timing
-from agent_runner import taskkeys
-from agent_runner.contexts import offload
-from agent_runner.github import snapshot
-from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.runplace.source import Keys, Source
-from agent_runner.runplace.target import Target
 from agent_runner.store.migrate import migrate
-from agent_runner.store.pool import open_pool
-from agent_runner.sync.http import HubRefusal
-from agent_runner.vm import capacity as vm_capacity
-from agent_runner.workvm.manager import WorkVms
-from agent_runner.workvm.testrun import Store
-from agent_runner.workvm.testrun import TestRuns as Runs
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operation, placed
-from tests.platform.hub.conftest import TEST_POSTGRES
+from tests.platform.hub.conftest import TEST_HUB_SEED, TEST_POSTGRES, TEST_PUBLIC_URL
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
-from tests.platform.hub.stream.support import LiveHub, signed_headers
+from tests.platform.hub.stream.runplace_side import run_device
+from tests.platform.hub.stream.support import LiveHub
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.runner.workvm.kit import START
-from tests.platform.runner.workvm.kit import World as Machine
-from tests.platform.runner.workvm.kit import session as local_session
 
 __all__ = ["fleet"]
 
@@ -80,6 +62,7 @@ WORKSPACE = {
     "repos/o/r/uncommitted.txt": b"not committed, not pushed\n",
 }
 EXECUTABLE = {"repos/o/r/run.sh"}
+EXPECTED = {name: [0o755 if name in EXECUTABLE else 0o644, data.hex()] for name, data in WORKSPACE.items()}
 BOUND = 0.1
 ROUTES = {
     ("POST", "/v1/device/work-start"),
@@ -88,29 +71,6 @@ ROUTES = {
     ("GET", "/v1/device/run-placements/{placement}/stream/{phase}/{role}"),
     ("GET", "/v1/device/state"),
 }
-
-
-@dataclasses.dataclass
-class Device:
-    actor: Actor
-    machine: Machine
-    vms: WorkVms | None = None
-
-    def keys(self) -> Keys:
-        return Keys(kem=self.actor.identity.kem_public(), sig=self.actor.identity.sig_public())
-
-
-@pytest.fixture(autouse=True)
-def runner_process(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """What the runner suite gives every runner test (`tests/platform/runner/conftest.py`): the task keys of the test
-    and a host memory that is not read from the machine running the test."""
-    keys = taskkeys.TaskKeys(tmp_path_factory.mktemp("taskkeys") / "keys" / "tasks")
-    taskkeys.install(keys)
-    monkeypatch.setattr(vm_capacity, "VM_STAT", "/nonexistent/vm_stat")
-    monkeypatch.setattr(vm_capacity, "HELD", vm_capacity.HeldReading())
-    yield
-    offload.shutdown()
-    taskkeys.install(None)
 
 
 @pytest.fixture
@@ -124,27 +84,11 @@ def scene(world: World, fleet: Fleet) -> Moves:
 
 
 @pytest.fixture
-def machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Machine, Machine]]:
-    """The runner stores and fakes of `A` and `B` (two databases on the test server)."""
+def databases() -> Iterator[list[str]]:
+    """Runner databases on the test server, one per device a test asks for (`take`)."""
     admin = os.environ[TEST_POSTGRES]
-    names = ["t_run_" + uuid.uuid4().hex[:12] for _ in range(2)]
-    found = []
-    for name in names:
-        dsn = create_database(admin, name)
-        assert migrate(dsn).status == "applied"
-        home = tmp_path / name
-        home.mkdir()
-        found.append(Machine(dsn=dsn, tmp=home))
-    a, b = found
-    a.workspace, a.executable = dict(WORKSPACE), set(EXECUTABLE)
-    for machine in found:
-        machine.scripts["pytest -q"] = (PYTEST_PASS, "exited", 0)
-
-    async def guest_for(env: Any, local: Any) -> Any:
-        return a.guest()
-
-    monkeypatch.setattr(snapshot, "guest_for", guest_for)
-    yield a, b
+    names: list[str] = []
+    yield names
     for name in names:
         drop_database(admin, name)
 
@@ -163,144 +107,99 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str, float
     return found
 
 
-def _client(scene: Moves, live: LiveHub, device: Actor) -> Any:
-    key = scene.fleet.client(device).key
+def _database(names: list[str]) -> str:
+    name = "t_run_" + uuid.uuid4().hex[:12]
+    dsn = create_database(os.environ[TEST_POSTGRES], name)
+    names.append(name)
+    assert migrate(dsn).status == "applied"
+    return dsn
+
+
+def _keys(actor: Actor) -> tuple[str, str]:
+    identity = actor.identity
+    return identity.kem_public().hex(), identity.sig_public().hex()
+
+
+def _spec(  # noqa: PLR0917 - one device of the scene
+    scene: Moves, live: LiveHub, actor: Actor, home: Path, dsn: str, peers: list[Actor]
+) -> dict[str, Any]:
+    key = scene.fleet.client(actor).key
     assert key is not None
-    signer = SimpleNamespace(
-        sign=lambda _method, path, _body: SimpleNamespace(headers=signed_headers(key, live.clock, path))
-    )
-    return SimpleNamespace(signer=signer, origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"))
-
-
-def _post(scene: Moves, device: Actor) -> Any:
-    client = scene.fleet.client(device)
-
-    async def post(path: str, body: Any) -> Any:
-        response = await asyncio.to_thread(client.post, path, json=dict(body))
-        if response.status_code != 200:
-            raise HubRefusal(response.status_code, str(response.json().get("error", "refused")))
-        return response.json()
-
-    return post
-
-
-def _runs(vms: WorkVms, placed_source: Any = None) -> Runs:
-    return Runs(
-        workvms=vms,
-        store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
-        poll_seconds=0.0,
-        placed=placed_source,
-    )
+    hub_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(TEST_HUB_SEED)).public_key().public_bytes_raw()
+    home.mkdir(parents=True)
+    return {
+        "role": "target",
+        "device": actor.id,
+        "home": str(home),
+        "dsn": dsn,
+        "kem": actor.identity.kem.private_bytes_raw().hex(),
+        "sig": actor.identity.sig.private_bytes_raw().hex(),
+        "key_id": key.key_id,
+        "hub_url": TEST_PUBLIC_URL,
+        "hub_key": hub_key.hex(),
+        "port": live.port,
+        "wall": live.clock().timestamp(),
+        "peers": {peer.id: _keys(peer) for peer in peers},
+        "output": PYTEST_PASS.hex(),
+        "out": str(home / "out.json"),
+        "stop": str(home / "stop"),
+    }
 
 
 def _play(
     scene: Moves,
     live: LiveHub,
-    a: Device,
-    b: Device,
+    tmp: Path,
+    names: list[str],
+    devices: list[Actor],
     *,
-    session_id: str,
+    session: str,
     op: str,
     cpus: int,
-    queue_seconds: float = 30,
-) -> dict[str, Any]:
+    refusing: frozenset[str] = frozenset(),
+) -> dict[str, dict[str, Any]]:
+    """Every device a process of its own (module docstring); the first one is the session's and runs the `test.run`.
+    The outputs of every device, by device ID, the source's result under `result`."""
     ((task, org, wg),) = scene.desk.rows(
-        "SELECT task_id::text, org_id::text, wg_id::text FROM hub.session WHERE id = %s", session_id
+        "SELECT task_id::text, org_id::text, wg_id::text FROM hub.session WHERE id = %s", session
     )
-    local = dataclasses.replace(local_session(session_id, task_id=task), org_id=org, wg_id=wg)
-    devices = {a.actor.id: a, b.actor.id: b}
-    keys = {device_id: device.keys() for device_id, device in devices.items()}
-
-    async def main() -> dict[str, Any]:
-        pools = []
-        for device in devices.values():
-            db = await open_pool(device.machine.dsn)
-            pools.append(db)
-            async with db.connection() as conn:
-                await conn.execute(
-                    "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'ready', %s)"
-                    " ON CONFLICT DO NOTHING",
-                    (device.machine.image, START),
-                )
-            device.vms = WorkVms(device.machine.deps(db))
-        targets = {
-            device_id: Target(
-                device=device_id,
-                runs=_runs(device.vms),  # type: ignore[arg-type]
-                post=_post(scene, device.actor),
-                client=_client(scene, live, device.actor),
-                peer_keys=keys.get,
-                kem=device.actor.identity.kem,
-                signing=device.actor.identity.sig,
-                scratch=device.machine.tmp,
-                log=device.machine.logs.append,
-                pause=0.05,
-                report_seconds=1.0,
+    run = tmp / op
+    specs = []
+    for index, actor in enumerate(devices):
+        spec = _spec(scene, live, actor, run / actor.id, _database(names), devices)
+        if actor.id in refusing:
+            spec["free_mib"] = 1  # the runner finds no room for the VM and refuses it physically
+        if index == 0:
+            spec.update(
+                role="source",
+                session=session,
+                task=task,
+                org=org,
+                wg=wg,
+                operation=op,
+                cpus=cpus,
+                queue_seconds=30,
+                result=str(run / actor.id / "result.json"),
+                workspace={name: data.hex() for name, data in WORKSPACE.items()},
+                executable=sorted(EXECUTABLE),
             )
-            for device_id, device in devices.items()
-        }
-        source = Source(
-            device=a.actor.id,
-            post=_post(scene, a.actor),
-            client=_client(scene, live, a.actor),
-            peer_keys=keys.get,
-            kem=a.actor.identity.kem,
-            signing=a.actor.identity.sig,
-            log=a.machine.logs.append,
-            poll=0.05,
-            follow_poll=0.05,
-            queue_seconds=queue_seconds,
-        )
-
-        async def reconcile() -> None:
-            while True:
-                for device_id, target in targets.items():
-                    state = await asyncio.to_thread(
-                        scene.fleet.client(devices[device_id].actor).get, "/v1/device/state"
-                    )
-                    target.follow(list(state.json().get("run_placements") or []))
-                await asyncio.sleep(0.05)
-
-        loop = asyncio.ensure_future(reconcile())
-        params = {"cpus": cpus, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
-        ctx = OperationContext(
-            context=None,
-            operation=cast(Any, SimpleNamespace(id=op, actor_id=None)),
-            session=local,
-            params=params,
-            data={},
-            attempt=1,
-            env="env",
-        )
-        try:
-            assert a.vms is not None
-            return await asyncio.wait_for(_runs(a.vms, lambda _context: source).execute(ctx), 120)
-        finally:
-            loop.cancel()
-            for target in targets.values():
-                for task_ in target.tasks.values():
-                    task_.cancel()
-            await asyncio.sleep(0.1)
-            for db in pools:
-                await db.close()
-
-    return asyncio.run(main())
-
-
-def _members(machine: Machine) -> dict[str, tuple[int, bytes]]:
-    found = {}
-    for _root, packed in machine.helper.applied:
-        raw = Path(packed).read_bytes() if not isinstance(packed, bytes | bytearray) else bytes(packed)
-        with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-            for member in archive.getmembers():
-                data = archive.extractfile(member)
-                if member.name in WORKSPACE:
-                    found[member.name] = (member.mode & 0o777, b"" if data is None else data.read())
-    return found
-
-
-def _same(result: dict[str, Any]) -> dict[str, Any]:
-    return {key: result[key] for key in ("state", "exit_code", "summary", "log", "tail", "reason")}
+        specs.append(spec)
+    context = multiprocessing.get_context("spawn")
+    processes = [context.Process(target=run_device, args=(spec,)) for spec in specs]
+    for process in processes:
+        process.start()
+    result = Path(specs[0]["result"])
+    deadline = time.monotonic() + 150
+    while not result.exists() and time.monotonic() < deadline and processes[0].is_alive():
+        time.sleep(0.1)
+    for spec in specs:
+        Path(spec["stop"]).touch()
+    for process in processes:
+        process.join(60)
+        assert process.exitcode == 0, process.exitcode
+    outs = {spec["device"]: json.loads(Path(spec["out"]).read_text()) for spec in specs}
+    outs[devices[0].id]["result_file"] = json.loads(result.read_text())
+    return outs
 
 
 def _timed(recorded: list[tuple[str, str, str, float]]) -> dict[str, list[float]]:
@@ -311,48 +210,58 @@ def _timed(recorded: list[tuple[str, str, str, float]]) -> dict[str, list[float]
     return found
 
 
+def _same(result: dict[str, Any]) -> dict[str, Any]:
+    return {key: result[key] for key in ("state", "exit_code", "summary", "log", "tail", "reason")}
+
+
 @pytest.mark.parametrize("cpus", [1, 2])
 def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR0917 - the scene's fixtures
     hub: Any,
     live: LiveHub,
     scene: Moves,
-    machines: tuple[Machine, Machine],
+    databases: list[str],
     recorded: list[tuple[str, str, str, float]],
+    tmp_path: Path,
     cpus: int,
 ) -> None:
-    machine_a, machine_b = machines
-    a, b = Device(scene.short, machine_a), Device(scene.room, machine_b)
-    expected = {name: (0o755 if name in EXECUTABLE else 0o644, data) for name, data in WORKSPACE.items()}
+    a, b = scene.short, scene.room
 
     # two devices: A's quota is taken, B has room - the run goes to B, A and its session stay
     _, session = scene.task(state="working")
-    scene.desk.online(scene.short, QUOTA_TAKEN)
+    scene.desk.online(a, QUOTA_TAKEN)
     op = operation(scene, session)
-    two = _play(scene, live, a, b, session_id=session, op=op, cpus=cpus)
+    outs = _play(scene, live, tmp_path, databases, [a, b], session=session, op=op, cpus=cpus)
+    two = outs[a.id]["result"]
     assert two["state"] == "passed"
     assert two["resources"]["cpus"] == cpus
     ((target, state),) = scene.desk.rows(
         "SELECT target::text, state FROM hub.run_placement WHERE operation_id = %s", op
     )
-    assert (target, state) == (scene.room.id, "ended")
-    assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(scene.short.id,)]
+    assert (target, state) == (b.id, "ended")
+    assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
     assert scene.mark(session).target is None
-    assert len(machine_b.started) == 1
-    assert machine_a.started == []
-    assert _members(machine_b) == expected
+    assert (outs[b.id]["started"], outs[a.id]["started"]) == (1, 0)
+    assert outs[b.id]["members"] == EXPECTED
+    ((task,),) = scene.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    # B holds no session row and made its own task key through its own store; A's is another key: nothing was copied
+    assert outs[b.id]["sessions"] == 0
+    assert outs[b.id]["workvms"] == [["run", session, task, "deleted", "run_ended"]]
+    assert outs[a.id]["workvms"] == []
+    assert task in outs[b.id]["task_keys"]
+    assert task in outs[a.id]["task_keys"]
+    assert outs[a.id]["task_keys"][task] != outs[b.id]["task_keys"][task]
 
     # one device: B carries more work, A has room again - the same run on A, by the same path
-    machine_b.helper.applied.clear()
     _, session_one = scene.task(state="working")
-    busy(scene, scene.room, 3)
-    scene.desk.online(scene.short, ROOMY)
+    busy(scene, b, 3)
+    scene.desk.online(a, ROOMY)
     op_one = operation(scene, session_one)
-    one = _play(scene, live, a, b, session_id=session_one, op=op_one, cpus=cpus)
+    outs_one = _play(scene, live, tmp_path, databases, [a, b], session=session_one, op=op_one, cpus=cpus)
     ((target_one,),) = scene.desk.rows("SELECT target::text FROM hub.run_placement WHERE operation_id = %s", op_one)
-    assert target_one == scene.short.id
-    assert _same(one) == _same(two)
-    assert _members(machine_a) == expected
-    assert len(machine_b.started) == 1  # nothing more ran on B
+    assert target_one == a.id
+    assert _same(outs_one[a.id]["result"]) == _same(two)
+    assert outs_one[a.id]["members"] == EXPECTED
+    assert (outs_one[a.id]["started"], outs_one[b.id]["started"]) == (1, 0)
 
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
@@ -360,28 +269,36 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
     assert all(max(values) < BOUND for values in timed.values()), timed
 
 
-def test_a_target_that_refuses_the_vm_runs_nothing_anywhere(
+def test_a_refusing_target_hands_the_run_to_the_next_eligible_device(  # noqa: PLR0917 - the fixtures
     hub: Any,
     live: LiveHub,
     scene: Moves,
-    machines: tuple[Machine, Machine],
+    databases: list[str],
     recorded: list[tuple[str, str, str, float]],
+    tmp_path: Path,
 ) -> None:
-    """A's quota is taken, B's runner finds no room for the VM and refuses: the attempt ends `refused`, the run
-    waits visibly and ends without running - on neither device."""
-    machine_a, machine_b = machines
-    machine_b.free_mib = 1
-    a, b = Device(scene.short, machine_a), Device(scene.room, machine_b)
-    _, session = scene.task(state="working")
-    scene.desk.online(scene.short, QUOTA_TAKEN)
+    """A's quota is taken; B is the least occupied but its runner finds no room for the VM and refuses it; the hub
+    gives the run to C, which runs it - A and B run nothing, and the session stays on A."""
+    a, b = scene.short, scene.room
+    c = scene.device(ROOMY)
+    placed(scene, c)
+    _, session = scene.task(state="working", away=(c,))
+    busy(scene, c, 1, others=(c,))
+    scene.desk.online(a, QUOTA_TAKEN)
+    scene.desk.online(b, ROOMY)
+    scene.desk.online(c, ROOMY)
     op = operation(scene, session)
-    with pytest.raises(OperationFailed) as failed:
-        _play(scene, live, a, b, session_id=session, op=op, cpus=1, queue_seconds=4)
-    assert failed.value.code == "timeout"
-    assert [row[0] for row in scene.desk.rows("SELECT state FROM hub.run_placement WHERE operation_id = %s", op)] == [
-        "refused"
-    ]
-    assert machine_a.started == []
-    assert machine_b.started == []
+    outs = _play(
+        scene, live, tmp_path, databases, [a, b, c], session=session, op=op, cpus=1, refusing=frozenset({b.id})
+    )
+    assert outs[a.id]["result"]["state"] == "passed"
+    rows = scene.desk.rows(
+        "SELECT target::text, state, reason FROM hub.run_placement WHERE operation_id = %s ORDER BY created_at", op
+    )
+    assert [(target, state) for target, state, _reason in rows] == [(b.id, "refused"), (c.id, "ended")]
+    assert (outs[a.id]["started"], outs[b.id]["started"], outs[c.id]["started"]) == (0, 0, 1)
+    assert outs[c.id]["members"] == EXPECTED
+    assert outs[b.id]["workvms"] == []
+    assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(a.id,)]
     timed = _timed(recorded)
     assert all(max(values) < BOUND for values in timed.values()), timed

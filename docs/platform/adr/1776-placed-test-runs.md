@@ -56,6 +56,8 @@ No credential travels: vault items named by the run are opened by the target thr
 The session's device records the run's result before it acknowledges it; the target keeps the sealed result in its store until then, offers it again after its own restart, and deletes it once taken or after 30 minutes.
 The source bounds every wait: a transfer begun five times without success ends the run `transfer_failed`, an attempt running 300 s past its time limit ends it `vm_lost`, a result not taken within 300 s ends it `result_lost`.
 A restart of the session's device ends its placed run `error` (`restart`), as every run, and cancels the attempt at the hub.
+The target needs no session row and nothing from the source to run: it makes the task's key for its own scratch files in its own store on first use (`agent_runner.taskkeys`), and its existing wipe sweep asks the hub about every task it holds a key of (`agent_runner.taskwipe.wipe.Wiper.sweep`), so the task's wipe reaches it as well.
+Its kept result is sealed to the source's key, which the target does not hold; it goes once taken or at the latest after 30 minutes, not with the wipe.
 
 ### 7. The same run on one device and on two (V9)
 
