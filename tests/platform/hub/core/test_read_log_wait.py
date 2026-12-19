@@ -274,6 +274,33 @@ def test_once_the_lock_is_found_held_the_rest_waits_in_its_order(
     all_placed(hub_pool)
 
 
+def test_after_a_stored_batch_every_later_batch_is_stored_too(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lock is free, but the second of three windows has a first row that waits (its pass has not run): its batch
+    is stored to wait, and so is the third, though its first row has its place, so the repeat rows reach the chain in
+    the order the windows ended (Review 1 of #1807, pass 3)."""
+    monkeypatch.setattr(readwait, "BATCH", 1)
+    log = ReadLog(hub_pool)
+    placed, waits, later = (make_row(resource=resource) for resource in ("me", "me.devices", "me.agents"))
+    log.admit(placed)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, waits).result(timeout=10)
+    log.admit(later)
+    for row in (placed, waits, later):
+        log.admit(row)
+    every_pass = readwait.chain_all
+    monkeypatch.setattr(readwait, "chain_all", lambda *_args, **_kwargs: {})  # this sweep's pass finds the lock held
+    assert log.flush() == 3
+    assert [str(detail["action"]) for detail in waiting_repeats(hub_pool)] == ["read.me.devices", "read.me.agents"]
+    monkeypatch.setattr(readwait, "chain_all", every_pass)
+    readwait.chain_all(hub_pool)
+    assert [action for action, _repeats, _seq in repeats_of(hub_pool)] == [
+        "read.me",
+        "read.me.devices",
+        "read.me.agents",
+    ]
+    all_placed(hub_pool)
+
+
 def test_a_failed_batch_keeps_its_rows_and_the_committed_ones_are_not_written_again(
     hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:

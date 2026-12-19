@@ -421,22 +421,22 @@ class ReadLog:
     def _write_repeats(self, batch: list[_Window]) -> int:
         """Write the `audit.repeat` rows of `batch` in its order, at most `readwait.BATCH` per transaction: a batch
         whose first rows all have their place is appended in one insert while the audit lock is free
-        (`try_append_audits`, which answers at once); once the lock is found held, and for a batch with a first row
-        that waits, the rows are stored to wait for their place instead (`_store_repeats`, no lock), so every row is
-        written now and none waits in memory. The number written. A failed transaction puts its rows and the rest back
-        to the front of `_ended` in their order for the next call, and raises (ADR-1191: nothing here waits for the
-        lock)."""
+        (`try_append_audits`, which answers at once); once the lock is found held, or a batch has a first row that
+        waits, that batch and every later one are stored to wait for their place instead (`_store_repeats`, no lock),
+        so the rows reach the chain in the order the windows ended, every row is written now and none waits in memory.
+        The number written. A failed transaction puts its rows and the rest back to the front of `_ended` in their
+        order for the next call, and raises (ADR-1191: nothing here waits for the lock)."""
         written = 0
-        held = False
+        deferred = False  # a batch was stored to wait: every later one waits behind it, in its order
         while written < len(batch):
             chunk = batch[written : written + readwait.BATCH]
             try:
                 done = False
-                if not held and all(window.first_seq is not None for window in chunk):
+                if not deferred and all(window.first_seq is not None for window in chunk):
                     done = self._append_repeats(chunk)
-                    held = not done
                 if not done:
                     self._store_repeats(chunk)
+                    deferred = True
             except BaseException:
                 with self._lock:
                     self._ended = batch[written:] + self._ended
@@ -499,7 +499,5 @@ class ReadLog:
         repeats."""
         with self._lock:
             return sum(
-                1
-                for window in (*self._open.values(), *self._ended)
-                if window.repeats and not window.stored.is_set()
+                1 for window in (*self._open.values(), *self._ended) if window.repeats and not window.stored.is_set()
             )
