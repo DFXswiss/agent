@@ -8,7 +8,7 @@
 // the focus back on its button, and it closes when the focus leaves it or an entry is chosen.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { SHORT_ID } from '../calm/ShortId';
+import { SHORT_ID } from '../calm/shortIdLength';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { ConnectionBanner, useConnectionNote } from './ConnectionBanner';

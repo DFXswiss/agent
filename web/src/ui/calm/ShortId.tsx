@@ -8,9 +8,9 @@ import '../../core/i18n/lazy/calm';
 import { useI18n } from '../i18n';
 import { CopyButton } from './CopyButton';
 import { COPIED_MS } from './NameWithId';
+import { SHORT_ID } from './shortIdLength';
 
-/** How many characters of an ID are shown. */
-export const SHORT_ID = 8;
+export { SHORT_ID };
 
 const ID =
   '-my-3 inline-flex min-h-11 shrink-0 items-center rounded font-mono text-xs text-gray-600 hover:underline ' +
