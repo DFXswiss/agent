@@ -316,6 +316,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the first ten children of a task (calm pages C3); the full list is a windowed list on its sub-page',
   },
+  // WM-17: the full lists of the watchers and of the work logs are the WindowedLists task.watchers and task.worklogs
+  'src/ui/screens/task/work/TimeField.tsx': {
+    count: 3,
+    reason: 'the three figures of the time, the newest five work logs (calm pages C3) and the three ways of a log',
+  },
+  'src/ui/screens/task/work/WatchersField.tsx': {
+    count: 2,
+    reason:
+      'the first five watchers (calm pages C3) and the options of the person picker (the people of the workgroup)',
+  },
+  'src/ui/settings/sections/work-notifications/index.tsx': {
+    count: 1,
+    reason: 'one switch per preference key of the registry of notification kinds (a handful)',
+  },
   'src/ui/screens/task/glance/GlancePulls.tsx': {
     count: 1,
     reason:
@@ -585,6 +599,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/community/parts.tsx': {
     count: 1,
     reason: 'text and link pieces of one message (at most 2 000 characters, 14-community.md section 3)',
+  },
+  // WM-17: the pieces of a prompt around its mentions, and the people the mention picker shows (at most eight)
+  'src/ui/task-tabs/chat/MentionText.tsx': {
+    count: 1,
+    reason: 'the text and mention pieces of one prompt (a mention names at most 20 people)',
+  },
+  'src/ui/task-tabs/chat/Mentions.tsx': {
+    count: 1,
+    reason: 'the people the mention picker shows: at most eight, a search narrows them',
   },
   'src/ui/task-tabs/chat/LinkedText.tsx': {
     count: 1,

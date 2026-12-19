@@ -189,7 +189,9 @@ describe('the notification kinds of the hub in the web client', () => {
         expect(notifications[key], `${language} ${key}`).toBeTruthy();
       }
       // German without the sharp s, in the texts of this package (an older text of the catalog is not this package's)
-      const own = Object.entries(notifications).filter(([key]) => key.startsWith('text.work.') || key.startsWith('field.'));
+      const own = Object.entries(notifications).filter(
+        ([key]) => key.startsWith('text.work.') || key.startsWith('field.'),
+      );
       if (language === 'de') expect(JSON.stringify([own, watching])).not.toContain('ß');
     }
   });

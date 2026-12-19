@@ -130,6 +130,8 @@ export const VIEW_PATTERNS = {
     '/monitors/all',
     '/o/:org/t/:task/pulls',
     '/o/:org/t/:task/children',
+    '/o/:org/t/:task/watchers',
+    '/o/:org/t/:task/worklogs',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
