@@ -888,7 +888,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
-  - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/pulls/people`, PR-STALE-BY-PERSON)
+  - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/w/:wg/pulls/people`, PR-STALE-BY-PERSON)
   - Command: `pr list --wg|--org --by-person` (no new route: the breakdown comes with the open list of the pull-request links)
   - State: done
 - Action: pr-involved
