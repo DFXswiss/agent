@@ -71,7 +71,7 @@ export function TopicViewsBar({
 export function TopicShell() {
   const { org, topic } = useParams() as { readonly org: string; readonly topic: string };
   const { t, error } = useI18n();
-  const list = useTopicList(org);
+  const list = useTopicList(org, true);
   const prefixes = usePrefixes(org);
   const views = useServedViews();
   // the failure a retry answers: "Try again" stays (focusable, ignoring activation) while the topics are pulled again,
@@ -81,7 +81,13 @@ export function TopicShell() {
   if (found !== null) {
     const context: TopicViewContext = { org, topic, name: found.name, prefix: prefixes.get(topic) ?? null };
     return (
-      <div className="flex min-w-0 flex-col" data-testid="topic.shell" data-topic={topic}>
+      <div
+        className="flex min-w-0 flex-col"
+        data-testid="topic.shell"
+        data-topic={topic}
+        // the topics and their prefixes of this visit are read (06-web.md section 12.2a)
+        data-read={list.status === 'ready'}
+      >
         <TopicViewsBar context={context} views={views} />
         <Outlet context={context} />
       </div>

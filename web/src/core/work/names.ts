@@ -16,7 +16,7 @@ import type { ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isRecord } from '../registry';
-import { pullOnce, type TasksContext } from '../tasks/pull';
+import { pullEvents, pullOnce, type TasksContext } from '../tasks/pull';
 
 export const TOPIC_KEY_KIND = 'topic.key';
 export const TYPE_KIND = 'type.profile';
@@ -115,6 +115,13 @@ export const orgSealed =
  */
 export function loadWorkNames(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
+}
+
+/** Reads the key prefixes of the topics of `org` again (newest pages first): at every visit of a page that shows them -
+ *  the list of topics and the shell of a topic (WM-18; 06-web.md section 12.2a). Only while the hub has work management
+ *  on and only for a reader of the organization's scope. */
+export function readTopicKeys(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KEY_KIND], pages: NAME_PAGES });
 }
 
 /** The name of a resolution of the organization (ADR-906 section 1): read only by the status button (WM-08). */

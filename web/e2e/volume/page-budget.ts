@@ -29,6 +29,14 @@ export const HELD: ReadonlyMap<string, string> = new Map([
   // yet: its visit reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's
   // events), and side by side at the hub each of them takes 48 to 58 ms (#1395)
   ['route:/o/:org/t/:task/children', '[data-testid="task.children.page.rows"] [data-testid="task.children.item"]'],
+  // the navigation of work management (WM-18): the topics and their key prefixes, read again at every visit side by
+  // side (`GET /v1/scopes/{org}/events` of `topic.profile` and of `topic.key`); each page marks the end of that read
+  ['route:/o/:org/topics', '[data-testid="topics"][data-read="true"] [data-testid="topics.list.item"]'],
+  [
+    'route:/o/:org/topics/all',
+    '[data-testid="topics.page"]:has([data-testid="topics.page.read"][data-read="true"]) [data-testid="topics.item"]',
+  ],
+  ['route:/o/:org/topics/:topic', '[data-testid="topic.shell"][data-read="true"] [data-testid="topic.summary.prefix"]'],
 ]);
 
 /** The light page of the shell an in-app visit starts from (never the measured page itself). */

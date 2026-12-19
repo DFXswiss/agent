@@ -2539,7 +2539,8 @@ of work management").
   `web/src/ui/shell/header/work.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts` and
   `capture.ts`.
   No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls, in
-  these places, `GET /v1/workgroups/{wg}/tasks` with `query` (`number = n`, one request per readable workgroup),
+  these places, `GET /v1/orgs/{org}/tasks/counts` with `query` (`number = n`) and `group=workgroup` and then
+  `GET /v1/workgroups/{wg}/tasks` with the same `query` of the one workgroup it names (two requests at most),
   `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form,
   `GET /v1/orgs/{org}/topics/{topic}/types` and `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
 - *The extension point of the views of a topic.*
@@ -2576,9 +2577,11 @@ of work management").
   6. The type is a native select in the form: choosing writes nothing until "Capture task", so WM-08's rule against a
      select (a field that writes on every step) does not apply; the parent is chosen in the parent picker of the task
      page, which serves both (`ParentPicker`).
-  7. The topics are the sealed `topic.profile` events pulled once per sign-in, as the capture form has always read
-     them; the topic pages are measured by the volume gate (`e2e/volume/topics.spec.ts`, the data set's 60 topics) but
-     not held to the page budget of 06-web.md §12.2a, whose check needs a hub read at every visit.
+  7. The list of topics, its full list and the shell of a topic read the topics (`topic.profile`) and their key
+     prefixes (`topic.key`) again at every visit, side by side, as 06-web.md §12.2a asks of a page ("The page reads
+     everything it shows again at every visit"), and mark when that read is back (`data-read`); the three pages are held
+     to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
+     set's 60 topics). The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
   header item do not render, nothing of this package is read, and the capture form is as before (type and parent are

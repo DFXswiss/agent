@@ -63,25 +63,38 @@ describe('the header search', () => {
     expect(heldByNumber(t.store.getState(), t.org, 6)).toBeNull();
   });
 
-  it('asks every readable workgroup for a number once and takes the one that holds it', async () => {
+  it('finds a number in two requests at most: the count grouped by workgroup, then that workgroup', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK, number: 5, wg_id: WG2 });
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+    const counts = `GET /v1/orgs/${t.org}/tasks/counts`;
+    const grouped = (values: unknown[]) => ({ total: 1, groups: { field: 'workgroup', values, complete: true } });
+    t.client.on(counts, () => grouped([{ value: WG2, count: 1 }]));
     t.client.on(`GET /v1/workgroups/${WG2}/tasks`, () => ({ tasks: [row], next_before: null }));
-    expect(await findByNumber(t.context, [t.wg, WG2], 5)).toBe(TASK);
+    expect(await findByNumber(t.context, t.org, 5)).toBe(TASK);
+    const counted = new URL(t.client.of(counts)[0]!.target, 'https://x').searchParams;
+    expect(JSON.parse(counted.get('query')!)).toEqual(JSON.parse(numberQuery(5)));
+    expect(counted.get('group')).toBe('workgroup');
     const asked = new URL(t.client.of(`GET /v1/workgroups/${WG2}/tasks`)[0]!.target, 'https://x').searchParams;
     expect(JSON.parse(asked.get('query')!)).toEqual(JSON.parse(numberQuery(5)));
     expect(asked.get('limit')).toBe('1');
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
-    // none of them holds it: none
+    expect(t.client.calls).toHaveLength(2);
+    // no workgroup holds one the reader reads: one request, none
+    t.client.on(counts, () => grouped([{ value: null, count: 0 }, 'bad', { value: WG2, count: 0 }]));
+    expect(await findByNumber(t.context, t.org, 5)).toBeNull();
+    expect(t.client.calls).toHaveLength(3);
+    // the workgroup's list answers no row meanwhile: none
+    t.client.on(counts, () => grouped([{ value: WG2, count: 1 }]));
     t.client.on(`GET /v1/workgroups/${WG2}/tasks`, () => ({ tasks: [], next_before: null }));
-    expect(await findByNumber(t.context, [t.wg, WG2], 5)).toBeNull();
-    expect(await findByNumber(t.context, [], 5)).toBeNull();
-    // a workgroup that fails fails the search - never "no such task" over a list not read
-    t.client.on(`GET /v1/workgroups/${WG2}/tasks`, () => {
+    expect(await findByNumber(t.context, t.org, 5)).toBeNull();
+    // an answer out of form and a failure fail the search - never "no such task"
+    for (const body of [{ total: 1 }, { groups: { field: 'topic', values: [] } }, { groups: { field: 'workgroup' } }, null]) {
+      t.client.on(counts, () => body);
+      await expect(findByNumber(t.context, t.org, 5)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+    t.client.on(counts, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(findByNumber(t.context, [t.wg, WG2], 5)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(findByNumber(t.context, t.org, 5)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 

@@ -1223,7 +1223,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: work-navigation
   - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
-    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (the task list of each readable workgroup with `query`), a title (the task overview's title search);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search);
     "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done

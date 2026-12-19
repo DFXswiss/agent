@@ -52,7 +52,8 @@ function useItems(org: string): {
   readonly list: TopicList & { readonly retry: () => void };
   readonly items: TopicItem[];
 } {
-  const list = useTopicList(org);
+  // the topics and their prefixes are read again at every visit (06-web.md section 12.2a)
+  const list = useTopicList(org, true);
   const prefixes = usePrefixes(org);
   return { list, items: list.topics.map((topic) => ({ ...topic, org, prefix: prefixes.get(topic.id) ?? null })) };
 }
@@ -105,7 +106,11 @@ export function TopicsScreen() {
   const { t } = useI18n();
   const { list, items } = useItems(org);
   return (
-    <Page head={<PageHead title={t('worknav.topics.title')} testId="topics.head" />} testId="topics">
+    <Page
+      head={<PageHead title={t('worknav.topics.title')} testId="topics.head" />}
+      testId="topics"
+      data={{ 'data-read': String(list.status === 'ready') }}
+    >
       <p className="text-sm text-theme-text-body">{t('worknav.topics.intro')}</p>
       {items.length === 0 ? (
         <NoTopics list={list} />
@@ -151,6 +156,8 @@ export function TopicsAllScreen() {
       text={(item) => `${item.prefix ?? ''} ${item.name}`}
       ready={list.status === 'ready' || items.length > 0}
       testId="topics.page"
+      // the mark that this visit's read is back (06-web.md section 12.2a); it shows nothing
+      intro={<span hidden data-testid="topics.page.read" data-read={list.status === 'ready'} />}
       rowAttributes={(item) => ({ 'data-testid': 'topics.item', 'data-topic': item.id })}
       empty={<NoTopics list={list} />}
     />

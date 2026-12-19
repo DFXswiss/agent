@@ -5149,8 +5149,9 @@ and nothing of it is read.
   as a link to its shell, and "Show all topics" to `/o/:org/topics/all`, the full list in the sub-page shell (list id
   `topics`) with a search over key prefix and name.
   A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
-  are opened by the reader's client, pulled once per sign-in like the topics of the capture form; the landing page
-  states no number (D-906-11, cases 2 and 5: the full list counts and searches what the reader opened).
+  are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
+  side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
+  topics of the capture form; the landing page states no number (D-906-11, cases 2 and 5: the full list counts and searches what the reader opened).
   A reader who cannot open the organization's sealed events has no topic (invariant 16).
   A new topic is created in the capture form ("New topic"), as before.
 - **The shell of a topic.**
@@ -5176,8 +5177,10 @@ and nothing of it is read.
 - **The header search** (`web/src/ui/work/HeaderWork.tsx`, `web/src/core/work/search.ts`).
   A combobox in the header (from `sm`; below it an icon button that opens the same field in the dialog): a key is
   resolved through the hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, then `GET /v1/tasks/{task}`), a number
-  (`12`, `#12`) through the hub's query `number = 12` on the task list of every workgroup the reader reads, one request
-  each; the task found is the one option and opens with Enter or a click.
+  (`12`, `#12`) through the hub's query `number = 12` in two requests at most, whatever the number of the reader's
+  workgroups: the organization's count grouped by workgroup (`GET /v1/orgs/{org}/tasks/counts?query=…&group=workgroup`)
+  names the one workgroup that holds it, and that workgroup's task list with the same query names the task (a row the
+  store holds already needs no request); the task found is the one option and opens with Enter or a click.
   A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2).
   A title - and a key or a number that found nothing - offers the title search of the task overview
   (`/o/:org/tasks#q=<text>`, §5.1a), the one place that searches titles: the header search jumps, the overview's search
@@ -5337,6 +5340,7 @@ A page enters `HELD` with the pull request that brings it under the bound, with 
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The list of topics, its full list and the shell of a topic (`route:/o/:org/topics`, `route:/o/:org/topics/all`, `route:/o/:org/topics/:topic`) are held with work management on (WM-18): each visit reads the topics and their key prefixes again, side by side, and the check waits for the page's mark `data-read` and a topic (§12.1a).
 The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**

@@ -13,10 +13,9 @@
 //
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`).
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { TaskRow } from '../../core/store/slices/tasks';
-import { readableWorkgroups } from '../../core/tasks/overview';
 import { sendErrorCode } from '../../core/tasks/send';
 import { classifySearch, findByNumber, heldByNumber, overviewSearchPath, SEARCH_MAX } from '../../core/work/search';
 import { LiveRegion } from '../a11y/LiveRegion';
@@ -24,7 +23,6 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { Sheet } from '../responsive/Sheet';
 import { useKeyLookup } from '../screens/task/work/useKeyLookup';
-import { useOrgView } from '../screens/tasks/hooks';
 import { HEADER_ICON_BUTTON, ShellIcon } from '../shell/icons';
 import { useAppEnv } from '../shell/context';
 import { useWorkNames } from './hooks';
@@ -41,21 +39,17 @@ type Numbered = { readonly number: number } & (
   { readonly status: 'found'; readonly task: string | null } | { readonly status: 'error'; readonly code: string }
 );
 
-/** The task with the number `number` (null for no number): the store's row, else the hub's answer. */
+/** The task with the number `number` (null for no number): the store's row, else the hub's answer (two requests at
+ *  most, `findByNumber`). */
 function useNumberLookup(org: string, number: number | null): Numbered | null {
   const { app } = useAppEnv();
-  const { state, userId } = useOrgView(org);
-  const wgs = useMemo(
-    () => (state === null || userId === null ? [] : readableWorkgroups(state, userId)),
-    [state, userId],
-  );
   const [found, setFound] = useState<Numbered | null>(null);
   useEffect(() => {
     if (number === null) return;
     const held = heldByNumber(app.store.getState(), org, number);
     let live = true;
     const timer = setTimeout(() => {
-      (held !== null ? Promise.resolve(held.task_id) : findByNumber(app.tasks, wgs, number)).then(
+      (held !== null ? Promise.resolve(held.task_id) : findByNumber(app.tasks, org, number)).then(
         (task) => live && setFound({ number, status: 'found', task }),
         // a failed read is said as a failure, never as "no task"
         (failure: unknown) => live && setFound({ number, status: 'error', code: sendErrorCode(failure) }),
@@ -65,7 +59,7 @@ function useNumberLookup(org: string, number: number | null): Numbered | null {
       live = false;
       clearTimeout(timer);
     };
-  }, [app, org, number, wgs]);
+  }, [app, org, number]);
   return number !== null && found?.number === number ? found : null;
 }
 

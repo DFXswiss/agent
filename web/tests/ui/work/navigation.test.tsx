@@ -148,6 +148,24 @@ describe('the list of topics', () => {
     expect(screen.getByTestId('topics.page.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
   });
 
+  it('reads the topics and their prefixes again at every visit of a page, and marks when the read is back', async () => {
+    const { t } = await world();
+    const keyReads = () =>
+      t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes('topic.key')).length;
+    await mount(t, `/o/${t.org}/topics`);
+    await waitFor(() => expect(screen.getByTestId('topics')).toHaveAttribute('data-read', 'true'));
+    expect(topicPulls(t)).toBe(1);
+    cleanup();
+    await mount(t, `/o/${t.org}/topics/all`);
+    await waitFor(() => expect(screen.getByTestId('topics.page.read')).toHaveAttribute('data-read', 'true'));
+    cleanup();
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'true'));
+    // three visits, three reads of the topics and of their prefixes
+    expect(topicPulls(t)).toBe(3);
+    expect(keyReads()).toBeGreaterThanOrEqual(3);
+  });
+
   it('searches the full list by key prefix and name', async () => {
     const { t } = await world();
     await mount(t, `/o/${t.org}/topics/all#q=sec`);

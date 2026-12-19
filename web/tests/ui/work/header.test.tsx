@@ -60,6 +60,12 @@ async function world(on: boolean | null = true) {
       return { tasks: number === 21 ? [epic] : [], next_before: null };
     return { tasks: [epic], next_before: null };
   });
+  // the count of a number grouped by workgroup: the world's workgroup holds every number but 5
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+    const where = JSON.parse(new URL(target, 'https://x').searchParams.get('query')!).where as { value?: unknown };
+    const values = where.value === 5 ? [] : [{ value: t.wg, count: 1 }];
+    return { total: values.length, groups: { field: 'workgroup', values, complete: true } };
+  });
   return { t, epic };
 }
 
@@ -175,6 +181,7 @@ describe('the header search', () => {
     type('#21');
     await waitFor(() => expect(options()).toHaveLength(1));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
     expect(options()[0]).toHaveTextContent('Open SEC-21 Checkout');
     fireEvent.click(options()[0]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${E1}`));
@@ -186,7 +193,9 @@ describe('the header search', () => {
     await waitFor(() =>
       expect(screen.getByTestId('work.search.status')).toHaveTextContent('No task #5 that you can read.'),
     );
-    expect(second.t.client.of(`GET /v1/workgroups/${second.t.wg}/tasks`)).toHaveLength(1);
+    // one request, whatever the reader's workgroups: the count names none
+    expect(second.t.client.of(`GET /v1/orgs/${second.t.org}/tasks/counts`)).toHaveLength(1);
+    expect(second.t.client.of(`GET /v1/workgroups/${second.t.wg}/tasks`)).toHaveLength(0);
     expect(options()).toHaveLength(1);
     second.t.client.on(`GET /v1/workgroups/${second.t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
@@ -197,8 +206,13 @@ describe('the header search', () => {
     // a task the hub named that the store no longer holds (a sign-out meanwhile) is offered no more
     const late = taskRow(second.t, { task_id: S1, number: 8 }) as TaskRow;
     second.t.client.on(`GET /v1/workgroups/${second.t.wg}/tasks`, () => ({ tasks: [late], next_before: null }));
+    const before = second.t.client.calls.length;
     type('8');
     await waitFor(() => expect(options()).toHaveLength(1));
+    // two requests: the count, then the one workgroup it named
+    expect(
+      second.t.client.calls.slice(before).map((call) => `${call.method} ${call.target.split('?')[0]}`),
+    ).toEqual([`GET /v1/orgs/${second.t.org}/tasks/counts`, `GET /v1/workgroups/${second.t.wg}/tasks`]);
     act(() =>
       second.t.store.update('tasks', (tasks) => {
         const { [S1]: _gone, ...rest } = tasks.tasks;

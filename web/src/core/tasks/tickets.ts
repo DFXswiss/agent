@@ -38,7 +38,7 @@ import { byCodePoints, codePoints, stripped } from './fields';
 import { rowStatus } from './filters';
 import { settled, writeOrgEvent } from './org-events';
 import type { TasksContext } from './pull';
-import { pullOnce } from './pull';
+import { pullEvents, pullOnce } from './pull';
 import { queued } from './queue';
 import { ensureDevice, loadTask, prepareFollowUp, SendError, sealWg, sendFollowUp } from './send';
 
@@ -491,6 +491,12 @@ export const selectTopics =
 /** Pulls the topics of `org` once per sign-in (newest pages first). */
 export function loadTopics(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
+}
+
+/** Reads the topics of `org` again (newest pages first): at every visit of a page whose content they are - the list of
+ *  topics and the shell of a topic (WM-18; 06-web.md section 12.2a: a page reads what it shows at every visit). */
+export function readTopics(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KIND], pages: TOPIC_PAGES });
 }
 
 /**
