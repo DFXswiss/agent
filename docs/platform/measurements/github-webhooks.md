@@ -37,7 +37,12 @@ The database, filled before the hub starts:
   A `push` to `develop` reads all 1,000 open pull requests into it; a `check_run` of the head of pull request 500 writes the check and computes that pull request's CI again.
 - The read timing seed gives all 1,000 pull requests of a repository one head SHA; `measure.py` gives each pull request a head of its own (`HEADS`), as in production, where a head belongs to one pull request.
 
-The cases, 100 requests each unless named: first 20 `push` deliveries of 4 KiB right after the start (`warm`, measured and counted like every other); then `push`, `pull_request`, `check_run` and `issue_comment` with bodies of 4 KiB, 32 KiB, 256 KiB and exactly `MAX_BODY` (1 MiB), one after the other with a pause of 40 ms after each answer; a refused signature (4 KiB, 1 MiB), a replay of a stored 1 MiB delivery, 20 bodies of 1 MiB + 1 B and 20 of 4 MiB; then bursts as GitHub sends them after a CI run: 10 rounds of 16 `check_run` deliveries of 4 KiB at once and 10 rounds of 4 of 1 MiB at once.
+The cases, 100 requests each unless named:
+
+- First 20 `push` deliveries of 4 KiB right after the start (`warm`, measured and counted like every other).
+- Then `push`, `pull_request`, `check_run` and `issue_comment` with bodies of 4 KiB, 32 KiB, 256 KiB and exactly `MAX_BODY` (1 MiB), one after the other with a pause of 40 ms after each answer.
+- A refused signature (4 KiB, 1 MiB), a replay of a stored 1 MiB delivery, 20 bodies of 1 MiB + 1 B and 20 of 4 MiB.
+- Then bursts as GitHub sends them after a CI run: 10 rounds of 16 `check_run` deliveries of 4 KiB at once and 10 rounds of 4 of 1 MiB at once.
 
 ## Results
 
