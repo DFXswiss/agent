@@ -15,10 +15,11 @@ them:
 - `ci_cancel`: the runs of the head the pull request left (`View.previous_head`), and of the head of a closed or
   merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves), and
   never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork). The attempt names the
-  reason: a cancel for a moved head keeps the plain attempt (the open cycle alone), the cancel of a closed or merged
-  pull request adds `pull_closed` or `pull_merged`, so the two cancels of one head are two records. Both add
-  `return<n>` for a head the branch left `n` times before (`View.left`), so a head the branch returns to and leaves
-  again (A, B, A, C), or closes on (A, B, A, closed), gets a new cancel.
+  reason: a cancel for a moved head names the departure alone - `return<n>` for a head the branch left `n` times
+  before (`View.left`, every departure of every open cycle), so a reopen never cancels the same departure again - and
+  the cancel of a closed or merged pull request adds its open cycle, `pull_closed` or `pull_merged` and the same
+  `return<n>`, so the two cancels of one head are two records, and a head the branch returns to and leaves again (A,
+  B, A, C), or closes on (A, B, A, closed), gets a new cancel.
 - `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
   coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
@@ -36,9 +37,9 @@ them:
   carried out: one dispatch more, also when a run of the head was seen before and is gone (cancelled or deleted). A
   second wait of `CI_WAIT_SECONDS` after the recovery was carried out asks a person (`ask`, `ci_lost`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about.
-  `ci_cancel`, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view (`View.cycle`) in their
-  attempt and in their detail `cycle`: a pull request closed (its runs cancelled) and reopened on the same head gets a
-  new dispatch, recovery and cancel.
+  The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
+  (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
+  cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
@@ -226,7 +227,8 @@ def plan(
     own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
     cycle = cycle_attempt(view)
     if view.previous_head is not None and own_branch:
-        attempt = cycle + _returned(view.left.count(view.previous_head) - 1)
+        # one key per departure: `left` holds every departure of every cycle, so a reopen never cancels it again
+        attempt = _returned(view.left.count(view.previous_head) - 1)
         want("ci_cancel", view.previous_head, attempt=attempt, reason="head_moved", cycle=str(view.cycle))
     if view.state != "open":
         if own_branch:

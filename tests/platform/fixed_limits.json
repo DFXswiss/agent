@@ -360,6 +360,9 @@
    "MAX_ACTION": "size",
    "SEQ_MAX": "integer"
   },
+  "src/agent_hub/audit/readwait.py": {
+   "STATUS_LIMIT": "page"
+  },
   "src/agent_hub/auth/ceremonies.py": {
    "MAX_AUDIT_REFERENCE": "size"
   },
@@ -799,6 +802,9 @@
   },
   "src/agent_hub/models/limits.py": {
    "LIMIT_KEY": "integer"
+  },
+  "src/agent_hub/models/pending.py": {
+   "RETRY_MAX_SECONDS": "time"
   },
   "src/agent_hub/subscriptions/summary.py": {
    "MAX_AHEAD_S": "time"

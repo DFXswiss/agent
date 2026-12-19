@@ -2,6 +2,7 @@
  "files": {
   "guest/test_transcribe.py": 19.2,
   "hub/attention/test_volume.py": 61.9,
+  "hub/audit/test_readwait_timing.py": 45.0,
   "hub/audit_api/test_verify_timing.py": 47.5,
   "hub/auth/test_approval_passkeys_timing.py": 96.0,
   "hub/autofix/test_autofix_timing.py": 106.6,
@@ -47,6 +48,7 @@
   "hub/operations/test_dispatch_volume.py": 51.7,
   "hub/prflow/test_live_timing.py": 4.8,
   "hub/prflow/test_shadow_timing.py": 8.7,
+  "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,
  "hub/pulls/routes/test_open_counts_device_load_timing.py": 9.0,
   "hub/pulls/routes/test_pull_overview_timing.py": 23.6,
   "hub/pulls/routes/test_pulls_read_timing.py": 112.3,

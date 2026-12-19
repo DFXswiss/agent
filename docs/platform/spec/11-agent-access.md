@@ -479,6 +479,11 @@ An
 access key (`key.<hex>`) is not a delegated agent: it is the account's own method and has every route of a browser
 session.
 
+**Local agents and the hosted orchestrator** ([E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)).
+For the same user, every platform action is available alike to a locally connected agent, whatever program runs it, and to the hosted orchestrator (§11a), with the same capabilities, scope, approval requirements and results.
+The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
+Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
+
 ## 7. Audit
 Actions (new): `agent.confirm` (actor user, target agent), `agent.claim` (actor user, `agent_id` set), `agent.revoke`
 (actor user); read resources `me.agents`, `agent.me`, `agent.handover`.
@@ -1552,6 +1557,7 @@ and, for a picture or file it passes on (ADR-908), `PUT /v1/workgroups/{wg}/atta
 is sent with every start of the agent, also a resume.
 The harness block "Hosted orchestrator" names the fixed
 instructions.
+This paragraph still describes the limit of ADR-320 section 3, which [ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) replaced; the target is full parity with the user's locally connected agents ([E-91](../KONZEPT.md#e-91)), and every difference left is a gap of [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 4 (G3, G4).
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`

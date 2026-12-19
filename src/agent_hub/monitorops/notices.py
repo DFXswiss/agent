@@ -341,20 +341,17 @@ def delivered(connection: Connection, key: UUID, listed_ids: list[UUID], device:
     docstring). The caller checked that the key's owner's live orchestrator session is the device's
     (`agent_hub.notices.monitor.outcome`, `serving_of`). `404 not_found` for an unknown ID, items of several owners or a
     key outside the list; a repeat changes nothing; audited `monitor.notice` per listed notice and `monitor.message`
-    per listed message."""
+    per listed message.
+
+    The items are read without a lock first (`_listed_rows`): a repeat, whose items are all delivered, takes no row
+    lock, so its transaction gets no transaction ID and its commit waits for no flush of the write-ahead log
+    (ADR-1191). A delivered notice or message never becomes open again, so that answer holds. Only a report with an
+    open item reads them again locked before it writes: a second report of the same items waits for the first and then
+    finds them delivered."""
     ids = sorted(set(listed_ids))
-    found = connection.execute(
-        "SELECT n.id, n.owner_id, n.delivered_at, n.event, n.ordered_at, t.id, t.org_id, t.wg_id, t.owner_id, t.state,"
-        " t.state_reason FROM hub.monitor_notice n JOIN hub.task t ON t.id = n.task_id WHERE n.id = ANY(%s::uuid[])"
-        " ORDER BY n.ordered_at, n.id FOR UPDATE OF n",
-        (ids,),
-    ).fetchall()
-    held = messages.orchestrator_rows(connection, ids)
-    owners = {row[1] for row in found} | {row[1] for row in held}
-    if key not in ids or len(found) + len(held) != len(ids) or len(owners) != 1:
-        raise HubError("not_found")
-    listed = [row for row in found if row[2] is None]
-    open_messages = [row[0] for row in held if row[2] is None]
+    listed, open_messages = _listed_rows(connection, key, ids, lock=False)
+    if listed or open_messages:
+        listed, open_messages = _listed_rows(connection, key, ids, lock=True)
     if not listed and not open_messages:
         unchanged()
         return
@@ -371,6 +368,27 @@ def delivered(connection: Connection, key: UUID, listed_ids: list[UUID], device:
         rows += messages.orchestrator_delivered(connection, open_messages, device, key, now)
     append_audits(connection, rows)  # one lock and one insert for every row (ADR-1191, ADR-1316 P4)
 
+
+def _listed_rows(
+    connection: Connection, key: UUID, ids: list[UUID], *, lock: bool
+) -> tuple[list[tuple[Any, ...]], list[UUID]]:
+    """The undelivered notices among `ids` with their task's row, and the IDs of the open orchestrator messages among
+    them; with `lock` the notices' and messages' rows are taken (`delivered`). `404 not_found` for an unknown ID, items
+    of several owners or a key outside the list."""
+    found = connection.execute(_LISTED + (" FOR UPDATE OF n" if lock else ""), (ids,)).fetchall()
+    held = messages.orchestrator_rows(connection, ids, lock=lock)
+    owners = {row[1] for row in found} | {row[1] for row in held}
+    if key not in ids or len(found) + len(held) != len(ids) or len(owners) != 1:
+        raise HubError("not_found")
+    return [row for row in found if row[2] is None], [row[0] for row in held if row[2] is None]
+
+
+_LISTED = (
+    "SELECT n.id, n.owner_id, n.delivered_at, n.event, n.ordered_at, t.id, t.org_id, t.wg_id, t.owner_id, t.state,"
+    " t.state_reason FROM hub.monitor_notice n JOIN hub.task t ON t.id = n.task_id WHERE n.id = ANY(%s::uuid[])"
+    " ORDER BY n.ordered_at, n.id"
+)
+"""The listed notices of a report with their task's row (`_listed_rows`)."""
 
 _DELIVER = (
     "WITH l (notice, task, ordered) AS (SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::timestamptz[])),"

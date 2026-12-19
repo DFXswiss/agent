@@ -17,10 +17,10 @@ import pytest
 from agent_hub.agents import combinations
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, limits, moves, occasions
+from agent_hub.models import access, limits, moves, pending
 from agent_hub.models.access import Order
 from agent_hub.scheduler import settings
-from agent_hub.sessions.effects import Effects
+from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
 
@@ -191,16 +191,10 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     renewed_before = {session: _renewed_rows(keys, session) for session in (codex, claude, other)}
     assert renewed_before == {codex: 0, claude: 0, other: 0}
     now = _wait(keys, 1)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        occasions.credential(
-            connection,
-            UUID(keys.bill.scene.writer.id),
-            f"{FAMILY}_subscription",
-            now,
-            config=keys.hub.config,
-            effects=Effects(),
-            notices=[],
-        )
+    writer = UUID(keys.bill.scene.writer.id)
+    left(
+        keys, lambda connection, effects: pending.credential(connection, effects, writer, f"{FAMILY}_subscription", now)
+    )
     assert _held(keys, second) == [("blocked", None, now)]
     assert _held(keys, first)[-1] == ("blocked", None, None)
     # the session kept its order through the block and runs on the stored record

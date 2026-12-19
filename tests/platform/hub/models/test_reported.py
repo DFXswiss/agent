@@ -2,9 +2,11 @@
 refusal of its order, a reading of a subscription or of the token files - makes the hub decide again for the sessions
 concerned, but never inside the outbox push that reports it. The push holds the lock of the audit chain (its events
 are stored first, an earlier item wrote an audit row), a decision made again locks the task rows of other sessions,
-and every other writer of a session takes the task row first: the handler keeps the fact and leaves the decision to
-`agent_hub.models.occasions.reported`, which the route runs after the commit in a transaction of its own. Through the
-real route `POST /v1/device/outbox` and a real PostgreSQL; the locks are read from `pg_locks`."""
+and every other writer of a session takes the task row first: the handler keeps the fact and one open row per session
+(`agent_hub.models.pending`), which the notification worker decides right after the answer, one session per
+transaction of its own (in a test at once after the call, `tests.platform.hub.conftest.inline_decisions`). Through the
+real route
+`POST /v1/device/outbox` and a real PostgreSQL; the locks are read from `pg_locks`."""
 
 from __future__ import annotations
 
@@ -230,33 +232,34 @@ def test_a_decision_that_fails_after_the_push_keeps_the_fact_and_the_other_decis
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The push is committed before the hub decides again: a decision that fails never turns the stored fact into an
-    error of the push, and the decisions of the other items are still made."""
+    error of the push, and the decisions of the other sessions are still made."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     one, _order = _placed(keys)
     other, _order = _placed(keys)
     assert (_current(keys, one)[3], _current(keys, other)[3]) == (first, first)
-    real, fails = occasions.reported, ["the hub's own state"]
+    real, fails = access.decide_again, ["the hub's own state"]
 
-    def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
-        if fails:
+    def decide_again(connection: Any, sessions: Sequence[UUID], now: datetime, **options: Any) -> list[UUID]:
+        if [str(session) for session in sessions] == [one] and fails:
             raise RuntimeError(fails.pop())
-        return real(context, sessions, now, trigger=trigger)
+        return real(connection, sessions, now, **options)
 
-    monkeypatch.setattr(occasions, "reported", reported)
+    monkeypatch.setattr(access, "decide_again", decide_again)
     refusal = ("access_refused", {"session_id": other, "seq": 1, "reason": "sealed_use"})
-    with caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
+    with caplog.at_level(logging.WARNING, logger="agent_hub.scheduler"):
         assert _report(keys, keys.device, _observation(keys, one, "403"), refusal) == [("ok", None)] * 2
-    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
-    # the block is kept; the decision of the observation failed, so the first session has its order still, and the
-    # decision of the refusal was made: the other session moved
+    failed = [record.getMessage() for record in caplog.records if "pending_failed" in record.getMessage()]
+    assert failed == [f"access.pending_failed session={one} trigger=observation error=RuntimeError"]
+    # the block is kept; the decision of the first session failed, so it has its order still, and the decisions of
+    # the other session were made: it moved with the observation, and the refusal kept its new order
     with keys.hub.pool.connection() as connection:
         held = limits.of(connection, first, _now(keys))
     assert held is not None
     assert held.kind == limits.BLOCKED
     assert _current(keys, one)[:4] == (1, "subscription", SHARED, first)
     assert _current(keys, other)[:4] == (2, "subscription", SHARED, second)
-    assert _log(keys, other)[-1][1] == "refusal"
+    assert _log(keys, other)[-1][1] == "observation"
     # the next fact about the access decides again for the session that was left
     keys.hub.clock.advance(1)
     meter = keys.bill.meter
@@ -279,14 +282,15 @@ def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_
     assert order == Order("subscription", "own")
     keys.hub.clock.advance(1)
 
-    def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: str) -> list[UUID]:
+    def decide_again(*_args: Any, **_options: Any) -> list[UUID]:
         raise RuntimeError("the hub's own state")
 
     refusal = ("access_refused", {"session_id": session, "seq": 1, "reason": "unreadable"})
-    with monkeypatch.context() as patch, caplog.at_level(logging.ERROR, logger="agent_hub.outbox"):
-        patch.setattr(occasions, "reported", reported)
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING, logger="agent_hub.scheduler"):
+        patch.setattr(access, "decide_again", decide_again)
         assert _report(keys, keys.device, refusal) == [("ok", None)]
-    assert [record.getMessage() for record in caplog.records] == ["a write after an outbox push failed"]
+    failed = [record.getMessage() for record in caplog.records if "pending_failed" in record.getMessage()]
+    assert failed == [f"access.pending_failed session={session} trigger=refusal error=RuntimeError"]
     # the refusal is kept, the session has the refused order still
     with keys.hub.pool.connection() as connection:
         assert limits.refused(connection, limits.own_key(writer), UUID(keys.device.id), _now(keys)) is not None
