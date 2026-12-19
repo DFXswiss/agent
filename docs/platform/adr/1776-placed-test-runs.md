@@ -63,7 +63,9 @@ No credential travels: vault items named by the run are opened by the target thr
 
 The session's device records the run's result before it acknowledges it; the target keeps the sealed result in its store until then, offers it again after its own restart, and deletes it once taken or after 30 minutes.
 A report of `ended` the hub did not confirm (it was away) is sent again before every offer of the result.
-The hub, not a device, decides how long a run waits and how often it is tried: an attempt that stays accepted for the transfer window (1 h) without starting ends `lost` (`transfer_timeout`) and the run is placed again; after five attempts that ended before their start the ticket ends `impossible` (`wait`); a result is open for 30 minutes after the end, after which the hub answers `result_expired` and the source ends the run `result_lost`; a silent target's lease ends its attempt `lost` (`vm_lost`).
+The hub, not a device, decides how long a run waits and how often it is tried (`agent_hub.runplace.store`).
+An attempt that stays accepted for the transfer window (1 h) without starting ends `lost` (`transfer_timeout`), and the run is placed again; after five attempts that ended before their start the ticket ends `impossible` (`wait`).
+A result is open for 30 minutes after the end; after that the hub answers `result_expired`, and the source ends the run `result_lost`; a silent target's lease ends its attempt `lost` (`vm_lost`).
 A restart of the session's device ends its placed run `error` (`restart`), as every run, and cancels the attempt at the hub.
 The target needs no session row and nothing from the source to run: it makes the task's key for its own scratch files in its own store on first use (`agent_runner.taskkeys`), and its existing wipe sweep asks the hub about every task it holds a key of (`agent_runner.taskwipe.wipe.Wiper.sweep`), so the task's wipe reaches it as well.
 Its kept result is sealed to the source's key, which the target does not hold; it goes once taken or at the latest after 30 minutes, not with the wipe.

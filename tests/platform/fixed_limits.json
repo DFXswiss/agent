@@ -2435,9 +2435,6 @@
    "MAX_REF_CHARS": "size",
    "MAX_SKEW": "time"
   },
-  "src/agent_hub/runplace/stream.py": {
-   "RECORD_MAX": "size"
-  },
   "src/agent_runner/runplace/stream.py": {
    "RECORD_MAX": "size"
   }
@@ -4166,7 +4163,12 @@
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",
-   "/$defs/heartbeat/properties/vms/maxItems": "answer"
+   "/$defs/heartbeat/properties/vms/maxItems": "answer",
+   "/$defs/run_credit/properties/n/maximum": "answer"
+  },
+  "contracts/api/device-work-start.request.json": {
+   "/oneOf/1/properties/declared/anyOf/1/properties/memory_mib/anyOf/0/maximum": "size",
+   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

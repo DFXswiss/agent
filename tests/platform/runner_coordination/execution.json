@@ -263,9 +263,6 @@
       "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     },
-    "agent_runner.runplace.stream": {
-      "/v1/device/run-placements/{placement}/stream/{phase}/{role}": "execution:VM"
-    },
     "agent_runner.runplace.target": {
       "/v1/device/run-placements/report": "execution:VM"
     },

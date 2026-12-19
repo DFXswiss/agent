@@ -4508,9 +4508,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `RUN_MARGIN`, `STORED_SECONDS`, `TRANSFERS`, `RESULT_WAIT`; `stream.py` `OPEN_TIMEOUT_S`, `PAIR_SECONDS`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
-  - Decides: the device's own bounds of a placed test run (ADR-1776 section 6): how often each side polls and reports, how long it waits for its stream partner and a transfer, how often a transfer is begun again, how long past the run's time limit and for the result the session's device waits, and how long a target keeps a sealed result it could not hand over.
-    Where the run goes, whether it may start and when its attempt is lost the hub decides (placement, start token, lease of ADR-1776 sections 2 and 3); these bounds only end a wait of the device's own processes, sockets and files, like `MAX_PER_VM` of WV-47.
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`; `stream.py` `PAIR_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
+  - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
+    Also how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, how long a target waits for a workspace it accepted, and how long it keeps a sealed result it could not hand over.
+    Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and when a result is no longer open the hub decides (ADR-1776 sections 2, 3 and 6).
+    Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
   - Package: -
 
 ## Areas
