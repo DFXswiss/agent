@@ -1,6 +1,6 @@
 {
   "title": "Workgroup-Einstellungen",
-  "back": "Zurück zu den Tasks",
+  "repositories.title": "Repositories",
   "link": "Einstellungen",
   "loading": "Einstellungen werden geladen …",
   "not-found": "Diese Workgroup existiert nicht oder du kannst sie nicht lesen.",

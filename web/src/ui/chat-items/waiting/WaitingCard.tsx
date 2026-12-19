@@ -35,7 +35,7 @@ import { EventTime } from '../../task-tabs/chat/EventTime';
 import { useTypeLabel } from '../operation/Card';
 import { knownPersonName } from '../../names/names';
 
-const LINK = 'min-h-11 self-start rounded bg-blue-700 px-4 py-2.5 text-white';
+const LINK = 'min-h-11 self-start rounded bg-blue-700 px-4 py-2 text-white';
 
 /** The one next step of an access card for its addressee (module comment). */
 export function AccessStep({ step, releaseWg }: { readonly step: NextStep; readonly releaseWg?: string }) {
@@ -113,7 +113,7 @@ function TaskCard({ item, card, task }: { readonly item: TimelineItem; readonly 
     );
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-amber-300 bg-amber-50 p-3 sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-lg border border-amber-300 bg-amber-50 p-4 sm:p-4"
       aria-label={t('github.waiting.label')}
       data-testid="waiting.card"
       data-reason={card.reason}

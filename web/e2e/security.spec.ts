@@ -23,11 +23,15 @@ test('shows the build hash, commit, root key fingerprint and hub key ID of the d
   const hash = createHash('sha256').update(delivered).digest('hex');
   const config = (await (await request.get('/v1/config')).json()) as { hub_key: { id: string } };
   await page.goto('/security');
-  await expect(page.getByTestId('security.build-hash')).toHaveText(grouped(hash));
-  await expect(page.getByTestId('security.commit')).toHaveText(
+  await expect(page.getByTestId('security.build-hash')).toHaveAttribute('data-value', grouped(hash));
+  await expect(page.getByTestId('security.commit')).toHaveAttribute(
+    'data-value',
     execFileSync('git', ['-C', WEB_DIR, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   );
-  await expect(page.getByTestId('security.root-key')).toHaveText(grouped(rootKeyFingerprint(compiledRootKey())));
+  await expect(page.getByTestId('security.root-key')).toHaveAttribute(
+    'data-value',
+    grouped(rootKeyFingerprint(compiledRootKey())),
+  );
   await expect(page.getByTestId('security.hub-key')).toHaveText(config.hub_key.id);
   await expect(page.getByTestId('security.root-key.mismatch')).toHaveCount(0);
   for (const part of ['sees', 'hidden', 'javascript', 'devices']) {
@@ -48,5 +52,5 @@ test('is linked from the landing page, not from a footer, and speaks German', as
   await expect(page).toHaveURL('/security');
   await expect(page.locator('footer')).toHaveCount(0);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sicherheit');
-  await expect(page.getByTestId('security.javascript')).toContainText('JavaScript');
+  await expect(page.getByTestId('security.javascript')).toContainText('build hash');
 });

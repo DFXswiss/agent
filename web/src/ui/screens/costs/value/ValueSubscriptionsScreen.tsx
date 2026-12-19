@@ -15,6 +15,7 @@ import { exactTime } from '../../../../core/calm/time';
 import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { FullListPage } from '../../../calm/FullListPage';
+import { Info, InfoRow } from '../../../calm/Info';
 import { NameWithId } from '../../../calm/NameWithId';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -136,8 +137,16 @@ export function ValueSubscriptionsScreen() {
         page={50}
         intro={
           <>
-            <NotCharged />
-            <p className="text-sm text-gray-700">{t('value.subscriptions.intro')}</p>
+            {/* what the tier of a subscription decides, behind the (i) of the list (no sentence above it) */}
+            <InfoRow
+              info={
+                <Info topic={t('value.subscriptions.title')} testId="value.subscriptions.info">
+                  {t('value.subscriptions.intro')}
+                </Info>
+              }
+            >
+              <NotCharged />
+            </InfoRow>
             <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
             <StaleFailure read={read} area="value" />
             {admin && <ReadState read={stored} asked area="value.settings" />}

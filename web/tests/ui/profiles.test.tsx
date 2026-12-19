@@ -43,7 +43,8 @@ describe('workgroup profiles and merge rules', () => {
     t.client.on(`DELETE /v1/orgs/${t.org}/agent-profiles/auditor`, () => ({}));
     mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
     await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(3));
-    expect(screen.getAllByTestId('wg-settings.profile.delete')).toHaveLength(2);
+    // the profiles table: Delete in the row menu of each profile the user may delete
+    expect(screen.getAllByTestId('wg-settings.profile.menu.more')).toHaveLength(2);
     const save = screen.getByTestId('wg-settings.profile.save');
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByTestId('wg-settings.profile.name'), { target: { value: ' scan ' } });
@@ -61,7 +62,10 @@ describe('workgroup profiles and merge rules', () => {
     fireEvent.change(screen.getByTestId('wg-settings.profile.scope'), { target: { value: 'org' } });
     fireEvent.click(save);
     expect(await screen.findByTestId('wg-settings.profiles.error')).toBeVisible();
-    for (const button of screen.getAllByTestId('wg-settings.profile.delete')) fireEvent.click(button);
+    for (const more of screen.getAllByTestId('wg-settings.profile.menu.more')) {
+      fireEvent.click(more);
+      fireEvent.click(screen.getByTestId('wg-settings.profile.delete'));
+    }
     await waitFor(() => expect(t.client.of(`DELETE /v1/orgs/${t.org}/agent-profiles/auditor`)).toHaveLength(1));
     expect(t.client.of(`DELETE /v1/workgroups/${t.wg}/agent-profiles/triage`)).toHaveLength(1);
   });
@@ -92,7 +96,7 @@ describe('workgroup profiles and merge rules', () => {
     serve(t);
     mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
     await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(3));
-    expect(screen.getAllByTestId('wg-settings.profile.delete')).toHaveLength(1);
+    expect(screen.getAllByTestId('wg-settings.profile.menu.more')).toHaveLength(1);
     expect(screen.queryByTestId('wg-settings.profile.scope')).toBeNull();
   });
 });

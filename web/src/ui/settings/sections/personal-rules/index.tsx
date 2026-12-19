@@ -15,7 +15,9 @@ import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { BUTTON } from '../credentials/DevicePicker';
+import { CARD_BODY, QUIET } from '../../../screens/task/look';
+import { SectionHead } from '../../SectionHead';
 import { useReason } from '../github/reason';
 import '../../../../core/i18n/lazy/credentials';
 
@@ -56,16 +58,26 @@ export function PersonalRulesSection() {
     void load();
   };
   if ('kind' in loaded && loaded.kind === 'loading')
-    return <p data-testid="rules.loading">{t('settings.rules.loading')}</p>;
+    return (
+      <>
+        <SectionHead id="personal-rules" title={t('settings.rules.title')} />
+        <p className={`${CARD_BODY} text-sm text-gray-700`} data-testid="rules.loading">
+          {t('settings.rules.loading')}
+        </p>
+      </>
+    );
   if ('kind' in loaded)
     return (
-      <div className="flex flex-col gap-2">
-        <p role="alert" data-testid="rules.load-failed" data-code={loaded.code}>
-          {t('settings.rules.load-failed', { reason: reason(loaded.code) })}
-        </p>
-        <button type="button" className={BUTTON} onClick={reload} data-testid="rules.reload">
-          {t('settings.rules.retry')}
-        </button>
+      <div className="flex flex-col">
+        <SectionHead id="personal-rules" title={t('settings.rules.title')} />
+        <div className={CARD_BODY}>
+          <p role="alert" data-testid="rules.load-failed" data-code={loaded.code}>
+            {t('settings.rules.load-failed', { reason: reason(loaded.code) })}
+          </p>
+          <button type="button" className={`${BUTTON} self-start`} onClick={reload} data-testid="rules.reload">
+            {t('settings.rules.retry')}
+          </button>
+        </div>
       </div>
     );
   const busy = status === 'saving' || status === 'removing';
@@ -93,76 +105,93 @@ export function PersonalRulesSection() {
       setStatus({ action: 'remove', code: requestErrorCode(error) });
     }
   };
+  const near = count > RULES_MAX_CHARS * 0.9;
   return (
-    <div className="flex flex-col gap-2" data-testid="rules.section" data-status={loaded.status}>
-      <p className="text-sm text-gray-600">{t('settings.rules.intro')}</p>
-      {loaded.status === 'unverifiable' && (
-        <p role="alert" className="text-sm text-red-800" data-testid="rules.unverifiable" data-code={loaded.code}>
-          {unverifiable(loaded.code)}
-        </p>
-      )}
-      <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
-        <label htmlFor="personal-rules-input">{t('settings.rules.label')}</label>
-        <textarea
-          id="personal-rules-input"
-          className="min-h-48 rounded border border-gray-400 px-3 py-2 font-mono text-sm"
-          spellCheck={false}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          disabled={busy}
-          aria-describedby="personal-rules-count"
-          data-testid="rules.input"
-        />
-        <span
-          id="personal-rules-count"
-          className={count > RULES_MAX_CHARS ? 'text-sm text-red-800' : 'text-sm text-gray-600'}
-          data-testid="rules.count"
-        >
-          {t('settings.rules.count', { count, max: RULES_MAX_CHARS })}
-        </span>
-        {loaded.status === 'stored' && (
-          <span className="text-sm text-gray-600" data-testid="rules.version">
-            {t('settings.rules.version', { version: loaded.version })}
-          </span>
-        )}
-        <div className="flex flex-wrap gap-2">
+    // the design's card: "Remove rules" and "Save rules" as the tools of its head, the field below
+    <form
+      className="flex min-w-0 flex-col"
+      onSubmit={(event) => void save(event)}
+      data-testid="rules.section"
+      data-status={loaded.status}
+    >
+      <SectionHead id="personal-rules" title={t('settings.rules.title')}>
+        {loaded.status !== 'none' && (
           <button
-            type="submit"
-            className={PRIMARY}
-            disabled={busy || !isRulesText(text.trimEnd())}
-            data-testid="rules.save"
+            type="button"
+            className={QUIET}
+            onClick={() => void remove()}
+            disabled={busy}
+            data-testid="rules.remove"
           >
-            {t('settings.rules.save')}
+            {t('settings.rules.remove')}
           </button>
-          {loaded.status !== 'none' && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => void remove()}
-              disabled={busy}
-              data-testid="rules.remove"
+        )}
+        <button
+          type="submit"
+          className={QUIET}
+          disabled={busy || !isRulesText(text.trimEnd())}
+          data-testid="rules.save"
+        >
+          {t('settings.rules.save')}
+        </button>
+      </SectionHead>
+      <div className={CARD_BODY}>
+        {loaded.status === 'unverifiable' && (
+          <p role="alert" className="text-sm text-red-800" data-testid="rules.unverifiable" data-code={loaded.code}>
+            {unverifiable(loaded.code)}
+          </p>
+        )}
+        <div className="flex min-w-0 flex-col gap-2">
+          <label htmlFor="personal-rules-input" className="text-xs text-gray-500">
+            {t('settings.rules.label')}
+          </label>
+          <textarea
+            id="personal-rules-input"
+            className="min-h-48 rounded-[10px] border border-gray-300 bg-white px-4 py-2 font-mono text-sm"
+            spellCheck={false}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            disabled={busy}
+            data-testid="rules.input"
+          />
+          {/* the count only near the limit (the design shows none) */}
+          {near && (
+            <span
+              className={count > RULES_MAX_CHARS ? 'text-sm text-red-800' : 'font-mono text-xs text-gray-500'}
+              aria-live="polite"
+              data-testid="rules.count"
             >
-              {t('settings.rules.remove')}
-            </button>
+              {t('settings.rules.count', { count, max: RULES_MAX_CHARS })}
+            </span>
+          )}
+          {loaded.status === 'stored' && (
+            <span className="text-xs text-gray-500" data-testid="rules.version">
+              {t('settings.rules.version', { version: loaded.version })}
+            </span>
           )}
         </div>
-      </form>
-      {status === 'saved' && (
-        <p role="status" data-testid="rules.saved">
-          {t('settings.rules.saved')}
-        </p>
-      )}
-      {status === 'removed' && (
-        <p role="status" data-testid="rules.removed">
-          {t('settings.rules.removed')}
-        </p>
-      )}
-      {typeof status === 'object' && (
-        <p role="alert" data-testid={`rules.${status.action}-failed`} data-code={status.code}>
-          {t(`settings.rules.${status.action}-failed`, { reason: reason(status.code) })}
-        </p>
-      )}
-    </div>
+        {status === 'saved' && (
+          <p role="status" className="text-sm text-gray-700" data-testid="rules.saved">
+            {t('settings.rules.saved')}
+          </p>
+        )}
+        {status === 'removed' && (
+          <p role="status" className="text-sm text-gray-700" data-testid="rules.removed">
+            {t('settings.rules.removed')}
+          </p>
+        )}
+        {typeof status === 'object' && (
+          <p
+            role="alert"
+            className="text-sm text-red-800"
+            data-testid={`rules.${status.action}-failed`}
+            data-code={status.code}
+          >
+            {t(`settings.rules.${status.action}-failed`, { reason: reason(status.code) })}
+          </p>
+        )}
+      </div>
+    </form>
   );
 }
 
@@ -171,5 +200,6 @@ export const section: SettingsSection = {
   page: 'preferences',
   order: 30,
   titleKey: 'settings.rules.title',
+  ownHead: true,
   Component: PersonalRulesSection,
 };

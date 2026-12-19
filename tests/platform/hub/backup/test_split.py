@@ -9,10 +9,7 @@ import errno
 import fcntl
 import hashlib
 import io
-import json
-import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +20,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, cast
-from unittest.mock import patch
 from uuid import UUID
 
 import psycopg
@@ -51,7 +47,7 @@ from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, OWN_ORG_ROWS, RULES, Tab
 from agent_hub.config import load_config
 from agent_hub.db import migrate as migrate_module
 from agent_hub.db.migrate import OWNER_VARIABLE
-from agent_hub.http import timing
+from tests.platform.hub import statement_budget
 from tests.platform.hub.backup.support import Estate, Json, fresh_database, lines, resign, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, copy_template, hub_environ, migrated_template
 from tests.platform.hub.orgs.support import new_id
@@ -852,127 +848,105 @@ def waits_for_lock(database: HubDatabase, table: str) -> bool:
 
 
 def wait_until(condition: Callable[[], bool], seconds: float = 60.0) -> None:
+    """Until `condition` holds, read every 5 ms: a test that releases a lock once the export waits for it keeps that
+    wait short (a 50 ms step added up to 50 ms to a hub statement, `tests/platform/hub/statement_budget.py`)."""
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline, "the condition did not hold in time"
-        time.sleep(0.05)
+        time.sleep(0.005)
 
 
-def export_process(*argv: str) -> subprocess.Popen[bytes]:
-    """`agent-hub export …` in a process of its own, with this process's environment (the hub of `source_env`)."""
-    program = "import sys; from agent_hub.cli import main; sys.exit(main(sys.argv[1:]))"
-    return subprocess.Popen(
-        [sys.executable, "-c", program, "export", *argv],
+STOP_AT_SNAPSHOT = """
+import sys
+
+from agent_hub.backup import export
+from agent_hub.cli import main
+
+real = export._snapshot
+stopped = []
+
+
+def _snapshot(connection):
+    if not stopped:  # the first snapshot: the run holds the lock of its partial directory
+        stopped.append(True)
+        print("running", flush=True)
+        sys.stdin.readline()
+    return real(connection)
+
+
+export._snapshot = _snapshot
+sys.exit(main(sys.argv[1:]))
+"""
+"""`agent-hub` that stops where its snapshot takes its table locks (`agent_hub.backup.export._snapshot`), holding the
+lock of its partial directory, until a line arrives on stdin: a running backup that waits in no statement. Holding a
+table lock in the test instead made the export's `LOCK TABLE` wait as long as the test ran (337 ms on a runner, #1644),
+a hub statement over the budget (`tests/platform/hub/statement_budget.py`)."""
+
+
+def running_export(*argv: str) -> subprocess.Popen[bytes]:
+    """`agent-hub export …` of `STOP_AT_SNAPSHOT` in a process of its own (the hub of `source_env`), returned once it
+    stopped at its snapshot."""
+    process = subprocess.Popen(
+        [sys.executable, "-c", STOP_AT_SNAPSHOT, "export", *argv],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )
+    assert process.stdout is not None
+    assert process.stdout.readline() == b"running\n"
+    return process
 
 
 @pytest.mark.usefixtures("source_env")
 def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
-    estate: Estate, migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Two processes for one `--out-dir`: run A waits in its `LOCK` behind a session that holds `work_log` exclusively,
-    holding the lock of its partial directory; run B refuses with `failed running <A's directory>`, with and without
+    """Two processes for one `--out-dir`: run A stops where its snapshot locks its tables (`running_export`), holding
+    the lock of its partial directory; run B refuses with `failed running <A's directory>`, with and without
     `--clean-leftovers` and also under another `--out-dir` name in the same parent directory (one call per parent
     directory), removes nothing and leaves nothing; A then completes its backup."""
     out = tmp_path / "exports"
-    with migrated_db.admin(autocommit=False) as holder:
-        holder.execute("LOCK TABLE hub.work_log IN ACCESS EXCLUSIVE MODE")
-        first = export_process("--split", "--out-dir", str(out))
-        try:
-            wait_until(lambda: len(leftovers(out)) == 1 and waits_for_lock(migrated_db, "work_log"))
-            running = leftovers(out)[0]
-            assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
-            assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
-            other = str(tmp_path / "other")
-            assert main_cli.main(["export", "--split", "--out-dir", other, "--clean-leftovers"]) == 1
-            assert capsys.readouterr().err.splitlines() == [f"failed running {running}"] * 3
-            assert leftovers(out) == [running]
-            assert [path.name for path in tmp_path.iterdir()] == [running.name]
-        finally:
-            holder.rollback()
-        stdout, stderr = first.communicate(timeout=120)
-    assert first.returncode == 0
-    assert _own_lines(stderr) == [], stderr
+    first = running_export("--split", "--out-dir", str(out))
+    try:
+        running = leftovers(out)[0]
+        assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+        assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
+        other = str(tmp_path / "other")
+        assert main_cli.main(["export", "--split", "--out-dir", other, "--clean-leftovers"]) == 1
+        assert capsys.readouterr().err.splitlines() == [f"failed running {running}"] * 3
+        assert leftovers(out) == [running]
+        assert [path.name for path in tmp_path.iterdir()] == [running.name]
+    finally:
+        stdout, stderr = first.communicate(b"\n", timeout=120)
+    # every slow statement of the export process fails the test with its line (priority 1, no line is left out)
+    statement_budget.fail_on_slow_statements(stderr)
+    assert (first.returncode, stderr) == (0, b"")
     assert len(stdout.splitlines()) == len(split_backup(estate)[0])
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
 
 
-_JSON_TEXT = r'("(?:[^"\\]|\\.)*")'
-SLOW_STATEMENT = re.compile(rf"hub\.statement owner={_JSON_TEXT} ms=\d+\.\d statement=[0-9a-f]{{12}} sql={_JSON_TEXT}")
-"""The line of a statement over the budget (`agent_hub.http.timing.statement_done`: logger `agent_hub.timing`,
-100 ms), as logging's last resort writes it to the stderr of an `agent-hub` process: its statements have no owner
-(`(unattributed)`) but the setup of a pool connection (`thread pool`)."""
-
-
-def _slow_statement(line: str) -> bool:
-    """`line` is exactly one `SLOW_STATEMENT` line: its `owner` and `sql` each one JSON text."""
-    found = SLOW_STATEMENT.fullmatch(line)
-    if found is None:
-        return False
-    try:
-        return all(isinstance(json.loads(text), str) for text in found.groups())
-    except ValueError:
-        return False
-
-
-def _own_lines(stderr: bytes) -> list[str]:
-    """The lines of an export process's stderr but the `hub.statement` lines of its slow statements: a backup run that
-    waits in its `LOCK` behind another session's lock, or reads on a slow disk, passes the budget by a length that
-    depends on the runner's load, and only those lines of the timing logger may stand beside the run's own."""
-    return [line for line in stderr.decode().splitlines() if not _slow_statement(line)]
-
-
-def test_only_the_slow_statement_lines_of_the_timing_logger_are_left_out() -> None:
-    """The line `statement_done` writes is left out; every line of the run itself, and every other form, stays."""
-    record = logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, "", None, None)
-    with (
-        patch.object(timing, "TIMINGS"),  # the figures of this process stay as they are
-        patch.object(timing.LOG, "handle", lambda found: setattr(record, "msg", found.getMessage())),
-    ):
-        timing.statement_done('LOCK TABLE hub.principal IN SHARE MODE -- "quoted\\"', timing.BUDGET_SECONDS + 0.2)
-    written = str(record.msg)
-    assert written.startswith('hub.statement owner="(unattributed)" ms=')
-    kept = [
-        "failed running /tmp/x",
-        "Traceback (most recent call last):",
-        "hub.slow route=x",
-        f"{written} more",
-        written.replace(" ms=", " ms=x"),
-        written.replace('sql="', "sql="),
-        written.replace("hub.statement", "hub.statements"),
-        'hub.statement owner="(unattributed)" ms=1.0 statement=0123456789ab sql="a" b"',
-    ]
-    assert _own_lines("\n".join([written, *kept, written]).encode()) == kept
-
-
 @pytest.mark.usefixtures("source_env")
 def test_a_run_refused_for_a_running_backup_removes_no_leftover(
-    estate: Estate, migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A dead leftover sorted before the directory of a running backup stays when a run with `--clean-leftovers`
     refuses with `failed running <path>`: every directory is checked before any is removed."""
     out = tmp_path / "exports"
     dead = tmp_path / ".backup-2026-12-14.0123456789abcdef.partial"  # sorted before `.exports.<hex>.partial`
-    with migrated_db.admin(autocommit=False) as holder:
-        holder.execute("LOCK TABLE hub.work_log IN ACCESS EXCLUSIVE MODE")
-        first = export_process("--split", "--out-dir", str(out))
-        try:
-            wait_until(lambda: len(leftovers(out)) == 1 and waits_for_lock(migrated_db, "work_log"))
-            (running,) = leftovers(out)
-            dead.mkdir()  # after the running backup looked for leftovers
-            (dead / HUB_WIDE_NAME).write_bytes(b"half")
-            assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
-            assert capsys.readouterr().err == f"failed running {running}\n"
-            assert leftovers(out) == [dead, running]
-            assert (dead / HUB_WIDE_NAME).read_bytes() == b"half"
-        finally:
-            holder.rollback()
-        _stdout, stderr = first.communicate(timeout=120)
-    assert first.returncode == 0
-    assert _own_lines(stderr) == [], stderr
+    first = running_export("--split", "--out-dir", str(out))
+    try:
+        (running,) = leftovers(out)
+        dead.mkdir()  # after the running backup looked for leftovers
+        (dead / HUB_WIDE_NAME).write_bytes(b"half")
+        assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
+        assert capsys.readouterr().err == f"failed running {running}\n"
+        assert leftovers(out) == [dead, running]
+        assert (dead / HUB_WIDE_NAME).read_bytes() == b"half"
+    finally:
+        _stdout, stderr = first.communicate(b"\n", timeout=120)
+    statement_budget.fail_on_slow_statements(stderr)
+    assert (first.returncode, stderr) == (0, b"")
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted([dead.name, "exports"])
 
 

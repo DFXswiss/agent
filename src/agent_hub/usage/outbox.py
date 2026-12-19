@@ -54,6 +54,7 @@ A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the accoun
 the further subscription or, without `subscription_id`, for the owner's primary record
 (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
 the next measurement.
+A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it

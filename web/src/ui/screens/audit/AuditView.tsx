@@ -2,7 +2,7 @@
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
 // applies every one of them, the time window too (rule E-58). Rows are newest
-// first with the time as `HH:MM:SS.mmm` (section 12.4), the actor's display name – an agent actor as "Main agent
+// first with the kit's log time (`TimeLabel` `log`: local HH:MM:SS, the date in front when not today), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
@@ -12,9 +12,14 @@
 // When the hub proves the chain from a signed anchor (`proof` `from_anchor`, ADR-063 section 6), the page says so with
 // the anchor's row and time, and its re-check line names the anchor's row as where re-checks start instead of row 1
 // (the stored re-check it shows may have started before the anchor).
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+//
+// In the DFX Work design the filters are one card and the rows the design's card table with sortable heads: the action,
+// its result as the ring with its word, the time, then actor, target, workgroup and details (left out on a phone); an
+// ID the page has no name for is shortened (`ShortId`: eight characters in the monospace, the whole ID on hover and to
+// copy), never a raw UUID in the text. "Verify chain" is the tool of the card's head, its answer above the rows.
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
 import { loadAgents } from '../../../core/agents/list';
 import { type AgentActor, agentActor } from '../../../core/monitoring/actors';
 import type { ListPaging } from '../../../core/lists/window';
@@ -47,24 +52,27 @@ import { titles as pullTitles } from '../../../core/tasks/list';
 import { pullOnce } from '../../../core/tasks/pull';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
+import type { RowAttributes } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
-import { BUTTON, PRIMARY } from '../members/ActionDialog';
+import { Card } from '../../calm/Card';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { SHORT_ID, ShortId } from '../../calm/ShortId';
+import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { TimeSentence } from '../../calm/TimeSentence';
+import type { Tone } from '../../calm/tone';
+import { useTableSort } from '../../calm/useTableSort';
+import { BUTTON } from '../members/ActionDialog';
+import { Dialog } from '../members/Dialog';
+import { useRowWindow } from '../members/lists';
+import { WindowMoves } from '../members/WindowMoves';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
 import { supportText } from '../../names/support';
 import { authorsOf, ensureMarks, supportName } from '../../../core/support/names';
 import { loadOrgSupport } from '../../../core/support/people';
-import {
-  agentLabelsSelector,
-  agentNamesSelector,
-  agentsOf,
-  agentTasksOf,
-  shallowSame,
-  tasksOf,
-  titlesSelector,
-} from './select';
+import { agentLabelsSelector, agentNamesSelector, agentsOf, agentTasksOf, tasksOf, titlesSelector } from './select';
 import '../../../core/i18n/lazy/names';
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -126,6 +134,9 @@ const filtersOf = (draft: Draft): AuditFilters => ({
   to: draft.to === '' ? null : fromLocalInput(draft.to)! + 999,
 });
 
+/** The spans of the periods of the filter card. */
+const PERIOD_MS: Readonly<Record<string, number>> = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 };
+
 interface Option {
   readonly id: string;
   readonly name: string;
@@ -152,18 +163,31 @@ function Filters(props: {
     applied.current = filterQuery(next);
     props.onApply(next);
   };
-  const ids = { list: useId(), base: useId() };
+  const ids = { base: useId() };
   const bad = invalidFields(draft);
+  const [period, setPeriod] = useState('');
+  // the further filters are open while one of them is set (a link may name them)
+  const moreOpen =
+    draft.on_behalf_of !== '' ||
+    draft.session !== '' ||
+    draft.from !== '' ||
+    draft.to !== '' ||
+    (!props.fixedTask && draft.task !== '');
   const field = (name: keyof Draft) => ({
     id: `${ids.base}-${name}`,
     value: draft[name],
     'aria-invalid': bad.includes(name),
-    className: `min-h-11 rounded border px-2 ${bad.includes(name) ? 'border-red-700' : 'border-gray-300'}`,
+    className: `min-h-11 w-full min-w-0 rounded-[10px] border px-3 text-sm ${bad.includes(name) ? 'border-red-700' : 'border-gray-300'}`,
     'data-testid': `audit.filter.${name}`,
-    onChange: (event: { target: { value: string } }) => setDraft({ ...draft, [name]: event.target.value }),
+    // the design's filter card: a field applies on change, as soon as every typed field is well-formed
+    onChange: (event: { target: { value: string } }) => {
+      const next = { ...draft, [name]: event.target.value };
+      setDraft(next);
+      if (invalidFields(next).length === 0) apply(filtersOf(next));
+    },
   });
   const label = (name: keyof Draft) => (
-    <label htmlFor={`${ids.base}-${name}`} className="text-sm text-gray-700">
+    <label htmlFor={`${ids.base}-${name}`} className="text-sm font-medium">
       {t(`audit.filter.${name}`)}
     </label>
   );
@@ -171,90 +195,129 @@ function Filters(props: {
     event.preventDefault();
     if (bad.length === 0) apply(filtersOf(draft));
   };
+  // the period of the prototype's filter card: the last day, week or month up to now, as the time window "from"
+  const choosePeriod = (value: string) => {
+    setPeriod(value);
+    const span = PERIOD_MS[value];
+    const next = { ...draft, from: span === undefined ? '' : localInput(Date.now() - span), to: '' };
+    setDraft(next);
+    if (invalidFields(next).length === 0) apply(filtersOf(next));
+  };
+  const actions = [...ACTION_GROUPS, ...AUDIT_ACTIONS];
+  const cell = 'flex min-w-0 flex-col gap-1';
   return (
-    <form
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-      onSubmit={submit}
-      data-testid="audit.filters"
-    >
-      <div className="flex flex-col gap-1">
-        {label('action')}
-        <input {...field('action')} list={ids.list} autoComplete="off" />
-        <datalist id={ids.list}>
-          {[...ACTION_GROUPS, ...AUDIT_ACTIONS].map((action) => (
-            <option key={action} value={action} />
-          ))}
-        </datalist>
+    <form className="flex min-w-0 flex-col gap-4" onSubmit={submit} data-testid="audit.filters">
+      <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className={cell}>
+          {label('actor')}
+          <select {...field('actor')}>
+            <option value="">{t('audit.filter.anyone')}</option>
+            {props.actors.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cell}>
+          {label('action')}
+          <select {...field('action')}>
+            <option value="">{t('audit.filter.all')}</option>
+            {/* an action of a link that is no known one stays chosen */}
+            {[...(draft.action !== '' && !actions.includes(draft.action) ? [draft.action] : []), ...actions].map(
+              (action) => (
+                <option key={action} value={action}>
+                  {action}
+                </option>
+              ),
+            )}
+          </select>
+        </div>
+        <div className={cell}>
+          {label('wg')}
+          <select {...field('wg')}>
+            <option value="">{t('audit.filter.all')}</option>
+            {props.workgroups.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cell}>
+          <label htmlFor={`${ids.base}-period`} className="text-sm font-medium">
+            {t('audit.filter.period')}
+          </label>
+          <select
+            id={`${ids.base}-period`}
+            className="min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm"
+            value={period}
+            onChange={(event) => choosePeriod(event.target.value)}
+            data-testid="audit.filter.period"
+          >
+            <option value="">{t('audit.filter.all')}</option>
+            <option value="day">{t('audit.filter.period.day')}</option>
+            <option value="week">{t('audit.filter.period.week')}</option>
+            <option value="month">{t('audit.filter.period.month')}</option>
+          </select>
+        </div>
       </div>
-      <div className="flex flex-col gap-1">
-        {label('actor')}
-        <select {...field('actor')}>
-          <option value="">{t('audit.filter.anyone')}</option>
-          {props.actors.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('on_behalf_of')}
-        <select {...field('on_behalf_of')}>
-          <option value="">{t('audit.filter.anybody')}</option>
-          {props.people.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('wg')}
-        <select {...field('wg')}>
-          <option value="">{t('audit.filter.all')}</option>
-          {props.workgroups.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      {!props.fixedTask && (
-        <div className="flex flex-col gap-1">
-          {label('task')}
-          <input {...field('task')} autoComplete="off" />
+      {/* the further filters of the hub (a person an agent acted for, a task, a session, an exact time window) stay
+          one step away, as the prototype's "More filters" */}
+      <details className="min-w-0" open={moreOpen} data-testid="audit.filter.more">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium">
+          {t('audit.filter.more')}
+        </summary>
+        <div className="grid min-w-0 grid-cols-1 gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className={cell}>
+            {label('on_behalf_of')}
+            <select {...field('on_behalf_of')}>
+              <option value="">{t('audit.filter.anybody')}</option>
+              {props.people.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!props.fixedTask && (
+            <div className={cell}>
+              {label('task')}
+              <input {...field('task')} autoComplete="off" />
+            </div>
+          )}
+          <div className={cell}>
+            {label('session')}
+            <input {...field('session')} autoComplete="off" />
+          </div>
+          <div className={cell}>
+            {label('from')}
+            <input {...field('from')} type="datetime-local" step={1} />
+          </div>
+          <div className={cell}>
+            {label('to')}
+            <input {...field('to')} type="datetime-local" step={1} />
+          </div>
+        </div>
+      </details>
+      {filterQuery(props.fixedTask ? { ...props.filters, task: null } : props.filters) !== '' && (
+        <div className="flex items-end gap-2">
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => {
+              setDraft(draftOf(NO_FILTERS));
+              setPeriod('');
+              apply(NO_FILTERS);
+            }}
+            data-testid="audit.filter.reset"
+          >
+            {t('audit.filter.reset')}
+          </button>
         </div>
       )}
-      <div className="flex flex-col gap-1">
-        {label('session')}
-        <input {...field('session')} autoComplete="off" />
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('from')}
-        <input {...field('from')} type="datetime-local" step={1} />
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('to')}
-        <input {...field('to')} type="datetime-local" step={1} />
-      </div>
-      <div className="flex items-end gap-2">
-        <button type="submit" className={PRIMARY} disabled={bad.length > 0} data-testid="audit.filter.apply">
-          {t('audit.filter.apply')}
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => {
-            setDraft(draftOf(NO_FILTERS));
-            apply(NO_FILTERS);
-          }}
-          data-testid="audit.filter.reset"
-        >
-          {t('audit.filter.reset')}
-        </button>
-      </div>
       {bad.length > 0 && (
-        <p className="text-sm text-red-800 sm:col-span-2 lg:col-span-4" role="alert" data-testid="audit.filter.invalid">
+        <p className="text-sm text-red-800" role="alert" data-testid="audit.filter.invalid">
           {t('audit.filter.invalid')}
         </p>
       )}
@@ -262,13 +325,13 @@ function Filters(props: {
   );
 }
 
-/** The colour of each `state` the hub sends: green only for an intact chain, red for a broken one, neutral while the
- * hub has not verified every row yet. */
-const STATE_CLASS: Readonly<Record<VerifyState, string>> = {
-  intact: 'font-medium text-green-800',
-  pending: 'font-medium text-gray-800',
-  broken: 'font-medium text-red-800',
-  broken_row: 'font-medium text-red-800',
+/** The ring of each `state` the hub sends: ok only for an intact chain, bad for a broken one, neutral while the hub has
+ * not verified every row yet. */
+const STATE_TONE: Readonly<Record<VerifyState, Tone>> = {
+  intact: 'good',
+  pending: 'neutral',
+  broken: 'bad',
+  broken_row: 'bad',
 };
 
 /** The catalog text of each `state`; `broken_row` names the row of `broken_seq` (`audit.verify.broken-row`). */
@@ -282,28 +345,36 @@ const STATE_KEY: Readonly<Record<VerifyState, string>> = {
 /** The hub's `state`; an older hub sends none, and the page then says what its `ok` says, as before. */
 const shownState = (result: VerifyResult): VerifyState => result.state ?? (result.ok ? 'intact' : 'broken');
 
-function Verify({ org }: { readonly org: string }) {
+/** "Verify chain": the quiet tool of the audit card's head (admins only). */
+function VerifyButton({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
   return (
-    <div className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="audit.verify">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={BUTTON}
-          disabled={verify.status === 'loading'}
-          onClick={() => void verifyAudit(app.tasks, org)}
-          data-testid="audit.verify.run"
-        >
-          {t(verify.status === 'loading' ? 'audit.verify.running' : 'audit.verify.run')}
-        </button>
-        {verify.status === 'error' && verify.code !== null && (
-          <span className="text-sm text-red-800" role="alert" data-testid="audit.verify.error">
-            {t('audit.verify.failed', { code: verify.code })}
-          </span>
-        )}
-      </div>
+    <button
+      type="button"
+      className={BUTTON}
+      disabled={verify.status === 'loading'}
+      onClick={() => void verifyAudit(app.tasks, org)}
+      data-testid="audit.verify.run"
+    >
+      {t(verify.status === 'loading' ? 'audit.verify.running' : 'audit.verify.run')}
+    </button>
+  );
+}
+
+/** The answer of "Verify chain" (or its failure) at the top of the audit card, nothing before the first run. */
+function VerifyResultBlock({ org }: { readonly org: string }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const verify = useStore((state) => verifyState(state.audit, org), app.store);
+  return (
+    <div className="flex min-w-0 flex-col gap-2 px-4 pb-4 empty:hidden" data-testid="audit.verify">
+      {verify.status === 'error' && verify.code !== null && (
+        <span className="text-sm text-red-800" role="alert" data-testid="audit.verify.error">
+          {t('audit.verify.failed', { code: verify.code })}
+        </span>
+      )}
       {verify.result !== null && verify.at !== null && <VerifyAnswer result={verify.result} at={verify.at} />}
     </div>
   );
@@ -313,12 +384,18 @@ function Verify({ org }: { readonly org: string }) {
 function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly at: number }) {
   const { t, locale } = useI18n();
   const number = (value: number) => formatNumber(value, locale);
-  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now: at });
+  // a sentence with its time as the kit's exact local time (`TimeSentence`), its clock the time the answer arrived
+  const timeIn = (text: string, sentence: (time: string) => string) => (
+    <TimeSentence text={sentence} at={Date.parse(text)} variant="exact" now={at} testId="audit.verify.time" />
+  );
   const state = shownState(result);
   // `parseVerify` refuses a `broken_row` without `broken_seq`, so the row is there whenever the state names one
   const row = result.stored === null ? null : result.stored.brokenSeq;
   // `parseVerify` gives an anchor exactly when the hub proves the chain from it (`proof` `from_anchor`)
   const anchor = result.anchor;
+  const swept = result.stored?.swept ?? null;
+  const verifiedSeq = result.stored?.verified.seq ?? 0;
+  const checkpoint = result.checkpoint;
   return (
     <div
       role="status"
@@ -327,12 +404,17 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
       data-ok={String(result.ok)}
       data-state={state}
     >
-      <span className={STATE_CLASS[state]} data-testid="audit.verify.verdict">
-        {state === 'broken_row' && row !== null ? t(STATE_KEY.broken_row, { seq: number(row) }) : t(STATE_KEY[state])}
-      </span>
+      <StateLabel
+        label={
+          state === 'broken_row' && row !== null ? t(STATE_KEY.broken_row, { seq: number(row) }) : t(STATE_KEY[state])
+        }
+        tone={STATE_TONE[state]}
+        wrap
+        testId="audit.verify.verdict"
+      />
       {anchor !== null && (
         <span data-testid="audit.verify.anchor">
-          {t('audit.verify.anchor', { seq: number(anchor.seq), time: time(anchor.published_at) })}
+          {timeIn(anchor.published_at, (time) => t('audit.verify.anchor', { seq: number(anchor.seq), time }))}
         </span>
       )}
       {result.stored !== null && (
@@ -340,10 +422,9 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
           <span data-testid="audit.verify.verified">
             {result.stored.verified.at === null
               ? t('audit.verify.verified.none')
-              : t('audit.verify.verified', {
-                  seq: number(result.stored.verified.seq),
-                  time: time(result.stored.verified.at),
-                })}
+              : timeIn(result.stored.verified.at, (time) =>
+                  t('audit.verify.verified', { seq: number(verifiedSeq), time }),
+                )}
           </span>
           <span data-testid="audit.verify.unverified">
             {result.stored.unverified === 0
@@ -353,20 +434,15 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
                 : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
           </span>
           <span data-testid="audit.verify.swept">
-            {anchor === null
-              ? result.stored.swept === null
+            {swept === null
+              ? anchor === null
                 ? t('audit.verify.swept.none')
-                : t('audit.verify.swept', {
-                    seq: number(result.stored.swept.seq),
-                    time: time(result.stored.swept.startedAt),
-                  })
-              : result.stored.swept === null
-                ? t('audit.verify.swept.anchor.none', { anchor: number(anchor.seq) })
-                : t('audit.verify.swept.anchor', {
-                    anchor: number(anchor.seq),
-                    seq: number(result.stored.swept.seq),
-                    time: time(result.stored.swept.startedAt),
-                  })}
+                : t('audit.verify.swept.anchor.none', { anchor: number(anchor.seq) })
+              : timeIn(swept.startedAt, (time) =>
+                  anchor === null
+                    ? t('audit.verify.swept', { seq: number(swept.seq), time })
+                    : t('audit.verify.swept.anchor', { anchor: number(anchor.seq), seq: number(swept.seq), time }),
+                )}
           </span>
         </>
       )}
@@ -374,13 +450,11 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
         {t('audit.verify.head', { seq: result.head.seq, hash: result.head.hash.slice(0, 16) })}
       </span>
       <span data-testid="audit.verify.checkpoint">
-        {result.checkpoint === null
+        {checkpoint === null
           ? t('audit.verify.no-checkpoint')
-          : t('audit.verify.checkpoint', {
-              seq: result.checkpoint.seq,
-              time: time(result.checkpoint.published_at),
-              key: result.checkpoint.hub_key_id,
-            })}
+          : timeIn(checkpoint.published_at, (time) =>
+              t('audit.verify.checkpoint', { seq: checkpoint.seq, time, key: checkpoint.hub_key_id }),
+            )}
       </span>
     </div>
   );
@@ -401,10 +475,8 @@ interface AuditItem {
   readonly agent: string | null | undefined;
 }
 
-/** Rows rendered at first, rows added by a move or a loaded page, the cap (ADR-086 section 1). */
-export const WINDOW = 100;
-export const PAGE = 50;
-export const MAX_ROWS = 200;
+/** The most rows the card table renders (ADR-086 section 1, `useRowWindow`). */
+export { MAX_ROWS } from '../members/lists';
 
 const keyOf = (item: AuditItem): string => String(item.row.seq);
 
@@ -429,72 +501,213 @@ export function agentActorText(t: T, agent: AgentActor, label: string | null, pe
     : t(`mainagent.audit.${kind}`, { ...params, person: person(agent.onBehalfOf) });
 }
 
-function Row({ item }: RowProps<AuditItem>) {
-  const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const { row, org, agent } = item;
-  const wg = row.wg_id;
-  const task = row.task_id;
-  const actor = item.actor ?? t(`audit.actor.${row.actor_kind}`);
-  const target = row.target_kind === null ? null : (item.target ?? `${row.target_kind} ${row.target_id ?? ''}`.trim());
-  const link = eventLink(org, row);
+/** A value of the audit that is an ID: shortened to its first characters in the monospace, the whole ID on hover and
+ *  copied on a click (`ShortId`); never a raw UUID in the text of a row. */
+function IdValue({ id }: { readonly id: string }) {
+  return <ShortId id={id} testId="audit.row.id" dense />;
+}
+
+/** The details of a row as `name=value` pairs; `short`: an ID among the values shortened to its first eight characters
+ *  (`SHORT_ID`), as the row shows them – the whole text is the tooltip. */
+export function detailText(detail: readonly (readonly [string, unknown])[], short: boolean): string {
+  return detail
+    .map(([name, value]) => {
+      const text = String(value);
+      return `${name}=${short && isUuid(text) ? text.slice(0, SHORT_ID) : text}`;
+    })
+    .join(' ');
+}
+
+/** The details of a row: "Details" in the row, the details themselves and the referenced event in a dialog (the
+ *  design: no column of code in the table). */
+function AuditDetail({ org, row }: { readonly org: string; readonly row: AuditRow }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   const detail = Object.entries(row.detail);
+  const link = eventLink(org, row);
+  if (detail.length === 0 && link === null) return null;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <time className="text-xs text-gray-600 tabular-nums" dateTime={row.at} data-testid="audit.row.time">
-          {formatEventTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
-        </time>
-        <span className="font-medium" data-testid="audit.row.actor" data-actor-kind={row.actor_kind}>
-          {actor}
-        </span>
-        {agent !== undefined && (
-          <span className="rounded bg-amber-100 px-2 text-sm text-amber-900" data-testid="audit.row.agent">
-            {agent === null ? t('audit.row.by-unknown-agent') : t('audit.row.by-agent', { name: agent })}
-          </span>
-        )}
-        <code className="rounded bg-gray-100 px-1 text-sm" data-testid="audit.row.action">
-          {row.action}
-        </code>
-        <span
-          className={`rounded px-2 text-sm ${row.result === 'ok' ? 'bg-green-100 text-green-900' : 'bg-red-100 text-red-900'}`}
-          data-testid="audit.row.result"
-          data-result={row.result}
-        >
-          {t(`audit.result.${row.result}`)}
-        </span>
-      </div>
-      <div className="flex flex-wrap gap-3 text-sm text-gray-700">
-        {target !== null && <span data-testid="audit.row.target">{t('audit.row.target', { name: target })}</span>}
-        {wg !== null && (
-          <span data-testid="audit.row.wg">{t('audit.row.wg', { name: item.wg ?? t('names.workgroup.unknown') })}</span>
-        )}
-        {task !== null && (
-          <Link
-            className="inline-flex min-h-11 items-center underline"
-            to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
-            data-testid="audit.row.task"
-          >
-            {item.title ?? <NoName t={t} text={t('names.task.unknown')} id={task} />}
-          </Link>
-        )}
-        {row.device_id !== null && (
-          <span data-testid="audit.row.device">
-            {t('audit.row.device', { name: item.device ?? t('names.device.unknown') })}
-          </span>
-        )}
-        {link !== null && (
-          <Link className="inline-flex min-h-11 items-center underline" to={link} data-testid="audit.row.event">
-            {t('audit.row.event')}
-          </Link>
-        )}
-      </div>
-      {detail.length > 0 && (
-        <p className="break-all text-xs text-gray-600" data-testid="audit.row.detail">
-          {detail.map(([name, value]) => `${name}=${String(value)}`).join(' · ')}
-        </p>
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center whitespace-nowrap text-sm font-medium text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        data-testid="audit.row.detail.open"
+      >
+        {t('audit.row.details')}
+      </button>
+      {open && (
+        <Dialog title={row.action} testId="audit.row.dialog" onClose={() => setOpen(false)} dismiss={t('audit.close')}>
+          {detail.length > 0 && (
+            <p
+              className="text-sm text-gray-700 [overflow-wrap:anywhere]"
+              title={detailText(detail, false)}
+              data-testid="audit.row.detail"
+            >
+              {detailText(detail, true)}
+            </p>
+          )}
+          {link !== null && (
+            <Link className="self-start text-sm text-blue-800 hover:underline" to={link} data-testid="audit.row.event">
+              {t('audit.row.event')}
+            </Link>
+          )}
+        </Dialog>
       )}
     </>
+  );
+}
+
+/** The columns of the audit's card table (module comment): the action as the row's title, its result as the ring with
+ *  its word, the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup
+ *  and the details (with the referenced event), each left out on a phone. */
+function useAuditColumns(org: string, now: () => number): readonly Column<AuditItem>[] {
+  const { t } = useI18n();
+  return useMemo(
+    (): readonly Column<AuditItem>[] => [
+      {
+        id: 'action',
+        header: t('audit.column.action'),
+        kind: 'title',
+        sortable: true,
+        sortValue: (item) => item.row.action,
+        // one line: the action's code (the app has no words for the actions), cut with the whole code on hover
+        cell: (item) => (
+          <span
+            className="block min-w-0 truncate whitespace-nowrap md:max-w-[18rem]"
+            title={item.row.action}
+            data-testid="audit.row.action"
+          >
+            {item.row.action}
+          </span>
+        ),
+      },
+      {
+        id: 'result',
+        header: t('audit.column.result'),
+        kind: 'status',
+        sortable: true,
+        sortValue: (item) => t(`audit.result.${item.row.result}`),
+        cell: (item) => (
+          <StateLabel
+            label={t(`audit.result.${item.row.result}`)}
+            tone={item.row.result === 'ok' ? 'good' : 'bad'}
+            testId="audit.row.result"
+            data={{ 'data-result': item.row.result }}
+          />
+        ),
+      },
+      {
+        id: 'time',
+        header: t('audit.column.time'),
+        kind: 'time',
+        sortable: true,
+        numeric: true,
+        sortValue: (item) => Date.parse(item.row.at),
+        // a log's time (06-web.md section 12.4): the kit's absolute local HH:MM:SS, the date in front when not today
+        cell: (item) => <TimeLabel at={Date.parse(item.row.at)} variant="log" now={now()} testId="audit.row.time" />,
+      },
+      {
+        id: 'actor',
+        header: t('audit.column.actor'),
+        kind: 'extra',
+        sortable: true,
+        sortValue: (item) => item.actor ?? t(`audit.actor.${item.row.actor_kind}`),
+        // one line: the actor (and the agent marker) cut at the column's width, the whole text on hover
+        cell: (item) => {
+          const actor = item.actor ?? t(`audit.actor.${item.row.actor_kind}`);
+          const agent =
+            item.agent === undefined
+              ? null
+              : item.agent === null
+                ? t('audit.row.by-unknown-agent')
+                : t('audit.row.by-agent', { name: item.agent });
+          return (
+            <span
+              className="block min-w-0 truncate whitespace-nowrap md:max-w-[16rem]"
+              title={agent === null ? actor : `${actor} · ${agent}`}
+            >
+              <span data-testid="audit.row.actor" data-actor-kind={item.row.actor_kind}>
+                {actor}
+              </span>
+              {agent !== null && (
+                <span className="text-xs text-gray-600" data-testid="audit.row.agent">
+                  {` · ${agent}`}
+                </span>
+              )}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'target',
+        header: t('audit.column.target'),
+        kind: 'extra',
+        // the column that takes the width the others leave: its one line is cut there, the table never widens the page
+        fill: true,
+        cell: (item) => {
+          const { row } = item;
+          const task = row.task_id;
+          return (
+            // one line: the target with its short ID, the task and the device beside it, each cut where it is long
+            <span className="flex min-w-0 items-center gap-x-2 whitespace-nowrap [&>*]:min-w-0 [&>*]:truncate">
+              {row.target_kind !== null && (
+                <span className="inline-flex min-w-0 flex-nowrap items-center gap-x-2" data-testid="audit.row.target">
+                  {item.target ?? (
+                    <>
+                      {/* the kind gives way in a narrow cell, so the ID's copy control keeps its whole width */}
+                      <span className="min-w-0 truncate">{row.target_kind}</span>
+                      {row.target_id !== null && (
+                        <>
+                          {' '}
+                          <span className="shrink-0">
+                            <IdValue id={row.target_id} />
+                          </span>
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
+              )}
+              {task !== null && (
+                <Link
+                  // a target of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line keeps 20 px)
+                  className="-my-0.5 inline-block min-w-0 py-0.5 hover:underline"
+                  to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
+                  data-testid="audit.row.task"
+                >
+                  {item.title ?? <NoName t={t} text={t('names.task.unknown')} id={task} />}
+                </Link>
+              )}
+              {row.device_id !== null && (
+                <span data-testid="audit.row.device">
+                  {t('audit.row.device', { name: item.device ?? t('names.device.unknown') })}
+                </span>
+              )}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'wg',
+        header: t('audit.column.wg'),
+        kind: 'extra',
+        sortable: true,
+        sortValue: (item) => (item.row.wg_id === null ? null : (item.wg ?? t('names.workgroup.unknown'))),
+        cell: (item) =>
+          item.row.wg_id === null ? null : (
+            <span data-testid="audit.row.wg">{item.wg ?? t('names.workgroup.unknown')}</span>
+          ),
+      },
+      {
+        id: 'detail',
+        header: t('audit.column.detail'),
+        kind: 'extra',
+        cell: (item) => <AuditDetail org={org} row={item.row} />,
+      },
+    ],
+    [t, org, now],
   );
 }
 
@@ -513,7 +726,7 @@ function AuditRows(props: {
   readonly actors: AuditActors;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { org, rows, names, paging, actors } = props;
   const tasks = useMemo(() => tasksOf(rows), [rows]);
   const tasksKey = tasks.map((ref) => `${ref.wg}/${ref.task}`).join(' ');
@@ -577,27 +790,36 @@ function AuditRows(props: {
       })),
     [org, rows, names, titles, agents, actorOf],
   );
+  const now = useCallback(() => app.tasks.now(), [app]);
+  const columns = useAuditColumns(org, now);
+  const sorted = useTableSort(columns, items, { locale });
+  const window = useRowWindow(sorted.rows);
   return (
-    <WindowedList
-      listId={props.listId}
-      items={items}
-      getKey={keyOf}
-      Row={Row}
-      same={shallowSame}
-      newest="start"
-      size={WINDOW}
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      as="ol"
-      className="flex flex-col"
-      rowClassName="flex flex-col gap-1 border-b border-gray-200 py-2"
-      rowAttributes={attributes}
-      testId="audit.rows"
-      testIds={{ loadMore: 'audit.more' }}
-      hasMore={paging.hasMore}
-      loading={paging.loading}
-      onLoadMore={paging.loadMore}
-    />
+    <>
+      {items.length > 0 && (
+        <ResponsiveTable
+          label={t('audit.title')}
+          columns={columns}
+          rows={window.rows}
+          limit={window.rows.length}
+          getKey={keyOf}
+          sort={sorted.sort}
+          onSort={sorted.onSort}
+          rowAttributes={attributes}
+          testId="audit.rows"
+        />
+      )}
+      <div className="px-4 empty:hidden [&:not(:empty)]:pb-4">
+        <WindowMoves
+          window={window}
+          above="lists.newer"
+          below="lists.older"
+          paging={paging}
+          testId="audit.rows"
+          loadMoreTestId="audit.more"
+        />
+      </div>
+    </>
   );
 }
 
@@ -696,32 +918,39 @@ export function AuditView({
     loadMore: () => void loadAudit(app.tasks, org, filters, true),
   };
   return (
-    <div className="flex flex-col gap-4" data-testid="audit.view">
-      <Filters
-        filters={filters}
-        fixedTask={task !== null}
-        actors={actors}
-        people={people}
-        workgroups={workgroups}
-        onApply={apply}
-      />
-      {admin && <Verify org={org} />}
+    <div className="flex min-w-0 flex-col gap-4 md:gap-6" data-testid="audit.view">
+      <Card testId="audit.filters.card">
+        <div className="p-4">
+          <Filters
+            filters={filters}
+            fixedTask={task !== null}
+            actors={actors}
+            people={people}
+            workgroups={workgroups}
+            onApply={apply}
+          />
+        </div>
+      </Card>
       {view.status === 'error' && (
-        <p className="text-red-800" role="alert" data-testid="audit.error">
+        <p className="text-sm text-red-800" role="alert" data-testid="audit.error">
           {t('audit.failed', { code: view.code! })}
         </p>
       )}
-      {rows.length === 0 && !loading && (
-        <p className="text-gray-600" data-testid="audit.empty">
-          {t('audit.empty')}
-        </p>
-      )}
-      <AuditRows org={org} listId={listId} rows={rows} names={names} paging={paging} actors={view.actors} />
-      {rows.length === 0 && loading && (
-        <p className="text-gray-600" role="status" data-testid="audit.loading">
-          {t('audit.loading')}
-        </p>
-      )}
+      {/* no number beside the card's title: the log is read in pages (rule E-58) */}
+      <Card {...(admin && { tools: <VerifyButton org={org} /> })} testId="audit.log">
+        {admin && <VerifyResultBlock org={org} />}
+        {rows.length === 0 && !loading && (
+          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="audit.empty">
+            {t('audit.empty')}
+          </p>
+        )}
+        <AuditRows org={org} listId={listId} rows={rows} names={names} paging={paging} actors={view.actors} />
+        {rows.length === 0 && loading && (
+          <p className="px-4 pb-4 text-sm text-gray-600" role="status" data-testid="audit.loading">
+            {t('audit.loading')}
+          </p>
+        )}
+      </Card>
     </div>
   );
 }

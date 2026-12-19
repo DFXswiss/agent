@@ -62,7 +62,7 @@ export function RecoveryCodeStep(props: RecoveryCodeStepProps) {
       >
         {code}
       </pre>
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button type="button" className={BUTTON} onClick={doCopy} data-testid="recovery-code.copy">
           {t('invite.recovery.copy')}
         </button>

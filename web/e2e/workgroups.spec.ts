@@ -49,6 +49,7 @@ test('an admin creates, renames and archives a workgroup @R-2.4 @R-8.2', async (
   const wraps = (await bobUser.request('GET', `/v1/wraps?scope=wg&scope_id=${wg}`)) as { wraps: unknown[] };
   expect(wraps.wraps).toHaveLength(1);
 
+  await research.getByTestId('workgroups.item.menu.more').click();
   await research.getByTestId('workgroups.item.rename').click();
   await expect(page.getByTestId('workgroups.rename.name')).toHaveValue('Research');
   await page.getByTestId('workgroups.rename.name').fill('Research & Development');
@@ -56,6 +57,7 @@ test('an admin creates, renames and archives a workgroup @R-2.4 @R-8.2', async (
   const renamed = page.getByTestId('workgroups.item').filter({ hasText: 'Research & Development' });
   await expect(renamed).toHaveCount(1);
 
+  await renamed.getByTestId('workgroups.item.menu.more').click();
   await renamed.getByTestId('workgroups.item.archive').click();
   await page.getByTestId('workgroups.archive.confirm').click();
   await expect(renamed.getByTestId('workgroups.item.archived')).toBeVisible();

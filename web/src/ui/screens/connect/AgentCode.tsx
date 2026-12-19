@@ -34,7 +34,7 @@ export function AgentCodeField({ typed, onChange, matches, disabled, testId }: A
       </label>
       <input
         id={id}
-        className="min-h-11 rounded border border-gray-400 px-3 font-mono uppercase tracking-widest"
+        className="min-h-11 rounded border border-gray-400 px-4 font-mono uppercase tracking-widest"
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
@@ -57,7 +57,7 @@ export function AgentCodeField({ typed, onChange, matches, disabled, testId }: A
 export function RemoteWarning({ host, testId }: { readonly host: string; readonly testId: string }) {
   const { t } = useI18n();
   return (
-    <div role="note" className="rounded border-2 border-red-700 bg-red-50 p-3 text-red-900" data-testid={testId}>
+    <div role="note" className="rounded border-2 border-red-700 bg-red-50 p-4 text-red-900" data-testid={testId}>
       <p className="font-semibold">{t('connect.remote.title')}</p>
       <p>{t('connect.remote.warning', { host })}</p>
     </div>

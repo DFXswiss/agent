@@ -136,6 +136,7 @@
   "suggestions": "Vorschläge",
   "all-tasks": "Alle Tasks von {wg}",
   "badge": "{count} warten auf deine Entscheidung",
+  "badge.waiting": "{count} warten auf dich",
   "overview.waiting": "Braucht eine Entscheidung",
   "overview.no_agent": "Kein Agent",
   "reason.assigned.name": "Wartet auf {name}",

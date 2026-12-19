@@ -21,7 +21,7 @@ export function PreparingPanel({ startedAt, assigning }: PreparingPanelProps) {
   const shown = digits(remainingMs);
   return (
     <section
-      className="flex flex-col gap-4 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       aria-label={t('countdown.label')}
       data-testid="countdown.panel"
       data-phase="preparing"

@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import config
-from agent_runner.central import buildrun, builds, buildseams, role
+from agent_runner.central import archive, buildrun, builds, buildseams, credsocket, operations, role
 from agent_runner.credentials import cache
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_encode
@@ -29,6 +29,9 @@ from agent_runner.reconcile.engine import Run
 from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
+
+from . import test_credsocket
+from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
 RULE = {"repo": REPO, "branch": "release/1", "image": "example-org/api", "tag": "beta", "app": "example-builds"}
@@ -124,8 +127,91 @@ def test_the_records_come_from_the_executors_central_secrets(monkeypatch: pytest
     buildseams.keep(None, [])
 
 
-def test_the_archive_channel_is_not_built() -> None:
+def test_the_archive_channel_is_ready_only_when_provisioned(tmp_path: Path) -> None:
+    """Fail closed until the operator provisions it (D-538-6): the address, the listen address and TLS that loads."""
+
     assert buildseams.channel_ready(None) is False
+    ready = {"archive_url": "https://archive.example", "archive_listen": ("127.0.0.1", 0), "archive_tls": tmp_path}
+    assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**ready))) is False  # no TLS material
+    tls_material(tmp_path)
+    assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**ready))) is True
+    for missing in ("archive_url", "archive_listen"):
+        assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**{**ready, missing: None}))) is False
+
+
+def test_the_channel_settings() -> None:
+    def raw(**values: str) -> Any:
+        return lambda name: values.get(name, "")
+
+    assert config._archive_channel(raw(), "platform") == {"archive_listen": None, "archive_tls": None}
+    found = config._archive_channel(
+        raw(ARCHIVE_URL="https://a.example", ARCHIVE_LISTEN="127.0.0.1:8443", ARCHIVE_TLS="/etc/archive"), "platform"
+    )
+    assert found == {"archive_listen": ("127.0.0.1", 8443), "archive_tls": Path("/etc/archive")}
+    for values, kind in (
+        ({"ARCHIVE_LISTEN": "127.0.0.1:8443"}, "platform"),
+        ({"ARCHIVE_LISTEN": "127.0.0.1:8443", "ARCHIVE_TLS": "/etc/archive"}, "platform"),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "x", "ARCHIVE_TLS": "/etc/archive"}, "platform"),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "h:99999", "ARCHIVE_TLS": "/etc/archive"}, None),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "h:1", "ARCHIVE_TLS": "/etc/archive"}, "org"),
+    ):
+        with pytest.raises(RunnerError, match="ARCHIVE_LISTEN"):
+            config._archive_channel(raw(**values), kind)
+    with pytest.raises(RunnerError, match="ARCHIVE_TLS"):
+        config._archive_channel(raw(ARCHIVE_URL="https://a.example", ARCHIVE_LISTEN="h:1", ARCHIVE_TLS="rel"), None)
+
+
+def test_the_setting_of_the_credentials_socket() -> None:
+    def raw(value: str) -> Any:
+        return lambda name: value if name == "BUILD_CREDENTIALS_SOCKET" else ""
+
+    assert config._credentials_socket(raw(""), None) is None  # unset by default: external rules are refused
+    assert config._credentials_socket(raw("/run/dfx-secrets/builds.sock"), None) == Path("/run/dfx-secrets/builds.sock")
+    for value, kind in (("relative.sock", None), ("/run/x.sock", "org")):
+        with pytest.raises(RunnerError, match="BUILD_CREDENTIALS_SOCKET"):
+            config._credentials_socket(raw(value), kind)
+
+
+EXTERNAL_RULE = {
+    **RULE,
+    "kind": "external",
+    "registry": "registry.test",
+    "credentials": dict(test_credsocket.NAMES),
+}
+
+
+def test_an_external_rule_takes_its_credentials_from_the_socket_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`socket_access` builds the step's calls from the socket's values; the central records refuse an external rule,
+    so nothing falls back to them, also while the executor holds records of the same App and registry."""
+    asked: list[str] = []
+
+    def record(context: Any, kind: str, name: str, build: str) -> dict[str, Any]:
+        asked.append(kind)
+        return {}
+
+    monkeypatch.setattr(buildseams, "record", record)
+    with test_credsocket.served(test_credsocket.answer()) as path:
+        context = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=path))
+        steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")
+        assert steps.credentials is not None
+        access = steps.credentials(EXTERNAL_RULE)
+    assert isinstance(access.reads, buildrun.AppReads)
+    assert access.reads.app_id == 7
+    assert access.reads.key == test_credsocket.pem(test_credsocket.APP).strip().encode()
+    assert (access.registry.host, access.registry.token_host) == ("registry.test", "auth.registry.test")  # type: ignore[attr-defined]
+    assert access.registry.credential() == ("example-org", "dckr_pat_example")  # type: ignore[attr-defined]
+    assert access.key.public_key().public_numbers() == test_credsocket.SIGNING.public_key().public_numbers()
+    for central in (steps.reads, steps.registry):
+        with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+            central(EXTERNAL_RULE)
+    assert asked == []  # no central record was read for it
+    unset = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=None))
+    with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+        buildrun.socket_access(unset, EXTERNAL_RULE)
+    with pytest.raises(builds.Refused, match=credsocket.UNAVAILABLE):
+        buildrun.socket_access(SimpleNamespace(config=SimpleNamespace()), EXTERNAL_RULE)
 
 
 def test_the_setting() -> None:
@@ -148,6 +234,24 @@ def test_the_feature_needs_the_setting_and_the_channel(monkeypatch: pytest.Monke
     assert not buildrun.configured(SimpleNamespace(config=SimpleNamespace(central_builds=False)))
     monkeypatch.setattr(buildrun, "configured", lambda context: True)
     assert builds.FEATURE in ws.features(SimpleNamespace(config=None))
+    assert builds.SOCKET_FEATURE not in ws.features(SimpleNamespace(config=None))  # no socket set
+
+
+def test_the_socket_feature_needs_the_builds_and_a_safe_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`central.builds.socket` is the hub's only signal to give an external rule to an executor: announced only while
+    the builds are configured and the socket passes the safety checks, never for a missing or open socket."""
+    with test_credsocket.served(test_credsocket.answer()) as path:
+        context = SimpleNamespace(config=SimpleNamespace(build_credentials_socket=path))
+        monkeypatch.setattr(buildrun, "configured", lambda context: False)
+        assert not buildrun.socket_ready(context)
+        monkeypatch.setattr(buildrun, "configured", lambda context: True)
+        assert buildrun.socket_ready(context)
+        assert builds.SOCKET_FEATURE in ws.features(context)
+        path.chmod(0o666)
+        assert not buildrun.socket_ready(context)  # open to others: not announced
+        assert builds.SOCKET_FEATURE not in ws.features(context)
+    assert not buildrun.socket_ready(context)  # gone
+    assert not buildrun.socket_ready(SimpleNamespace(config=SimpleNamespace(build_credentials_socket=None)))
 
 
 class GitHub:
@@ -204,6 +308,19 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     fresh = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
     with pytest.raises(builds.Refused, match="invalid_response"):
         asyncio.run(fresh.compare(REPO, HEAD, "b" * 40))
+
+
+def test_the_reads_of_a_recipe_file() -> None:
+    github = GitHub()
+    path = f"/repos/{REPO}/contents/images/lnurl/build.conf"
+    github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "UkVQTz0x\n"})
+    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) == b"REPO=1"
+    github.answers[path] = httpx.Response(200, json={"type": "dir"})
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None
+    github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "!"})
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/Dockerfile")) is None  # not found
 
 
 def test_the_registry_of_a_rule() -> None:
@@ -266,6 +383,63 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     _step(context, {"central": {"builds": [retry]}})
     assert hub.posted[-1] == {"build_id": "b1", "step": "judge", "outcome": "unreachable", "reason": None}
     assert len(hub.posted) == 2  # the waiting step reported nothing
+
+
+def test_the_report_of_an_external_image_names_its_digest_and_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = Hub()
+    context = _context(tmp_path, monkeypatch, hub)
+    digest = "sha256:" + "d" * 64
+
+    async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
+        self.images[str(order["build_id"])] = (digest, "0.28.3-a2732768-r1")
+        return "published", None
+
+    monkeypatch.setattr(builds.Steps, "run", run)
+    _step(context, {"central": {"builds": [{"build_id": "b1", "step": "publish", "attempt": 0}]}})
+    assert hub.posted == [
+        {
+            "build_id": "b1",
+            "step": "publish",
+            "outcome": "published",
+            "reason": None,
+            "digest": digest,
+            "tag": "0.28.3-a2732768-r1",
+        }
+    ]
+    assert buildrun.state_of(context).images == {}
+
+
+def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+    tls_material(tmp_path / "tls")
+    hub = Hub()
+    context = _context(tmp_path, monkeypatch, hub)
+    context.config.archive_listen, context.config.archive_tls = ("127.0.0.1", 0), tmp_path / "tls"
+    context.config.platform_root_key = _root_context().config.platform_root_key
+    device = SimpleNamespace(device_id="01a27e33-0000-7000-8000-0000000000e1")
+    keys = SimpleNamespace(signing_key=Ed25519PrivateKey.generate, kem_key=X25519PrivateKey.generate)
+    context.identity = SimpleNamespace(device=device, keys=keys)
+    lines: list[str] = []
+    context.log = SimpleNamespace(write=lines.append, flush=lambda: None)
+    known = operations.DeviceKeys(b"k" * 32, b"s" * 32)
+    monkeypatch.setattr(buildrun, "device_keys", lambda found: lambda name: known if name == "dev" else None)
+    order = {"build_id": "b1", "step": None, "attempt": 0, "placement": 1}
+    _step(context, {"central": {"builds": [order]}})
+    kept = buildrun.state_of(context)
+    try:
+        assert isinstance(kept.channel, archive.Channel)
+        assert kept.channel.orders == [order]
+        assert kept.channel.devices("dev") == archive.Keys(b"k" * 32, b"s" * 32)
+        assert kept.channel.devices("other") is None
+        assert lines == [f"runner.central archive_listening port={kept.server.port}\n"]  # type: ignore[union-attr]
+        _step(context, {"central": {"builds": []}})
+        assert kept.channel.orders == []
+        assert len(lines) == 1
+    finally:
+        assert kept.server is not None
+        kept.server.stop()
 
 
 def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
@@ -373,3 +547,16 @@ def test_a_record_stored_just_before_the_order_is_taken(tmp_path: Path, monkeypa
     monkeypatch.setattr(buildrun.AppReads, "head", head)
     _step(context, {"central": {"builds": [_judge("b1", 1)]}})
     assert _reported(hub)[-1] == (builds.HEAD_MOVED, None)  # the record was taken and the head read with it
+
+
+def test_a_device_with_a_ci_area_builds_central_images(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-538 section 4c point 3: the device announces `ci.central_build` with its CI area (its end of the archive
+    channel is built, D-538-6); the hub places a build only for a root-signed rule and a provisioned executor."""
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    monkeypatch.setattr(ws, "_ci_area", lambda home: False)
+    assert ws.CENTRAL_BUILD not in ws.features(context)
+    monkeypatch.setattr(ws, "_ci_area", lambda home: True)
+    found = ws.features(context)
+    assert ws.CI_CHECKS in found
+    assert ws.CENTRAL_BUILD in found
+    assert builds.FEATURE not in found  # the executor's feature needs the setting and the channel

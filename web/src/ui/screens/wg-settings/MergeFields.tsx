@@ -3,10 +3,12 @@
 // separate duties. Every field is optional and off by default: without them only GitHub's own rules decide (E-11).
 import { useId } from 'react';
 import { mergeValues, type SettingsInput } from '../../../core/wg-settings/settings';
+import { FORM_FIELD, FORM_LABEL } from '../../calm/Card';
+import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/wg-settings';
 
-const FIELD = 'min-h-11 w-24 rounded border border-gray-300 px-2';
+const FIELD = FORM_FIELD;
 
 export function MergeFields({
   input,
@@ -20,10 +22,16 @@ export function MergeFields({
   const values = mergeValues(input);
   const count = (value: string): number => (value.trim() === '' ? 0 : Number(value));
   return (
-    <fieldset className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="wg-settings.merge">
-      <legend className="font-medium">{t('wg-settings.merge.legend')}</legend>
-      <p className="text-sm text-gray-600">{t('wg-settings.merge.hint')}</p>
-      <div className="flex flex-wrap items-center gap-2">
+    <fieldset className="flex min-w-0 flex-col gap-4" data-testid="wg-settings.merge">
+      {/* the explanation of the merge rules beside their legend, on demand (calm pages: no sentence under it) */}
+      <legend className="mb-2 flex items-center gap-x-1 text-sm font-medium text-gray-900">
+        <span>{t('wg-settings.merge.legend')}</span>
+        <Info topic={t('wg-settings.merge.legend')} testId="wg-settings.merge.info">
+          {t('wg-settings.merge.hint')}
+        </Info>
+      </legend>
+      {/* the merge rules stacked, each field at the form's full width with its label above (the design) */}
+      <div className={FORM_LABEL}>
         <label htmlFor={`${id}-verdicts`}>{t('wg-settings.merge.verdicts')}</label>
         <input
           id={`${id}-verdicts`}
@@ -34,17 +42,19 @@ export function MergeFields({
           onChange={(event) => edit({ mergeVerdicts: count(event.target.value) })}
           data-testid="wg-settings.merge.verdicts"
         />
+      </div>
+      <div className={FORM_LABEL}>
         <label htmlFor={`${id}-profile`}>{t('wg-settings.merge.profile')}</label>
         <input
           id={`${id}-profile`}
-          className="min-h-11 w-40 rounded border border-gray-300 px-2"
+          className={FORM_FIELD}
           value={values.profile}
           onChange={(event) => edit({ mergeVerdictProfile: event.target.value })}
           spellCheck={false}
           data-testid="wg-settings.merge.profile"
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={FORM_LABEL}>
         <label htmlFor={`${id}-approvals`}>{t('wg-settings.merge.approvals')}</label>
         <input
           id={`${id}-approvals`}

@@ -1,15 +1,14 @@
 // KOR-39 (ADR-076 section 4, E-19): the situation view stays small and usable with thousands of entries in one group,
 // live (the hub's `attention` frames arrive while the page is open, applied in batches) and as history (the page opened
 // anew pages the group from the hub, 50 entries at a time, on request). Each group keeps at most 50 entries in the
-// DOM (the shared windowed list, HOT-05). The windowed list is the sub-page of a situation
-// (`/o/:org/situation?show=…`; calm pages, ADR-796); the start page shows its first ten entries and "Show all {n}".
+// DOM (the shared windowed list, HOT-05). The windowed list is the sub-page of the situations
+// (`/o/:org/situation?show=…`; calm pages, ADR-796), linked from Home ("Situations"), which lists no situation itself.
 // The tasks wait for a computer that is offline: the hub derives
 // "Stuck / The computer is not reachable" for every one of them. Every measurement is printed (`KOR-39 …`).
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { setOnline } from '../helpers/director.ts';
-import { openDetail } from '../helpers/home.ts';
-import { navigateInApp } from '../helpers/onboard.ts';
+import { openDetail, openSituations } from '../helpers/home.ts';
 import { freshUser, openComposer, sendPrompt } from '../helpers/tasks.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -18,8 +17,6 @@ import { PageUser } from '../helpers/user.ts';
 const TASKS = 1500;
 /** Entries of one group in the DOM at most (`WINDOW` of `core/attention/view.ts`). */
 const WINDOW = 50;
-/** Entries of the list on the start page (`OVERVIEW_LIMIT` of `ui/calm/Overview.tsx`). */
-const LANDING = 10;
 /** DOM element bound of the whole page: the overview, one list with a full window (~20 elements per entry) and the shell. */
 const MAX_NODES = 3000;
 /** Longest frame gap while the live burst arrives (the page keeps painting). */
@@ -116,15 +113,12 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('overview')).toBeVisible();
-  // the list of the tile "Stuck" (the device is offline; kept in the address)
+  await expect(page.getByTestId('home.screen')).toBeVisible();
+  // the situations (their sub-page, linked from Home) and the list of the tile "Stuck" (the device is offline; kept in
+  // the address)
+  await openSituations(page);
   await page.getByTestId('overview.count.stuck').click();
-  await expect(page).toHaveURL(/\?show=stuck$/);
-  // the start page shows the first ten entries of a situation only (a calm landing page, ADR-796); the whole list
-  // with its window is the sub-page of the situation – no link leads there yet (the list has no eleventh entry)
-  await expect(page.getByTestId('attention.overview.show-all')).toHaveCount(0);
-  await navigateInApp(page, `/o/${user.org}/situation?show=stuck`);
-  await expect(page.getByTestId('home.situation')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=stuck$`));
   await expect(page.getByTestId('home.situation.title')).toHaveText('Stuck');
 
   // live: thousands of records arrive while the page is open
@@ -160,19 +154,19 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await entry.getByTestId('attention.item.detail.toggle').click();
   await quiet(page, `${label} live`, 'search');
 
-  // the start page stays a landing page: the tile counts every stuck task, its list shows the first ten without a
-  // window or paging, and "Show all {n}" (the hub's number) leads to the sub-page
-  await page.getByTestId('home.situation.back').click();
-  await expect(page).toHaveURL(/\?show=stuck$/);
+  // the tile counts every stuck task (the hub's number)
   await expect(page.getByTestId('overview.count.stuck')).toHaveAttribute('data-count', /^\d{4,}$/);
-  await expect(group(page).getByTestId('attention.item')).toHaveCount(LANDING, { timeout: 60_000 });
-  await expect(group(page).locator('[data-testid^="attention.list."]')).toHaveCount(0);
-  const all = page.getByTestId('attention.overview.show-all');
-  expect(Number(await all.getAttribute('data-total'))).toBeGreaterThanOrEqual(TASKS);
+  expect(Number(await page.getByTestId('overview.count.stuck').getAttribute('data-count'))).toBeGreaterThanOrEqual(
+    TASKS,
+  );
+  // Home stays a landing page: no entry of a situation, the composer usable; "Situations" leads back to the list
+  await page.getByTestId('home.situation.back').click();
+  await expect(page.getByTestId('home.screen')).toBeVisible();
+  await expect(page.getByTestId('attention.item')).toHaveCount(0);
   await quiet(page, `${label} landing`, 'composer');
-  await all.click();
+  await openSituations(page);
+  await page.getByTestId('overview.count.stuck').click();
   await expect(page).toHaveURL(/\/situation\?show=stuck$/);
-  await expect(page.getByTestId('home.situation')).toBeVisible();
 
   // history: the view opened anew pages the group from the hub while scrolling
   await page.reload();

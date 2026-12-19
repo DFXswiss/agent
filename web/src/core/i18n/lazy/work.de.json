@@ -44,7 +44,6 @@
   "condition.children_done": "erledigte Unter-Tasks",
   "condition.other": "eine Bedingung des Workflows",
   "page.content": "Der Task",
-  "page.details": "Details",
   "page.status.label": "Status",
   "page.status.change": "Status: {status} – ändern",
   "page.status.loading": "Die möglichen Schritte werden geladen …",

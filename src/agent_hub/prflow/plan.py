@@ -14,7 +14,11 @@ them:
   a guess; the reconciliation or a newer event decides.
 - `ci_cancel`: the runs of the head the pull request left (`View.previous_head`), and of the head of a closed or
   merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves), and
-  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork).
+  never for a fork's head, whose runs the hub never started (it dispatches nothing for a fork). The attempt names the
+  reason: a cancel for a moved head keeps the plain attempt (the open cycle alone), the cancel of a closed or merged
+  pull request adds `pull_closed` or `pull_merged`, so the two cancels of one head are two records. Both add
+  `return<n>` for a head the branch left `n` times before (`View.left`), so a head the branch returns to and leaves
+  again (A, B, A, C), or closes on (A, B, A, closed), gets a new cancel.
 - `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
   coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
@@ -222,10 +226,13 @@ def plan(
     own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
     cycle = cycle_attempt(view)
     if view.previous_head is not None and own_branch:
-        want("ci_cancel", view.previous_head, attempt=cycle, reason="head_moved", cycle=str(view.cycle))
+        attempt = cycle + _returned(view.left.count(view.previous_head) - 1)
+        want("ci_cancel", view.previous_head, attempt=attempt, reason="head_moved", cycle=str(view.cycle))
     if view.state != "open":
         if own_branch:
-            want("ci_cancel", attempt=cycle, reason=f"pull_{view.state}", cycle=str(view.cycle))
+            reason = f"pull_{view.state}"
+            attempt = f"{cycle}{reason}{_returned(view.left.count(view.head_sha))}"
+            want("ci_cancel", attempt=attempt, reason=reason, cycle=str(view.cycle))
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
@@ -238,6 +245,12 @@ def cycle_attempt(view: View) -> str:
     """The attempt component of the open cycle (`View.cycle`): empty for the first cycle, so its keys stay those of a
     pull request that was never reopened."""
     return "" if view.cycle == 0 else f"cycle{view.cycle}"
+
+
+def _returned(returns: int) -> str:
+    """The attempt component of a head the branch returned to (`View.left`): empty for a head it never returned to, so
+    the cancel of a head left once keeps the key it always had."""
+    return "" if returns <= 0 else f"return{returns}"
 
 
 def _transitions(

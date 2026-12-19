@@ -1,4 +1,5 @@
-// Chat item `session.tool` (06-web.md section 5.2): a collapsed row "Read src/app.py"; expanded: the input facts and
+// Chat item `session.tool` (06-web.md section 5.2): a collapsed line of the timeline with the state ring of the call
+// (done or error) and "Read src/app.py", no box; expanded: the input facts and
 // the result, the error flag and the duration. An event keeps no result text of a successful call since the owner's
 // decision of 2026-12-12 (ADR-025 addendum), only its line count ("12 lines"); an event stored before shows its text.
 // The expanded part is rendered only while open and each summary at most `CLIP_CHARS` characters at a time (HOT-05).
@@ -12,6 +13,7 @@ import { useSeconds } from '../countdown/parts';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { Clipped } from '../lists/Clipped';
+import { StateLabel } from '../calm/StateLabel';
 
 const text = (body: unknown, field: string): string =>
   isRecord(body) && typeof body[field] === 'string' ? body[field] : '';
@@ -33,28 +35,30 @@ function Tool({ item }: ChatItemProps) {
     text(body, 'result_summary') ||
     (count === null ? '' : t(`task.chat.tool.lines.${form}`, { count: formatNumber(count, locale) }));
   return (
+    // a line of the timeline with the state ring of the call, no box (the DFX Work design)
     <details
-      className="rounded border border-gray-200 text-sm"
+      className="text-sm"
       data-testid="chat.tool"
       data-error={failed}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-3 py-1">
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 py-1 md:min-h-8">
+        <StateLabel
+          label={t(failed ? 'task.chat.tool.error' : 'task.chat.tool.done')}
+          ring={failed ? 'bad' : 'done'}
+          code={failed ? 'error' : 'done'}
+          testId={failed ? 'chat.tool.error' : 'chat.tool.state'}
+        />
         <span className="break-all font-mono" data-testid="chat.tool.summary">
           {line(text(body, 'name'))} {line(text(body, 'input_summary'))}
         </span>
-        {failed && (
-          <span className="rounded bg-red-100 px-1 text-xs text-red-900" data-testid="chat.tool.error">
-            {t('task.chat.tool.error')}
-          </span>
-        )}
         {duration !== null && (
           <span className="text-xs text-gray-500">{t('task.chat.tool.duration', { seconds: seconds(duration) })}</span>
         )}
         <EventTime at={at} />
       </summary>
       {open && (
-        <div className="flex flex-col gap-2 border-t border-gray-200 p-3">
+        <div className="flex flex-col gap-2 py-2 pl-8">
           <h4 className="text-xs font-semibold">{t('task.chat.tool.input')}</h4>
           <Clipped
             text={text(body, 'input')}

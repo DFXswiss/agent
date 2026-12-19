@@ -42,10 +42,13 @@ def _waiting(desk: Desk) -> int:
 
 
 def _until_waiting(desk: Desk, count: int) -> None:
+    """Until `count` writers wait for a lock; the holder commits right after, so no writer waits longer than it takes
+    the next one to reach its lock (a fixed sleep after it made the waits hub statements over the budget,
+    `tests/platform/hub/statement_budget.py`)."""
     deadline = time.monotonic() + WAIT
     while _waiting(desk) < count:
         assert time.monotonic() < deadline, f"fewer than {count} writers waited for a lock"
-        time.sleep(0.02)
+        time.sleep(0.002)
 
 
 class _Run:
@@ -100,7 +103,6 @@ def _move_against_create(desk: Desk) -> tuple[str, str, httpx.Response, httpx.Re
         _until_waiting(desk, 1)
         create = _Run(_create(desk, second))
         _until_waiting(desk, 2)
-        time.sleep(0.2)
     moved, created = move.done(), create.done()
     assert isinstance(moved, httpx.Response)
     assert isinstance(created, httpx.Response)
@@ -309,7 +311,6 @@ def test_a_planning_write_and_a_completion_never_deadlock(desk: Desk) -> None:
         _until_waiting(desk, 1)
         plan = _Run(lambda: fields(desk, later, {"sprint_id": sprint}))
         _until_waiting(desk, 2)
-        time.sleep(0.2)
     completed, planned_answer = complete.done(), plan.done()
     assert isinstance(completed, httpx.Response), completed
     assert completed.status_code == 200, completed.text
