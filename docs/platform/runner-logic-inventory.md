@@ -4504,6 +4504,18 @@ covers that.
   - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
     The callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm, the browser `timeout`, or a lost VM once that alarm is raised); a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
+- ID: WV-49
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `STORED_SECONDS`; `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`
+  - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
+    Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
+    That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; the report `started` is asked until the hub answers.
+    Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
+    A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
+    Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
+  - Package: -
 
 ## Areas
 
@@ -6038,6 +6050,20 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
+- Module: `src/agent_runner/runplace/__init__.py`
+  - Items: none - the package of placed test runs (ADR-1776)
+- Module: `src/agent_runner/runplace/reconcile.py`
+  - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
+- Module: `src/agent_runner/runplace/seal.py`
+  - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
+- Module: `src/agent_runner/runplace/source.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/stream.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/target.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/wiring.py`
+  - Items: none - builds the source and the target from the runner's keys and hub client
 - Module: `src/agent_runner/sealfile.py`
   - Items: none - sealed scratch file format (crypto, format)
 - Module: `src/agent_runner/selfcheck/__init__.py`

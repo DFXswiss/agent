@@ -78,6 +78,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)
     "central_builds": lambda: OMIT,  # ADR-538 section 4c: a runner of `ci.central_build` (`agent_hub.centralbuilds`)
     "capacity_move": lambda: OMIT,  # ADR-631: `agent_hub.capacity`, for a runner of `capacity.move` (ADR-1284)
+    "run_placements": lambda: OMIT,  # rule E-92, ADR-1776: `agent_hub.runplace`, for a runner of `run.placed`
     "queue_move": lambda: OMIT,  # ADR-953: always provided by `agent_hub.capacity` (the move of a stuck work start)
     "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with a log login (`agent_hub.loki`)
     "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)

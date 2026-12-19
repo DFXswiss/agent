@@ -746,6 +746,22 @@ class Estate:
                 (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
             ),
             (
+                # a test run of the session placed by the hub (ADR-1776, migration 20261219103000_run_placement):
+                # its closed ticket of kind `run` and the attempt that ended on the device, both kept as their record
+                "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
+                " expires_at, retry_at, target, closed_at, operation_id)"
+                " VALUES (%s, %s, %s, 2, 4096, 'run', %s, %s, %s, NULL, %s, %s)",
+                (self.session, device.id, "fedcba9876543210", now, now + timedelta(minutes=2), now, now, operation),
+            ),
+            (
+                "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target,"
+                " cpus, memory_mib, disk_mib, state, created_at, expires_at, accepted_at, started_at, ended_at,"
+                " outcome)"
+                " SELECT %s, w.seq, %s, s.id, s.task_id, %s, %s, 2, 4096, 30720, 'ended', %s, %s, %s, %s, %s, 'passed'"
+                " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id WHERE w.ticket = 'fedcba9876543210'",
+                (new_id(), operation, device.id, device.id, now, now + timedelta(minutes=2), now, now, now),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),

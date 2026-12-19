@@ -637,9 +637,12 @@ the free subscription quota of its organization was low, and released it."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
+ADR1776_AUDIT = "run_stream.connect run_stream.close"
+"""contracts/changes/ADR-1776.md: the stream of a placed run (rule E-92)."""
 ADR1759_AUDIT = "github.installation"
 """An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
 section 1)."""
+
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

@@ -157,12 +157,44 @@
         {
           "type": "notice_now",
           "data": "ws/device/notice_now.json"
+        },
+        {
+          "type": "run.paired",
+          "data": "ws/device/run.paired.json"
+        },
+        {
+          "type": "run.data",
+          "data": "ws/device/run.data.json"
+        },
+        {
+          "type": "run.credit",
+          "data": "ws/device/run.credit.json"
+        },
+        {
+          "type": "run.closed",
+          "data": "ws/device/run.closed.json"
         }
       ],
       "from_client": [
         {
           "type": "heartbeat",
           "data": "ws/device/heartbeat.json"
+        },
+        {
+          "type": "run.open",
+          "data": "ws/device/run.open.json"
+        },
+        {
+          "type": "run.data",
+          "data": "ws/device/run.data.json"
+        },
+        {
+          "type": "run.credit",
+          "data": "ws/device/run.credit.json"
+        },
+        {
+          "type": "run.close",
+          "data": "ws/device/run.close.json"
         }
       ]
     }

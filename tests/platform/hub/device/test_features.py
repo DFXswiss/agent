@@ -51,13 +51,73 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # capacity.move (ADR-1284), review.once (ADR-1145), subagent.retry (the owner's order of 2026-12-15),
     # code.runner_outdated (agent_hub.compat.KNOWS_CODE), central.revocation (ADR-538 P4) and ci.central_build (the
     # device's end of the archive channel, D-538-6); central.builds and central.builds.socket of a central executor
-    # (ADR-538 section 4c points 9 and 11)
-    assert len(announced) == 47
+    # (ADR-538 section 4c points 9 and 11); run.placed (ADR-1776)
+    assert len(announced) == 48
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
+
+
+FULL = (
+    *runner_ws.FEATURES,
+    runner_ws.DEVICE_FLOW,
+    runner_ws.OAUTH_APP,
+    runner_ws.OPERATOR_GITHUB,
+    runner_ws.CI_CHECKS,
+    runner_ws.CENTRAL_BUILD,
+    runner_ws.PROGRAM_LOGIN,
+    *runner_ws.RELAY_FEATURES,
+    *runner_ws.CENTRAL_FEATURES,
+    *runner_ws.RUNTIME_FEATURES.values(),
+    "central.builds",
+    "central.builds.socket",
+)
+"""The largest valid announcement of a runner of this release (`test_every_token_of_a_fully_configured_runner_fits`)."""
+PREVIOUS_MAX = 48
+"""`MAX_FEATURES` of the hub release before `run.placed` (ADR-1776)."""
+
+
+def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mixed versions: a hub still on the bound of 48 (released after or rolled back behind the runners) cuts no token
+    of the largest announcement of this release, so the release order and a downgrade of the hub lose no feature."""
+    assert features.RUN_PLACED in FULL
+    monkeypatch.setattr(features, "MAX_FEATURES", PREVIOUS_MAX)
+    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))
+
+
+def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:
+    """Malformed, oversized, empty and repeated tokens around the largest announcement are dropped before the bound is
+    applied, so every valid token stays."""
+    junk = ["", " ", "Run.Placed", "-x", ".y", "a b", "é", "x" * 33, "run.placed", "run.placed ", *FULL[:10]]
+    assert features.parse_features(",".join([*junk, *FULL, *junk])) == tuple(sorted(FULL))
+
+
+def test_the_bound_takes_the_longest_valid_header_whole_and_cuts_only_beyond_it() -> None:
+    """At the bound: 52 tokens of 32 characters (1,715 bytes of header value) are kept whole; a 53rd valid token is cut,
+    always the same one (the tokens are sorted first), never a token of a shorter list."""
+    longest = [f"{i:02d}" + "x" * 30 for i in range(features.MAX_FEATURES)]
+    header = ",".join(longest)
+    assert (len(header), features.MAX_FEATURES) == (1715, 52)
+    assert features.parse_features(header) == tuple(longest)
+    extra = "zz" + "x" * 30
+    assert features.parse_features(",".join([extra, *longest])) == tuple(longest)
+
+
+def test_a_downgraded_runner_replaces_its_announcement_and_loses_the_placed_runs(hub: HubHarness) -> None:
+    """A runner downgraded to a release without `run.placed` announces less: the hub replaces the stored list (never
+    merges it), so the device no longer counts as one that takes placed runs."""
+    device = hub.keys.device().principal.principal_id
+    with hub.pool.connection() as connection:
+        features.record_features(connection, device, features.parse_features(",".join(FULL)))
+        assert features.announced(connection, device, features.RUN_PLACED)
+        older = [token for token in FULL if token != features.RUN_PLACED]
+        features.record_features(connection, device, features.parse_features(",".join(older)))
+        assert not features.announced(connection, device, features.RUN_PLACED)
+        stored = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device,)).fetchone()
+    assert stored is not None
+    assert stored[0] == sorted(older)
 
 
 def test_the_full_announcement_of_a_runner_is_kept_whole() -> None:

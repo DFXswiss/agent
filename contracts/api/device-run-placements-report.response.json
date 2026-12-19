@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-run-placements-report.response.json",
+  "title": "POST /v1/device/run-placements/report response",
+  "description": "The attempt's state after the report, go true only to the one start of the operation (again to the same token), and for an ended attempt keep_until: until when the hub keeps its result open (RESULT_KEEP after the end), which the target keeps its sealed copy for (03-api.md section 6.1, ADR-1776).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "placed",
+        "accepted",
+        "running",
+        "ended",
+        "refused",
+        "lost",
+        "cancelled"
+      ]
+    },
+    "go": {
+      "type": "boolean"
+    },
+    "keep_until": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "state",
+    "go"
+  ],
+  "additionalProperties": false
+}

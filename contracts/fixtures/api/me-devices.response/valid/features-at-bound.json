@@ -1,0 +1,71 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_ids": [
+        "01930002-0000-7000-8000-000000000002"
+      ],
+      "online": true,
+      "last_seen_at": "2026-11-21T12:00:00.000Z",
+      "features": [
+        "f00.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f01.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f02.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f03.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f04.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f05.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f06.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f07.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f08.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f09.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f10.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f11.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f12.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f13.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f14.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f15.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f16.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f17.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f18.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f19.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f20.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f21.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f22.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f23.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f24.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f25.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f26.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f27.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f28.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f29.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f30.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f31.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f32.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f33.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f34.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f35.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f36.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f37.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f38.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f39.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f40.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f41.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f42.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f43.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f44.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f45.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f46.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f47.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f48.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f49.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f50.xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "f51.xxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ],
+      "can": [
+        "github_sign_in"
+      ]
+    }
+  ]
+}

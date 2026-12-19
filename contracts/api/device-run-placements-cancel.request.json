@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-run-placements-cancel.request.json",
+  "title": "POST /v1/device/run-placements/cancel request",
+  "description": "The source ends its attempt with its reason, also after a restart of the source, when only the recorded placement is known and no ticket (03-api.md section 6.1, ADR-1776).",
+  "type": "object",
+  "properties": {
+    "placement_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "operation_ended",
+        "session_ended",
+        "task_closed",
+        "credit_exhausted",
+        "restart"
+      ]
+    }
+  },
+  "required": [
+    "placement_id",
+    "reason"
+  ],
+  "additionalProperties": false
+}

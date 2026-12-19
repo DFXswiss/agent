@@ -1,0 +1,455 @@
+"""The session's side of a placed `test.run` (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 5).
+
+The device decides nothing about the placement (rule E-76): it asks the hub with a work start of kind `run` and
+follows the answer. One path for every placement, also one on this device itself:
+
+1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run`, the operation and
+   the command's resource declaration (`declared`: the hub places the run only on a class whose table holds it), every
+   `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
+   `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
+   out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
+2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
+   order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
+   own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device
+   socket, `agent_runner.runplace.stream`): the order, every part in order, `D`; the target answers `S` once it holds
+   the whole workspace and checked it. A broken stream is begun again from the order while the attempt waits for it;
+   nothing ran. The hub, not this device, decides how long an attempt may wait for its workspace and how often a run is
+   tried (`agent_hub.runplace.store.TRANSFER_WINDOW`, `RUN_ATTEMPTS`, rule E-76). While it streams, the source keeps
+   asking for its ticket every `poll` seconds (`_keep_ticket`): the ticket's grant books the target until the start, and
+   a grant that lapses tells the hub the source is gone (`agent_hub.runplace.store.source_gone`).
+3. **Follow**: the attempt `running` means the target started the command once (`agent_hub.runplace.store`); the run
+   waits for `ended`. An attempt that ends before its start (`refused`, `lost`) is placed again by the hub, and the
+   next answer names the new attempt; one `lost` after its start ends the run `error` with `vm_lost` - it never runs
+   twice.
+4. **Result** (`_result`): over `result` in the role `source`; the result's signature is checked against the target's
+   key from the verified logs and it is opened with this device's own key, then `T` lets the target drop its copy. A
+   result the hub answers `result_expired` (older than it keeps it open) ends the run `result_lost`; every other wait
+   follows the hub's states (its lease ends a silent target's attempt `lost`).
+
+The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
+reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
+by the target through the platform's own per-task release (`agent_runner.vaultuse.vm`), as on this device.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from agent_runner import bulkio, sealfile
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.runplace import seal, stream
+
+QUEUE_POLL = 2.0
+"""Seconds between two asks of the same ticket (the hub's retry interval is 3 s)."""
+FOLLOW_POLL = 5.0
+"""Seconds between two asks while the run is placed elsewhere and runs."""
+STORED_SECONDS = 120.0
+"""How long the source waits for the target's `S` after its last part (one try of this device's own stream; the
+next poll begins it again while the hub keeps the attempt waiting)."""
+RESULT_EXPIRED = "result_expired"
+"""The hub's reason of an ended attempt whose result is no longer open (`agent_hub.runplace.store.REASON_EXPIRED`)."""
+WORK_START = "/v1/device/work-start"
+CANCEL = "/v1/device/run-placements/cancel"
+
+
+@dataclass(frozen=True)
+class Keys:
+    """A device's keys from this runner's verified logs (X25519 and Ed25519 public keys): the platform log, or the
+    organization's membership log for an own device."""
+
+    kem: bytes
+    sig: bytes
+
+
+@dataclass
+class Order:
+    """What the source asks to run: the run's parameters as the order carries them (`seal.check_order` without the
+    key and the descriptor, which the transfer adds)."""
+
+    session_id: str
+    task_id: str
+    operation_id: str
+    cpus: int
+    kind: str
+    command: str
+    cwd: str
+    timeout_seconds: int
+    digest: str
+    vault: list[Any] = field(default_factory=list)
+    org_id: str = ""
+    """The run's organization: an own device's keys come only from its membership log (`peer_keys`)."""
+    declared: Mapping[str, Any] | None = None
+    """The command's resource declaration for the hub (`{cpus, memory_mib, disk_gib}`), None without one; it is no
+    part of the sealed order."""
+
+
+@dataclass
+class Source:
+    """The session's side (module docstring). Production wiring: `agent_runner.runplace.wiring.source_for`."""
+
+    device: str
+    post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
+    client: Any
+    """The daemon's channel on its device socket (`agent_runner.runplace.stream.Channel`)."""
+    peer_keys: Callable[[str, str], Keys | None]
+    """`peer_keys(device, org)`: the peer's keys from this runner's verified logs, an own device's only from the log of
+    the run's organization `org` (`agent_runner.runplace.wiring`)."""
+    kem: Any
+    """This device's X25519 private key."""
+    signing: Any
+    """This device's Ed25519 private key."""
+    log: Callable[[str], None]
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    clock: Callable[[], float] = time.monotonic
+    connect: stream.Connect | None = None
+    """Another way to open a phase's end (tests); the channel's own by default."""
+    queue_seconds: float = 900.0
+    poll: float = QUEUE_POLL
+    follow_poll: float = FOLLOW_POLL
+    placed: Callable[[str, str], Awaitable[None]] | None = None
+    """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
+    keep_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    """The real wait between two asks that keep the ticket while the workspace streams (`_keep_ticket`)."""
+
+    async def run(
+        self,
+        run_id: str,
+        order: Order,
+        exported: Path,
+        *,
+        stopped: Callable[[], str | None],
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        """The run's result as the target sealed it (`state`, `exit_code`, `duration_ms`, `summary`, `log`, `tail`,
+        `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed. `record` stores a target's
+        result durably on this device; only after it returned does the target learn that its copy may go (`T`), so a
+        restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
+        a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded."""
+        ticket = secrets.token_hex(8)
+        body = {
+            "session_id": order.session_id,
+            "ticket": ticket,
+            "cpus": order.cpus,
+            "kind": "run",
+            "operation_id": order.operation_id,
+            "declared": None if order.declared is None else dict(order.declared),
+        }
+        follow = _Follow()
+        try:
+            return await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
+        except BaseException:
+            # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
+            # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
+            if follow.attempt is not None and not follow.attempt.get("duplicate"):
+                await asyncio.shield(asyncio.ensure_future(self._cancel(follow.attempt, "operation_ended")))
+                await asyncio.shield(asyncio.ensure_future(self._close(body)))
+            raise
+
+    async def _placed_run(
+        self,
+        run_id: str,
+        order: Order,
+        exported: Path,
+        body: Mapping[str, Any],
+        follow: _Follow,
+        *,
+        stopped: Callable[[], str | None],
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
+    ) -> dict[str, Any]:
+        """The loop of `run`: ask, follow the attempt, wait while unplaced. The device's own queue bound
+        (`queue_seconds`, the runner's `WORKVM_QUEUE_SECONDS`) counts only a wait without any attempt, from the end of
+        the last one: how long an attempt may take before its start the hub decides (rule E-76)."""
+        deadline = self.clock() + self.queue_seconds
+        attempt: Mapping[str, Any] | None = None
+        while True:
+            reason = stopped()
+            if reason is not None:
+                await self._cancel(attempt, reason)
+                follow.attempt = None
+                return _ended("cancelled", reason)
+            answer = await self._ask(body)
+            state = str(answer.get("state"))
+            if state == "placed":
+                attempt = follow.attempt = answer
+                done = await self._step(run_id, order, exported, answer, body=body, follow=follow, record=record)
+                if done is not None:
+                    follow.attempt = None  # the run ended with its attempt: nothing is left to end
+                    return done
+                deadline = self.clock() + self.queue_seconds  # a wait without an attempt counts from here
+                continue
+            if state == "unplaced":
+                if self.clock() >= deadline:
+                    await self._close(body)
+                    raise OperationFailed(
+                        "timeout",
+                        retryable=True,
+                        retry_after=60,
+                        message=f"No device could take the test run in time ({answer.get('reason')}).",
+                    )
+                await self.sleep(self.poll)
+                continue
+            raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
+
+    async def _step(  # noqa: PLR0911 - each state of the attempt answers apart
+        self,
+        run_id: str,
+        order: Order,
+        exported: Path,
+        answer: Mapping[str, Any],
+        *,
+        body: Mapping[str, Any],
+        follow: _Follow,
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
+    ) -> dict[str, Any] | None:
+        """One answer `placed`: transfer, wait, or take the result; a result ends the run. The hub decides every wait
+        (rule E-76): an attempt whose workspace does not arrive in its window or whose target goes silent ends `lost`
+        and the run is placed again or ends (`vm_lost`), and a result older than the hub keeps it open is answered
+        `result_expired` (`result_lost`) - never a second execution."""
+        placement, target = str(answer["placement_id"]), str(answer["device_id"])
+        state = str(answer["placement_state"])
+        if answer.get("duplicate"):
+            raise OperationFailed(
+                "upstream_error", message="Another start of this test run carries it; it does not run twice."
+            )
+        if placement not in follow.known:
+            follow.known.add(placement)
+            if self.placed is not None:
+                await self.placed(run_id, placement)
+        if state == "accepted":
+            # the hub says the attempt waits for its workspace: offered on every such answer, also after a target's
+            # `S` - a target that lost it (a restart, a start report that failed) asks again, and one that is starting
+            # leaves the offer unpaired (`PAIR_SECONDS`); no time of this device decides it, and nothing runs without
+            # the hub's one `go`
+            keeper = asyncio.ensure_future(self._keep_ticket(body))
+            try:
+                await self._transfer(order, exported, placement, target)
+            finally:
+                keeper.cancel()
+                await asyncio.gather(keeper, return_exceptions=True)
+            final = None if keeper.cancelled() or keeper.exception() is not None else keeper.result()
+            if final is not None:  # the hub ended the ticket meanwhile: its own answer ends the run (logic-a)
+                raise _impossible(final)
+            await self.sleep(self.poll)
+            return None
+        if state == "ended":
+            result = await self._result(order, placement, target, record)
+            if result is not None:
+                return result
+            if answer.get("reason") == RESULT_EXPIRED:
+                self.log(f"runner.runplace result_lost placement_id={placement}")
+                return _ended("error", "result_lost")
+            return None
+        if state == "lost":
+            self.log(f"runner.runplace lost placement_id={placement} device_id={target}")
+            return _ended("error", "vm_lost")
+        if state == "cancelled":
+            return _ended("cancelled", "cancelled")
+        await self.sleep(self.follow_poll if state == "running" else self.poll)
+        return None
+
+    async def _ask(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415
+
+        while True:
+            try:
+                answer = await self.post(WORK_START, {**body, "action": "poll"})
+            except HubTransportError:
+                await self.sleep(self.poll)
+                continue
+            except HubRefusal as refused:
+                if refused.status == 429 or refused.status >= 500:
+                    await self.sleep(self.poll)
+                    continue
+                raise OperationFailed(
+                    "workvm_unavailable", retryable=True, retry_after=60, message="Central VM admission unavailable."
+                ) from refused
+            if answer.get("state") == "impossible":
+                raise _impossible(answer)
+            return answer
+
+    async def _keep_ticket(self, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """Ask for the ticket every `poll` seconds while the workspace streams: the hub renews the grant of the live
+        attempt with each ask, so the target stays booked with the run's VM (occupancy, bookings, one open grant per
+        device) as long as this source holds the run, and a grant that lapses tells the hub that the source is gone
+        (`agent_hub.runplace.store.source_gone`; logic-b at bfc7414). Every answer is left to the next ask of
+        `_placed_run` but the hub's end of the ticket (`impossible`), which is returned: its message ends the run."""
+        while True:
+            await self.keep_sleep(self.poll)
+            try:
+                answer = await self.post(WORK_START, {**body, "action": "poll"})
+            except Exception as error:  # the next ask decides; a lapsed grant ends only an attempt that never ran
+                self.log(f"runner.runplace keep_failed error={type(error).__name__}")
+                continue
+            if answer.get("state") == "impossible":
+                return answer
+
+    async def _close(self, body: Mapping[str, Any]) -> None:
+        try:
+            await self.post(WORK_START, {**body, "action": "close"})
+        except Exception as error:
+            self.log(f"runner.runplace close_failed error={type(error).__name__}")
+
+    async def _cancel(self, attempt: Mapping[str, Any] | None, reason: str) -> None:
+        if attempt is None:
+            return
+        wire = reason if reason in ("session_ended", "task_closed", "credit_exhausted") else "operation_ended"
+        try:
+            await self.post(CANCEL, {"placement_id": str(attempt["placement_id"]), "reason": wire})
+        except Exception as error:
+            self.log(f"runner.runplace cancel_failed error={type(error).__name__}")
+
+    def _fields(self, order: Order, placement: str, target: str) -> dict[str, object]:
+        return seal.placement_fields(
+            placement_id=placement,
+            operation_id=order.operation_id,
+            session_id=order.session_id,
+            source=self.device,
+            target=target,
+        )
+
+    async def _transfer(self, order: Order, exported: Path, placement: str, target: str) -> bool:
+        """Stream the sealed order and workspace to the target (module docstring, step 2); True once it answered `S`."""
+        keys = self.peer_keys(target, order.org_id)
+        if keys is None:  # the hub's lease or transfer window ends the attempt; this device decides nothing
+            self.log(f"runner.runplace target_unverified placement_id={placement} device_id={target}")
+            return False
+        size, sha = await bulkio.run(_measure, exported)
+        if size == 0:
+            raise OperationFailed("upstream_error", retryable=True, message="The exported workspace is empty.")
+        parts = -(-size // seal.PART_BYTES)
+        workspace: dict[str, object] = {"bytes": size, "parts": parts, "sha256": sha}
+        key = seal.new_key()
+        fields = self._fields(order, placement, target)
+        sealed = seal.seal_order(
+            keys.kem,
+            fields,
+            {
+                "command": order.command,
+                "cpus": order.cpus,
+                "cwd": order.cwd,
+                "digest": order.digest,
+                "key": b64u_encode(key),
+                "kind": order.kind,
+                "task_id": order.task_id,
+                "timeout_seconds": order.timeout_seconds,
+                "vault": list(order.vault),
+                "workspace": workspace,
+            },
+        )
+        sig = seal.sign_order(self.signing, fields, sealed)
+        started = self.clock()
+        try:
+            async with stream.opened(self.client, placement, "workspace", "source", connect=self.connect) as socket:
+                await socket.send(stream.sealed_record(stream.ORDER, sealed, sig))
+                with sealfile.open_read(exported) as source:
+                    for index in range(parts):
+                        piece = await bulkio.run(source.read, seal.PART_BYTES)
+                        part = seal.seal_part(key, fields, workspace, index, piece)
+                        await socket.send(stream.part_record(index, part))
+                await socket.send(stream.DONE)
+                kind, _body = await stream.receive(socket, STORED_SECONDS)
+        except stream.StreamBroken as broken:
+            self.log(f"runner.runplace transfer_broken placement_id={placement} cause={broken}")
+            return False
+        if kind != stream.STORED:
+            # the peer's reason is not logged: a log line carries only what this device knows (no peer text)
+            seen = "refused" if kind == stream.REFUSED else "other"
+            self.log(f"runner.runplace transfer_refused placement_id={placement} record={seen}")
+            return False
+        self.log(
+            f"runner.runplace transferred placement_id={placement} device_id={target} bytes={size}"
+            f" ms={int((self.clock() - started) * 1000)}"
+        )
+        return True
+
+    async def _result(
+        self,
+        order: Order,
+        placement: str,
+        target: str,
+        record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
+    ) -> dict[str, Any] | None:
+        """Take the result over `result` (module docstring, step 4); None when the stream broke (asked again). `T` goes
+        to the target only after `record` stored the result here."""
+        keys = self.peer_keys(target, order.org_id)
+        if keys is None:
+            return _ended("error", "vm_lost")
+        fields = self._fields(order, placement, target)
+        try:
+            async with stream.opened(self.client, placement, "result", "source", connect=self.connect) as socket:
+                kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
+                if kind != stream.RESULT:
+                    raise stream.StreamBroken("record_invalid")
+                sealed, sig = stream.sealed_body(body)
+                try:
+                    seal.verify_result(keys.sig, fields, sealed, sig)
+                    result = seal.open_result(self.kem, fields, sealed)
+                except CryptoError as refused:
+                    self.log(f"runner.runplace result_refused placement_id={placement} code={refused.code}")
+                    return _ended("error", "vm_lost")
+                if record is not None:
+                    await record(result)
+                await socket.send(stream.TAKEN)
+        except stream.StreamBroken as broken:
+            self.log(f"runner.runplace result_broken placement_id={placement} cause={broken}")
+            await self.sleep(self.poll)
+            return None
+        return dict(result)
+
+
+@dataclass
+class _Follow:
+    """What the source knows of the attempts of one run."""
+
+    known: set[str] = field(default_factory=set)
+    attempt: Mapping[str, Any] | None = None
+    """The newest attempt the hub answered while the run goes on (`run` ends it on any failure)."""
+
+
+def _measure(path: Path) -> tuple[int, str]:
+    """The plain size and the b64u SHA-256 of a sealed scratch file, read once in parts."""
+    hasher = hashlib.sha256()
+    size = 0
+    with sealfile.open_read(path) as source:
+        while True:
+            piece = source.read(seal.PART_BYTES)
+            if not piece:
+                break
+            size += len(piece)
+            hasher.update(piece)
+    return size, b64u_encode(hasher.digest())
+
+
+def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
+    """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
+    wait the hub bounded (`wait`), not for a size no device can ever hold."""
+    waited = answer.get("reason") == "wait"
+    return OperationFailed(
+        "workvm_unavailable",
+        retryable=waited,
+        retry_after=60 if waited else None,
+        message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
+    )
+
+
+def _ended(state: str, reason: str) -> dict[str, Any]:
+    """A result of a run that ended without a result of its target (cancelled before, or lost after the start)."""
+    return {
+        "state": state,
+        "exit_code": None,
+        "duration_ms": 0,
+        "ready_ms": 0,
+        "summary": None,
+        "log": None,
+        "tail": "",
+        "reason": reason,
+    }

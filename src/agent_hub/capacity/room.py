@@ -245,10 +245,12 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     """What is booked on the device (module docstring): the need of the task of every open release mark whose target
     it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
     the release request, also after the device withdrew the start that caused a cut, however long ago), plus the
-    starts handed to it (`unstarted_mib`: the children placed there; no test run or CI check is handed, ADR-631
-    addendum);
+    starts handed to it (`unstarted_mib`: the children placed there); a test run placed there books its RAM through its
+    ticket's grant, which names the device (ADR-1776), and no CI check is handed (ADR-631 addendum);
     `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
-    child's size (`agent_hub.operations.placement.room`)."""
+    child's size (`agent_hub.operations.placement.room`). Its statements are those of develop, unchanged for every
+    caller (ADR-1191); `booked_many` gives the same sum for several devices at once
+    (`tests/platform/hub/capacity/test_run_placement.py` keeps both equal)."""
     tasks = connection.execute(
         "SELECT s.task_id FROM hub.session s WHERE s.release_target = %s AND s.release_requested_at IS NOT NULL"
         " AND s.release_closed_at IS NULL UNION ALL SELECT s.task_id FROM hub.session s WHERE s.device_id = %s"
@@ -265,6 +267,43 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     return moves + int(granted[0]) + unstarted_mib(connection, device_id, now)
 
 
+def booked_many(
+    connection: Connection, device_ids: Iterable[UUID | str], now: datetime, *, without: UUID | str | None = None
+) -> dict[str, int]:
+    """`booked_mib` of every device of `device_ids` at once (ADR-1191): one statement for the moves to all of them, one
+    for their open grants and one for their unstarted children, plus `need_mib` once per task a move books - never one
+    round of statements per device. A placed run judges every eligible target with it (`agent_hub.capacity.starts.
+    _admit_run`), so no target is left unweighed for the cost of reading its bookings."""
+    wanted = sorted({str(device) for device in device_ids})
+    found = dict.fromkeys(wanted, 0)
+    if not wanted:
+        return found
+    rows = connection.execute(
+        "SELECT s.release_target::text, s.task_id FROM hub.session s WHERE s.release_target = ANY(%s::uuid[])"
+        " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
+        " UNION ALL SELECT s.device_id::text, s.task_id FROM hub.session s WHERE s.device_id = ANY(%s::uuid[])"
+        " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
+        (wanted, wanted),
+    ).fetchall()
+    needs: dict[str, int] = {}
+    for device, task in rows:
+        if without is not None and str(task) == str(without):
+            continue
+        if str(task) not in needs:
+            needs[str(task)] = need_mib(connection, task, now)
+        found[str(device)] += needs[str(task)]
+    granted = connection.execute(
+        "SELECT target::text, COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target = ANY(%s::uuid[])"
+        " AND closed_at IS NULL AND expires_at > %s GROUP BY target",
+        (wanted, now),
+    ).fetchall()
+    for device, mib in granted:
+        found[str(device)] += int(mib)
+    for device, mib in unstarted_many(connection, wanted, now).items():
+        found[device] += mib
+    return found
+
+
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
     placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the audit lock
@@ -274,6 +313,14 @@ def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
 
     del now
     return placement.booked_mib(connection, device_id)
+
+
+def unstarted_many(connection: Connection, device_ids: list[str], now: datetime) -> dict[str, int]:
+    """`unstarted_mib` of several devices in one statement (`booked_many`)."""
+    from agent_hub.operations import placement  # noqa: PLC0415 - as in `unstarted_mib`
+
+    del now
+    return placement.booked_many(connection, device_ids)
 
 
 @dataclass(frozen=True)

@@ -2444,6 +2444,9 @@
    "MAX_AGE": "time",
    "MAX_REF_CHARS": "size",
    "MAX_SKEW": "time"
+  },
+  "src/agent_runner/runplace/stream.py": {
+   "RECORD_MAX": "size"
   }
  },
  "slices": {
@@ -2604,6 +2607,12 @@
   },
   "src/agent_runner/github/label_ci.py": {
    "text[:1021]": "size"
+  },
+  "src/agent_runner/runplace/source.py": {
+   "str(answer.get('message') or 'No device can ever hold this VM size.')[:400]": "size"
+  },
+  "src/agent_runner/runplace/target.py": {
+   "''.join((char if char.isalnum() or char == '_' else '_' for char in code.lower()))[:64]": "size"
   }
  },
  "sql": {
@@ -2871,7 +2880,8 @@
    "/oneOf/1/properties/test_rule/anyOf/0/properties/exempt/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
-   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer",
+   "/oneOf/1/properties/run_placements/maxItems": "answer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
@@ -4169,7 +4179,12 @@
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",
-   "/$defs/heartbeat/properties/vms/maxItems": "answer"
+   "/$defs/heartbeat/properties/vms/maxItems": "answer",
+   "/$defs/run_credit/properties/n/maximum": "answer"
+  },
+  "contracts/api/device-work-start.request.json": {
+   "/oneOf/1/properties/declared/anyOf/1/properties/memory_mib/anyOf/0/maximum": "size",
+   "/oneOf/1/properties/declared/anyOf/1/properties/disk_gib/anyOf/0/maximum": "size"
   },
   "contracts/ws/sse/objects.json": {
    "/$defs/data_metrics/properties/samples/maxItems": "answer",

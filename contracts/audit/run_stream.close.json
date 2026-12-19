@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "$id": "https://agent.dfx.swiss/contracts/audit/run_stream.close.json",
+  "title": "audit detail run_stream.close",
+  "description": "detail of audit rows with action run_stream.close: a placed run's stream ended (rule E-92, ADR-1776) - the phase, the reason (source_left, target_left, flow: a fragment without the receiver's credit, expired), how long it was open and how many sealed bytes passed in flight. Metadata only: the hub keeps no byte of what passed.",
+  "properties": {
+    "phase": {
+      "type": "string",
+      "enum": [
+        "workspace",
+        "result"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "source_left",
+        "target_left",
+        "flow",
+        "expired"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "phase",
+    "reason",
+    "seconds",
+    "bytes"
+  ]
+}

@@ -2,41 +2,130 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-work-start.request.json",
   "title": "POST /v1/device/work-start request",
-  "description": "Hub admission for work VM starts (03-api.md section 6.1).",
-  "type": "object",
-  "properties": {
-    "session_id": {
-      "$ref": "../common.json#/$defs/uuid"
+  "description": "Hub admission for work VM starts (03-api.md section 6.1). Kind `run` is a `test.run` the hub places by itself on any eligible device (rule E-92, ADR-1776): it names its operation (`operation_id`), which every other kind leaves out.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "work",
+            "ci"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "poll",
+            "refuse",
+            "close"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "ticket",
+        "cpus",
+        "kind",
+        "action"
+      ],
+      "additionalProperties": false
     },
-    "ticket": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{16}$"
-    },
-    "cpus": {
-      "$ref": "../common.json#/$defs/vm_cpus"
-    },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "work",
-        "ci"
-      ]
-    },
-    "action": {
-      "type": "string",
-      "enum": [
-        "poll",
-        "refuse",
-        "close"
-      ]
+    {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "kind": {
+          "const": "run"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "poll",
+            "refuse",
+            "close"
+          ]
+        },
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "declared": {
+          "description": "the resource declaration of the run's command (ADR-390): its cores and, where it names them, its RAM and disk; the hub places the run only on a class whose table holds all three (ADR-1776); null without one",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cpus": {
+                  "$ref": "../common.json#/$defs/vm_cpus"
+                },
+                "memory_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1048576
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "disk_gib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65536
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cpus",
+                "memory_mib",
+                "disk_gib"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "ticket",
+        "cpus",
+        "kind",
+        "action",
+        "operation_id",
+        "declared"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "session_id",
-    "ticket",
-    "cpus",
-    "kind",
-    "action"
-  ],
-  "additionalProperties": false
+  ]
 }

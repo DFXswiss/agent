@@ -216,7 +216,7 @@
                   },
                   "reasons": {
                     "type": "object",
-                    "description": "how many wait for each reason: turn (an older start of the device goes first), busy (the device holds another grant), disk (the disk does not fit now), moving (the task moves to another device), refused (the device refused its grant), new (not judged yet)",
+                    "description": "how many wait for each reason: turn (an older start of the device goes first), busy (the device holds another grant), disk (the disk does not fit now), moving (the task moves to another device), refused (the device refused its grant), ineligible (no device of the workgroup may take the placed test run now, ADR-1776), new (not judged yet)",
                     "propertyNames": {
                       "enum": [
                         "turn",
@@ -224,6 +224,7 @@
                         "disk",
                         "moving",
                         "refused",
+                        "ineligible",
                         "new"
                       ]
                     },

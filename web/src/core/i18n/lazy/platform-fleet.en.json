@@ -197,6 +197,8 @@
   "work-starts.reason.moving.many": "{count} wait while their tasks move to another device",
   "work-starts.reason.refused.one": "1 waits after the device refused its grant",
   "work-starts.reason.refused.many": "{count} wait after the device refused their grants",
+  "work-starts.reason.ineligible.one": "1 test run waits until a device of its workgroup may take it",
+  "work-starts.reason.ineligible.many": "{count} test runs wait until a device of their workgroup may take them",
   "work-starts.reason.new.one": "1 not judged yet",
   "work-starts.reason.new.many": "{count} not judged yet",
   "work-starts.reason.other.one": "1 waits for a reason this page does not know yet ({code})",

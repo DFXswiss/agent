@@ -46,6 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
+- Since #1776: of its two new routes `POST /v1/device/run-placements/report` holds as [M61](#m61) and `POST /v1/device/run-placements/cancel` is the violation [V50](#v50) (one request of 111.2 ms on a work VM); the counts above leave both out, and its kind `run` of `POST /v1/device/work-start` is measured in M61 next to [V23](#v23).
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -159,6 +160,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With 20 rules and a running build of each (four times production's rules): executor 39.8 ms and runner 34.5 ms, one statement more each; `tests/platform/hub/centralbuilds/test_device_state_timing.py`.
 - Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
 - The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
+- At the volume of [M61](#m61) (the caller with 121 sessions of its own, 20 calls per run), measured 2026-12-19 by #1776: single calls over 100 ms in 6 of 59 runs, 152.9, 119.3, 116.0, 100.0, 104.3 and 138.5 ms, at #1776's code and at its earlier code bfc7414 alike; the slowest call of the 53 other runs was 48.1 to 98.9 ms; their runs and order are in M61, their cause is not known.
 
 ### V2
 
@@ -1343,6 +1345,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repair is measured on work VMs only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the route without the filter `target` is not measured.
 - Measured: 2026-12-18 by #1687 and #1709 at the hub on work VMs, in `tests/platform/hub/merging/test_merge_managers_timing.py` (details in [M52](#m52)); the entry is V49 since #1745.
 
+### V50
+
+- Call: `POST /v1/device/run-placements/cancel` (#1776, ADR-1776): the source ends its attempt of a placed test run; the route locks the ticket, then the attempt, ends the attempt `cancelled` and closes the ticket, in one transaction whose end commits (`agent_hub/runplace/routes.py:68`).
+- Cells over 100 ms: warm, one request of 111.2 ms, its `COMMIT` 107.9 ms, the ninth of 20 measured cancels (median 2.7 ms) in one of 59 runs of `tests/platform/hub/capacity/test_run_placement_timing.py` at production volume, the second run at 29210dc on a 1-core work VM (2026-12-19).
+- The next slowest cancel of that run took 15.9 ms, the slowest of each of the five other runs on that VM 3.1 to 5.7 ms; every other measured cancel of #1776's runs, those two aside, stayed under 6 ms; details and the run order in [M61](#m61).
+- Evidence kept: the statement budget's line and the request's time at the hub; the run's WAL fsync mean 0.00 ms over 868 syncs; no lock wait, wait event or statement log of it was recorded.
+- Cause: not known; not shown to lie in the route's writes or outside them; a `COMMIT` of 294.9 ms of the work-start of kind `run` ([V23](#v23), [M61](#m61)) and one of 126.2 ms under [V1](#v1) are the same kind of finding.
+- Repair: none yet; the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- Measured: 2026-12-19 by #1776 at the hub on a work VM.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1553,6 +1565,83 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Statement, slowest of the first 5 executions on a new connection and of the 15 after them: without column statistics 5.7 / 3.6 (a bitmap read of the organization's rows and a sort), analyzed 2.0 / 0.9 (the index in its order); the forced generic plan 2.2.
 - Before, without the new index (analyzed): 2.3 / 1.1 along `core_pull_intent_recorded`, which walks the other organizations' 20,000 newer intents first and grows with them.
 - Measured: 2026-12-19 by #1754 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_pr_intents_timing.py` on a work VM with 4 cores and PostgreSQL 16.
+
+### M61
+
+- Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`) and `POST /v1/device/run-placements/cancel`.
+- The kind `run` of `POST /v1/device/work-start` is measured here on its own paths; the row of the route stays the violation [V23](#v23) of its other kinds, which these figures do not decide.
+- No call carries the stream: its frames pass on the devices' sockets `GET /v1/device/ws` (an open call of ADR-1191 section 5), handed on as background work of the sockets without a statement per frame (`agent_hub.runplace.stream`).
+- Volume: that of `tests/platform/hub/capacity/test_work_start_timing.py` (300 devices of the workgroup, 100,000 tasks, 500,000 ended and 20,000 resting sessions, 1,000,000 closed and 200 waiting tickets).
+- Every device is a certified platform device of the class sold that announced `run.placed`, and each measured session has a `test.run` of its own (`tests/platform/hub/capacity/test_run_placement_timing.py`).
+- The estate also holds 600 running placed runs, two on each device, and 200,000 ended attempts, so every figure below is measured with them (second measurement of 2026-12-19, after the occupancy counted running placed runs).
+- Measure: each single call at the hub (ADR-1191 section 2, the timer around the app's whole ASGI stack), 20 calls per path; every statement within 100 ms by the statement budget of the test run.
+- Slowest and median in ms: run admission placed (every device ranked, the bookings of all of them read at once, the count of the ticket's failed attempts) 20.7 and 11.6; the poll of a live attempt 1.7 and 1.3.
+- Report and cancel at 8ee456e to bfc7414 (before 14133a3, see below), each locking the ticket's row before the attempt's, slowest of the passing runs at 8ee456e and 8fbe69f and the median of a run: report `accepted` 2.3 and 1.4, `alive` 2.4 and 1.3, `started` 2.2 and 1.5, `ended` 1.9 and 1.5, `ended` repeated by a restarted target (with `keep_until`) 2.1 and 1.5; cancel 2.5 and 1.6.
+- A report `alive` while a poll of the same ticket holds its row (made certain: a transaction of the test holds the row as a poll does and releases it 21 ms after the report is seen waiting in `pg_locks`, the slowest placing poll here being 20.7 ms): slowest 33.2, medians of three runs 25.3, 26.5 and 27.7 - each figure includes the 21 ms hold.
+- Admission with every other target booked full (every target weighed) 10.8 and 9.3; admission without an eligible device (`ineligible`) 6.8 and 6.2.
+- `GET /v1/device/state` with the section `run_placements` at the same volume: the caller (121 sessions of its own) 53.0 and 36.1; a target 22.7 and 12.0.
+- In the three runs whose figures stand in the line above, the slowest single call of the caller's device state was 77.1 ms, the first call of a run (median 36.0); the runs over the bound are counted below.
+- The runs below: 59 complete runs of this test, each with the statement budget, which fails a run on any hub statement over 100 ms: 37 at 8ee456e and later code (6 at 8ee456e, 31 at 8fbe69f to bfc7414, whose code under `src/` is the same), 10 on one fresh work VM at bfc7414 and 14133a3, 6 on a second and 6 on a third at bfc7414 and 29210dc (orders below).
+- Two further runs of a faulty first version of the overlap check in the test are left out of that count, their only statement over the bound being that check's own hold of 5 s; so is one run at 7513538 that was stopped for the next code, its figures not kept.
+- P1 finding, over the bound and not explained: in 6 of the 59 runs one call of the caller's `GET /v1/device/state` was over 100 ms, and each of those runs failed its bound: 152.9, 119.3, 116.0, 100.0, 104.3 and 138.5 ms; the slowest call of each of the 53 other runs was 48.1 to 98.9 ms.
+  - 152.9 ms: one of the 37 runs (the third call of its 20, median 36.0); the slowest call of each of the 36 others was 48.1 to 67.3 ms.
+  - 119.3 and 116.0 ms: the first two of the 10 runs, at 14133a3 (the first call of a run each); 100.0 ms: the fourth of them, the first at bfc7414 (its first call; the test requires less than 100 ms); the order was three runs at 14133a3, three at bfc7414, then 14133a3 and bfc7414 in turn twice.
+  - 104.3 ms: the fifth of the 6 runs on the second VM, at 29210dc (its first call); 138.5 ms: the second of the 6 runs on the third VM, the first at bfc7414 (its first call); on both the order was 29210dc and bfc7414 in turn three times.
+  - The statement budget of each of those runs reported no hub statement over 100 ms, so no call was one slow statement; the first trace beyond that was not kept (the work VM was replaced later).
+  - Diagnostic of #1776's share in 10 of the runs above (every section of `active_state` and every statement timed per request, 400 device states of the caller and a target): no request over 100 ms, the slowest `active_state` 56.5 ms.
+  - In that diagnostic the section of #1776 (`run_placements`) took at most 0.51 ms in any single request, its one statement about 0.23 ms.
+  - The slowest requests of the diagnostic are made of sections from before #1776: the sessions section 21.7 to 23.9 ms and the profiles section 14.4 to 15.7 ms (its recursive chain statement 13.0 to 14.2 ms).
+  - It recurs on both sides: at bfc7414 (the code before 14133a3 and 29210dc) as well as at 14133a3 and 29210dc, neither of which changes the device state; five of the six calls were the first of their run, three of them at bfc7414 or 14133a3 on a VM's first runs.
+  - Unknown: what makes those calls take that long.
+  - The device state is violation [V1](#v1) of this inventory, with single calls over 100 ms recorded there before #1776 (warm 105 to 165.3 ms, cold up to 289 ms); it is held to the bound by its own repair (ADR-1191 section 6), and this call stays a finding to explain, not a figure to drop.
+- P1 finding, over the bound and not explained: in one of the 59 runs (a diagnostic run at 8fbe69f), a `COMMIT` of an unmeasured `POST /v1/device/work-start` (kind `run`, the path of #1776, a setup poll of the test) took 294.9 ms, and the statement budget failed that run.
+  - Every measured work-start of the same run stayed under 27 ms.
+  - Evidence kept of that request: only the statement budget's line (owner, `COMMIT`, 294.9 ms, `agent_hub/device/routes.py:101`); its own time was not measured, and no lock wait, wait event or statement log of it was recorded.
+  - PostgreSQL's log shows no checkpoint during the measured phase of that run: the test's forced checkpoint ended at 18:01:20.76, and the next one began at 18:01:24.68 in its teardown.
+  - A repeat poll of kind `run` writes one `UPDATE` of its ticket for a live attempt (its grant, `starts._placed_run`) or while its retry time has not come, and two when it judges the ticket (its lease with its judgement, or with its placement; `starts.py:454`, `:477` and `:471` at bfc7414).
+  - Those are the same statements develop's poll of the other kinds writes (`starts.py:388`, and `:394` with its judgement, at a545535).
+  - Neither history trigger fires on those writes: no needless write was found.
+  - Commit-level evidence in 15 of the 37 runs (PostgreSQL logging every statement of 50 ms and more, lock waits and WAL I/O timing): no `COMMIT` of 50 ms or more, no hub statement of 50 ms or more outside the test's seeding and maintenance, lock waits only between the test's own `VACUUM`s; 24,365 WAL syncs took 4,482.5 ms together (no single-sync maximum is recorded).
+  - Unknown: the cause of the slow `COMMIT`, and whether the write of the run's attempt contributed to it; no `COMMIT` of a work-start was over 100 ms in the 58 other runs, and neither is shown either way.
+  - The route is violation [V23](#v23) (`POST /v1/device/work-start`, single warm calls over 100 ms on its other paths before #1776), and a `COMMIT` of 126.2 ms is recorded under [V1](#v1) before #1776 (volume test run 6 on 55c30f5); this one stays a finding to explain.
+  - Isolated conditions of the same work VM class outside the hub (2026-12-19): 3,367,032 single 8 KiB writes with `fdatasync` took at most 11.8 ms; 20,000 client-timed `COMMIT`s each took at most 0.5 ms idle, 5.1 ms beside three CPU-bound processes and 17.2 ms with 1.8 GiB of the RAM held - none of these alone comes near 295 ms.
+- P1 finding, over the bound and not explained: in one of the 59 runs (the second at 29210dc on the third VM), one measured `POST /v1/device/run-placements/cancel` took 111.2 ms (the ninth of its 20, median 2.7 ms), of which its `COMMIT` took 107.9 ms (`agent_hub/runplace/routes.py:68`), and the statement budget failed that run.
+  - The cancel is #1776's route and unchanged since 8fbe69f (it locks the ticket, then the attempt, ends the attempt and closes the ticket); the next slowest cancel of that run took 15.9 ms, and the slowest cancel of each of the five other runs of that VM 3.1 to 5.7 ms.
+  - Evidence kept: only the statement budget's line and the request's time at the hub; the run's I/O figures name a WAL fsync mean of 0.00 ms over 868 syncs, and no lock wait, wait event or statement log of it was recorded.
+  - The cancel route is therefore the violation [V50](#v50).
+  - It is the second `COMMIT` over 100 ms on a route of #1776 in these runs (with the 294.9 ms above), and a `COMMIT` of 126.2 ms is recorded under [V1](#v1) before #1776; unknown: the cause, which is not shown to lie in #1776's writes or outside them.
+- The source gone (14133a3 and 29210dc, logic-b at bfc7414 and logic-a at 7513538): every report of a live attempt reads one statement more, `store.source_gone` (the ticket, its session, its task by their primary keys and the operation by its own); a report that finds the source gone writes the attempt's end and its ticket (`_gone`) and answers `cancelled`.
+  - Every report event before (bfc7414) and after (29210dc), six runs of this test on one work VM, the two codes in turn three times, slowest and median of each run in ms:
+  - `accepted` before 4.4/1.9, 3.4/2.0, 3.2/2.0, after 3.5/1.9, 3.9/1.9, 3.1/2.1; `alive` before 2.5/1.6, 3.0/1.8, 2.0/1.6, after 2.8/1.7, 2.9/1.7, 2.3/1.9; `started` before 2.8/1.8, 3.4/2.1, 2.5/1.9, after 2.5/1.9, 3.0/1.8, 2.5/2.1.
+  - `ended` before 2.9/1.9, 3.0/2.1, 2.4/1.9, after 2.7/1.9, 2.9/1.9, 2.9/2.2; `ended` repeated before 2.8/2.0, 2.6/2.1, 2.4/1.9, after 2.1/1.8, 2.3/2.0, 2.7/2.0; meeting a poll (with the 21 ms hold) before 30.5/27.0, 35.1/26.8, 34.9/28.8, after 36.6/27.0, 33.5/26.5, 35.1/26.4.
+  - Cancel (not changed) before 2.9/2.2, 2.6/2.3, 2.7/2.1, after 3.1/2.3, 2.5/2.2, 5.4/2.2; the poll of a live attempt (it renews the grant for one attempt lease) before 3.4/2.4, 2.6/2.1, 2.7/2.2, after 2.1/1.7, 2.4/1.7, 2.6/2.1.
+  - The report that finds the source gone (`run report, source gone`, after only; 20 per run, the four reasons in turn: an ended operation, an ending session, a closed task, a lapsed grant): 2.6/2.1, 3.0/2.2, 3.0/2.0.
+  - Every report, poll and cancel stays far under the bound on both sides; the added statement is not measurable beyond the spread of the runs.
+  - Ten earlier runs at bfc7414 and 14133a3 on another fresh work VM gave the slowest report `accepted` per run before 4.5, 5.1, 3.4, 6.3, 3.7 and after 5.7, 5.8, 10.6, 3.5, 3.3 ms (its other figures were not kept).
+- The admission at 29210dc: `store.failed_attempts` reads every attempt of the ticket with the end of the newest (`count(*) FILTER`, `max(ended_at)` over `run_placement_ticket`) instead of a filtered count, and `store.place` writes the grant's end (`expires_at`) with its target.
+  - Before (bfc7414) and after (29210dc), six runs on the third work VM in turn, slowest and median of each run in ms: admission placed before 55.5/17.6, 39.9/16.4, 41.9/17.0, after 32.2/16.8, 34.1/15.4, 32.3/14.0; every target booked full before 16.4/15.0, 13.6/12.5, 14.7/13.4, after 13.9/12.6, 13.0/11.5, 13.4/11.8.
+  - Admission without an eligible device before 12.0/10.4, 9.2/8.5, 10.0/9.1, after 9.7/8.9, 8.2/7.6, 9.3/8.0; the count of a ticket's attempts (`run attempts counted`) before 0.5/0.2, 0.3/0.2, 0.4/0.2, after 0.5/0.1, 0.3/0.1, 0.2/0.1 - not slower.
+- The over-bound calls of these 22 runs (the caller's device state, one cancel) are counted in the P1 findings above.
+- `GET /v1/device/state` before and after #1776 (violation V1; `tests/platform/hub/scheduler/test_runner_version_timing.py`, its estate of 300 devices and 500,000 sessions, the old device, 20 calls per run, five runs each on develop 4e3c4e1 and on the branch in turn, the same test file on both):
+  - statements of one request, the device announcing `run.placed`: 130 before, 130 after - the section's one statement (its feature and its live attempts at once, `store.announced_orders`) is offset by the profiles section reading its two flags in one statement (`features_of`);
+  - slowest per run in ms, the device not announcing it: before 39.6, 33.5, 41.3, 36.4, 36.5, after 34.9, 34.3, 37.1, 43.9, 37.0; announcing it: before 27.5, 37.7, 27.7, 28.9, 29.7, after 28.0, 30.5, 28.6, 29.2, 29.2;
+  - the medians of the runs scatter between about 18 and 26 ms on this machine on both sides (before 21.4, 25.4, 25.9, 18.4, 18.0 and 14.8, 25.9, 14.3, 14.7, 21.7; after 27.5, 25.6, 27.5, 18.4, 29.0 and 25.9, 18.4, 26.1, 18.0, 25.9), so a difference of their medians is not shown beyond that spread; the statement count decides.
+- The bookings of a device (`room.booked_mib`) keep develop's statements for every caller (the work-start moves, the capacity move, the balance, the child placement); only the placed run reads `room.booked_many`, measured above with the admission.
+- The occupancy count (`agent_hub.scheduler.occupancy.counts` with the placement lock, every device of the workgroup, which every placement path reads) before and after its branch of running placed runs whose lease lives, at the same volume (third run of 2026-12-19, after the lease filter of the branch): before 1.9 and 1.8, after 1.7 and 1.7 - not slower.
+- The partial index `run_placement_target (target, expires_at)` serves the branch; every other call of that run stayed within the figures above (the caller's device state 47.0 and 34.8).
+- What the stream adds to the device socket, at the same volume, each single one in a transaction of its own: the check of an end when it opens (`stream.admitted`, in a worker thread of the socket) slowest 0.2 and median 0.1; the count of a ticket's failed attempts (`store.failed_attempts`) 0.2 and 0.1.
+- The record of a sign of a device for the lease's grace (`store.served`, on every heartbeat and `run.*` frame of the device socket and every request of placed runs) is in memory and makes no statement: slowest 6.2 µs in 100,000 calls on the same machine.
+- The handling of one heartbeat on the open device socket (`on_heartbeat` timed whole, `tests/platform/hub/stream/test_ws_connect_timing.py`, among 2,000 further devices), base 4e3c4e1 against #1776 at 3ec02d8, the same test run on each in turn: 200 heartbeats per run, slowest and median in ms, base 5.2 / 2.1, 5.0 / 2.0, 5.4 / 2.1, #1776 4.7 / 2.2, 3.7 / 2.1, 7.3 / 2.1.
+- The two do not differ beyond the spread of the runs (the record adds at most 6.2 µs); every heartbeat stays far under 100 ms.
+- The device socket's opening before and after #1776 (`tests/platform/hub/stream/test_ws_connect_timing.py`, upgrade to `hello` among 2,000 further devices, 20 tries): base f04c6dc slowest 8.9 ms, #1776 slowest 8.1 ms - not slower.
+- A slow or absent receiver holds up no call: in `tests/platform/hub/stream/test_run_stream.py`, a receiver that reads nothing (20 calls) and eight absent receivers at once (30 calls) left every `GET /v1/device/state` made meanwhile under 100 ms, measured from the request to its last byte.
+- In the end-to-end runs (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, on the scene of that test, not at the volume above): `POST /v1/device/work-start` (kind `run`) slowest 21.0 ms, report 7.3 ms, `GET /v1/device/state` 52.3 ms.
+- In those end-to-end runs alone, no request and no statement of these calls was over 100 ms; this sentence says nothing of the volume runs above, where the P1 findings over the bound (the caller's device state in 6 of 59 runs, 100.0 to 152.9 ms; the `COMMIT`s of 294.9 ms and 107.9 ms) and the `read_log` statement below stand as recorded.
+- Over the bound and not explained, outside these calls: once in one of three earlier runs of the volume test, a statement of the hub's background task `read_log` (`agent_hub.audit.readwait.chain_all`, not changed by #1776, fed by the read audit of the device states) took 246.7 ms; it did not recur in the later runs.
+- A job is no call (ADR-1191 section 3), but that statement over 100 ms stays a finding to explain.
+- Not measured: the cold page cache.
+- Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
+- Measured: 2026-12-19 by #1776 on its branch; the ID is M61 since develop gave M58 to M60 to other entries (#1776 named it M59, then M60).
 
 ### M52
 
@@ -2063,6 +2152,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/requests/{id}` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
+| POST | `/v1/device/run-placements/cancel` | device | plain | violation [V50](#v50) |
+| POST | `/v1/device/run-placements/report` | device | plain | holds [M61](#m61) |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
 | GET | `/v1/device/state` | device | plain | violation [V1](#v1) |

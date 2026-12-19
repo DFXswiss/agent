@@ -258,7 +258,7 @@ HANDED_MARKS = ("handed_to", "handed_in")
 (`handed_to`) or took from one (`handed_in`): such an operation found after the update ends visibly (`_withdrawn`)."""
 WITHDRAWN = (
     "The handover of test runs to another device was withdrawn: the hub stores no copy of a workspace (ADR-631,"
-    " addendum of 2026-12-12). Start the run again; it runs on the device of its session."
+    " addendum of 2026-12-12). Start the run again; the hub places its VM."
 )
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0

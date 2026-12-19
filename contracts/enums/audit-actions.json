@@ -1758,6 +1758,14 @@
       "group": "device_request"
     },
     {
+      "action": "run_stream.connect",
+      "group": "device"
+    },
+    {
+      "action": "run_stream.close",
+      "group": "device"
+    },
+    {
       "action": "terminal.connect",
       "group": "device_request"
     },

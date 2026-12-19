@@ -1,0 +1,483 @@
+"""The device a placed `test.run` runs on (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 6).
+
+The device decides nothing (rule E-76): the hub lists the attempts it placed here in `run_placements` of the desired
+state (`agent_hub.runplace.device_state`), and the reconcile step `run_placements` (`step`) carries each out in a task
+of its own (`Target.carry`); an attempt the list no longer names (cancelled, lost, ended) is stopped. One attempt:
+
+1. **Admission**: a fresh VM of scope `run` with the attempt's cores, by the same physical check as every start the hub
+   placed (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
+   `refused` with its reason, and the hub gives the run to another device; the session's device and its VMs are not
+   touched. Else `accepted`; from here a report every `REPORT_SECONDS` keeps the attempt's lease.
+2. **Workspace**: over the stream `workspace` in the role `target` (on the daemon's device socket,
+   `agent_runner.runplace.stream`): the order's signature is checked against the
+   source's key from this runner's verified logs and the order opened with this device's key, every part opened
+   in order and written to the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`), the whole
+   checked against `bytes` and `sha256` (`seal.Assembler`); then `S`. An order or part that does not open or verify is
+   refused (`X`) and the attempt reported `refused` - nothing ran.
+3. **Start, exactly once**: `started` with a fresh token; only the hub's `go: true` starts the command
+   (`agent_hub.runplace.store`), and a lost answer is asked again with the same token. A `go: false` (the attempt
+   ended, or the operation started under another attempt) deletes the VM without running anything.
+4. **Run**: the job runs exactly as on the session's device - the workspace mirrored into `/workspace` with its files
+   and execute bits, the vault items opened in the VM's turn through the platform's per-task release, the time limit,
+   the output mirror, the cancel - by the same code (`TestRuns._execute_job`, `TestRuns.conclude`), so one device or two
+   gives the same result. The device writes no row and no event of the run: those stay with the session's device.
+5. **Result**: sealed to the source's key and signed, kept in this device's store (`runner.placed_result`) before the
+   hub hears `ended`, and offered over the stream `result` until the source took it (`T`, sent only once the source
+   recorded it) or the time the hub keeps it open passed (`keep_until` of its answer to `ended`, the hub's
+   `RESULT_KEEP`); then the kept copy is deleted. An attempt the hub ended otherwise (cancelled, lost) or no longer
+   knows gets no further offer: the hub would admit none, so the copy goes at once.
+
+After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
+an attempt the hub still lists `running` is never taken up again (`follow`; the hub does not renew the lease of a
+running attempt on a repeated `accepted` either), so the hub's lease ends it `lost`, and a started run is never started
+again; a kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or acknowledgement
+never makes a command run twice. A report of `ended` the hub did not confirm (it was away) is sent again before every
+offer of the result (`_offer`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import secrets
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from agent_runner import bulkio, sealfile
+from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.runplace import seal, stream
+from agent_runner.runplace.source import Keys
+from agent_runner.sessions.records import LocalSession
+
+REPORT = "/v1/device/run-placements/report"
+REPORT_SECONDS = 30.0
+"""Seconds between two `alive` reports (the hub's lease is three of them, `agent_hub.runplace.store.ATTEMPT_LEASE`)."""
+REPORT_TRIES = 10
+"""Tries of one report to a hub that is away before the target treats the attempt as unknown (a transport retry of
+ADR-820 section 3, two seconds apart); the report `started` is asked until the hub answers, so a lost answer never
+ends a run the hub already started."""
+FEATURE = "run.placed"
+
+
+@dataclass
+class Target:
+    """The placed side (module docstring). Production wiring: `agent_runner.runplace.wiring.target_for`."""
+
+    device: str
+    runs: Any
+    """The daemon's `TestRuns` (its work VMs, its job helper, `conclude`)."""
+    post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
+    client: Any
+    peer_keys: Callable[[str, str], Keys | None]
+    """`peer_keys(device, org)`: the peer's keys from this runner's verified logs, an own device's only from the log of
+    the run's organization `org` (`agent_runner.runplace.wiring`)."""
+    kem: Any
+    signing: Any
+    scratch: Path
+    log: Callable[[str], None]
+    vault_context: Any = None
+    connect: stream.Connect | None = None
+    """Another way to open a phase's end (tests); the channel's own by default."""
+    clock: Callable[[], float] = time.monotonic
+    report_seconds: float = REPORT_SECONDS
+    pause: float = 1.0
+    """Seconds between two looks of a waiting step (a broken stream joined again, the cancel watch)."""
+    tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    stops: dict[str, str] = field(default_factory=dict)
+    kept: set[str] = field(default_factory=set)
+    """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
+    resumed: asyncio.Future[None] | None = None
+
+    # -- the reconcile pass --------------------------------------------------------------------------------------
+
+    def follow(self, orders: Sequence[Mapping[str, Any]]) -> None:
+        """Start a task for every attempt the hub newly lists, stop every one it no longer lists; the first pass of the
+        daemon also offers the results it kept before a restart (`resume`). An attempt listed `running` that this daemon
+        does not carry (it ran under this daemon before a restart) is never taken up again: the hub's lease ends it
+        `lost`, and the run never starts twice (module docstring, step 3)."""
+        if self.resumed is None:
+            self.resumed = asyncio.ensure_future(self.resume())
+        listed = {
+            str(order["placement_id"]): order
+            for order in orders
+            if str(order["placement_id"]) not in self.kept
+            and (order.get("state") != "running" or str(order["placement_id"]) in self.tasks)
+        }
+        for placement, task in list(self.tasks.items()):
+            if task.done():
+                self.tasks.pop(placement)
+            elif placement not in listed:
+                self.stops[placement] = "withdrawn"
+        for placement, order in listed.items():
+            if placement not in self.tasks and placement not in self.stops:
+                self.tasks[placement] = asyncio.ensure_future(self.carry(order))
+
+    # -- one attempt ---------------------------------------------------------------------------------------------
+
+    async def _report(self, placement: str, event: str, **extra: Any) -> Mapping[str, Any]:
+        from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415
+
+        body = {"placement_id": placement, "event": event, **{k: v for k, v in extra.items() if v is not None}}
+        tries = 0
+        while event == "started" or tries < REPORT_TRIES:  # the start is asked again with its token until answered
+            tries += 1
+            try:
+                return await self.post(REPORT, body)
+            except HubTransportError:
+                await asyncio.sleep(2.0)
+            except HubRefusal as refused:
+                if refused.status == 429 or refused.status >= 500:
+                    await asyncio.sleep(2.0)
+                    continue
+                return {"state": "gone", "go": False}
+        return {"state": "unknown", "go": False}
+
+    def _holder(self, order: Mapping[str, Any]) -> LocalSession:
+        """The run's session as this device bills its VM (the hub's order names it; it does not run here)."""
+        return LocalSession(
+            id=str(order["session_id"]),
+            task_id=str(order["task_id"]),
+            org_id=str(order["org_id"]),
+            wg_id=str(order["wg_id"]),
+            vm_id=None,
+            parent_id=None,
+            depth=0,
+            state="running",
+            claude_session_id=None,
+            model_access=None,
+            model_id=None,
+            owner_id=None,
+            created_at=self.runs.store.now(),
+            ready_at=None,
+            ended_at=None,
+        )
+
+    async def carry(self, order: Mapping[str, Any]) -> None:
+        placement = str(order["placement_id"])
+        try:
+            await self._carry(order)
+        except Exception as error:
+            self.log(f"runner.runplace target_failed placement_id={placement} error={type(error).__name__}")
+        finally:
+            self.stops.pop(placement, None)
+
+    async def _carry(self, order: Mapping[str, Any]) -> None:
+        from agent_runner.workvm.manager import RUN_SCOPE  # noqa: PLC0415
+
+        placement, source = str(order["placement_id"]), str(order["source"])
+        holder = self._holder(order)
+        begun = self.clock()
+        # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
+        alive = asyncio.ensure_future(self._alive(placement))
+        try:
+            vm = await self.runs.workvms.obtain(holder, scope=RUN_SCOPE, cpus=int(order["cpus"]), hub_placed=True)
+        except OperationFailed as refused:
+            await _stop(alive)
+            await self._report(placement, "refused", reason=_reason(refused.code))
+            return
+        except BaseException:
+            await _stop(alive)
+            raise
+        ready_ms = int((self.clock() - begun) * 1000)
+        deleted = False
+        try:
+            accepted = await self._report(placement, "accepted")
+            if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
+                await _stop(alive)
+                return
+            try:
+                async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
+                    exported = scratch / "export.tar"
+                    received = await self._receive(order, exported)
+                    if received is None:
+                        await self._report(placement, "refused", reason="transfer_refused")
+                        return
+                    token = secrets.token_hex(16)
+                    started = await self._report(placement, "started", token=token)
+                    if not started.get("go"):
+                        self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
+                        return
+                    result = await self._run(vm, holder, order, received, exported=exported, ready_ms=ready_ms)
+                    deleted = True
+            finally:
+                await _stop(alive)
+            fields = self._fields(order)
+            keys = self.peer_keys(source, str(order.get("org_id") or ""))
+            if keys is None:
+                self.log(f"runner.runplace source_unverified placement_id={placement}")
+                await self._report(placement, "ended", outcome="error")
+                return
+            sealed = seal.seal_result(keys.kem, fields, result)
+            sig = seal.sign_result(self.signing, fields, sealed)
+            # kept before the hub hears of the end: a restart from here on offers it again and never runs anything
+            await self._keep(order, sealed, sig, str(result["state"]))
+            ended = await self._report(placement, "ended", outcome=str(result["state"]))
+            await self._offer(placement, sealed, sig, outcome=str(result["state"]), answer=ended)
+        finally:
+            if not deleted:
+                await self.runs.workvms.delete(vm, reason="run_ended")
+
+    def _fields(self, order: Mapping[str, Any]) -> dict[str, object]:
+        return seal.placement_fields(
+            placement_id=str(order["placement_id"]),
+            operation_id=str(order["operation_id"]),
+            session_id=str(order["session_id"]),
+            source=str(order["source"]),
+            target=self.device,
+        )
+
+    async def _alive(self, placement: str) -> None:
+        while True:
+            await asyncio.sleep(self.report_seconds)
+            answer = await self._report(placement, "alive")
+            if answer.get("state") in ("cancelled", "lost", "ended", "refused", "gone"):
+                self.stops[placement] = str(answer.get("state"))
+
+    async def _receive(self, order: Mapping[str, Any], exported: Path) -> dict[str, object] | None:
+        """The order and the whole workspace over `workspace` (module docstring, step 2); None when it was refused.
+        A broken stream is joined again while the attempt lives: the hub ends it once its transfer window passed (the
+        lease report then stops it, `stops`), so no time of this device decides how long it waits (rule E-76)."""
+        placement, source = str(order["placement_id"]), str(order["source"])
+        fields = self._fields(order)
+        keys = self.peer_keys(source, str(order.get("org_id") or ""))
+        if keys is None:
+            return None
+        while placement not in self.stops:
+            try:
+                async with stream.opened(self.client, placement, "workspace", "target", connect=self.connect) as sock:
+                    kind, body = await stream.receive(sock, stream.PAIR_SECONDS)
+                    if kind != stream.ORDER:
+                        raise stream.StreamBroken("record_invalid")
+                    sealed, sig = stream.sealed_body(body)
+                    try:
+                        seal.verify_order(keys.sig, fields, sealed, sig)
+                        opened = seal.open_order(self.kem, fields, sealed)
+                    except CryptoError as refused:
+                        await sock.send(stream.REFUSED + refused.code.encode())
+                        self.log(f"runner.runplace order_refused placement_id={placement} code={refused.code}")
+                        return None
+                    if str(opened.get("task_id")) != str(order["task_id"]) or opened.get("cpus") != order["cpus"]:
+                        # the source signed another task or size than the hub's order bills here: nothing runs
+                        await sock.send(stream.REFUSED + b"order_mismatch")
+                        self.log(f"runner.runplace order_refused placement_id={placement} code=order_mismatch")
+                        return None
+                    if not await self._parts(sock, opened, fields, exported):
+                        return None
+                    await sock.send(stream.STORED)
+                    return opened
+            except stream.StreamBroken as broken:
+                self.log(f"runner.runplace receive_broken placement_id={placement} cause={broken}")
+                await asyncio.sleep(self.pause)
+        return None
+
+    async def _parts(
+        self, sock: stream.Socket, opened: Mapping[str, object], fields: Mapping[str, object], exported: Path
+    ) -> bool:
+        workspace = opened["workspace"]
+        assert isinstance(workspace, dict)
+        assembler = seal.Assembler(b64u_decode(opened["key"]), fields, workspace)
+        with sealfile.open_write(exported) as sink:
+            while True:
+                kind, body = await stream.receive(sock, stream.PAIR_SECONDS)
+                if kind == stream.DONE:
+                    break
+                if kind != stream.PART:
+                    raise stream.StreamBroken("record_invalid")
+                index, part = stream.part_body(body)
+                try:
+                    piece = assembler.add(index, part)
+                except CryptoError as refused:
+                    await sock.send(stream.REFUSED + refused.code.encode())
+                    return False
+                await bulkio.run(sink.write, piece)
+        try:
+            assembler.done()
+        except CryptoError as refused:
+            await sock.send(stream.REFUSED + refused.code.encode())
+            return False
+        return True
+
+    async def _run(
+        self,
+        vm: Any,
+        holder: LocalSession,
+        order: Mapping[str, Any],
+        opened: Mapping[str, object],
+        *,
+        exported: Path,
+        ready_ms: int,
+    ) -> dict[str, Any]:
+        """The job as on the session's device (module docstring, step 4); the VM goes with `conclude`."""
+        from agent_runner.workvm.manager import Identity  # noqa: PLC0415
+        from agent_runner.workvm.testrun import Active, Items, Outcome, Run, Spool  # noqa: PLC0415
+
+        placement = str(order["placement_id"])
+        runs = self.runs
+        run = Run(
+            run_id="tr-" + secrets.token_hex(6),
+            operation_id=str(order["operation_id"]),
+            identity=Identity(holder.org_id, holder.wg_id, holder.task_id, holder.id),
+            kind=str(opened["kind"]),
+            command=str(opened["command"]),
+            cwd=str(opened["cwd"]),
+            cpus=int(str(opened["cpus"])),
+            timeout=int(str(opened["timeout_seconds"])),
+            started_at=runs.store.now(),
+            ready_ms=ready_ms,
+        )
+        active = Active(
+            run_id=run.run_id,
+            key=(placement,),
+            session_id=holder.id,
+            task_id=holder.task_id,
+            org_id=holder.org_id,
+            result=asyncio.get_running_loop().create_future(),
+        )
+        watch = asyncio.ensure_future(_watch(self.stops, placement, active, self.pause))
+        outcome = Outcome(spool=Spool(exported.parent / "output", runs.spool_keep))
+        vault = list(opened["vault"]) if isinstance(opened["vault"], list) else []
+        try:
+            await runs._execute_job(
+                vm,
+                holder,
+                run=run,
+                active=active,
+                exported=exported,
+                outcome=outcome,
+                vault=Items(self.vault_context, vault),
+            )
+        finally:
+            watch.cancel()
+            result = await asyncio.shield(asyncio.ensure_future(runs.conclude(vm, run, outcome)))
+        result.pop("run_id", None)
+        self.log(f"runner.runplace ran placement_id={placement} state={result['state']}")
+        return dict(result)
+
+    async def _keep(self, order: Mapping[str, Any], sealed: bytes, sig: str, outcome: str) -> None:
+        placement = str(order["placement_id"])
+        self.kept.add(placement)
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                " outcome, kept_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (placement_id) DO NOTHING",
+                (
+                    placement,
+                    str(order["operation_id"]),
+                    str(order["session_id"]),
+                    str(order["source"]),
+                    sealed,
+                    sig,
+                    outcome,
+                    self.runs.store.now(),
+                ),
+            )
+
+    async def _until(self, placement: str, keep_until: datetime) -> None:
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.placed_result SET keep_until = %s WHERE placement_id = %s", (keep_until, placement)
+            )
+
+    async def _drop(self, placement: str) -> None:
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
+        self.kept.discard(placement)
+
+    async def resume(self) -> None:
+        """After a start of the daemon: every kept result whose time the hub gave has not passed (or that the hub has
+        not answered yet) is reported `ended` again (the report may have been lost) and offered until taken; one whose
+        time passed is deleted (module docstring, step 5)."""
+        now = self.runs.store.now()
+        async with self.runs.store.db.connection() as conn:
+            await conn.execute("DELETE FROM runner.placed_result WHERE keep_until < %s", (now,))
+            cursor = await conn.execute(
+                "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
+            )
+            rows = await cursor.fetchall()
+        for placement, sealed, sig, outcome in rows:
+            self.kept.add(placement)
+            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
+
+    async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
+        ended = await self._report(placement, "ended", outcome=outcome)
+        await self._offer(placement, sealed, sig, outcome=outcome, answer=ended)
+
+    async def _offer(self, placement: str, sealed: bytes, sig: str, *, outcome: str, answer: Mapping[str, Any]) -> None:
+        """Offer the sealed result over `result` until the source took it (module docstring, step 5); the kept copy
+        goes once taken, once the time the hub keeps it open passed (`keep_until` of its answer to `ended`), or once the
+        hub ended the attempt otherwise. While the hub has not answered `ended` (it was away), the report is sent again
+        before each offer, so a hub that comes back learns the end, gives the time and the source its result."""
+        keep_until: datetime | None = None
+        while True:
+            state = answer.get("state")
+            if state in _GIVEN_UP:
+                # the hub admits no result of an attempt it ended otherwise or no longer knows: no further offer
+                self.log(f"runner.runplace result_dropped placement_id={placement} state={state}")
+                await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
+                return
+            if state == "ended" and keep_until is None:
+                keep_until = _time(answer.get("keep_until"))
+                if keep_until is not None:
+                    await self._until(placement, keep_until)
+            if keep_until is not None and self.runs.store.now() >= keep_until:
+                break
+            if state != "ended" or keep_until is None:
+                if state == "ended":  # the hub's time is missing: no default of this device (ADR-820 section 4)
+                    self.log(f"runner.runplace decision_missing keep_until placement_id={placement}")
+                    await asyncio.sleep(self.pause)
+                answer = await self._report(placement, "ended", outcome=outcome)
+                continue
+            try:
+                async with stream.opened(self.client, placement, "result", "target", connect=self.connect) as sock:
+                    await sock.send(stream.sealed_record(stream.RESULT, sealed, sig))
+                    kind, _body = await stream.receive(sock, stream.PAIR_SECONDS)
+                    if kind == stream.TAKEN:
+                        await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
+                        return
+            except stream.StreamBroken:
+                await asyncio.sleep(self.pause)
+        # the hub's time passed: the copy goes (a cancel of the daemon keeps it for the next start, `resume`)
+        self.log(f"runner.runplace result_expired placement_id={placement}")
+        await asyncio.shield(asyncio.ensure_future(self._drop(placement)))
+
+
+async def _watch(stops: dict[str, str], placement: str, active: Any, pause: float) -> None:
+    """Cancel the run's job once its attempt was withdrawn or ended (`Target.stops`); the job stops within a poll."""
+    while active.cancel is None:
+        if placement in stops:
+            active.cancel = "cancelled"
+            return
+        await asyncio.sleep(pause)
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+_GIVEN_UP = frozenset({"cancelled", "lost", "refused", "gone"})
+"""States of an attempt whose result the hub admits no more (`agent_hub.runplace.stream.admitted`)."""
+
+
+def _time(value: object) -> datetime | None:
+    """A time of the hub's answer (`2026-12-19T12:00:00.000Z`); None when absent or malformed."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+def _reason(code: str) -> str:
+    """A refusal's reason as the hub records it (`^[a-z][a-z0-9_]{0,63}$`)."""
+    text = "".join(char if char.isalnum() or char == "_" else "_" for char in code.lower())[:64]
+    return text if text and text[0].isalpha() else "refused"
