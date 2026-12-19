@@ -175,9 +175,9 @@ def _readable() -> bool:
 WARM_POOL_FIELD = "warm_pool"
 """The field of the device state that names whether this device keeps warm reserve VMs (ADR-1824)."""
 WARM_POOL_KEY = "warm_pool"
-"""The `runner.sync_state` key with the state of the hub's `warm_pool` the VM manager applied last (`on`, `off` or
-`unknown`; written at each change by `VmManager.refill`, absent before its first pass): what `pool status` and `status`
-report, since they run without the daemon's device state."""
+"""The `runner.sync_state` key with the state of the hub's `warm_pool` the VM manager applied last (`on`, `off`,
+`unknown` or `unreadable`, `warm_pool_state`; written at each change by `VmManager.refill`, absent before its first
+pass): what `pool status` and `status` report, since they run without the daemon's device state."""
 
 
 def warm_pool_size(size: int, warm: str | None) -> int:

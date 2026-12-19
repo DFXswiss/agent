@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-19); amends [ADR-009](009-vm-start-under-ten-seconds.md) and its addendum (the fixed warm pool of one session VM per device) and the warm work VM pool of [13-work-vm.md section 7](../spec/13-work-vm.md).
 
-- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84)
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: A device keeps warm reserve VMs - the warm session VM of ADR-009 and the warm work VMs - only while the hub's switch `warm_vm_pool` (`src/agent_hub/features.json`) is on.
   Off, a device creates a VM only for a request: it clones, refills and pre-starts no reserve, gives back the ready reserve VMs it still holds, and keeps goldens, work VM bases and every assigned VM.
@@ -78,7 +78,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 
 ### 6. No new runner version
 
-- An older runner ignores `warm_pool` and keeps its warm VMs as before; the hub needs nothing from the runner to work, so the release raises no runner version (KONZEPT E-89 applies only to a hub that needs something of the runner).
+- An older runner ignores `warm_pool` and keeps its warm VMs as before; the hub needs nothing from the runner to work, so the release raises no runner version ([KONZEPT E-89](../KONZEPT.md#e-89) applies only to a hub that needs something of the runner).
 - The switch acts on a device once it runs the runner of this change.
 
 ## Rollout and rollback

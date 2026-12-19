@@ -391,8 +391,8 @@ class VmManager:
         # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
         self.on_demand: OnDemand | None = None
         self.warm_seen: str | None = None
-        """The state of the hub's `warm_pool` (`vm.pool.warm_pool_state`) the last `refill` recorded (ADR-1824), so each change
-        is logged once; None before the first `refill`."""
+        """The state of the hub's `warm_pool` (`vm.pool.warm_pool_state`) the last `refill` recorded (ADR-1824), so
+        each change is logged once; None before the first `refill`."""
 
     # -- coordination ------------------------------------------------------------------------------------------
 

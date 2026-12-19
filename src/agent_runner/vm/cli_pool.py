@@ -10,9 +10,10 @@ Facts (codes, counts and names of the runner itself; never a token or hash):
 `warm_vm_pool` is on, else 0 (ADR-1824); 0 as well while an E2E test holds the pool empty with `TEST_POOL_EMPTY` in
 test mode. `warm` is the switch's state the daemon applied last (`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
 `unknown` before the daemon saw a device state; `unreadable` for a value that is no boolean, kept off). `refill` is
-`disabled` (held empty), `off` (the hub's switch is off or unreadable: VMs only on demand), `held` (the switch is not known yet), `no_golden` (no ready golden), `full` (pool complete),
-`no_capacity` (no free slot) or `pending` (the daemon will add VMs). The command reads the store like `image list` (a
-stopped cluster is started for the command) and needs no hub configuration.
+`disabled` (held empty), `off` (the hub's switch is off or unreadable: VMs only on demand), `held` (the switch is
+not known yet), `no_golden` (no ready golden), `full` (pool complete), `no_capacity` (no free slot) or `pending` (the
+daemon will add VMs). The command reads the store like `image list` (a stopped cluster is started for the command) and
+needs no hub configuration.
 """
 
 from __future__ import annotations
