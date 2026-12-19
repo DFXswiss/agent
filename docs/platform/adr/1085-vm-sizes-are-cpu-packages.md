@@ -91,7 +91,7 @@ So the clone base of a work VM has the smallest disk of the device class's table
 A base cannot be smaller than the exported disk of its work image, because Lima creates no disk smaller than its source image.
 A work image built with 50 GiB (before the addendum of 2026-12-19, which builds it with 15 GiB) gives a work VM whose cores give less its 50 GiB.
 That larger disk is the owner's decision for this case, not a deviation: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
-The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
+With the 15 GiB work image of that addendum the bases follow the class minimum, so every clone gets exactly the disk of its row.
 The disk checks reserve the disk a clone really gets, and its row records it.
 Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
 
