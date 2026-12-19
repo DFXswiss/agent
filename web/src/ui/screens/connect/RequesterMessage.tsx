@@ -14,7 +14,7 @@ export function RequesterMessage({ message, caption, testId }: RequesterMessageP
   return (
     <figure className="flex flex-col gap-1" data-testid={testId}>
       <figcaption className="text-sm text-gray-700">{caption}</figcaption>
-      <blockquote className="break-words border-l-4 border-gray-400 pl-3 italic" data-testid={`${testId}.text`}>
+      <blockquote className="break-words border-l-4 border-gray-400 pl-4 italic" data-testid={`${testId}.text`}>
         {message}
       </blockquote>
     </figure>

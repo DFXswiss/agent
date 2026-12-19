@@ -61,8 +61,16 @@ function usePersonOf(link: PullLink): string {
   return found;
 }
 
-/** "Responsible: <name>" (module comment). */
-export function PersonLine({ org, link }: { readonly org: string; readonly link: PullLink }) {
+/** "Responsible: <name>" (module comment); `plain`: the name alone, in a column that names what it holds. */
+export function PersonLine({
+  org,
+  link,
+  plain = false,
+}: {
+  readonly org: string;
+  readonly link: PullLink;
+  readonly plain?: boolean;
+}) {
   const { t } = useI18n();
   const found = usePersonOf(link);
   const { state } = useOrgView(org);
@@ -72,7 +80,9 @@ export function PersonLine({ org, link }: { readonly org: string; readonly link:
       ? t('pulls.person.pending')
       : found === 'unresolvable'
         ? t('pulls.person.nobody')
-        : t('pulls.person', { name: personName(t, directory, found) });
+        : plain
+          ? personName(t, directory, found)
+          : t('pulls.person', { name: personName(t, directory, found) });
   return (
     <span
       className="min-w-0 break-words"

@@ -13,8 +13,12 @@ import { formatPercent } from '../../core/monitoring/units';
 import { type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import type { Entry } from '../../core/subscriptions/summary';
+import '../../core/i18n/lazy/calm';
 import { ActionGroup } from '../calm/ActionGroup';
+import { Meter } from '../calm/Meter';
 import { NameWithId } from '../calm/NameWithId';
+import type { Column } from '../calm/ResponsiveTable';
+import { RowMenu, type RowMenuItem } from '../calm/RowMenu';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
@@ -48,6 +52,161 @@ const STATE_TONE: Readonly<Record<RowState, Tone>> = {
   usable: 'good',
   unusable: 'bad',
 };
+
+/** The words and the tone of a row's state (a ring with its word): what it needs in its status' words, else usable or
+ *  not, else what it is (view only, no data, not measured). */
+export function useRowState(): (entry: Entry) => {
+  readonly label: string;
+  readonly tone: Tone;
+  readonly state: RowState;
+} {
+  const { t } = useTexts();
+  return (entry) => {
+    const { row } = entry;
+    const state = rowState(entry);
+    // the platform logs it in again by itself: it is at work, nothing is wrong yet
+    const tone = state === 'needs' && row.status === 'renewing' ? 'busy' : STATE_TONE[state];
+    const label =
+      state === 'needs'
+        ? t(`subscriptions.status.${row.status}`)
+        : state === 'usable' || state === 'unusable'
+          ? t(`subscriptions.state.${state}`)
+          : t(`subscriptions.row.${state}`);
+    return { label, tone, state };
+  };
+}
+
+/** The columns of the card table "Subscriptions" of the landing page (the prototype's `subTable`): the subscription
+ *  (title), its state as a ring with its word - the ones that wait for their owner's login or check say so here -,
+ *  the hub's share left as the design's meter, the time to its reset or until it is usable again, and the row menu
+ *  with the one action the record asks its owner for and, for a shared one, "Copy ID". Every column orders the rows
+ *  the page holds; without a choice they stand in the hub's order (least free first). */
+export function useOverviewColumns(): Column<OverviewEntry>[] {
+  const { t, locale, rowName, emailText, sharedText } = useTexts();
+  const stateOf = useRowState();
+  return [
+    {
+      id: 'name',
+      header: t('subscriptions.col.name'),
+      kind: 'title',
+      sortable: true,
+      cell: ({ entry }) => {
+        const { row } = entry;
+        const shared = row.source === 'shared';
+        const name = shared ? sharedText(row) : rowName(row);
+        const email = shared ? null : emailText(row);
+        return (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
+            <span data-testid="subscriptions.row.name">{name}</span>
+            {email !== null && email !== name && (
+              <span className="font-normal text-gray-600" data-testid="subscriptions.row.email">
+                {email}
+              </span>
+            )}
+          </span>
+        );
+      },
+      sortValue: ({ entry }) => (entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row)),
+    },
+    {
+      id: 'state',
+      header: t('subscriptions.col.state'),
+      kind: 'status',
+      sortable: true,
+      cell: ({ entry }) => {
+        const { label, tone } = stateOf(entry);
+        return <StateLabel label={label} tone={tone} testId="subscriptions.row.state" />;
+      },
+      sortValue: ({ entry }) => stateOf(entry).label,
+    },
+    {
+      id: 'free',
+      header: t('subscriptions.col.free'),
+      kind: 'num',
+      sortable: true,
+      cell: ({ entry }) => {
+        const figure = entry.account.figure;
+        if (figure === null) return null;
+        const name = entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row);
+        return (
+          <span data-testid="subscriptions.row.free" data-free={figure.freePercent}>
+            <Meter
+              value={Math.round(figure.freePercent)}
+              max={100}
+              label={t('subscriptions.row.bar', { name })}
+              testId="subscriptions.row.bar"
+            />
+            <span className="sr-only">
+              {t('subscriptions.net', { p: formatPercent(figure.freePercent / 100, locale) })}
+            </span>
+          </span>
+        );
+      },
+      sortValue: ({ entry }) => entry.account.figure?.freePercent ?? null,
+    },
+    {
+      id: 'when',
+      header: t('subscriptions.col.when'),
+      kind: 'time',
+      sortable: true,
+      cell: (item) => <RowWhen item={item} />,
+      sortValue: ({ entry }) => entry.account.figure?.at ?? null,
+    },
+    {
+      id: 'menu',
+      header: t('subscriptions.col.actions'),
+      kind: 'menu',
+      cell: (item) => <RowActions item={item} />,
+    },
+  ];
+}
+
+/** The time of a row: why it needs something (the cause of the hub's need), else when it resets or is usable again. */
+function RowWhen({ item }: { readonly item: OverviewEntry }) {
+  const { t } = useTexts();
+  const { row, account } = item.entry;
+  const state = rowState(item.entry);
+  const figure = account.figure;
+  return (
+    <span className="min-w-0" data-testid="subscriptions.row.when">
+      {state === 'needs' && row.need !== null && t(`subscriptions.cause.${row.need.cause}`)}
+      {state !== 'needs' && figure !== null && figure.at !== null && (
+        <>
+          <span className="sr-only">
+            {t(figure.usable || state === 'view' ? 'subscriptions.row.resets' : 'subscriptions.row.again')}{' '}
+          </span>
+          <TimeLabel at={figure.at} variant="until" now={item.now} />
+        </>
+      )}
+      {figure !== null && figure.at === null && state === 'unusable' && t('subscriptions.again.open')}
+    </span>
+  );
+}
+
+/** The row menu: the one action the record asks its owner for ("Log in now", "Check now") and, for a shared
+ *  subscription, "Copy ID" (its ID is never shown beside its name). */
+function RowActions({ item }: { readonly item: OverviewEntry }) {
+  const { t, rowName, sharedText } = useTexts();
+  const { row } = item.entry;
+  const action = rowAction(row);
+  const shared = row.source === 'shared';
+  const items: RowMenuItem[] = [];
+  if (action !== null)
+    items.push({
+      id: action,
+      label: t(action === 'check' ? 'subscriptions.row.check' : 'subscriptions.login'),
+      onSelect: () => item.onLogin(row),
+      testId: 'subscriptions.row.login',
+    });
+  if (shared)
+    items.push({
+      id: 'copy-id',
+      label: t('calm.copy-id'),
+      onSelect: () => void navigator.clipboard.writeText(row.key).catch(() => undefined),
+      testId: 'subscriptions.row.copy-id',
+    });
+  return <RowMenu name={shared ? sharedText(row) : rowName(row)} items={items} testId="subscriptions.row.actions" />;
+}
 
 export function OverviewRow({ item }: RowProps<OverviewEntry>) {
   const { t, locale, rowName, emailText, sharedText } = useTexts();

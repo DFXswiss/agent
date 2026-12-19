@@ -190,9 +190,11 @@ test('a writer sends follow-ups, stops and ends the session and closes the task'
   const close = posted(`/v1/tasks/${task}/close`);
   await page.getByTestId('task.close.confirm').click();
   await close;
-  await expect(page.getByTestId('task.state')).toHaveAttribute('data-state', 'closed');
   await expect(page.getByTestId('task.close')).toHaveCount(0);
   await expect(page.locator('[data-testid="chat.status"][data-state="closed"]')).toBeVisible();
+  // the task's state line is the card "Agent" of the tab "Details" (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
+  await expect(page.getByTestId('task.state')).toHaveAttribute('data-state', 'closed');
 });
 
 test('a reader sees the chat with "You have read access" and no controls', async ({ page, baseURL }) => {

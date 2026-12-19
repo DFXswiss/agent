@@ -2667,6 +2667,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("blocked_ms", BI),
         ("max_bucket", SI),
     ],
+    # ... and their slots, which concurrent reports add to (migration 20261219013056_ui_health_slot)
+    "ui_health_slot": [
+        ("day", "date"),
+        ("version", T),
+        ("view", T),
+        ("slot", SI),
+        ("reports", BI),
+        ("blocks", BI),
+        ("blocked_ms", BI),
+        ("max_bucket", SI),
+    ],
     # 2.9
     "audit": [
         ("seq", BI),
@@ -3144,6 +3155,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
+    "ui_health_slot": ("day", "version", "view", "slot"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
     "audit_anchor": ("seq",),

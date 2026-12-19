@@ -1,6 +1,7 @@
 // Main agents with names, their people and their actors (KOR-52, ADR-095, 06-web.md section 4.0a) against the real hub
 // and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`):
-// - by person: the switch kept in the URL, the user's own row first ("You") with the counts, the agents as calm
+// - by person: the switch "By person" of the situations leads to the page of every person (`/o/:org/people`), the
+//   user's own row first ("You") with the counts, the agents as calm
 //   lines (the task's handle `#1`, `#2` and title as the link - the suite's hub has work management on, WM-06;
 //   ADR-796) with, in their detail, a name only when a person gave one, the GitHub identity they act as
 //   ("Automatic"; a chosen account is covered by E2E-71 with the runner), their helpers and the agent tree with the
@@ -13,10 +14,10 @@ import { expect, type Page } from '@playwright/test';
 import { automaticName } from '../../src/core/agents/name';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { openDetail } from '../helpers/home.ts';
-import { layoutProblems, MIN_TARGET } from '../helpers/layout-checks.ts';
+import { openDetail, openSituations } from '../helpers/home.ts';
+import { layoutProblems, MIN_TARGET, touchViewport } from '../helpers/layout-checks.ts';
 import { operation } from '../helpers/operations.ts';
-import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp, visit } from '../helpers/whiteboard.ts';
 
@@ -28,7 +29,7 @@ async function home(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.home');
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
-  await expect(page.getByTestId('overview')).toBeVisible();
+  await expect(page.getByTestId('home.screen')).toBeVisible();
 }
 
 /** The task's main session, started and working (as the runner reports it). */
@@ -49,8 +50,10 @@ async function subagent(session: string, purpose: string): Promise<string> {
 
 const agentRow = (page: Page, task: string) => page.locator(`[data-testid="agents.item"][data-task="${task}"]`);
 
-/** The height of each visible element of `testIds` is at least `MIN_TARGET`. */
+/** The height of each visible element of `testIds` is at least `MIN_TARGET` below `md` (from `md` the design's sizes
+ *  apply, 06-web.md section 12.3a). */
 async function targetsFit(page: Page, testIds: readonly string[]): Promise<void> {
+  if (!touchViewport(page)) return;
   for (const id of testIds) {
     const box = await page.getByTestId(id).first().boundingBox();
     expect(box, id).not.toBeNull();
@@ -67,22 +70,24 @@ test('groups the situation by person with the agents, their handles, identities 
   const api = await PageUser.open(page, user.recoveryCode);
   await home(page);
   const login = await sendPrompt(page, LOGIN_TITLE);
-  // the task page names the agent by its automatic name (the first words of the title) and its handle
+  // the task page names the agent by its automatic name (the first words of the title) in the card "Agent" of the tab
+  // "Details"; the task's number is the head's sub-line (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText(automaticName(LOGIN_TITLE));
-  await expect(page.getByTestId('task.agent.handle')).toHaveText('#1');
+  await expect(page.getByTestId('task.subline')).toContainText('#1');
   const main = await working(login);
   await subagent(main, 'Review the login form');
   await home(page);
   const notes = await sendPrompt(page, NOTES_TITLE);
   await home(page);
 
+  // the situations (their sub-page, linked from Home) group by situation; "By person" leads to every person
+  await openSituations(page);
   await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'situation');
+  await targetsFit(page, ['agents.switch.person']);
   await page.getByTestId('agents.switch.person').click();
-  await expect(page).toHaveURL(/\?by=person$/);
-  await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
-  // the tiles of the one overview stay, the list gives way to the people
-  await expect(page.getByTestId('overview.counts')).toBeVisible();
-  await expect(page.getByTestId('attention.group.needs_decision')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people$`));
+  await expect(page.getByTestId('home.people')).toBeVisible();
   const me = page.locator(`[data-testid="agents.person"][data-owner="${api.userId}"]`);
   await expect(page.getByTestId('agents.person').first()).toHaveAttribute('data-owner', api.userId);
   await expect(me.getByTestId('agents.person.name')).toHaveText('You');
@@ -129,7 +134,6 @@ test('groups the situation by person with the agents, their handles, identities 
   await expect(nodes.nth(1)).toContainText('Subagent #1.1');
   await expect(nodes.nth(1).getByTestId('children.purpose')).toHaveText('Purpose: Review the login form');
   await targetsFit(page, [
-    'agents.switch.person',
     'agents.person.toggle',
     'agents.item.open',
     'agents.item.detail.toggle',
@@ -137,9 +141,13 @@ test('groups the situation by person with the agents, their handles, identities 
     'agents.item.rename',
   ]);
   expect(await layoutProblems(page)).toEqual([]);
-  // the view by person survives a reload (the URL keeps it)
-  await visit(page, `/o/${user.org}?by=person`);
-  await expect(page.getByTestId('agents.switch')).toHaveAttribute('data-by', 'person');
+  // the page of every person survives a reload (its own address), and the address of the view by person of before
+  // leads there
+  await visit(page, `/o/${user.org}/people`);
+  await expect(page.getByTestId('home.people')).toBeVisible();
+  await expect(page.getByTestId('agents.person')).toHaveCount(1);
+  await navigateInApp(page, `/o/${user.org}?by=person`);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people$`));
   await expect(page.getByTestId('agents.person')).toHaveCount(1);
 });
 
@@ -151,8 +159,9 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   const task = await sendPrompt(page, 'Prepare the quarterly report');
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Prepare the quarterly report');
-  await expect(page.getByTestId('task.agent.handle')).toHaveText('#1');
+  await expect(page.getByTestId('task.subline')).toContainText('#1');
   await page.getByTestId('task.agent.rename').click();
   await expect(page.getByTestId('task.agent.rename.input')).toHaveValue('Prepare the quarterly report');
   await page.getByTestId('task.agent.rename.input').fill('x'.repeat(81));
@@ -163,7 +172,8 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   await expect(page.getByTestId('task.agent.rename.input')).toHaveCount(0);
   // the hub stores the sealed event: the name comes back after a reload (the task row names the event)
   await visit(page, `/o/${user.org}/t/${task}`);
-  await openChat(page); // the task's header is on every tab but "Claude Code"; the chat shows the agent's name too
+  // the agent's name stands in the card "Agent" of the tab "Details" (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Report writer');
   // back to the automatic name and to a given one again
   await page.getByTestId('task.agent.rename').click();
@@ -174,7 +184,7 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   await page.getByTestId('task.agent.rename.save').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Report writer');
   // the task list row shows the name with the handle
-  await navigateInApp(page, `/o/${user.org}?by=person`);
+  await navigateInApp(page, `/o/${user.org}/people`);
   await page.getByTestId('agents.person.toggle').click();
   // a given name is shown in the agent's detail; the line itself shows the task's handle and title (work management
   // on: the handle before the title, so the detail leaves its own `#1` out, 06-web.md section 12.3a)
@@ -198,8 +208,10 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   // the filter "On behalf of" goes into the URL and the hub's query
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
+  // "More filters" stands open while one of its filters is set (here the task of the address)
+  const more = page.getByTestId('audit.filter.more');
+  if ((await more.getAttribute('open')) === null) await more.locator('summary').click();
   await page.getByTestId('audit.filter.on_behalf_of').selectOption(api.userId);
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page).toHaveURL(new RegExp(`on_behalf_of=${api.userId}`));
   await expect
     .poll(() => requested.some((url) => url.includes('/audit?') && url.includes(`on_behalf_of=${api.userId}`)))

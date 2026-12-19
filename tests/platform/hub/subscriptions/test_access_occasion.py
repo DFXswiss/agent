@@ -9,16 +9,30 @@ the occasion decides is tested with real sessions in `tests/platform/hub/models/
 from __future__ import annotations
 
 import logging
+import threading
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.models import occasions
+from agent_hub.credentials import records
+from agent_hub.models import limits, occasions
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.subscriptions import accounts
+from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.credentials.test_device import (
+    LOGIN_BODY,
+    PROGRAM_LOGIN,
+    _renew,
+    program_device,
+)
 from tests.platform.hub.credentials.test_device import _device_put as _own_device_put
+from tests.platform.hub.credentials.test_device import _request as _own_request
+from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -101,6 +115,412 @@ def test_the_owners_own_record_is_an_occasion(desk: Desk, calls: list[Call], pub
     assert _announced(published) == [1, 2, 3]
     assert writer.browser.delete(f"/v1/me/credentials/{KIND}").status_code == 404
     assert len(calls) == 3
+
+
+def test_only_a_login_of_the_account_the_record_holds_is_the_same_account(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 6, amendment 2026-12-17: the write of an own subscription keeps its used-up marks only for an
+    upload that names the account its current version was named with (the owner tool's sync of the same
+    login, `accounts.same`); a first upload, another account, an upload that names none (a setup token) and a login
+    on a device end them."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+
+    def upload(version: int, ref: str | None) -> bool:
+        _mark(desk, key)
+        record = first if version == 1 else desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, **({} if ref is None else {"account_ref": ref})}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
+
+    one, other = "a" * 64, "b" * 64
+    kept = [
+        upload(1, one),  # nothing was named before
+        upload(2, one),  # the sync stores the same login again
+        upload(3, other),  # a login of another account
+        upload(4, None),  # a setup token names no account
+        upload(5, other),  # the version before named none: the account is unknown
+        upload(6, other),
+    ]
+    assert kept == [False, True, False, False, False, True]
+    # a login on a device may be any account
+    _mark(desk, key)
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=7, author=device, record_id=record_id)
+    assert _own_device_put(desk.client(device), writer, newer, 6, request).status_code == 200
+    assert _open(desk, key) == 0
+
+
+def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device's renewal of the stored login (`renewal: true`, the second program's subscription) is a login of the
+    same account: it keeps the used-up marks of the family's key; the login that stored it may be any and ends them."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer, device = desk.scene.writer, desk.scene.device
+    key, first_program = limits.own_key(writer.id, "openai"), limits.own_key(writer.id)
+    online(desk, device)
+    program_device(desk, device)
+    _mark(desk, key)
+    _mark(desk, first_program)
+    first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    request_id = _own_request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    assert _own_device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
+    assert (_open(desk, key), _open(desk, first_program)) == (0, 1)
+    assert polls(desk, device) == [writer.id]
+    _mark(desk, key)
+    body = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}
+    renewed = desk.record(
+        writer, "openai_subscription", author=device, version=2, record_id=first["header"]["id"], body=body
+    )
+    assert _renew(desk.client(device), writer, renewed, 1).json() == {"version": 2}
+    assert (_open(desk, key), _open(desk, first_program)) == (1, 1)
+
+
+def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key rotation writes every record again under the new key (`records.rotate`) and keeps the login: the next
+    upload of the same account still keeps the used-up marks."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one = "a" * 64
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    desk.hub.clock.advance(60)
+    rotated = _rotated(desk, writer, {KIND: first})
+    assert _rotate(writer, 2, _wraps(desk, writer), rotated).status_code == 200
+    desk.hub.clock.advance(60)
+    _mark(desk, key)
+    again = desk.record(writer, KIND, version=3, epoch=2, record_id=first["header"]["id"], key=desk.key_only(writer, 2))
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": again, "expected_version": 2, "account_ref": one}
+    ).json() == {"version": 3}
+    assert _open(desk, key) == 1
+
+
+def test_a_rotation_never_moves_the_time_of_a_naming_back(desk: Desk) -> None:
+    """A naming a device measured with a clock ahead of the hub's keeps its time through a rotation, so the guard of
+    `accounts.NAME` (the newer time wins) still holds against a reading made between the two times."""
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": "a" * 64}
+    ).json() == {"version": 1}
+    ahead = desk.hub.clock() + timedelta(hours=1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
+    desk.hub.clock.advance(60)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    assert desk.world.rows("SELECT seen_at FROM hub.subscription_account WHERE owner_id = %s", writer.id) == [(ahead,)]
+
+
+def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reading measured with a device clock ahead of the hub's named account A; the upload of account B replaces
+    that naming, so a later store of B is the same login (the marks stay) and a store of A is another (they end)."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    ahead = desk.hub.clock() + timedelta(hours=1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
+
+    def upload(version: int, ref: str) -> bool:
+        desk.hub.clock.advance(60)
+        _mark(desk, key)
+        record = desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, "account_ref": ref}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
+
+    assert [upload(2, other), upload(3, other), upload(4, one)] == [False, True, False]
+    # a device's login after an upload, then a reading of that account by a device whose clock is ahead of the hub's:
+    # the next upload of the account is another login (the device's version was never named by an upload)
+    desk.hub.clock.advance(60)
+    request = _request(desk, writer, desk.scene.device)
+    newer = desk.record(writer, KIND, version=5, author=desk.scene.device, record_id=record_id)
+    assert _own_device_put(desk.client(desk.scene.device), writer, newer, 4, request).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, one, desk.hub.clock() + timedelta(hours=1))
+    assert upload(6, one) is False
+
+
+def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_account_the_same(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upload names account B; a reading of the former token (account A), taken before the upload by a device
+    whose clock is ahead of the hub's, arrives after it with a later time: it replaces the naming, but an upload of A
+    is then no login of the same account (a measured naming never is), and the marks end. A reading of B itself leaves
+    the upload's naming, so the next upload of B keeps them."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": other}
+    ).json() == {"version": 1}
+
+    def measured(ref: str) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            accounts.measured(connection, UUID(writer.id), None, ref, desk.hub.clock() + timedelta(hours=1))
+
+    def upload(version: int, ref: str) -> bool:
+        desk.hub.clock.advance(60)
+        _mark(desk, key)
+        record = desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, "account_ref": ref}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
+
+    measured(other)
+    assert upload(2, other) is True
+    measured(one)
+    assert upload(3, one) is False
+
+
+def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_the_marks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two transactions: a measurement naming another account holds the naming row uncommitted while an upload of the
+    account the current version's upload named arrives. The upload's same-login read waits for that row
+    (`accounts.SAME`) and then finds the other account, so the marks end; without the lock it read the former naming,
+    kept the marks and overwrote the measurement."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    desk.hub.clock.advance(60)
+    _mark(desk, key)
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    body = {"record": second, "expected_version": 1, "account_ref": one}
+    answers: list[int] = []
+    upload = threading.Thread(
+        target=lambda: answers.append(writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code)
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
+        upload.start()
+        upload.join(2)
+        assert upload.is_alive(), "the upload did not wait for the measurement's naming row"
+    upload.join(30)
+    assert answers == [200]
+    assert _open(desk, key) == 0
+
+
+def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two transactions: a push holds the owner's principal while an upload of another login arrives. The upload
+    reads its time after it got that row, so the mark it ends gets that later time as its end - the boundary after
+    which `limits._STREAK` and the grace count a `429` as the new login's - and a `429` of the former login counted
+    while the upload waited lies before it. Read before the lock, the end stayed at the mark's own time."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    _mark(desk, key)
+    marked = desk.hub.clock()
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    answers: list[int] = []
+    upload = threading.Thread(target=lambda: answers.append(desk.put(writer, second, 1).status_code))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (writer.id,))
+        upload.start()
+        upload.join(2)
+        assert upload.is_alive(), "the upload did not wait for the owner's principal"
+        desk.hub.clock.advance(30)
+    upload.join(30)
+    assert answers == [200]
+    assert desk.world.rows(
+        "SELECT ended_at, ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted'", key
+    ) == [(marked + timedelta(seconds=30), limits.ENDED_BY_VERSION)]
+
+
+def test_a_rotation_aborted_as_a_deadlock_victim_is_run_once_more(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rotation keeps the upload naming current before its audit row, the reverse of an outbox push that names the
+    account under the audit lock: `POST /v1/me/credentials/rotate` runs a deadlock victim once more."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    rotate, attempts = records.rotate, list[int]()
+
+    def deadlocked_once(connection: Any, **options: Any) -> Any:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return rotate(connection, **options)
+
+    monkeypatch.setattr(records, "rotate", deadlocked_once)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    assert len(attempts) == 2
+
+
+def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rotation keeps only the primary record's upload naming current (`records._NAMED_SINCE`): the naming of a
+    further subscription the rotation leaves out keeps its time, so a reading taken after it, though before the
+    rotation, still names that record's account."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    further = UUID(str(_created(desk, writer)["header"]["id"]))
+    start = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), further, "c" * 64, start)
+    desk.hub.clock.advance(60)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), further, "d" * 64, start + timedelta(seconds=30))
+    rows = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", str(further))
+    assert rows == [("d" * 64,)]
+
+
+def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:
+    """The marks end in the transaction of the record's write (`occasions.new_version`), not in the decision after
+    its commit: an occasion that fails is only logged, and the new login is not left unused until the mark's time."""
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    _mark(desk, key)
+    fails.append("database")
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert calls == []
+    assert _open(desk, key) == 0
+    # a refused write (a version that is stored already) rolls the end back: the mark stays
+    _mark(desk, key)
+    stale = desk.record(writer, KIND, version=1, record_id=first["header"]["id"])
+    assert desk.put(writer, stale, 0).status_code == 409
+    assert _open(desk, key) == 1
+
+
+def test_a_repeat_of_the_stored_record_ends_no_mark(desk: Desk, calls: list[Call]) -> None:
+    """A repeat of the bytes stored already (a client's retry after a lost answer, a device repeating its login) is an
+    idempotent write that stores no new version (`records.put_record`): it ends no mark, also one the new login's own
+    `429` made after the write. Only the write of a new version ends them."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
+    _mark(desk, key)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).json() == {"version": 1}
+    assert _open(desk, key) == 0
+    # the same upload again: no new version, the mark made since stays
+    _mark(desk, key)
+    assert desk.put(writer, first, 0).json() == {"version": 1}
+    assert _open(desk, key) == 1
+    # a login on the device, then the same login again
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=2, author=device, record_id=first["header"]["id"])
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).json() == {"version": 2}
+    assert _open(desk, key) == 0
+    _mark(desk, key)
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).json() == {"version": 2}
+    assert _open(desk, key) == 1
+
+
+def test_a_repeat_of_the_stored_upload_names_no_account_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repeat of the stored upload writes no version, so it leaves the naming a measurement of another account made
+    since the write: the next upload of the first account then is no login of the same account and ends the marks."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    upload = {"record": first, "expected_version": 0, "account_ref": one}
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
+    desk.hub.clock.advance(60)
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
+    _mark(desk, key)
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    body = {"record": second, "expected_version": 1, "account_ref": one}
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).json() == {"version": 2}
+    assert _open(desk, key) == 0
+
+
+def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
+    desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outbox push takes the lock of the audit chain and the rows of `hub.access_limit` in either order, so the write
+    of an own subscription, which ends its marks and appends audit rows, may be chosen as a deadlock victim: both
+    credential routes run it once more, as the outbox route does. The aborted attempt rolled its end of the mark back;
+    the second one ends it once."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
+    stored = records.put_record
+    attempts: list[str] = []
+
+    def deadlocked_once(connection: Any, **options: Any) -> Any:
+        attempts.append(options["kind"])
+        if len(attempts) % 2 == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return stored(connection, **options)
+
+    monkeypatch.setattr(records, "put_record", deadlocked_once)
+    _mark(desk, key)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert (_open(desk, key), _by_version(desk, key)) == (0, 1)
+    # the device's write the same way
+    _mark(desk, key)
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=2, author=device, record_id=first["header"]["id"])
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).status_code == 200
+    assert (_open(desk, key), _by_version(desk, key)) == (0, 2)
+    assert attempts == [KIND] * 4
+    assert len(calls) == 2
+
+
+def _by_version(desk: Desk, key: str) -> int:
+    """The marks of `key` a new version ended."""
+    [(count,)] = desk.world.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_by = 'version'", key
+    )
+    return int(count)
+
+
+_MARK = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)"
+    " VALUES (gen_random_uuid(), %s, 'exhausted', 'retry_after', %s, %s, gen_random_uuid(), gen_random_uuid(), %s, %s)"
+)
+_OPEN = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL"
+
+
+def _mark(desk: Desk, key: str) -> None:
+    """A provider's wait of three days marks `key` used up; every earlier mark of it ended before."""
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", (now, key))
+        connection.execute(_MARK, (key, now, now + timedelta(days=3), desk.scene.device.id, now))
+
+
+def _open(desk: Desk, key: str) -> int:
+    """The `exhausted` marks of `key` that have not ended."""
+    [(count,)] = desk.world.rows(_OPEN, key)
+    return int(count)
 
 
 def test_a_further_subscription_is_an_occasion(desk: Desk, calls: list[Call], published: MemoryPublisher) -> None:

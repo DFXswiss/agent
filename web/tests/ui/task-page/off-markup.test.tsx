@@ -2,8 +2,16 @@
 // and for a hub from before the switch - the task page renders exactly as before, compared as markup, not as pixels.
 // The files `off-*.txt` and `older-*.txt` are the references: written once on the base of the package (develop before
 // WM-08, 1ae552d4) by this test with the same world, in an earlier form that let vitest write a file it did not find
-// (`toMatchFileSnapshot` into an empty directory), and committed as they came. The test now only reads them: no run,
-// also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its reference.
+// (`toMatchFileSnapshot` into an empty directory), and committed as they came. The DFX Work design (06-web.md section
+// 12.3a) re-recorded them with this same world: first for its class attributes only, then for the design's task page
+// (pull request #1608; cards with their heads, the tab Details in two columns, the other tabs without the fields
+// panel, which stands on the tab Details only, and the head reduced to the title, its sub-line and the state, the parts
+// of the agent moved into the card "Agent"), by a temporary copy of this test that wrote them and was removed again; no
+// request of work management was added. The same pull request then removed by hand the one number beside the title of
+// the card "Sessions" from `off-sessions.txt` and `older-sessions.txt` (rule E-58: the hub lists at most 100 sessions of
+// a task), and nothing else. The test now only reads them: no
+// run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
+// reference.
 // The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls
 // a hook while the switch is off shows up as well. The task carries the work fields a hub with the switch on would
 // send, so a part that looks at them while the switch is off shows up here as well, and nothing of work management is
@@ -95,7 +103,7 @@ describe('the task page while work management is off', () => {
       expect(t.client.calls.filter((call) => WORK_ROUTES.test(call.target))).toEqual([]);
     });
 
-    it(`renders another tab with the fields panel exactly as before (${name})`, async () => {
+    it(`renders another tab, its own content only, exactly as recorded (${name})`, async () => {
       const t = await page(on, 'sessions');
       expect(document.body.innerHTML).toBe(reference(`${file}-sessions.txt`));
       expect(t.client.calls.filter((call) => WORK_ROUTES.test(call.target))).toEqual([]);

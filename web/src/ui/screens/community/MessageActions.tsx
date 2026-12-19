@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { type Community, codeOf } from '../../../core/community/engine';
 import type { CommunityMessage, MessageAction } from '../../../core/store/slices/community';
 import { useI18n } from '../../i18n';
-import { Sheet } from '../../responsive/Sheet';
+import { DialogActions, Sheet } from '../../responsive/Sheet';
 
 export function MessageActions({
   message,
@@ -52,13 +52,18 @@ export function MessageActions({
     <>
       <button
         type="button"
-        className="ml-auto flex min-h-11 min-w-11 items-center justify-center rounded text-lg leading-none text-gray-700 hover:bg-gray-200"
+        className="ml-auto inline-flex h-11 w-11 items-center justify-center rounded text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-8 md:w-8"
         aria-haspopup="dialog"
         aria-label={t('community.menu', { name })}
         onClick={() => setOpen(true)}
         data-testid="community.message.menu"
       >
-        ⋯
+        {/* the design's row menu: three dots, 16 px, no frame */}
+        <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="3.25" r="1.15" fill="currentColor" />
+          <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+          <circle cx="8" cy="12.75" r="1.15" fill="currentColor" />
+        </svg>
       </button>
       {open && (
         <Sheet title={t('community.menu.title')} testId="community.actions" busy={busy} onClose={close}>
@@ -77,33 +82,35 @@ export function MessageActions({
               ))}
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
-              <p data-testid="community.actions.question">{t(`community.${chosen}.confirm`, { name })}</p>
-              <button
-                type="button"
-                className="min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50"
-                disabled={busy}
-                onClick={() => void run(chosen)}
-                data-testid="community.actions.confirm"
-              >
-                {t(`community.${chosen}.yes`)}
-              </button>
-            </div>
+            <p data-testid="community.actions.question">{t(`community.${chosen}.confirm`, { name })}</p>
           )}
           {code !== null && (
             <p role="alert" className="text-sm text-red-800" data-testid="community.actions.error">
               {error(code).title}
             </p>
           )}
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            disabled={busy}
-            onClick={close}
-            data-testid="community.actions.cancel"
-          >
-            {t('community.cancel')}
-          </button>
+          <DialogActions>
+            <button
+              type="button"
+              className="min-h-11 rounded border border-gray-300 px-4 font-medium"
+              disabled={busy}
+              onClick={close}
+              data-testid="community.actions.cancel"
+            >
+              {t('community.cancel')}
+            </button>
+            {chosen !== null && (
+              <button
+                type="button"
+                className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white disabled:opacity-50"
+                disabled={busy}
+                onClick={() => void run(chosen)}
+                data-testid="community.actions.confirm"
+              >
+                {t(`community.${chosen}.yes`)}
+              </button>
+            )}
+          </DialogActions>
         </Sheet>
       )}
     </>

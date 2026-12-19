@@ -71,13 +71,13 @@ function Report(props: {
           <table className="w-full text-left text-sm" data-testid={`${props.testId}-table`}>
             <thead>
               <tr className="text-xs text-gray-600">
-                <th scope="col" className="py-1 pr-3">
+                <th scope="col" className="py-1 pr-4">
                   {t('vmqueue.col.kind')}
                 </th>
-                <th scope="col" className="py-1 pr-3">
+                <th scope="col" className="py-1 pr-4">
                   {t('vmqueue.col.waiting')}
                 </th>
-                <th scope="col" className="py-1 pr-3">
+                <th scope="col" className="py-1 pr-4">
                   {t('vmqueue.col.enqueued')}
                 </th>
                 <th scope="col" className="py-1">
@@ -116,15 +116,15 @@ function Group(props: {
   return (
     <tbody data-testid={props.testId}>
       <tr className="border-t border-gray-200">
-        <td className="py-1 pr-3">
+        <td className="py-1 pr-4">
           <Toggle open={open} onToggle={() => setOpen(!open)} controls={panel} testId={`${props.testId}-toggle`}>
             {t(`vmqueue.kind.${group.kind}`)}
           </Toggle>
         </td>
-        <td className="py-1 pr-3 tabular-nums" data-testid={`${props.testId}-waiting`}>
+        <td className="py-1 pr-4 tabular-nums" data-testid={`${props.testId}-waiting`}>
           {group.waiting}
         </td>
-        <td className="py-1 pr-3 tabular-nums" data-testid={`${props.testId}-range`}>
+        <td className="py-1 pr-4 tabular-nums" data-testid={`${props.testId}-range`}>
           {group.from === null || group.to === null
             ? '–'
             : t('vmqueue.range', { from: clock(group.from), to: clock(group.to) })}
@@ -175,7 +175,7 @@ function Entry(props: {
     entry.task_id === null ? t('vmqueue.entry.task-none') : (props.taskTitle?.(entry.task_id) ?? entry.task_id);
   return (
     <li
-      className="flex flex-col rounded border border-gray-200 px-2 py-1 sm:flex-row sm:gap-3"
+      className="flex flex-col rounded border border-gray-200 px-2 py-1 sm:flex-row sm:gap-4"
       data-testid={props.testId}
     >
       <span className="font-medium break-all">{task}</span>

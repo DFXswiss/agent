@@ -70,7 +70,7 @@ export function MailboxForm({
               id={`${prefix}-${field}`}
               type={TYPES[field] ?? 'text'}
               maxLength={LIMITS[field]}
-              className="min-h-11 rounded border border-gray-400 px-3"
+              className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
               autoComplete="off"
               value={values[field]}
               onChange={(event) => setValues({ ...values, [field]: event.target.value })}

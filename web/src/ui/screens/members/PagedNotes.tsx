@@ -13,7 +13,7 @@ export function PagedNotes(props: {
   const { t } = useI18n();
   if (!props.list.truncated) return null;
   return (
-    <p className="rounded bg-gray-100 p-3 text-gray-800" role="note" data-testid={`${props.testId}.truncated`}>
+    <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid={`${props.testId}.truncated`}>
       {t(props.note)}
     </p>
   );

@@ -197,7 +197,7 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
           <input
             id={`subname-${item.id}`}
             maxLength={64}
-            className="min-h-11 rounded border border-gray-400 px-3"
+            className="min-h-11 rounded border border-gray-400 px-4"
             value={name}
             onChange={(event) => setName(event.target.value)}
             data-testid="subcard.name"
@@ -206,7 +206,7 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
           <input
             id={`subnote-${item.id}`}
             maxLength={500}
-            className="min-h-11 rounded border border-gray-400 px-3"
+            className="min-h-11 rounded border border-gray-400 px-4"
             value={note}
             onChange={(event) => setNote(event.target.value)}
             data-testid="subcard.note"

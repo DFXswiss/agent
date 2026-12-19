@@ -6,7 +6,8 @@
 // at most `MAX_ROWS` rendered), memoized; the agent names of all rows come from one selector of the list.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAccountAudit } from '../../../../core/agents/activity';
-import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
+import { localTimeZone } from '../../../../core/i18n';
 import { agentMarker, type AuditRow } from '../../../../core/monitoring/audit';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
@@ -47,12 +48,16 @@ function Row({ item }: RowProps<Item>) {
         : t('agents.activity.by-agent', { name: agent });
   return (
     <>
-      <time className="text-gray-600 tabular-nums" dateTime={row.at}>
-        {formatEventTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+      <time
+        className="font-mono text-xs text-gray-500"
+        dateTime={row.at}
+        title={exactTime(Date.parse(row.at), { locale, timeZone: localTimeZone() })}
+      >
+        {relativeTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
       </time>
-      <code className="rounded bg-gray-100 px-1">{row.action}</code>
+      <code className="font-mono text-xs text-gray-700">{row.action}</code>
       <span data-testid="agents.activity.row.result">{t(`audit.result.${row.result}`)}</span>
-      <span className={agent === undefined ? '' : 'font-medium text-amber-900'} data-testid="agents.activity.row.who">
+      <span className={agent === undefined ? 'text-gray-600' : 'font-semibold'} data-testid="agents.activity.row.who">
         {who}
       </span>
     </>
@@ -110,10 +115,8 @@ export function SecurityActivity() {
     [loaded, agents],
   );
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="agents-activity" data-testid="agents.activity">
-      <h3 id="agents-activity" className="text-lg font-semibold">
-        {t('agents.activity.title')}
-      </h3>
+    // the card's heading names the section (the settings page draws it)
+    <section className="flex flex-col gap-2" aria-label={t('agents.activity.title')} data-testid="agents.activity">
       {code !== null && (
         <p role="alert" data-testid="agents.activity.load-failed" data-code={code}>
           {t('agents.activity.load-failed', { reason: reason(code) })}

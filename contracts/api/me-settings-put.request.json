@@ -27,7 +27,7 @@
     },
     "theme": {
       "$ref": "objects.json#/$defs/theme",
-      "description": "WM-04 (ADR-906 section 10): optional; without it the stored theme stays; refused with 400 request_invalid and the pointer /theme while the feature work_management is off"
+      "description": "WM-04 (ADR-906 section 10): optional; without it the stored theme stays; taken whether the feature work_management is on or off (owner decision of 2026-12-18; an older hub refuses it with 400 request_invalid and the pointer /theme while the feature is off)"
     },
     "subagent_model_id": {
       "anyOf": [

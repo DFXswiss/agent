@@ -49,10 +49,22 @@
 
   /* Section 12.3a: the colours are the tokens of the theme (`theme/tokens.ts`); their two sets are base styles of
      the Tailwind configuration, the light one being the look of the base. */
+  /* The DFX Work design sets text at 14 px (`text-sm`); headings, figures and fields name their own size. */
   body {
     background-color: rgb(var(--theme-surface-page));
     color: rgb(var(--theme-text));
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* On a touch screen a field keeps 16 px: Safari zooms into any smaller one. */
+  @media (pointer: coarse) {
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+    select,
+    textarea {
+      font-size: 1rem;
+    }
   }
 
   /* In the dark theme a text field, a select and a text area stand on the theme's surface instead of the browser's
@@ -65,6 +77,34 @@
       textarea
     ) {
     background-color: rgb(var(--theme-surface));
+  }
+
+  /* Section 12.3a (the DFX Work design): a text field, a select and a text area have a radius of 10 px – cards 12 px,
+     buttons and rows 8 px. The element in the selector outranks a single radius class on purpose; the page "Claude
+     Code" keeps its square fields (its own rule below has the higher rank). */
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  select:not([data-radius]),
+  textarea:not([data-radius]) {
+    border-radius: 10px;
+  }
+
+  /* Section 12.3a (the DFX Work design): a select is a field like a text field - the surface, never the browser's
+     grey button fill - with the pod's 16 px chevron 16 px from its right edge and 40 px of room for it. The element
+     with its attribute outranks a padding or background class on purpose; a list box (`multiple`, `size`) and the
+     parts with a look of their own (the page "Claude Code", the landing page) keep the browser's select. */
+  select:not([multiple], [size]:not([size='1']), .claude-protocol select, .landing-page select) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 40px;
+    background-color: rgb(var(--theme-surface));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23566174' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 16px center;
+    background-size: 16px 16px;
+  }
+  :root[data-theme='dark']
+    select:not([multiple], [size]:not([size='1']), .claude-protocol select, .landing-page select) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23a1a1a8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 
   /* Section 12.3: the keyboard focus is always visible. */

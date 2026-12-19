@@ -202,8 +202,13 @@ describe('the overview of one pull request', () => {
     const github = screen.getByTestId('deeplink.github');
     expect(github).toHaveAttribute('href', 'https://github.com/DFXswiss/agent/pull/1526');
     expect(github).toHaveAttribute('rel', 'noopener noreferrer');
+    // the design's page: "Open on GitHub" in the head's tools
+    expect(screen.getByTestId('deeplink.tools')).toContainElement(github);
     const hit = await screen.findByTestId('deeplink.hit');
     expect(page).toHaveAttribute('data-status', 'ready');
+    // the links as the card table of the pull request lists: its head of columns, the row's actions in its menu
+    expect(within(screen.getByTestId('deeplink.links')).getByTestId('pulls.head')).toBeInTheDocument();
+    expect(within(hit).queryByTestId('pulls.details.panel')).toBeNull();
     expect(hit).toHaveAttribute('data-org', t.org);
     expect(hit).toHaveAttribute('data-wg', t.wg);
     expect(hit).toHaveAttribute('data-task', TASK);

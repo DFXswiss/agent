@@ -4,12 +4,13 @@
 // a browser tool, the countdown to the 10 s target while it starts, the page, the number of actions, when its VM was
 // ready and when it opened, and "Watch live" (or the record of a closed one). A body that does not follow the contract
 // is a dim line with the code.
+import { logTime } from '../../core/calm/time';
 import './texts';
 import { Link, useParams } from 'react-router-dom';
 import { parseBrowserState } from '../../core/browser/shape';
 import { browserStart } from '../../core/browser/sessions';
 import type { TimelineItem } from '../../core/chat/timeline';
-import { formatEventTime, localTimeZone } from '../../core/i18n';
+import { localTimeZone } from '../../core/i18n';
 import { parseTime } from '../../core/encoding/time';
 import type { ChatItemProps } from '../registries/chat-items';
 import { useSeconds } from '../countdown/parts';
@@ -47,7 +48,7 @@ export default function ClaudeState({ item }: ChatItemProps) {
       ...(state.opened_at === null
         ? []
         : [
-            `${t('browser.card.opened')} ${formatEventTime(parseTime(state.opened_at), { locale, timeZone: localTimeZone(), now })}`,
+            `${t('browser.card.opened')} ${logTime(parseTime(state.opened_at), { locale, timeZone: localTimeZone(), now })}`,
           ]),
     ].join(' · '),
   ];

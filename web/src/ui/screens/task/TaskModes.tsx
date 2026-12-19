@@ -1,4 +1,5 @@
-// The working modes of a task (ADR-098 section 3): the modes that are on as chips – the title in the user's language,
+// The working modes of a task (ADR-098 section 3), a part of the card "Agent" (the DFX Work design): the modes that are
+// on as quiet rows (no chips) – the title in the user's language,
 // the tooltip says who chose it (the member's name where known) and how ("in the web", "with the agent tool", "from the
 // instruction", "passed on from task #n") – each with "Switch off" for writers (no confirmation: every mode fails safe
 // when it stops). Writers may switch on a further mode of the catalogue; a mode that needs another that is off offers
@@ -7,7 +8,7 @@
 // row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. Nothing is shown
 // for a task without modes when nothing can be switched on.
 import '../../../core/i18n/lazy/modes';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   missingNeeds,
   modeTitle,
@@ -28,8 +29,7 @@ import { useModeCatalogue } from '../../modes/catalogue';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useLabeler } from '../../work/TaskName';
-
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+import { BUTTON, PART, PART_HEAD, PART_TITLE, QUIET } from './look';
 
 interface Failure {
   readonly code: string;
@@ -51,6 +51,7 @@ export function TaskModes({
 }) {
   const { app } = useAppEnv();
   const { t, locale, error } = useI18n();
+  const heading = useId();
   const modes = taskModes(row);
   const { catalogue } = useModeCatalogue(modes.length > 0 || writer, true);
   const tasks = useStore((state) => state.tasks.tasks, app.store);
@@ -102,24 +103,29 @@ export function TaskModes({
   const missing = choice === '' ? [] : missingNeeds(catalogue, active, choice);
   const newest = newestMode(modes);
   return (
-    <div className="flex flex-col gap-2 text-sm" data-testid="task.modes">
+    <section className={PART} aria-labelledby={heading} data-testid="task.modes">
+      <div className={PART_HEAD}>
+        <h3 id={heading} className={PART_TITLE}>
+          {t('modes.task.label')}
+        </h3>
+      </div>
       {modes.length > 0 && (
-        <ul className="flex flex-wrap items-center gap-2" aria-label={t('modes.task.label')}>
+        <ul className="flex min-w-0 flex-col" aria-labelledby={heading}>
           {modes.map((item) => (
             <li
               key={item.mode}
-              className="flex items-center gap-1 rounded-full bg-indigo-50 pl-3 text-indigo-900"
+              className="flex min-h-11 min-w-0 items-center justify-between gap-2 text-sm text-gray-900 md:min-h-8"
               data-testid="task.modes.chip"
               data-mode={item.mode}
               data-way={item.way}
             >
-              <span title={t('modes.chosen', chosen(item))} data-testid="task.modes.title">
+              <span className="min-w-0" title={t('modes.chosen', chosen(item))} data-testid="task.modes.title">
                 {title(item.mode)}
               </span>
               {writer && (
                 <button
                   type="button"
-                  className="min-h-11 rounded-full px-3 text-indigo-900 underline"
+                  className={QUIET}
                   aria-label={t('modes.off.label', { title: title(item.mode) })}
                   disabled={busy}
                   onClick={() => off(item.mode)}
@@ -133,14 +139,14 @@ export function TaskModes({
         </ul>
       )}
       {newest !== null && (
-        <p className="text-gray-700" role="status" data-testid="task.modes.notice" data-mode={newest.mode}>
+        <p className="text-xs text-gray-500" role="status" data-testid="task.modes.notice" data-mode={newest.mode}>
           {t('modes.notice', { title: title(newest.mode), ...chosen(newest) })}
         </p>
       )}
       {offered.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            className="min-h-11 rounded border border-gray-300 px-2"
+            className="min-h-11 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
             aria-label={t('modes.on.label')}
             value={choice}
             disabled={busy}
@@ -184,7 +190,7 @@ export function TaskModes({
       {failed !== null && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2 text-red-800"
+          className="flex flex-wrap items-center gap-2 text-sm text-red-800"
           data-testid="task.modes.error"
           data-code={failed.code}
         >
@@ -208,6 +214,6 @@ export function TaskModes({
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

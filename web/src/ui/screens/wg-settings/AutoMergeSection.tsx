@@ -6,7 +6,6 @@
 // sets the same record.
 import { useEffect, useId, useState } from 'react';
 import { type CompanyIdentity, usableIn } from '../../../core/github/identities';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
 import { type AutoMergeRelease, loadAutoMerge, setAutoMerge } from '../../../core/wg-settings/autoMerge';
 import { useI18n } from '../../i18n';
@@ -14,8 +13,12 @@ import { useIdentities, useIdentityText } from '../../settings/sections/github/i
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/identities';
+import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
+import { CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
+import { TimeSentence } from '../../calm/TimeSentence';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON = `${KIT_BUTTON} self-start`;
 const NONE = '';
 
 export function AutoMergeSection({
@@ -28,7 +31,7 @@ export function AutoMergeSection({
   readonly admin: boolean;
 }) {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const id = useId();
   const { state } = useIdentities();
   const text = useIdentityText(orgName);
@@ -70,14 +73,28 @@ export function AutoMergeSection({
         ? t('wg-settings.auto-merge.account.other')
         : text(chosen);
   // only for a switch set at a known time: without one the state says "on" without a time (`on-default`)
-  const since = (time: string) =>
-    formatEventTime(Date.parse(time), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  const since = (time: string) => (
+    <TimeSentence
+      text={(at) => t('wg-settings.auto-merge.on', { since: at })}
+      at={Date.parse(time)}
+      variant="exact"
+      now={app.tasks.now()}
+      testId="wg-settings.auto-merge.since"
+    />
+  );
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.auto-merge" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
-        {t('wg-settings.auto-merge.title')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('wg-settings.auto-merge.intro')}</p>
+    <section className={CARD_SECTION} data-testid="wg-settings.auto-merge" aria-labelledby={`${id}-title`}>
+      <InfoRow
+        info={
+          <Info topic={t('wg-settings.auto-merge.title')} testId="wg-settings.auto-merge.info">
+            {t('wg-settings.auto-merge.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('wg-settings.auto-merge.title')}
+        </h2>
+      </InfoRow>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.auto-merge.failed">
           {error(failed).title}
@@ -90,7 +107,7 @@ export function AutoMergeSection({
               ? t('wg-settings.auto-merge.off')
               : release.setAt === null
                 ? t('wg-settings.auto-merge.on-default')
-                : t('wg-settings.auto-merge.on', { since: since(release.setAt) })}
+                : since(release.setAt)}
           </p>
           {release.enabled && release.identityId === null && (
             <p className="text-sm text-amber-900" data-testid="wg-settings.auto-merge.no-account">
@@ -118,7 +135,7 @@ export function AutoMergeSection({
           {admin ? (
             <select
               id={`${id}-account`}
-              className="min-h-11 rounded border border-gray-400 px-3"
+              className={FORM_FIELD}
               value={release.identityId ?? NONE}
               disabled={busy}
               onChange={(event) =>
