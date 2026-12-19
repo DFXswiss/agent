@@ -10,8 +10,9 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared through the
 owner's connection outside the timer: a new request (the measured pull request's live request cancelled before), its
-repetition with the same key (unchanged), a cancel of a fresh queued request, a new grant (the timed grant revoked
-before), the same open grant again, the revoke of a fresh grant, and a freeze (thawed before)."""
+repetition with the same key (unchanged), a cancel of a fresh queued request and the cancel of a cancelled one
+(unchanged), a new grant (the timed grant revoked before), the same open grant again, the revoke of a fresh grant and
+the revoke of a revoked one (unchanged), a freeze (thawed before) and the same freeze again (unchanged)."""
 
 from __future__ import annotations
 
@@ -159,6 +160,19 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         return run
 
     ok(admin.post(requests_path, json=repeated))  # the request the repetition answers unchanged
+    ended, revoked = uuid7(), uuid7()  # the cancelled request and the revoked grant their repetitions answer unchanged
+    owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, idempotency_key, state, reason, created_at, updated_at, ended_at) VALUES (%s, %s, %s,"
+        " 'dfxswiss/agent', 502, 'develop', %s, 'user', %s, 'api', %s, 'ended-repeat', 'cancelled', 'cancelled',"
+        " %s, %s, %s)",
+        (ended, org, wg, HEAD, scene_.admin.id, own["id"], now, now, now),
+    )
+    owner.execute(
+        "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by,"
+        " revoked_at) VALUES (%s, %s, %s, %s, 'dfxswiss/docs', 'repeat', false, %s, %s, %s, %s)",
+        (revoked, org, wg, scene_.writer.id, scene_.admin.id, now, scene_.admin.id, now),
+    )
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     bench = Bench(checkpoints, timer, task=task)
@@ -178,14 +192,23 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": ticked(
             lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
         ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (repeated)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{ended}/cancel", json={}))
+        ),
         "GET /v1/workgroups/{wg}/merge-grants": ticked(lambda: ok(reader.get(grants_path))),
         "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
         "POST /v1/workgroups/{wg}/merge-grants (unchanged)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
             lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
         ),
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke (repeated)": ticked(
+            lambda: ok(admin.post(f"{grants_path}/{revoked}/revoke", json={}))
+        ),
         "GET /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(reader.get(freeze_path))),
         "PUT /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": True}))),
+        "PUT /v1/orgs/{org}/merge-freeze (unchanged)": ticked(  # after the freeze above: the same state again
+            lambda: ok(admin.put(freeze_path, json={"frozen": True}))
+        ),
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
