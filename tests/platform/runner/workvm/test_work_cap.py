@@ -48,7 +48,7 @@ def unreadable() -> int | None:
     return work_cap.of({"work_max_cpus": "1"})
 
 
-# -- the device state ---------------------------------------------------------------------------------------------------
+# -- the device state --------------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("desired", "cap"), [({}, None), ({"work_max_cpus": None}, None), ({"work_max_cpus": 1}, 1)])
@@ -92,15 +92,19 @@ def test_the_purpose_comes_from_the_scope_alone() -> None:
 
 def test_the_sentences_are_printable_and_actionable() -> None:
     refused = work_cap.refusal(1, 8, "the resource declaration ci.sh:2 (cpus=8 memory=16GiB)")
-    assert "exactly 1 CPU core" in refused and "ci.sh:2" in refused and "test.run" in refused
+    assert "exactly 1 CPU core" in refused
+    assert "ci.sh:2" in refused
+    assert "test.run" in refused
     drain = work_cap.drain(1, "wvm-0123abcd", 4)
     for part in ("wvm-0123abcd", "has 4", "workvm_output", "workvm_sync direction from_vm", "workvm.release"):
         assert part in drain
     for text in (refused, drain, work_cap.MISSING, harness_line(1)):
-        assert text.isascii() and text.isprintable() and len(text) <= 1024
+        assert text.isascii()
+        assert text.isprintable()
+        assert len(text) <= 1024
 
 
-# -- new ordinary work VMs ------------------------------------------------------------------------------------------------
+# -- new ordinary work VMs ---------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("params", [{}, {"cpus": 1}])
@@ -119,8 +123,10 @@ def test_a_larger_request_is_refused_before_any_vm(world: World, cpus: int) -> N
 
     failed = world.run(body)
     assert failed.code == "vm_size_invalid"
-    assert f"cpus {cpus}" in str(failed.message) and "exactly 1 CPU core" in str(failed.message)
-    assert live(world) == [] and world.started == []
+    assert f"cpus {cpus}" in str(failed.message)
+    assert "exactly 1 CPU core" in str(failed.message)
+    assert live(world) == []
+    assert world.started == []
 
 
 def test_a_request_whose_script_declares_more_is_refused_naming_the_declaration(world: World) -> None:
@@ -165,8 +171,10 @@ def test_an_implicit_start_above_the_cap_is_refused_before_any_vm(
 
     failed = world.run(body)
     assert failed.error == "params_invalid"
-    assert named in failed.message and "test.run" in failed.message
-    assert live(world) == [] and world.started == []
+    assert named in failed.message
+    assert "test.run" in failed.message
+    assert live(world) == []
+    assert world.started == []
 
 
 def test_an_implicit_start_without_a_size_runs_on_one_core(world: World) -> None:
@@ -209,7 +217,7 @@ def test_the_platform_browser_starts_with_the_cap(world: World) -> None:
     assert world.run(body) == (1, 4, 4)
 
 
-# -- the two kinds of test VM --------------------------------------------------------------------------------------------
+# -- the two kinds of test VM ------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("scope", [RUN_SCOPE, CI_SCOPE])
@@ -238,7 +246,7 @@ def test_the_ordinary_sizing_of_a_test_run_is_capped_but_its_own_is_not(world: W
     world.run(body)
 
 
-# -- a larger VM from before the cap ------------------------------------------------------------------------------------
+# -- a larger VM from before the cap -----------------------------------------------------------------------------------
 
 
 def test_a_larger_vm_from_before_the_cap_starts_no_new_work_and_keeps_its_files(world: World) -> None:
@@ -262,11 +270,14 @@ def test_a_larger_vm_from_before_the_cap_starts_no_new_work_and_keeps_its_files(
 
     job, browse, request, status = world.run(after)
     [vm] = live(world)
-    assert vm.cpus == 4 and vm.state == "running"  # never deleted for the rule: its files stay
+    assert vm.cpus == 4
+    assert vm.state == "running"
     for failed in (job, browse):
         assert failed.error == "unavailable"
-        assert vm.id in failed.message and "workvm.release" in failed.message
-    assert request.code == "limit_exceeded" and vm.id in str(request.message)
+        assert vm.id in failed.message
+        assert "workvm.release" in failed.message
+    assert request.code == "limit_exceeded"
+    assert vm.id in str(request.message)
     assert status["workvm"]["workvm_id"] == vm.id  # the recovery tools stay
     assert any(line.startswith("runner.workvm drained") for line in world.logs)
 
@@ -303,7 +314,7 @@ def test_after_the_release_the_next_call_gets_one_core(world: World) -> None:
     assert [vm.cpus for vm in live(world)] == [1]
 
 
-# -- an unreadable cap and the rollback ---------------------------------------------------------------------------------
+# -- an unreadable cap and the rollback --------------------------------------------------------------------------------
 
 
 def test_an_unreadable_cap_refuses_ordinary_work_visibly_and_spares_the_test_vms(world: World) -> None:

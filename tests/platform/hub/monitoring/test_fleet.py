@@ -402,14 +402,22 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     )
     found = read(reader)
     assert WVM in {item["vm_id"] for item in found["vms"]}  # still listed: within the grace of a work VM
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {
+        "sessions": 0,
+        "vms": 0,
+        "tests": 0,
+    }
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (1, 0)
     # set aside after a failed restart: never active, also with a session and a fresh sample
     watch.sample("vm", ids["agent"], watch.own, age=1, state="broken")
     found = read(reader)
     agent = next(item for item in found["vms"] if item["vm_id"] == ids["agent"])
     assert (agent["group"], agent["sessions"]) == ("broken", 2)
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {
+        "sessions": 0,
+        "vms": 0,
+        "tests": 0,
+    }
     assert found["summary"]["active_sessions"] == 0
 
 
@@ -421,7 +429,11 @@ def test_a_stopped_agent_vm_with_a_session_is_no_active_work(watch: Watch) -> No
     watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
     watch.sample("vm", vm, watch.own, age=1)
     found = read(reader)
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {
+        "sessions": 0,
+        "vms": 0,
+        "tests": 0,
+    }
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (0, 0)
 
 

@@ -178,9 +178,9 @@ def test_memory_inside_sample_shape(outbox: Outbox) -> None:
 
 
 def test_a_test_vm_is_recorded_once_by_its_purpose(outbox: Outbox) -> None:
-    """ADR-1836: a work VM sample of the purpose `test_run` or `ci` records the VM once in `hub.test_vm` with its device,
-    session, vCPUs and first sample; a repeated, replayed or ended sample adds nothing, `work` and no purpose (an older
-    runner) record nothing."""
+    """ADR-1836: a work VM sample of the purpose `test_run` or `ci` records the VM once in `hub.test_vm` with its
+    device, session, vCPUs and first sample; a repeated, replayed or ended sample adds nothing, `work` and no purpose
+    (an older runner) record nothing."""
     _task, session = outbox.session()
     samples = [
         sample("workvm", WVM, outbox.now(-30), session_id=session, cpus=8, purpose="test_run"),

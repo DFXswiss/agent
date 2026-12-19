@@ -14,7 +14,8 @@ person and kind (`hub.runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FIL
 so an hour sums exactly what the runner usage of `GET /v1/monitoring/runner-usage` sums for it). A session counts for
 its owner, a work VM for the owner of its session (`rollup.owners`); the kind is `session` (a Claude session), `workvm`
 (an ordinary Ubuntu VM), `ci` (a CI VM, named by its `runtime` items, `hub.ci_vm`, or by its runner's purpose,
-`hub.test_vm`) or `test_run` (the test VM of one `test.run`, `hub.test_vm`, ADR-1836). The rows are complete from the bound their
+`hub.test_vm`) or `test_run` (the test VM of one `test.run`, `hub.test_vm`, ADR-1836). The rows are complete from
+the bound their
 back-fill reached (`metric_rollup_cursor.hours_before`, `complete_from` of the answer, null before its first step):
 every figure of an hour before it is null, never 0.
 

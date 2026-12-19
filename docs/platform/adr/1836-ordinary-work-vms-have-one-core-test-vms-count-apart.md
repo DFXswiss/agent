@@ -1,6 +1,6 @@
 # ADR-1836: Ordinary work VMs have exactly one core; the two kinds of test VM keep their sizes and count apart
 
-Status: Proposed (2026-12-19); a short-term, reversible rule behind the switch `work_vm_one_core`; amends [ADR-390](390-work-vm-size-from-the-script.md) (a declaration sizes no ordinary work VM above the cap while the rule is on), [ADR-1594](1594-agent-tests-run-in-test-vms.md) (the development VM keeps one core) and the monitoring of [ADR-1291](1291-device-capacity-on-the-start-page.md).
+Status: Proposed (2026-12-19); a short-term, reversible rule behind the switch `work_vm_one_core`; amends [ADR-390](390-work-vm-size-from-the-script.md), [ADR-1594](1594-agent-tests-run-in-test-vms.md) and the hourly capacity of [ADR-1291](1291-device-capacity-on-the-start-page.md).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-84](../KONZEPT.md#e-84), [E-89](../KONZEPT.md#e-89), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no
@@ -29,7 +29,8 @@ Only platform-verified CI VMs and the isolated one-run test VMs of `test.run` ke
 3. **Where the runner applies it** (`agent_runner.workvm.manager.WorkVms`):
    - `size_for` refuses a larger `cpus` or resource declaration of an ordinary request with `vm_size_invalid` and a sentence that names what asked for it (the call's `cpus`, or the declaration's file and line) and what to do (`work_cap.refusal`); an omitted size or `cpus` 1 works as before.
    - `within_cap` refuses a larger ordinary start in `obtain` and again at every try of the capacity queue, so a start queued before the switch takes nothing when its turn comes; the warm pool serves only its own size and is never reached by a capped request.
-   - `drained`: an ordinary VM larger than the cap (one from before the switch) is neither handed out by `workvm.request` (`limit_exceeded`) nor resumed or given a job by `workvm_exec` and `workvm_browse` (`unavailable`); its running jobs go on, and `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay so results and files are collected before `workvm.release`; nothing deletes it for the rule.
+   - `drained`: an ordinary VM larger than the cap (one from before the switch) is neither handed out by `workvm.request` (`limit_exceeded`) nor resumed or given a job by `workvm_exec` and `workvm_browse` (`unavailable`).
+     Its running jobs go on, and `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, so results and files are collected before `workvm.release`; nothing deletes it for the rule.
    - The platform browser starts with at most the cap (`cores_for`); a browser VM from before the switch is replaced like a lost one at its next action (it holds no files of the session).
    - An unreadable cap, and a runner without any device state yet, refuse every ordinary start and job (`decision_missing work_max_cpus`), never a silent default; test and CI VMs are not affected.
 4. **No stale policy.**

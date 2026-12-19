@@ -77,14 +77,25 @@ def test_a_test_vm_that_ended_between_two_rounds_gets_one_sample(world: World) -
         again = await entries(context, None, START + timedelta(seconds=60), print)  # type: ignore[arg-type]
         return short.id, work.id, first, again
 
-    short, work, first, again = world.run(body)
+    short, _work, first, again = world.run(body)
     assert by_id(first) == {short: (ENDED, "test_run", 8)}  # an ordinary VM that ended is no test VM
     assert again == ()  # once, not at every round
 
 
 def test_the_purpose_and_the_ended_sample_match_the_outbox_contract() -> None:
     running = WorkvmEntry(
-        "wvm-0a1b2c3d", SESSION, "running", None, None, 8 * GIB, None, 60 * GIB, 60, None, None, cpus=4,
+        "wvm-0a1b2c3d",
+        SESSION,
+        "running",
+        None,
+        None,
+        8 * GIB,
+        None,
+        60 * GIB,
+        60,
+        None,
+        None,
+        cpus=4,
         purpose="test_run",
     )
     ended = WorkvmEntry(

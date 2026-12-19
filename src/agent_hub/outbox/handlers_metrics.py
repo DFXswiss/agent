@@ -76,7 +76,8 @@ QUEUE = (
 )
 STORED_QUEUE = "SELECT entries FROM hub.device_vm_queue WHERE device_id = %s"
 TEST_PURPOSES = frozenset({"test_run", "ci"})
-"""The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI check."""
+"""The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI
+check."""
 TEST_VM = (
     "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"
@@ -185,8 +186,9 @@ def test_vms(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str]
         if sample.purpose not in TEST_PURPOSES or not checked.get((sample.entity_kind, sample.entity_id), False):
             continue
         key = (sample.entity_id, str(sample.session_id))
-        found.setdefault(key, (sample.entity_id, sample.session_id, sample.purpose, item.device, sample.cpus,
-                               moment(sample.ts)))
+        found.setdefault(
+            key, (sample.entity_id, sample.session_id, sample.purpose, item.device, sample.cpus, moment(sample.ts))
+        )
     return list(found.values())
 
 

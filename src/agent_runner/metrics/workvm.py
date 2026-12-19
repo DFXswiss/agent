@@ -93,8 +93,8 @@ class WorkvmEntry:
     cpu: Cpu | None = None
     """The CPU health sample the sampler made of `cpu_reading` (`cpu.Tracker`); None while it starts."""
     purpose: str | None = None
-    """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does not
-    take it (`report_vm_purpose`), so an older hub never gets the field."""
+    """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
+    not take it (`report_vm_purpose`), so an older hub never gets the field."""
 
 
 async def slots(context: Any) -> SlotState | None:
