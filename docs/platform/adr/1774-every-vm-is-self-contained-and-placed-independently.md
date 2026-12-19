@@ -25,8 +25,10 @@ On the order of the work: „erst die regeln als pr, danach die umsetzung“ - t
 - [ADR-059](059-work-vm-on-request.md) decision 11 put a work VM on the device of its session because the workspace mirror is local; [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) lists "the work VMs, browser VMs, test runs and CI VMs of a session" as "a required affinity".
 - The [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) addendum of 2026-12-12 withdrew the handover of a `test.run` and of a CI check through a workspace copy at the hub (owner decision "agent hub soll keine code kopieren speichern, das macht git"), and left the owner a question: restore the move by a relay that stores nothing, or accept that a test run is bound to its session's device.
 - The work start admission of [13-work-vm.md](../spec/13-work-vm.md) §2 (WORK-START) can only place a start elsewhere by moving the whole session through the release protocol of ADR-631; when it cannot, the start stays on the caller's device.
-- Observed on 2026-12-19 (pull request #4234 of a DFX repository): a device with a VM disk quota of 100 GiB held two VMs of 50 GiB; the fresh test VMs of 1 and 2 cores the task asked for could not fit there, while another eligible device had room.
-  The test VMs waited although they did not need the session's device; the only way the built state had to use the other device was to move the main session.
+- Observed on 2026-12-19 (pull request #4234 of a DFX repository): the session's device had a VM disk quota of 100 GiB taken by two VMs of 50 GiB, and the fresh test VMs of 1 and 2 cores the task asked for did not fit there; two of their starts ended in timeouts before they started.
+  What the records establish is that local disk shortage, those two timeouts before the start and that the built state has no independent placement of a test VM: its only way to another device is to move the main session.
+  Other runners ran other DFX tests at the time; the records do not establish that a particular other device was eligible for this task or had room for these VMs at that moment.
+  Section 6 therefore makes an eligible second device with room a controlled scenario of the acceptance, not a claim about that day.
 
 ## Decision
 
@@ -75,7 +77,9 @@ A dedicated Mac (ADR-325, ADR-1106) is a whole device booked for a workgroup, no
 - **No code at the hub.** The hub stores no copy of code or of repository or workspace files in any form, also not encrypted, also not temporarily ([E-67](../KONZEPT.md#e-67), ADR-631 addendum of 2026-12-12).
   A transfer between devices may pass through the hub only without being stored there; its mechanism is decided by the implementation.
 - **Credentials stay where their rules keep them.** No credential is copied to the hub, to another device or into a VM to make a placement possible; no credential appears in a log or an output.
-  The agent vault releases an item per task and job ([ADR-101](101-agent-vault.md), ADR-904); an SSH key never enters a VM; the DFX credentials rule holds: per-device age files for the attested YubiKey of a device, served by that device's secrets socket, plaintext only in memory ([ADR-538](538-a-runner-is-only-hardware.md) §4c point 11).
+  Two separate regimes stay as they are, and neither stands in for the other:
+  - Generic platform operations: the credentials a task's operations use reach a job only as the platform's existing rules release them ([ADR-101](101-agent-vault.md), ADR-904: per task and job; an SSH key never enters a VM).
+  - DFX's own credentials: DFX's sole process is the per-device one - age files for the attested YubiKey of one device, served by that device's secrets socket, plaintext only in memory ([ADR-538](538-a-runner-is-only-hardware.md) §4c point 11); DFX needs no vault, and this rule asks for none.
   Work whose only credential source is one device is a gap of section 5, never a reason to bind other work to that device.
 - **The frontend reads only the Agent API**, also for every view of placement, transfer and reassignment.
 - **Every hub request and every database statement stays within 100 ms** ([E-87](../KONZEPT.md#e-87), [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)), each one individually, and the stricter limits that exist stay.
@@ -92,7 +96,7 @@ None is implemented by this ADR.
 - V2, a `test.run` runs on the device of its session (ADR-631 addendum of 2026-12-12, [03-api.md](../spec/03-api.md) "a `test.run` runs on the session's device"): it takes the workspace from there.
   This answers the open point of that addendum: the binding is not accepted; the move of a test run is restored without a copy at the hub.
 - V3, the work start admission (13-work-vm.md §2, WORK-START) can place a start on another device only by releasing and moving the whole session (ADR-631); otherwise the start stays on the caller's device, also when it does not fit there.
-  This is the failure of pull request #4234.
+  This is the missing independent placement that pull request #4234 met.
 - V4, the browser VM of the platform browser starts on the device of its session.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
@@ -113,7 +117,8 @@ Both runs show the same:
 - records: the same operations, audit rows and logs, with no credential in any of them;
 - exactly once: no command, test run or operation ran twice and no change was lost, also when the first device refused the start and the hub reassigned it.
 
-The scenario of pull request #4234 is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running; a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person; the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
+The regression scenario of pull request #4234 is mandatory and controlled: the test sets up an eligible second device with room itself, and it does not rely on the fleet of that day.
+It is accepted when: a device whose VM disk quota of 100 GiB is taken by two VMs of 50 GiB keeps them running; a fresh test VM of 1 core and one of 2 cores that cannot fit there start on another eligible device with room, automatically and without a person; the main session stays on its device and is not released, moved or restarted; and the test results are the same as when the same test VMs run on the session's device.
 
 Every hub request and statement of these runs holds the bound of ADR-1191, measured at the hub.
 
