@@ -98,7 +98,7 @@ agent_runner = ["store/migrations/*.sql", "model/model-catalog.json", "vm_packag
 "agent_runner.operations" = ["contracts/*.json"]
 agent_platform = ["guide.md"]
 agent_core = ["static/*"]
-agent_hub = ["static/**", "db/migrations/*.sql", "features.json", "pulls/core_repos.json", "vm_packages.json"]
+agent_hub = ["static/**", "db/migrations/*.sql", "features.json", "pulls/core_repos.json", "vm_packages.json", "dfx_app/dfx_app.json"]
 agent_guest = ["contract_changes/*.json"]
 
 [tool.pytest.ini_options]
