@@ -277,13 +277,13 @@ export async function sign(context: Context, credentials: Credentials, input: Ap
  *  `cause` why it stopped. Sending `signed` again repeats only what is still missing, with the same bytes. */
 export class SendFailed extends Error {
   readonly signed: Signed;
-  readonly cause: unknown;
+  readonly failure: unknown;
 
   constructor(signed: Signed, cause: unknown) {
     super('send_failed');
     this.name = 'SendFailed';
     this.signed = signed;
-    this.cause = cause;
+    this.failure = cause;
   }
 }
 

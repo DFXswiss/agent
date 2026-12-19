@@ -257,7 +257,7 @@ async function approve(
 ): Promise<ApprovalRequest> {
   const signed = await sign(context, credentials, input);
   return send(context, signed).catch((caught: unknown) => {
-    throw (caught as SendFailed).cause;
+    throw (caught as SendFailed).failure;
   });
 }
 
@@ -375,7 +375,13 @@ describe('one approval', () => {
   it('sends the identical entry again after a lost reply of the mailbox, with no second gesture', async () => {
     const { client, hub, context, proposal: shown, auth, first } = await ready();
     hub.approve = () => answered(shown, [first.fingerprint]);
-    const signed = await sign(context, auth.credentials, { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN });
+    const signed = await sign(context, auth.credentials, {
+      wg: WG,
+      proposal: shown,
+      key: first,
+      rpId: RP,
+      origin: ORIGIN,
+    });
     const gestures = auth.state.lastGet;
     // the hub stores the entry, but its reply is lost
     const route = `POST /v1/deploy-targets/${TARGET}/signatures`;
@@ -400,12 +406,19 @@ describe('one approval', () => {
 
   it('sends the same signature to the hub again after its lost reply, and the entry only once', async () => {
     const { client, hub, context, proposal: shown, auth, first, second } = await ready();
-    const signed = await sign(context, auth.credentials, { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN });
+    const signed = await sign(context, auth.credentials, {
+      wg: WG,
+      proposal: shown,
+      key: first,
+      rpId: RP,
+      origin: ORIGIN,
+    });
     hub.approve = () => {
       throw new HubError('unavailable', 502);
     };
     const lost = (await send(context, signed).catch((caught: unknown) => caught)) as SendFailed;
-    expect(lost.signed.stored).toBe(1);
+    // the proposal is entry 1 of the mailbox, the signature entry 2
+    expect(lost.signed.stored).toBe(2);
     hub.approve = () => answered(shown, [first.fingerprint]);
     const request = await send(context, lost.signed);
     expect(request.count).toBe(1);

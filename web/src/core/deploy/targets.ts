@@ -412,12 +412,7 @@ async function openRecord(
 }
 
 /** One target (`GET /v1/deploy-targets/{id}` -> `{target}`), opened. */
-export async function loadTarget(
-  context: RequestsContext,
-  org: string,
-  wg: string,
-  id: string,
-): Promise<DeployTarget> {
+export async function loadTarget(context: RequestsContext, org: string, wg: string, id: string): Promise<DeployTarget> {
   const answer = await context.client.request('GET', `/v1/deploy-targets/${enc(id)}`);
   const opened = await openTarget(context, org, wg, isPlainObject(answer) ? answer.target : undefined);
   if (opened.id !== id) return invalid();

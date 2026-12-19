@@ -199,9 +199,7 @@ describe('the deploy targets section', () => {
       throw new HubError('forbidden', 403);
     });
     fireEvent.click(screen.getByTestId('release.targets.ask.save'));
-    await waitFor(() =>
-      expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('were not changed'),
-    );
+    await waitFor(() => expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('were not changed'));
   });
 
   it('lists a target whose record does not open and offers a reader no control', async () => {

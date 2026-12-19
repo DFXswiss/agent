@@ -124,6 +124,7 @@ describe('a deploy target from draft to retirement', () => {
     expect(retired.retiredAt).toBe('2026-12-19T10:00:00.000Z');
     // a hub that still names the target active after the retirement
     hub.row(prepared.id).retired_at = null;
+    hub.client.on(`POST /v1/deploy-targets/${prepared.id}/retire`, () => ({}));
     expect(await failure(() => retireTarget(t.context, t.org, created))).toBe('unavailable');
   });
 
@@ -233,8 +234,7 @@ describe('the writer and the workgroup key', () => {
   it('refuses without a person, a log, the right to write, a key, and while a rotation is owed', async () => {
     const { t } = await world();
     const prepared = await prepareTarget(await draft(), T0);
-    const seal = (context = t.context, org = t.org, wg = t.wg) =>
-      failure(() => sealTarget(context, org, wg, prepared));
+    const seal = (context = t.context, org = t.org, wg = t.wg) => failure(() => sealTarget(context, org, wg, prepared));
     expect(await seal({ ...t.context, store: createStore() })).toBe('unauthorized');
     expect(await seal(t.context, OTHER)).toBe('log_empty');
     expect(await seal(t.context, t.org, OTHER)).toBe('forbidden');
@@ -277,7 +277,11 @@ describe('a row and its record', () => {
     ...changes,
   });
 
-  async function row(t: TaskWorld, changes: Partial<TargetRow> = {}, content = body()): Promise<TargetRow> {
+  async function row(
+    t: TaskWorld,
+    changes: Partial<TargetRow> = {},
+    content: Record<string, unknown> = body(),
+  ): Promise<TargetRow> {
     const one = await device();
     const reader = await x25519KeyPair(new Uint8Array(32).fill(5));
     return {
@@ -317,15 +321,23 @@ describe('a row and its record', () => {
       [await row(t, {}, body({ repository: 'DFXswiss/app' })), 'header_invalid'],
       [await row(t, {}, body({ extra: 1 })), 'header_invalid'],
       [await row(t, {}, body({ reader_sk: b64uEncode(new Uint8Array(32).fill(6)) })), 'header_invalid'],
-      [{ ...good, record: { ...good.record as object, header: { ...header, author: OTHER } } }, 'author_not_writer'],
-      [{ ...good, record: { ...good.record as object, sig: b64uEncode(new Uint8Array(64)) } }, 'signature_invalid'],
+      [{ ...good, record: { ...(good.record as object), header: { ...header, author: OTHER } } }, 'author_not_writer'],
+      [{ ...good, record: { ...(good.record as object), sig: b64uEncode(new Uint8Array(64)) } }, 'signature_invalid'],
     ];
     for (const [value, code] of cases) expect((await opened(value)).code).toBe(code);
     // a body that is no object
     const sealed = await signed.seal(
       FORMAT,
       wgKey(t).key,
-      { v: 1, alg: 'A256GCM-HKDF', id: ID, wg: t.wg, epoch: wgKey(t).epoch, author: t.me.id, ts: '2026-12-19T09:00:00.000Z' },
+      {
+        v: 1,
+        alg: 'A256GCM-HKDF',
+        id: ID,
+        wg: t.wg,
+        epoch: wgKey(t).epoch,
+        author: t.me.id,
+        ts: '2026-12-19T09:00:00.000Z',
+      },
       bodyJson([1]),
       t.me.identity.sig.privateKey,
     );
@@ -339,7 +351,7 @@ describe('a row and its record', () => {
     const [reader] = await actors('deploy reader');
     await t.world.admitDevice(t.me, reader!, []);
     setLog(t.store, t.org, t.world.log!);
-    const foreign = { ...good, record: { ...good.record as object, header: { ...header, author: reader!.id } } };
+    const foreign = { ...good, record: { ...(good.record as object), header: { ...header, author: reader!.id } } };
     expect((await opened(foreign)).code).toBe('author_not_writer');
     // a browser that holds the log but not the key
     const store = createStore();

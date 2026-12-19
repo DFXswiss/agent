@@ -177,7 +177,12 @@ function AskChange({
         {t('release.targets.ask.save')}
       </button>
       {failed !== null && (
-        <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.targets.ask.failed" data-code={failed}>
+        <p
+          role="alert"
+          className="m-0 text-sm text-red-800"
+          data-testid="release.targets.ask.failed"
+          data-code={failed}
+        >
           {t(failed === 'version_conflict' ? 'release.targets.ask.conflict' : 'release.targets.ask.failed')}
         </p>
       )}

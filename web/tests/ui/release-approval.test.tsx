@@ -285,7 +285,11 @@ describe('a lost reply', () => {
     const made = await lostReply();
     made.hub.approve = (body) => {
       // the hub counts it, the reply is lost
-      made.hub.approvals.splice(0, Infinity, answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }]));
+      made.hub.approvals.splice(
+        0,
+        Infinity,
+        answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }]),
+      );
       void body;
       throw new HubError('unavailable', 504);
     };
@@ -313,7 +317,9 @@ describe('a lost reply', () => {
     fireEvent.click(screen.getByTestId('release.approve.resend'));
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
     expect(made.t.client.of(`POST /v1/deploy-targets/${made.target.id}/signatures`)).toHaveLength(1);
-    const bodies = made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`).map((call) => JSON.stringify(call.body));
+    const bodies = made.t.client
+      .of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)
+      .map((call) => JSON.stringify(call.body));
     expect(bodies).toHaveLength(2);
     expect(bodies[1]).toBe(bodies[0]);
     expect(made.auth.state.gestures).toBe(1);
@@ -330,7 +336,9 @@ describe('a lost reply', () => {
       throw new HubError('conflict', 409, { reason: 'stale_head' });
     };
     fireEvent.click(screen.getByTestId('release.approve.resend'));
-    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'stale_head'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'stale_head'),
+    );
     expect(screen.queryByTestId('release.approve.resend')).toBeNull();
     expect(screen.getByTestId('release.approve.give')).toBeVisible();
   });

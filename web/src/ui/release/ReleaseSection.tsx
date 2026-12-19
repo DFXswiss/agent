@@ -220,7 +220,7 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
       setNotice({ kind: 'done' });
     } catch (caught) {
       const failed = caught as SendFailed;
-      const cause = failed.cause;
+      const cause = failed.failure;
       if (!unclear(cause)) {
         // the hub refused: the same bytes would be refused again
         setKept(null);
@@ -247,7 +247,13 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
     setBusy(true);
     setNotice(null);
     try {
-      const signed = await sign(app.tasks, credentials, { wg, proposal: ready.proposal, key, rpId: ready.rpId, origin });
+      const signed = await sign(app.tasks, credentials, {
+        wg,
+        proposal: ready.proposal,
+        key,
+        rpId: ready.rpId,
+        origin,
+      });
       await deliver(ready, signed);
     } catch (caught) {
       if (caught instanceof CeremonyCancelled) setNotice({ kind: 'cancelled' });
