@@ -9,6 +9,8 @@ operation rows and the audit. The incident of DFXswiss/agent#1105 (the same Revi
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -23,6 +25,7 @@ from agent_runner.subagents.guest_features import REVIEW_CODES
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops, tag
 
+ROOT = Path(__file__).resolve().parents[4]
 HEAD = "8379f042" + "0" * 32
 """The head of the incident (its first eight digits; the rest stands for the full SHA)."""
 NEWER = "c" * 40
@@ -46,9 +49,10 @@ def facts(
     review: bool = True,
     pull: Any = KEEP,
     blocks_merge: bool | None = None,
+    model: Any = KEEP,
 ) -> dict[str, Any]:
     named = (PULL if review else None) if pull is KEEP else pull
-    return {
+    found = {
         "review": review,
         "run": run,
         "head": head,
@@ -57,10 +61,19 @@ def facts(
         "posted": posted,
         "pull": named,
     }
+    return found if model is KEEP else {**found, "model": model}  # KEEP: a runner before `limits.api` 7 names none
 
 
-def held(defects: int | None = 0, comment_id: int = FIRST, blocks_merge: bool | None = None) -> dict[str, Any]:
-    return {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge}
+def held(
+    defects: int | None = 0, comment_id: int = FIRST, blocks_merge: bool | None = None, model: Any = KEEP
+) -> dict[str, Any]:
+    found = {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge}
+    return found if model is KEEP else {**found, "model": model}
+
+
+POLICY = "model-policy-5-2"
+"""The base's `review2_model` (ADR-1153 decision 3) in these tests."""
+OTHER = "model-other-5-5"
 
 
 def decide(ops: Ops, session: str, op_type: str, review_once: object) -> tuple[str, dict[str, Any]]:
@@ -283,6 +296,90 @@ def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_o
         assert decide(ops, session, op_type, review_once)[1] == REFUSED, op_type
 
 
+def models(ops: Ops) -> list[tuple[Any, ...]]:
+    return [
+        tuple(row)
+        for row in ops.desk.rows(
+            "SELECT operation_id::text, run, released_at IS NOT NULL, model FROM hub.review_claim"
+            " ORDER BY created_at, operation_id"
+        )
+    ]
+
+
+def test_the_review_2_of_the_policy_model_after_one_of_another_model_is_no_repetition(ops: Ops) -> None:
+    """#1839 and #1841 (ADR-1145 as amended 2026-12-19): a head holds a defect-free Review 2 of another model; the
+    Review 2 the base's `review2_model` asks for (ADR-1153 decision 3) has the same result, yet it is no repetition -
+    for the posted reviews and for the claim of the earlier one, which is still live. The same model and result again
+    is refused, by the posted review and by the claim."""
+    _task, session = ops.session()
+    earlier, answer = decide(ops, session, "github.comment", facts("second", model=OTHER, posted=[]))
+    assert answer == {"state": "accepted"}
+    posted = [held(model=OTHER)]
+    owed, answer = decide(ops, session, "github.comment", facts("second", model=POLICY, posted=posted))
+    assert answer == {"state": "accepted"}
+    again = facts("second", model=POLICY, posted=[*posted, held(comment_id=FIRST + 1, model=POLICY)])
+    assert decide(ops, session, "github.comment", again)[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))[1] == REFUSED
+    assert models(ops) == [(earlier, "second", False, OTHER), (owed, "second", False, POLICY)]
+
+
+@pytest.mark.parametrize(
+    "review_once",
+    [
+        facts("second", model=POLICY, posted=[held()]),  # the posted review's model is not known (older runner)
+        facts("second", model=POLICY, posted=[held(model=None)]),  # its lanes named no model alike
+        facts("second", model=None, posted=[held(model=OTHER)]),  # the new review's model is not known
+        facts("second", posted=[held(model=OTHER)]),  # a runner before `limits.api` 7 names no model
+        facts("second", model=POLICY, posted=[held(model=POLICY)]),  # the same model and result
+    ],
+)
+def test_a_review_2_whose_model_is_unknown_or_the_same_stays_a_repetition(ops: Ops, review_once: dict[str, Any]) -> None:
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", review_once)[1] == REFUSED
+
+
+def test_a_live_claim_of_an_unknown_model_holds_every_model_and_the_reverse(ops: Ops) -> None:
+    """The claim fails closed like the posted reviews: a live row whose model is unknown holds a Review 2 of any model
+    with the same result, and a Review 2 of an unknown model is held by a live row of any model; another result is
+    free."""
+    _task, session = ops.session()
+    unknown, answer = decide(ops, session, "github.comment", facts("second", model=None, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))[1] == REFUSED
+    other, answer = decide(ops, session, "github.comment", facts("second", model=POLICY, pull=OTHER_PULL, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts("second", pull=OTHER_PULL, posted=[]))[1] == REFUSED
+    fixed, answer = decide(ops, session, "github.comment", facts("second", defects=1, model=POLICY, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert models(ops) == [
+        (unknown, "second", False, None),
+        (other, "second", False, POLICY),
+        (fixed, "second", False, POLICY),
+    ]
+
+
+def test_a_review_1_ignores_the_model(ops: Ops) -> None:
+    """Review 1's result is its `defects` alone: a model it or a posted Review 1 names changes nothing, and its claim
+    names none."""
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", facts(model=POLICY, posted=[held(model=OTHER)]))[1] == REFUSED
+    first, answer = decide(ops, session, "github.comment", facts(model=POLICY, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert decide(ops, session, "github.comment", facts(model=OTHER, posted=[]))[1] == REFUSED
+    assert models(ops) == [(first, "first", False, None)]
+
+
+def test_the_claim_s_model_is_bound_like_the_contract(ops: Ops) -> None:
+    """The CHECK of `hub.review_claim.model`: only for Review 2, and only a model number of the contract's pattern."""
+    _task, session = ops.session()
+    decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))
+    for value in ("x" * 129, "bad model", ""):
+        with pytest.raises(Exception, match="review_claim"):
+            ops.desk.execute("UPDATE hub.review_claim SET model = %s", value)
+    with pytest.raises(Exception, match="review_claim"):
+        ops.desk.execute("UPDATE hub.review_claim SET run = 'first'")
+
+
 def announce_review_once(ops: Ops) -> None:
     """The scene's device announces `review.once` (a runner of ADR-1145 or later)."""
     ops.desk.execute(
@@ -366,6 +463,11 @@ def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(op
         {k: v for k, v in facts(posted=[]).items() if k != "pull"},
         facts(posted=[], pull={**PULL, "repo": "DFXswiss/agent"}),
         facts(posted=[], pull={"epoch": 0, "tag": PULL["tag"]}),
+        facts("second", model="bad model", posted=[]),  # a model outside the pattern
+        facts("second", model="x" * 129, posted=[]),  # a model too long
+        facts("second", model=7, posted=[]),
+        facts("second", model=POLICY, posted=[held(model="")]),
+        facts("second", model=POLICY, posted=[held(model="m" * 129)]),
     ],
 )
 def test_facts_outside_the_contract_are_refused(ops: Ops, review_once: dict[str, Any]) -> None:
@@ -386,6 +488,13 @@ def test_the_refusal_comes_after_the_rights_and_before_the_limits_and_the_slot(o
 
 def test_the_codes_and_the_interface_version() -> None:
     assert API >= 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
+    assert API >= 7  # and the model of a Review 2 only to a hub with 7 or more (ADR-1145 as amended 2026-12-19)
+    schema = json.loads((ROOT / "contracts/api/device-operations.request.json").read_text())
+    review_once = schema["properties"]["review_once"]["properties"]
+    posted = review_once["posted"]["anyOf"][0]["items"]["properties"]
+    for model in (review_once["model"], posted["model"]):
+        assert model["anyOf"][0]["pattern"] == reviews.MODEL_PATTERN
+    assert "model" not in schema["properties"]["review_once"].get("required", [])  # an older runner stays valid
     assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
     assert reviews.CODE == "review_duplicate"
     assert reviews.OUTDATED_CODE == "params_invalid"
@@ -416,6 +525,14 @@ def test_the_codes_and_the_interface_version() -> None:
         ),
         ("github.comment", reviews.ReviewFacts(**facts(blocks_merge=False, posted=[held(0, blocks_merge=True)])), CODE),
         ("github.comment", reviews.ReviewFacts.model_validate(NO_REVIEW), None),
+        # ADR-1145 as amended 2026-12-19 (#1839, #1841): a Review 2 of another known model is no repetition
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(model=OTHER)])), None),
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(model=POLICY)])), CODE),
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held()])), CODE),
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=None, posted=[held(model=OTHER)])), CODE),
+        ("github.comment", reviews.ReviewFacts(**facts(model=POLICY, posted=[held(model=OTHER)])), CODE),
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(1, model=POLICY)])), None),
+        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(None, model=OTHER)])), CODE),
     ],
 )
 def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: str | None) -> None:

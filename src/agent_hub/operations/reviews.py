@@ -10,6 +10,13 @@ review's machine block (the A38 guard's `a38-review` block), for Review 2 togeth
 same head, so it is no repetition): a new review of the same kind and head passes only when every review of that kind
 the pull request already holds for that head names another result (`result`).
 
+A Review 2 also names its model: the `model_number` shared by every pass lane of its machine block (ADR-1145 as amended
+2026-12-19, DFXswiss/agent#1839 and #1841). ADR-1153 decision 3 counts a Review 2 whose pass lanes do not name the
+base's `review2_model` as missing, so the Review 2 of the policy model after one of another model with the same result
+is owed, not a repetition: a Review 2 is no repetition of a posted one with the same result only when both models are
+known and differ (`other_model`). An unknown model on either side keeps it a repetition (fail closed); a Review 1 names
+no model, its result stays its `defects` alone.
+
 The hub never sees the parameters of an operation (they travel in the encrypted `operation.params` event) and does not
 read GitHub, so it decides on the facts the registering device read at GitHub and names in plaintext (`review_once` of
 the registration, `contracts/api/device-operations.request.json`):
@@ -19,11 +26,13 @@ the registration, `contracts/api/device-operations.request.json`):
 - `run`: `first` or `second`, the kind of the new review; `head`: the head the review's machine block names (else
   the pull request's current head), so a review of an ancestor head is held and claimed under that head; `defects`:
   the new review's number of defects; `blocks_merge`: for Review 2 its block's boolean `blocks_merge` (null when the
-  block names none; always null, and ignored, for Review 1);
+  block names none; always null, and ignored, for Review 1); `model` (optional, only from a runner that sees
+  `limits.api` 7): for Review 2 the model number every pass lane names, null when the lanes name none or not one alike
+  (always null, and ignored, for Review 1);
 - `posted`: the review comments of the same kind the pull request already holds for that head - the comments of the
   pull request's author (the only ones the guard counts) whose machine block names the head -, each with its comment ID,
-  its `defects` (null when its block names none) and its `blocks_merge` (as above); null when the comments did not
-  read.
+  its `defects` (null when its block names none), its `blocks_merge` and its `model` (as above); null when the comments
+  did not read.
 
 It refuses before anything is forwarded to a device - `rejected`, recorded in the task's operations and in the audit
 row `operation.rejected` like every refusal (`refusal`):
@@ -38,7 +47,7 @@ row `operation.rejected` like every refusal (`refusal`):
 - `review_once` of a review whose kind, head, defects or posted reviews are not known (null): `review_duplicate`
   (`CODE`, fail closed: the hub cannot tell that it is no repetition);
 - a posted review of the same kind and head whose result equals the new one's, or whose `defects` are not known:
-  `review_duplicate`.
+  `review_duplicate` - unless both are Review 2 whose models are known and differ (`other_model`).
 
 Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses no repetition itself,
 KONZEPT E-76 and E-78; it refuses only a review block the guard does not read, with the guard's reason); the runner
@@ -47,9 +56,11 @@ names the existing comment in the message of the refusal (`review_once.message`)
 **Two registrations** of the same review close together both read the pull request before either comment is posted,
 so their facts alike name no posted review. The hub therefore keeps one live row of `hub.review_claim` per workgroup,
 pull request (`pull`: the device's `crypto.pr_link_tag` of repository and number, as a link of a pull request is named;
-the hub reads neither), head, kind and result (`defects` and, for Review 2, `blocks_merge`), written in the
-registration's transaction when it accepts the operation (`claim`, after the dedupe slot): a second operation for that
-row is refused with `CODE` while the first one is pending, executing or succeeded. A review without `pull` cannot be
+the hub reads neither), head, kind, result (`defects` and, for Review 2, `blocks_merge`) and, for Review 2, model,
+written in the registration's transaction when it accepts the operation (`claim`, after the dedupe slot): a second
+operation for that row is refused with `CODE` while the first one is pending, executing or succeeded. A live row of
+the same result with an unknown model, or a new review with an unknown model next to a live row of any model, holds as
+well (the rule of `other_model`; checked under a lock of the pull request, head and kind, `CLAIM_LOCK`). A review without `pull` cannot be
 told apart and is refused (`repeated`). When the operation fails or expires the row is released (`release`, from
 `agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can be posted again. The same
 holds for a refusal after the claim in the registration itself: a hand-over the hub cannot route is `rejected` with
@@ -82,6 +93,12 @@ POSTED_MAX = 1000
 """At most the comments the runner reads of a pull request (`agent_runner.github.review_once.COMMENT_PAGES`)."""
 Sha = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
 Count = Annotated[int, Field(ge=0, le=2**31 - 1)]
+MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
+"""A model number of a Review 2's pass lanes (`agent_runner.github.review_once.MODEL`, the contract's pattern and the
+CHECK of `hub.review_claim.model`)."""
+Model = Annotated[str, StringConstraints(pattern=MODEL_PATTERN)]
+CLAIM_LOCK = 742181839
+"""The advisory lock of the claims of one pull request, head and kind (`claim`; DFXswiss/agent#1839)."""
 
 
 class PostedReview(Strict):
@@ -90,6 +107,7 @@ class PostedReview(Strict):
     comment_id: Annotated[int, Field(ge=1, le=2**53 - 1)]
     defects: Count | None
     blocks_merge: bool | None
+    model: Model | None = None
 
 
 class PullTag(Strict):
@@ -110,6 +128,7 @@ class ReviewFacts(Strict):
     blocks_merge: bool | None
     posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
     pull: PullTag | None
+    model: Model | None = None
 
 
 def blocks(run: str | None, blocks_merge: bool | None) -> bool | None:
@@ -118,15 +137,32 @@ def blocks(run: str | None, blocks_merge: bool | None) -> bool | None:
     return blocks_merge if run == "second" else None
 
 
+def model_of(run: str | None, model: str | None) -> str | None:
+    """The model of a review: that of Review 2 (null: unknown), never one of Review 1 (module docstring)."""
+    return model if run == "second" else None
+
+
+def other_model(run: str | None, new: str | None, posted: str | None) -> bool:
+    """Two reviews of the same kind, head and result are no repetition of each other only when both are Review 2 and
+    both models are known and differ (module docstring, ADR-1153 decision 3); an unknown model fails closed."""
+    first, second = model_of(run, new), model_of(run, posted)
+    return first is not None and second is not None and first != second
+
+
 def repeated(facts: ReviewFacts) -> bool:
     """A review whose repetition cannot be ruled out: a fact that was not read, or a posted review of the same kind and
-    head with the same result - the same number of defects and, for Review 2, the same `blocks_merge` - or with an
-    unknown number of defects."""
+    head with the same result - the same number of defects and, for Review 2, the same `blocks_merge` - that is not a
+    Review 2 of another known model (`other_model`), or with an unknown number of defects."""
     if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None or facts.pull is None:
         return True
     flag = blocks(facts.run, facts.blocks_merge)
     return any(
-        posted.defects is None or (posted.defects == facts.defects and blocks(facts.run, posted.blocks_merge) == flag)
+        posted.defects is None
+        or (
+            posted.defects == facts.defects
+            and blocks(facts.run, posted.blocks_merge) == flag
+            and not other_model(facts.run, facts.model, posted.model)
+        )
         for posted in facts.posted
     )
 
@@ -141,18 +177,37 @@ def claim(
     now: datetime,
 ) -> bool:
     """Record the review of an operation the hub accepts (module docstring, "Two registrations"): one live row of
-    `hub.review_claim` per workgroup, pull request, head, kind and result - `defects` and, for Review 2, `blocks_merge`
-    (`blocks`; null for Review 1, equal to null in the unique index `review_claim_live`, `NULLS NOT DISTINCT`) -; False
-    when another operation holds that row - one still pending, executing or succeeded -, so this one is refused with
-    `CODE`. Every other operation claims nothing (True)."""
+    `hub.review_claim` per workgroup, pull request, head, kind, result - `defects` and, for Review 2, `blocks_merge`
+    (`blocks`; null for Review 1, equal to null in the unique index `review_claim_live`, `NULLS NOT DISTINCT`) - and,
+    for Review 2, model (`model_of`; null for Review 1 and when unknown); False when another operation holds the same
+    result - one still pending, executing or succeeded - that is not a Review 2 of another known model (`other_model`:
+    a live row with an unknown model holds every model, and a review with an unknown model is held by a live row of any
+    model; read under `CLAIM_LOCK` of the pull request, head and kind, so two such registrations are serialized), so
+    this one is refused with `CODE`. Every other operation claims nothing (True)."""
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
     flag = blocks(facts.run, facts.blocks_merge)
+    model = model_of(facts.run, facts.model)
+    pull = facts.pull
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(%s, pg_catalog.hashtext(%s))",
+        (CLAIM_LOCK, f"{wg_id}/{pull.tag}/{facts.head}/{facts.run}"),
+    )
+    held = connection.execute(
+        "SELECT 1 FROM hub.review_claim WHERE wg_id = %s AND tag = %s AND head = %s AND run = %s AND defects = %s"
+        " AND blocks_merge IS NOT DISTINCT FROM %s AND released_at IS NULL"
+        " AND (model IS NULL OR %s::text IS NULL OR model = %s) LIMIT 1",
+        (wg_id, pull.tag, facts.head, facts.run, facts.defects, flag, model, model),
+    ).fetchone()
+    if held is not None:
+        return False
     row = connection.execute(
-        "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, blocks_merge, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, tag, head, run, defects, blocks_merge)"
+        "INSERT INTO hub.review_claim"
+        " (operation_id, wg_id, epoch, tag, head, run, defects, blocks_merge, model, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, tag, head, run, defects, blocks_merge, model)"
         " WHERE released_at IS NULL DO NOTHING RETURNING operation_id",
-        (operation, wg_id, facts.pull.epoch, facts.pull.tag, facts.head, facts.run, facts.defects, flag, now),
+        (operation, wg_id, pull.epoch, pull.tag, facts.head, facts.run, facts.defects, flag, model, now),
     ).fetchone()
     return row is not None
 

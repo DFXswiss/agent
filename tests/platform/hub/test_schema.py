@@ -1033,7 +1033,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
     # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and
-    # result
+    # result; the model of a Review 2 (migration 20261219183000_review_claim_model, #1839)
     "review_claim": [
         ("operation_id", U),
         ("wg_id", U),
@@ -1045,6 +1045,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("blocks_merge", BOOL),
         ("created_at", TS),
         ("released_at", TS),
+        ("model", T),
     ],
     # 2.6
     "whiteboard_entry": [
@@ -3595,8 +3596,12 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
         # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
-        # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
-        ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
+        # a null equal to another (ADR-1145, migration 20261214181503_review_claims) - and model of a Review 2
+        # (migration 20261219183000_review_claim_model)
+        (
+            "review_claim",
+            "wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL",
+        ),
         # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
         ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
     ],
@@ -3630,7 +3635,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("dedupe_slot", "(wg_id, epoch, tag)"),
         (
             "review_claim",
-            "(wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL)",
+            "(wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL)",
         ),
         ("wg", "(org_id) WHERE is_default"),
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),

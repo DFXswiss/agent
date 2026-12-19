@@ -86,12 +86,25 @@ def read(client: Client, body: str, *, a38_review: bool = True) -> dict[str, Any
 
 
 def facts(**changes: Any) -> dict[str, Any]:
-    return {"review": True, "run": "first", "head": HEAD, "defects": 0, "blocks_merge": None, "posted": [], **changes}
+    """The facts of the pre-check data (with `model`)."""
+    found = {"review": True, "run": "first", "head": HEAD, "defects": 0, "blocks_merge": None, "model": None}
+    return {**found, "posted": [], **changes}
 
 
-def held(comment_id: int, defects: int | None = 0, blocks_merge: bool | None = None) -> dict[str, Any]:
+def held(
+    comment_id: int, defects: int | None = 0, blocks_merge: bool | None = None, model: str | None = None
+) -> dict[str, Any]:
     """A posted review of `posted`."""
-    return {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge}
+    return {"comment_id": comment_id, "defects": defects, "blocks_merge": blocks_merge, "model": model}
+
+
+def without_models(found: dict[str, Any]) -> dict[str, Any]:
+    """The facts as a hub below `limits.api` 7 gets them: no `model`, in the review or in a posted review."""
+    posted = found.get("posted")
+    kept = {name: value for name, value in found.items() if name != "model"}
+    if isinstance(posted, list):
+        kept["posted"] = [{name: value for name, value in item.items() if name != "model"} for item in posted]
+    return kept
 
 
 # --- the facts ------------------------------------------------------------------------------------------------------
@@ -146,6 +159,7 @@ def test_a_comment_that_is_no_review_reads_nothing() -> None:
         "head": None,
         "defects": None,
         "blocks_merge": None,
+        "model": None,
         "posted": None,
     }
 
@@ -268,6 +282,7 @@ def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str, m
             "head": None,
             "defects": None,
             "blocks_merge": None,
+            "model": None,
             "posted": None,
         }
 
@@ -471,12 +486,12 @@ def test_the_registration_field() -> None:
     params = {"repo": REPO, "number": 1105}
     found = register.review_field("github.comment", params, noted, workgroup_key=KEY, epoch=4)
     tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(KEY), REPO, 1105)
-    assert found == {review_once.DATA: {**facts(), "pull": {"epoch": 4, "tag": tag}}}
+    assert found == {review_once.DATA: {**without_models(facts()), "pull": {"epoch": 4, "tag": tag}}}
     other = register.review_field("github.comment", {**params, "number": 1142}, noted, workgroup_key=KEY, epoch=4)
     assert other[review_once.DATA]["pull"]["tag"] != tag
     plain = {review_once.DATA: review_once.NOT_A_REVIEW.registration()}
     assert register.review_field("github.comment", params, plain, workgroup_key=KEY, epoch=4) == {
-        review_once.DATA: {**review_once.NOT_A_REVIEW.registration(), "pull": None}
+        review_once.DATA: {**without_models(review_once.NOT_A_REVIEW.registration()), "pull": None}
     }
     assert register.review_field("github.comment", params, {}, workgroup_key=KEY, epoch=4) == {}
     assert register.review_field("github.get_issue", params, noted, workgroup_key=KEY, epoch=4) == {}
@@ -500,6 +515,135 @@ def test_the_hub_takes_the_facts_only_from_limits_api_3() -> None:
         assert not review_once.hub_takes_facts(desired)
 
 
+# --- the model of a Review 2 (ADR-1145 as amended 2026-12-19, #1839 and #1841) ---------------------------------------
+
+POLICY = "model-policy-5-2"
+"""The base's `review2_model` (ADR-1153 decision 3) in these tests."""
+OTHER = "model-other-5-5"
+
+
+def review2(defects: int = 0, models: tuple[object, ...] = (POLICY, POLICY), *, results: tuple[str, ...] = ()) -> str:
+    """A Review 2 comment whose pass lanes name `models` as their `model_number` (None: the lane names none)."""
+    lanes: list[dict[str, Any]] = []
+    for index, (lane, model) in enumerate(zip(SECOND_LANES, models, strict=True)):
+        result = results[index] if results else "pass"
+        found = {**lane, "result": result}
+        lanes.append(found if model is None else {**found, "model_number": model})
+    data = {"schema": "a38-review/v1", "head": HEAD, "passes": 2, "defects": defects, "lanes": lanes}
+    block = json.dumps(data, separators=(",", ":"))
+    return f"EN:\nSecond review\nReady.\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+
+
+def test_a_review_2_names_the_model_its_pass_lanes_name_alike() -> None:
+    """#1839: the Review 2 of the policy model after one of another model with the same result - both models are read,
+    so the hub tells them apart; lanes that name no model or not one alike leave it unknown."""
+    posted = [
+        comment(review2(models=(OTHER, OTHER)), 11),
+        comment(review2(models=(OTHER, POLICY)), 12),  # not one alike: unknown
+        comment(review2(models=(None, None)), 13),  # no model number: unknown
+        comment(review2(models=("bad model", "bad model")), 14),  # outside the pattern: unknown
+    ]
+    found = read(Client(comments=posted), review2())
+    assert found == facts(
+        run="second", model=POLICY, posted=[held(11, model=OTHER), held(12), held(13), held(14)]
+    )
+    # a lane that did not pass does not count; no pass lane at all names no model
+    assert read(Client(comments=[]), review2(models=(POLICY, OTHER), results=("pass", "n_a")))["model"] == POLICY
+    assert read(Client(comments=[]), review2(results=("n_a", "n_a")))["model"] is None
+    assert read(Client(pull_fails=True), review2())["model"] == POLICY  # the block alone tells the model
+
+
+def test_a_review_1_names_no_model() -> None:
+    lanes = [{"id": "conformity-a", "result": "pass", "model_number": POLICY}]
+    assert review_once.model_of({"lanes": lanes}, "first") is None
+    assert review_once.model_of({"lanes": lanes}, "second") == POLICY
+    assert review_once.model_of({"lanes": "none"}, "second") is None
+    assert review_once.model_of({"lanes": [{"result": "pass", "model_number": ["x"]}]}, "second") is None
+    first = review_body().replace('"id":"conformity-a"', f'"id":"conformity-a","result":"pass","model_number":"{OTHER}"')
+    assert read(Client(comments=[comment(first, 15)]), first) == facts(posted=[held(15)])
+
+
+def test_the_hub_takes_the_models_only_from_limits_api_7() -> None:
+    assert review_once.hub_takes_models({"limits": {"api": 7}})
+    assert review_once.hub_takes_models({"limits": {"api": 8}})
+    for desired in (None, {}, {"limits": {"api": 6}}, {"limits": {"api": True}}, {"limits": 7}):
+        assert not review_once.hub_takes_models(desired)
+
+
+def test_the_registration_names_the_models_only_to_a_hub_that_takes_them() -> None:
+    """Towards a hub below `limits.api` 7 the registration is exactly the one before this change: its `review_once`
+    and its posted reviews refuse an unknown field."""
+    noted = {review_once.DATA: facts(run="second", model=POLICY, posted=[held(11, model=OTHER)])}
+    params = {"repo": REPO, "number": 1105}
+    tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(KEY), REPO, 1105)
+    newer = register.review_field("github.comment", params, noted, workgroup_key=KEY, epoch=4, models=True)
+    assert newer == {review_once.DATA: {**noted[review_once.DATA], "pull": {"epoch": 4, "tag": tag}}}
+    older = register.review_field("github.comment", params, noted, workgroup_key=KEY, epoch=4)
+    assert older == {review_once.DATA: {**without_models(noted[review_once.DATA]), "pull": {"epoch": 4, "tag": tag}}}
+    assert "model" not in older[review_once.DATA]
+    assert older[review_once.DATA]["posted"] == [{"comment_id": 11, "defects": 0, "blocks_merge": None}]
+    web = register.review_field("web.request", {"body": review_body()}, {}, workgroup_key=KEY, epoch=4, models=True)
+    assert web[review_once.DATA]["model"] is None
+
+
+def test_the_message_names_no_comment_of_another_model() -> None:
+    """The hub's rule (`agent_hub.operations.reviews.other_model`): a posted Review 2 of another known model is no
+    repetition, so the message does not name it; an unknown model on either side still names it (fail closed). Towards
+    an older hub, which judges no model, the message stays as before."""
+    other = facts(run="second", model=POLICY, posted=[held(11, model=OTHER)])
+    claimed = review_once.message(other, REPO, 1, models=True)
+    assert claimed.startswith("Not posted: another operation of this workgroup is already posting")
+    assert claimed.endswith("(ADR-1145), or a Review 2 of another known model.")
+    assert "#issuecomment-11" in review_once.message(other, REPO, 1)
+    same = facts(run="second", model=POLICY, posted=[held(11, model=OTHER), held(12, model=POLICY)])
+    assert "#issuecomment-12" in review_once.message(same, REPO, 1, models=True)
+    unknown_posted = facts(run="second", model=POLICY, posted=[held(13)])
+    assert "#issuecomment-13" in review_once.message(unknown_posted, REPO, 1, models=True)
+    unknown_new = facts(run="second", posted=[held(14, model=OTHER)])
+    assert "#issuecomment-14" in review_once.message(unknown_new, REPO, 1, models=True)
+    first = facts(model=POLICY, posted=[held(15, model=OTHER)])  # a Review 1 names no model: the same comment
+    assert "#issuecomment-15" in review_once.message(first, REPO, 1, models=True)
+
+
+@pytest.mark.parametrize(("api", "models"), [(7, True), (6, False)])
+def test_through_the_pipeline_the_models_go_only_to_a_hub_of_api_7(
+    store_dsn: str, github: Double, monkeypatch: pytest.MonkeyPatch, api: int, models: bool
+) -> None:
+    """A Review 2 of the policy model after one of another model: the registration names both models to a hub of
+    `limits.api` 7, none to an older hub; the refusal's message follows the rule of the hub it was sent to."""
+    monkeypatch.setattr(text_gate, "review_models", lambda _request: _none())
+    monkeypatch.setattr(text_gate, "judge", lambda *_args: _none())
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": api}}
+        world = github.double.world
+        with world.lock:
+            repo = world.repo("octo-org", "hello")
+            assert repo is not None
+            pull = repo.pulls[1]
+            head = repo.head_of(pull)
+            assert head is not None
+            earlier = world.add_comment(repo, 1, review2(models=(OTHER, OTHER)).replace(HEAD, head), pull.user)
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "review_duplicate"})
+        params = {"repo": REPO, "number": 1, "body": review2().replace(HEAD, head), "a38_review": True}
+        op = await kit.run(sid, "github.comment", params)
+        assert (op.state, op.error_code) == ("rejected", "review_duplicate")
+        (registration,) = kit.hub.requests
+        sent = registration[review_once.DATA]
+        posted = {"comment_id": earlier.id, "defects": 0, "blocks_merge": None}
+        if models:
+            assert (sent["model"], sent["posted"]) == (POLICY, [{**posted, "model": OTHER}])
+        else:
+            assert "model" not in sent
+            assert sent["posted"] == [posted]
+        assert op.answer is not None
+        message = op.answer["error"]["message"]
+        assert (f"#issuecomment-{earlier.id}" in message) is not models
+
+    pipeline_run(store_dsn, github, body)
+
+
 @pytest.mark.parametrize(("api", "sent"), [(3, True), (2, False)])
 def test_the_registration_names_the_facts_to_a_hub_that_takes_them(
     store_dsn: str, github: Double, api: int, sent: bool
@@ -511,7 +655,8 @@ def test_the_registration_names_the_facts_to_a_hub_that_takes_them(
         assert op.state == "succeeded", op.answer
         (registration,) = kit.hub.requests
         if sent:
-            assert registration[review_once.DATA] == {**review_once.NOT_A_REVIEW.registration(), "pull": None}
+            expected = without_models(review_once.NOT_A_REVIEW.registration())
+            assert registration[review_once.DATA] == {**expected, "pull": None}
         else:
             assert review_once.DATA not in registration
 
