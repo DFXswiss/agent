@@ -963,6 +963,7 @@
   "hub/test_head.py": 11.2,
   "hub/test_hub_test_server.py": 0.6,
   "hub/test_io_figures.py": 0.0,
+  "hub/test_package_data.py": 0.1,
   "hub/test_read_log_complete.py": 4.8,
   "hub/test_schema.py": 115.8,
   "hub/test_statement_budget.py": 14.0,
