@@ -71,6 +71,30 @@ def test_a_readable_variable_is_added_key_by_key_without_duplicates() -> None:
     a38_guard.parse_attribution_patterns(merged.value)
 
 
+def test_an_entry_the_guard_matches_otherwise_than_casefold_is_never_dropped() -> None:
+    """`str.casefold` maps the ligature U+FB06 to `st`; the guard's `re` does not, so `miﬆral` is a rule of its
+    own, and the merged patterns still flag what the variable alone flags."""
+    ligature = "miﬆral"
+    assert ligature.casefold() == "mistral"
+    assert "mistral" in attribution.TRUSTED["tool_tokens"]
+    variable = json.dumps(
+        {
+            "tool_tokens": [ligature],
+            "session_headers": [f"{ligature.capitalize()}-Session"],
+            "noreply_emails": [f"noreply@{ligature}.ai"],
+        }
+    )
+    data = json.loads(attribution.merged(variable).value)
+    assert data["tool_tokens"][-1] == ligature
+    assert data["session_headers"][-1] == f"{ligature.capitalize()}-Session"
+    assert data["noreply_emails"][-1] == f"noreply@{ligature}.ai"
+    alone = a38_guard.parse_attribution_patterns(variable)
+    merged = a38_guard.parse_attribution_patterns(attribution.merged(variable).value)
+    text = f"by {ligature} here"
+    assert a38_guard.find_tool_attribution(text, source="body", patterns=alone)
+    assert a38_guard.find_tool_attribution(text, source="body", patterns=merged)
+
+
 @pytest.mark.parametrize(
     ("variable", "detail"),
     [
@@ -108,6 +132,7 @@ def test_the_derivation_is_pure() -> None:
         "__future__",
         "hashlib",
         "json",
+        "re",
         "collections.abc",
         "dataclasses",
         "typing",
@@ -169,11 +194,19 @@ def test_uncovered_counts_entries_as_the_guard_matches_them() -> None:
     variable = {
         "tool_tokens": ["claude", "OPENAI", "my-codex-helper", "claudex", "zorbtool"],
         "session_headers": ["CLAUDE-SESSION", "Zorb-Session", "Claude-Session-Id"],
-        "noreply_emails": ["noreply@anthropic.com", "bot@anthropic.com", "@anthropic.com"],
+        "noreply_emails": [
+            "noreply@anthropic.com",
+            "bot@anthropic.com",
+            "@anthropic.com",
+            "xnoreply@anthropic.com",
+            "noreply@anthropic.com.example",
+            "noreply@anthropic.community",
+        ],
     }
-    # covered: a trusted token at word boundaries inside the entry; an equal header; an equal address
+    # covered: a trusted token at word boundaries inside the entry; an equal header; an equal address (as a whole:
+    # an address that only contains a trusted one is uncovered)
     assert attribution.uncovered(variable) == {
         "tool_tokens": (5, 2),
         "session_headers": (3, 2),
-        "noreply_emails": (3, 2),
+        "noreply_emails": (6, 5),
     }

@@ -86,6 +86,8 @@ def test_a_variable_the_trusted_set_covers_passes_with_counts_and_the_digest() -
         ("session_headers", f"{MARKER}-Session"),
         ("noreply_emails", f"bot@{MARKER}.example"),
         ("noreply_emails", "@anthropic.com"),  # a domain alone: the guard compares whole addresses
+        ("noreply_emails", "xnoreply@anthropic.com"),  # contains a trusted address, is none
+        ("noreply_emails", "noreply@anthropic.com.example"),
     ],
 )
 def test_an_uncovered_entry_fails_and_only_its_count_is_shown(key: str, entry: str) -> None:

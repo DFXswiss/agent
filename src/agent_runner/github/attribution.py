@@ -12,8 +12,8 @@ for each of them; `noreply_emails` are `noreply@<domain>` and `no-reply@<domain>
 The guard compares an address with an entry as a whole (`fullmatch`), so an entry is a whole address, never a domain
 alone. Stricter than needed is safe here: an extra match only flags attribution of AI.
 
-**Merged** (`merged`): a variable the gate can read is added to the trusted lists, key by key, without duplicates (the
-guard ignores case, so duplicates are found ignoring case). A variable that is not valid for the guard, or a union that
+**Merged** (`merged`): a variable the gate can read is added to the trusted lists, key by key, without duplicates (an
+entry is a duplicate only where a kept entry matches it as a whole as the guard's `re` does, ignoring case). A variable that is not valid for the guard, or a union that
 exceeds the guard's limits, is handed to the guard as it is, which then refuses every assessment with its own reason:
 nothing of a readable variable is dropped silently, and nothing passes on a pattern source the guard refuses.
 
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -65,12 +66,12 @@ def canonical(data: Mapping[str, list[str]]) -> str:
 
 
 def _unique(values: Iterable[str]) -> list[str]:
-    """`values` in their order, without a repetition ignoring case (the guard matches ignoring case)."""
-    seen: set[str] = set()
+    """`values` in their order, without an entry that an entry already kept matches as a whole the way the guard
+    matches (`re` ignoring case). Never `str.casefold`: it maps text the guard's `re` does not (a ligature such as
+    U+FB06 to `st`), and dropping such an entry would drop a rule of a readable variable."""
     found: list[str] = []
     for value in values:
-        if value.casefold() not in seen:
-            seen.add(value.casefold())
+        if not any(re.fullmatch(re.escape(kept), value, re.IGNORECASE) for kept in found):
             found.append(value)
     return found
 
