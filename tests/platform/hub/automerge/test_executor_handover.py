@@ -609,6 +609,12 @@ def test_the_start_names_a_missing_writer_once(caplog: pytest.LogCaptureFixture)
             installation.config(on.features, org=None),
             "merging.writer_not_wired reason=provider_no_organization",
         ),
+        (
+            # a provider that cannot say what its installation reaches has no scope
+            SimpleNamespace(github_tokens=SimpleNamespace(token=provider.token, drop=provider.drop)),
+            on,
+            "merging.writer_not_wired reason=provider_no_scope",
+        ),
         (SimpleNamespace(github_tokens=provider), on, None),
         (SimpleNamespace(), off, None),
     ]
