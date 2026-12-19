@@ -98,12 +98,13 @@ SPLIT_RE = re.compile(r"[\t\v\f\r ]+")
 HEREDOC_RE = re.compile(r"<<")
 """A heredoc of `RUN`, `COPY` or `ADD`: its lines are no instructions to BuildKit, so a recipe takes none."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
-CARGO_RE = re.compile(r"(?<![\w-])cargo(?![\w-])")
-CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
+CARGO_RE = re.compile(r"(?<![\w-])cargo(?![\w/-])")
+CARGO_BUILD_RE = re.compile(r"(?<![\w/-])(?:build|install|b)(?![\w/-])")
 """A cargo build of one command (`cargo_build`): the word `cargo` (`CARGO_RE`) and, anywhere after it, the word
 `build`, `install` or `b` - fail closed, so global options before the subcommand (`cargo -q build`, `cargo --color never
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
-of its own (`LOCKED_WORDS`)."""
+of its own (`LOCKED_WORDS`). A path part is no such word: `cargo/` names a directory, `/build` or `/b` a path's part
+(Review 1 at 8af9a164), while `/usr/local/cargo/bin/cargo` stays the program cargo."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
 COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")

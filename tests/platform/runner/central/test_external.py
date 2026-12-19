@@ -914,3 +914,21 @@ def test_honest_recipes_pass(run: str) -> None:
 
 def test_a_cargo_command_without_a_build_passes() -> None:
     external.check_dockerfile(f"FROM rust{PIN}\nRUN cargo fetch && cargo-build-helper x && echo build\n".encode())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Review 1 of #1771 at 8af9a164: a directory `cargo` and a path part `build` or `b` are no cargo build
+        "du -sh /usr/local/cargo/registry target/release/build",
+        "rm -rf /usr/local/cargo/registry/cache /usr/local/cargo/git/db target/release/build",
+        "rm -rf $CARGO_HOME/registry ~/.cargo/git target/debug/build",
+        "cp -r /usr/local/cargo/bin /out/b",
+        "cp -r ~/.cargo/registry build",  # a directory `cargo`, then a plain word `build`
+        "cargo fetch --manifest-path /src/build/Cargo.toml",  # the program cargo, then a path part `build`
+    ],
+)
+def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):  # the program cargo by its path still is one
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN /usr/local/cargo/bin/cargo build\n".encode())
