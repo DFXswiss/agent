@@ -1250,10 +1250,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/audit/verify`.
 - Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
 - Measured by #1312 (merged 2026-12-15), through the hub's application in a test process on a work VM with 4 cores.
-- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement that reads only the waiting rows of `hub.audit_read_wait` by an index (`audit_read_wait_open`, or the unique index of `chained_seq` by `IS NULL`), never the chained rows and never a scan of the table.
-- Measured by #1653 on 2026-12-18 with `tests/platform/hub/audit_api/test_verify_timing.py` (2,000,000 audit rows, and beside them 2,000,000 chained and 5,000 waiting rows of `hub.audit_read_wait`; slowest of 20 single calls), in a work VM with 4 cores and PostgreSQL 16.
+- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement that reads at most 10,001 waiting rows of `hub.audit_read_wait` in `id` order by the partial index `audit_read_wait_open` (`readwait.STATUS_LIMIT`), never the chained rows; it answers `waiting` up to 10,000 and `more` when more wait, so its work does not grow with the backlog.
+- Measured by #1653 with `tests/platform/hub/audit_api/test_verify_timing.py` (2,000,000 audit rows, and beside them 2,000,000 chained rows of `hub.audit_read_wait` and waiting ones; slowest of 20 single calls), on work VMs with PostgreSQL 16.
 - Before, develop e7a9476e (without the statement): the route 4.7 ms behind the head and 3.7 ms caught up, `stored_verification` 0.6 ms.
-- After, #1653: the route 4.2 ms behind the head and 3.2 ms caught up, `stored_verification` 0.9 ms, the statement of `reads_waiting` 0.3 ms.
+- After, #1653 at its head 65029a21 on 2026-12-18 (4 cores, 5,000 waiting rows, the statement still unbounded): the route 4.2 ms behind the head and 3.2 ms caught up, `stored_verification` 0.9 ms, the statement of `reads_waiting` 0.3 ms.
+- After, #1653 at its head 596e2946 on 2026-12-19 (2 cores, 50,000 waiting rows, five times the bound, the bounded statement): the route 5.0 ms behind the head and 4.1 ms caught up, `stored_verification` 1.4 ms, the statement of `reads_waiting` 0.7 ms; the answer counts 10,000 and says `more`.
+- The read's own new statement while the audit lock is held, a waiting row stored in the read's transaction (`readwait.store`), took 0.5 ms (slowest of 20) beside the same 2,000,000 chained rows at 596e2946 (`tests/platform/hub/audit/test_readwait_timing.py`); the call it serves is the entry V24 of `GET /v1/orgs/{org}/pulls/open-counts`.
 
 ### V42
 
