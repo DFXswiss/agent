@@ -309,7 +309,9 @@ describe('the key list', () => {
     ).toEqual({ residentKey: 'required', requireResidentKey: true, userVerification: 'required' });
     const transports = ok({ ...hubOptions(), excludeCredentials: [{ ...descriptor, transports: ['usb', 'hybrid'] }] });
     expect(transports.excludeCredentials![0]!.transports).toEqual(['usb', 'hybrid']);
-    expect(ok({ ...hubOptions(), excludeCredentials: [descriptor] }).excludeCredentials![0]!.transports).toBeUndefined();
+    expect(
+      ok({ ...hubOptions(), excludeCredentials: [descriptor] }).excludeCredentials![0]!.transports,
+    ).toBeUndefined();
     const bad: unknown[] = [
       null,
       [],

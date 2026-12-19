@@ -11,7 +11,6 @@
   "keys.first.done": "Dein erster Freigabeschlüssel ist bereit. Erstelle jetzt den zweiten.",
   "keys.second.explain": "Schritt 2 von 2: Erstelle deinen zweiten Freigabeschlüssel. Er muss ein eigener Schlüssel sein; er darf auf demselben Gerät liegen.",
   "keys.second.create": "Zweiten Freigabeschlüssel erstellen",
-  "keys.second.done": "Deine zwei Freigabeschlüssel sind bereit.",
   "keys.other": "Stattdessen einen Sicherheitsschlüssel oder ein anderes Gerät verwenden",
   "keys.ready": "Deine zwei Freigabeschlüssel sind bereit.",
   "keys.cancelled": "Der Passkey-Schritt wurde abgebrochen – versuche es erneut.",

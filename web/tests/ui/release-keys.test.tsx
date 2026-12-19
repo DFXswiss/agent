@@ -59,11 +59,16 @@ describe('the two key steps', () => {
     fireEvent.click(screen.getByTestId('release.keys.create.other'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(made.auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
-    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your two approval keys are ready.');
-    expect(screen.getByTestId('release.keys.ready')).toBeInTheDocument();
+    // one line says that both keys are ready, no notice repeats it
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('Your two approval keys are ready.');
+    expect(screen.queryByTestId('release.keys.notice')).toBeNull();
     expect(screen.queryByTestId('release.keys.create')).toBeNull();
+    // the operator's details: closed until asked for
     const details = screen.getByTestId('release.keys.details');
-    expect(details).not.toHaveAttribute('open');
+    expect(details).toHaveAttribute('data-open', 'false');
+    expect(screen.queryAllByTestId('release.keys.item')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
+    expect(details).toHaveAttribute('data-open', 'true');
     expect(details).toHaveTextContent('Creating a key does not allowlist it.');
     expect(screen.getAllByTestId('release.keys.item')).toHaveLength(2);
     expect(counts).toEqual([0, 1, 2]);

@@ -23,6 +23,7 @@ import {
   releaseKeyCount,
   REQUIRED_KEYS,
 } from '../../core/release/approvalKeys';
+import { Disclosure } from '../calm/Disclosure';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -42,9 +43,8 @@ const QUIET =
 function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
   const { t } = useI18n();
   return (
-    <details className="min-w-0 text-sm text-gray-700" data-testid="release.keys.details">
-      <summary className="cursor-pointer font-medium text-gray-900">{t('release.keys.details')}</summary>
-      <div className="mt-2 flex min-w-0 flex-col gap-2">
+    <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
+      <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <p>{t('release.keys.allowlist')}</p>
         <ol className="flex min-w-0 flex-col gap-2">
           {keys.map((item, index) => (
@@ -69,11 +69,11 @@ function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
           ))}
         </ol>
       </div>
-    </details>
+    </Disclosure>
   );
 }
 
-/** `onChange` gets the count of distinct keys after every read (for the release action that waits for 2). */
+/** `onCount` gets the count of distinct keys after every read (for the release action that waits for 2). */
 export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) => void } = {}) {
   const { app, credentials, origin } = useAppEnv();
   const { t, error } = useI18n();
@@ -112,7 +112,8 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
     try {
       const signIn = passkeysOf(profile).map((row) => row.credentialId);
       await enrollApprovalKey(request, credentials, new URL(origin).hostname, place, signIn);
-      setNotice(t(count === 0 ? 'release.keys.first.done' : 'release.keys.second.done'));
+      // after the second key the page's own line says that both are ready: no notice says it twice
+      setNotice(count === 0 ? t('release.keys.first.done') : null);
     } catch (caught) {
       if (caught instanceof CeremonyCancelled) setNotice(t('release.keys.cancelled'));
       // only here: the authenticator refused because it already holds the person's other approval key

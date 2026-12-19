@@ -77,8 +77,10 @@ test('a person with a release grant sets up two distinct approval keys in two st
 
   // the operator's details: closed by default, two distinct fingerprints and lines
   const details = page.getByTestId('release.keys.details');
-  await expect(details).not.toHaveAttribute('open', '');
-  await details.locator('summary').click();
+  await expect(details).toHaveAttribute('data-open', 'false');
+  await expect(page.getByTestId('release.keys.notice')).toHaveCount(0);
+  await page.getByTestId('release.keys.details.toggle').click();
+  await expect(details).toHaveAttribute('data-open', 'true');
   const items = page.getByTestId('release.keys.item');
   await expect(items).toHaveCount(2);
   const prints = await items.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-fingerprint')));

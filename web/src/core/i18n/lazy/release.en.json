@@ -11,7 +11,6 @@
   "keys.first.done": "Your first approval key is ready. Now create the second one.",
   "keys.second.explain": "Step 2 of 2: create your second approval key. It must be a key of its own; it may be on the same device.",
   "keys.second.create": "Create second approval key",
-  "keys.second.done": "Your two approval keys are ready.",
   "keys.other": "Use a security key or another device instead",
   "keys.ready": "Your two approval keys are ready.",
   "keys.cancelled": "The passkey step was cancelled – try again.",
