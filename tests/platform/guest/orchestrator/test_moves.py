@@ -5,6 +5,7 @@ for a running main session, never over another running orchestrator, never with 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 import subprocess
@@ -242,6 +243,40 @@ def test_a_wake_without_input_after_a_move_takes_the_import_reload_and_telegram(
     assert tool.calls.count(("telegram-prompt", "--session")) == 1
 
 
+def test_a_woken_main_session_waiting_resumed_can_be_paired_and_claimed(
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    reloads: Reloads,
+    depths: dict[str, int | None],
+    resumed: set[str],
+    session: Session,
+) -> None:
+    """A pairing that expired or was not claimed during the pause is drawn again for the woken session (the runner
+    reports it ``idle``): keys and handover are taken, and the claimed agent is reloaded at once."""
+    set_state(context, "prompt_delivering")
+    with pytest.raises(OrchestratorError) as error:
+        orch.keys(SESSION_ID, KEYS_INPUT)  # a true start waiting for its first prompt
+    assert code(error) == "state_conflict"
+    resumed.add(SESSION_ID)
+    depths[SESSION_ID] = 1
+    with pytest.raises(OrchestratorError) as error:
+        orch.keys(SESSION_ID, KEYS_INPUT)  # a subagent
+    assert code(error) == "state_conflict"
+    depths[SESSION_ID] = 0
+    orch.keys(SESSION_ID, KEYS_INPUT)
+    resumed.discard(SESSION_ID)
+    with pytest.raises(OrchestratorError) as error:
+        orch.handover(SESSION_ID, HANDOVER)  # no longer waiting resumed: no claim
+    assert code(error) == "state_conflict"
+    resumed.add(SESSION_ID)
+    orch.handover(SESSION_ID, HANDOVER)
+    record = orch.record()
+    assert record is not None and record.phase == "claimed"
+    assert tool.serving
+    assert reloads.calls == [SESSION_ID]
+
+
 def test_a_session_waiting_in_its_terminal_without_a_resume_takes_nothing(
     orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session
 ) -> None:
@@ -358,6 +393,23 @@ def test_a_failing_import_leaves_no_orchestrator(
 # -- the state directory of the account -------------------------------------------------------------------------------
 
 
+def _opened(descriptor: int) -> str:
+    """The path of an opened descriptor (the kernel's name of it)."""
+    return os.readlink(f"/proc/self/fd/{descriptor}")
+
+
+def _fresh_tool(state: Path, owned: list[tuple[str, tuple[int, int]]]) -> LinuxTool:
+    """A tool on ``state`` whose hand-overs to the account are recorded by the path relative to ``state``'s parent."""
+    return LinuxTool(
+        "/a",
+        "/b",
+        state_dir=str(state),
+        run_command=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+        owner=lambda name: (4242, 4243),
+        chown=lambda descriptor, ids: owned.append((str(Path(_opened(descriptor)).relative_to(state.parent)), ids)),
+    )
+
+
 def test_linux_tool_exports_and_imports_its_state_directory(tmp_path: Path) -> None:
     state = tmp_path / "state"
     (state / "keys").mkdir(parents=True)
@@ -365,14 +417,7 @@ def test_linux_tool_exports_and_imports_its_state_directory(tmp_path: Path) -> N
     (state / "state.json").write_bytes(b"{}")
     (state / "link").symlink_to(tmp_path / "state" / "state.json")
     owned: list[tuple[str, tuple[int, int]]] = []
-    tool = LinuxTool(
-        "/a",
-        "/b",
-        state_dir=str(state),
-        run_command=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
-        owner=lambda name: (4242, 4243),
-        chown=lambda path, ids: owned.append((str(path.relative_to(state)), ids)),
-    )
+    tool = _fresh_tool(state, owned)
     exported = tool.export_state()
     assert exported == {"keys/agent.key": "a2V5", "state.json": "e30"}
     tool.import_state({"keys/agent.key": "bmV3", "state.json": "e30"})
@@ -381,29 +426,18 @@ def test_linux_tool_exports_and_imports_its_state_directory(tmp_path: Path) -> N
     assert oct((state / "keys" / "agent.key").stat().st_mode & 0o777) == "0o600"
     assert oct((state / "keys").stat().st_mode & 0o777) == "0o700"
     assert owned == [
-        (".", (4242, 4243)),
-        ("keys", (4242, 4243)),
-        ("keys/agent.key", (4242, 4243)),
-        ("state.json", (4242, 4243)),
+        ("state", (4242, 4243)),
+        ("state/keys", (4242, 4243)),
+        ("state/keys/agent.key", (4242, 4243)),
+        ("state/state.json", (4242, 4243)),
     ]
     assert orchestrator.state_files(tmp_path / "missing") == {}
 
 
-def _fresh_tool(state: Path, owned: list[tuple[str, tuple[int, int]]]) -> LinuxTool:
-    return LinuxTool(
-        "/a",
-        "/b",
-        state_dir=str(state),
-        run_command=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
-        owner=lambda name: (4242, 4243),
-        chown=lambda path, ids: owned.append((path.name, ids)),
-    )
-
-
 def test_a_fresh_vm_without_the_state_directory_takes_root_level_files(tmp_path: Path) -> None:
-    """A fresh guest has the account's home ``/var/lib/agent-orch`` but no ``state`` below it (its tool never paired
-    there): the import creates it as the account's ``0700`` directory. Before, the first root-level file failed (no
-    such directory) and every hub-ordered restore ended ``restore_failed``."""
+    """A fresh guest has the account's directory ``/var/lib/agent-orch`` (tmpfiles.d) but no ``state`` below it (its
+    tool never paired there): the import creates it as the account's ``0700`` directory. Before, the first root-level
+    file failed (no such directory) and every hub-ordered restore ended ``restore_failed``."""
     home = tmp_path / "agent-orch"
     home.mkdir(mode=0o700)
     state = home / "state"
@@ -418,10 +452,10 @@ def test_a_fresh_vm_without_the_state_directory_takes_root_level_files(tmp_path:
     assert oct((state / "pins").stat().st_mode & 0o777) == "0o700"
     assert owned == [
         ("state", (4242, 4243)),
-        ("agent.key", (4242, 4243)),
-        ("pins", (4242, 4243)),
-        ("hub.json", (4242, 4243)),
-        ("state.json", (4242, 4243)),
+        ("state/agent.key", (4242, 4243)),
+        ("state/pins", (4242, 4243)),
+        ("state/pins/hub.json", (4242, 4243)),
+        ("state/state.json", (4242, 4243)),
     ]
 
 
@@ -453,50 +487,96 @@ def test_the_state_directory_is_never_followed_through_a_link(tmp_path: Path) ->
     assert not state_two.is_symlink() and not state_two.exists()
 
 
+def test_a_regular_file_where_the_state_directory_belongs_is_replaced(tmp_path: Path) -> None:
+    blocked = tmp_path / "state"
+    blocked.write_bytes(b"x")
+    _fresh_tool(blocked, []).import_state({"state.json": "e30"})
+    assert stat.S_ISDIR(blocked.lstat().st_mode)
+    assert (blocked / "state.json").read_bytes() == b"{}"
+
+
 def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    state = tmp_path / "state"
+    """The account owns the state directory and may swap a link in at any moment (between the emptying, a check and
+    the write): nothing is followed, and nothing outside is truncated, written or handed to it."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    tool = _fresh_tool(state, [])
-    # a link appears where a folder belongs after the state directory was emptied
-    real_folder = LinuxTool._folder
+    (elsewhere / "agent.key").write_bytes(b"root's")
+    real_mkdir, real_open = os.mkdir, os.open
 
-    def planted(self: LinuxTool, folder: Path, owner: tuple[int, int]) -> None:
-        if folder.name == "keys" and not folder.exists():
-            folder.symlink_to(elsewhere, target_is_directory=True)
-        real_folder(self, folder, owner)
+    # a link appears where a folder belongs, after the state directory was emptied
+    def planted_mkdir(name: Any, mode: int = 0o777, *, dir_fd: int | None = None) -> None:
+        if name == "keys":
+            os.symlink(elsewhere, name, dir_fd=dir_fd)
+            raise FileExistsError(name)
+        real_mkdir(name, mode, dir_fd=dir_fd)
 
-    monkeypatch.setattr(LinuxTool, "_folder", planted)
+    monkeypatch.setattr(os, "mkdir", planted_mkdir)
     with pytest.raises(ToolFailed) as error:
-        tool.import_state({"keys/agent.key": "a2V5"})
+        _fresh_tool(tmp_path / "state", []).import_state({"keys/agent.key": "a2V5"})
     assert error.value.code == "state_invalid"
-    assert list(elsewhere.iterdir()) == []
-    monkeypatch.setattr(LinuxTool, "_folder", real_folder)
-    # a regular file where the state directory belongs
-    blocked = tmp_path / "blocked"
-    blocked.write_bytes(b"x")
-    with pytest.raises(ToolFailed) as error:
-        _fresh_tool(blocked, []).import_state({"state.json": "e30"})
-    assert error.value.code == "state_invalid"
+    assert (elsewhere / "agent.key").read_bytes() == b"root's"
+    monkeypatch.setattr(os, "mkdir", real_mkdir)
+
+    # the state directory is swapped for a link after it was opened: the files land in the opened directory
+    swapped = tmp_path / "swapped"
+    owned: list[tuple[str, tuple[int, int]]] = []
+    tool = _fresh_tool(swapped, owned)
+    real_fchmod = os.fchmod
+
+    def swapping_fchmod(descriptor: int, mode: int) -> None:
+        real_fchmod(descriptor, mode)
+        if swapped.is_dir() and not swapped.is_symlink():
+            swapped.rename(tmp_path / "moved")
+            swapped.symlink_to(elsewhere, target_is_directory=True)
+
+    monkeypatch.setattr(os, "fchmod", swapping_fchmod)
+    tool.import_state({"agent.key": "a2V5"})
+    monkeypatch.setattr(os, "fchmod", real_fchmod)
+    assert (elsewhere / "agent.key").read_bytes() == b"root's"
+    assert (tmp_path / "moved" / "agent.key").read_bytes() == b"key"
+
     # a link where a file belongs is never written through
-    target = tmp_path / "target"
-    target.write_bytes(b"old")
     linked = tmp_path / "linked"
-    linked.mkdir()
-    original_open = os.open
 
-    def planting_open(path: Any, flags: int, mode: int = 0o777) -> int:
-        if Path(path).name == "state.json" and not Path(path).is_symlink():
-            Path(path).symlink_to(target)
-        return original_open(path, flags, mode)
+    def planting_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if path == "agent.key" and dir_fd is not None:
+            with contextlib.suppress(FileExistsError):
+                os.symlink(elsewhere / "agent.key", path, dir_fd=dir_fd)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", planting_open)
     with pytest.raises(OSError):
-        _fresh_tool(linked, []).import_state({"state.json": "e30"})
-    assert target.read_bytes() == b"old"
-    monkeypatch.setattr(os, "open", original_open)
+        _fresh_tool(linked, []).import_state({"agent.key": "a2V5"})
+    monkeypatch.setattr(os, "open", real_open)
+    assert (elsewhere / "agent.key").read_bytes() == b"root's"
+
+    # a hard link to a file elsewhere is never truncated or written
+    hard = tmp_path / "hard"
+    hard.mkdir()
+    os.link(elsewhere / "agent.key", hard / "agent.key")
+    tool = _fresh_tool(hard, [])
+    monkeypatch.setattr(tool, "stop", lambda: None)  # planted after the emptying
+    with pytest.raises(ToolFailed) as error:
+        tool.import_state({"agent.key": "a2V5"})
+    assert error.value.code == "state_invalid"
+    assert (elsewhere / "agent.key").read_bytes() == b"root's"
+
+    # a hand-over that fails closes the opened directory and fails the import
+    failing = LinuxTool(
+        "/a",
+        "/b",
+        state_dir=str(tmp_path / "failing"),
+        run_command=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+        owner=lambda name: (4242, 4243),
+        chown=lambda descriptor, ids: (_ for _ in ()).throw(PermissionError("chown")),
+    )
+    opened = len(os.listdir("/proc/self/fd"))
+    with pytest.raises(PermissionError):
+        failing.import_state({"agent.key": "a2V5"})
+    assert len(os.listdir("/proc/self/fd")) == opened
+
     # another kind that opens (a pipe with a reader) is never written
     real_fstat = os.fstat
     monkeypatch.setattr(os, "fstat", lambda fd: os.stat_result((stat.S_IFIFO | 0o600, *real_fstat(fd)[1:])))
@@ -533,9 +613,9 @@ def test_the_default_account_ids_and_owner(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(pwd, "getpwnam", lambda name: pwd.struct_passwd((name, "x", 7, 8, "", "/", "/bin/false")))
     assert orchestrator.account_ids("agent-orch") == (7, 8)
     calls: list[Any] = []
-    monkeypatch.setattr(os, "chown", lambda path, uid, gid, **kw: calls.append((path, uid, gid, kw)))
+    monkeypatch.setattr(os, "fchown", lambda descriptor, uid, gid: calls.append((descriptor, uid, gid)))
     tool = LinuxTool("/a", "/b", state_dir=str(tmp_path))
     assert tool.owner("agent-orch") == (7, 8)
-    tool.chown(tmp_path, (7, 8))
-    assert calls == [(tmp_path, 7, 8, {"follow_symlinks": False})]  # never through a link
+    tool.chown(5, (7, 8))
+    assert calls == [(5, 7, 8)]  # an opened descriptor, never a path
     assert orchestrator.b64u_decode(orchestrator.b64u_encode(b"\x00\xff")) == b"\x00\xff"
