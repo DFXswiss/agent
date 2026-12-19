@@ -1082,7 +1082,7 @@
   "runner/central/test_channel.py": 2.3,
   "runner/central/test_credsocket.py": 2.1,
   "runner/central/test_external.py": 0.2,
-  "runner/central/test_execution.py": 16.1,
+  "runner/central/test_execution.py": 10.4,
   "runner/central/test_handover.py": 0.1,
   "runner/central/test_minted.py": 21.7,
   "runner/central/test_operations.py": 21.2,
