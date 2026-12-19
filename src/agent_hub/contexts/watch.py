@@ -1171,14 +1171,22 @@ def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now:
     claims no conflict: it is `untold` with its reason on the link (`untold`) and audited (`untold_link`), and leaves
     the task's record as it is. Whether a device is online decides only the reason, not this; the scope reads only each
     task's links in a conflict of its own workgroup, never every link of a workgroup."""
+    return tasks_untold_sent(connection, task_ids, now=now)()
+
+
+def tasks_untold_sent(
+    connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime
+) -> Callable[[], set[UUID]]:
+    """`tasks_untold` with its statement sent now and its answer read by the returned function: in a pipeline the
+    caller sends further statements before it waits for this one (`agent_hub.attention.store.read_inputs_all`)."""
     scope = (
         "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
         f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
         " AND w.state = 'conflict'"
     )
     tasks = [UUID(str(task_id)) for task_id in task_ids]
-    rows = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now}).fetchall()
-    return {cast(UUID, row[14]) for row in rows if _untold(row, now) is not None}
+    sent = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now})
+    return lambda: {cast(UUID, row[14]) for row in sent.fetchall() if _untold(row, now) is not None}
 
 
 UNTOLD_EVENT = "untold"
