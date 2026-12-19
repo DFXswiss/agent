@@ -14,18 +14,21 @@ row waits in `hub.audit_read_wait` for its place (`agent_hub.audit.readwait`, AD
 2026-12-18), so a read never waits for a writer of the chain (ADR-1191). The sweeper appends the waiting rows first
 (`readwait.chain_all`; its passes take the lock only when it is free, apart from the two cases below) and so learns
 the `first_seq` of a waiting window; a window ends only once its first row has its `seq`. The write log's rows are
-appended at once as before, and the sweeper's `audit.repeat` rows wait for the lock as before (background work,
-never a request). Every further read of the key inside the window waits until the first row is stored and
-only counts. When the window ends - the sweeper runs every `sweep` seconds, `flush` and `stop` end all windows - a key
-with repeats gets one row `audit.repeat` with the IDs of the first row and the detail
-`{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
-beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
+appended at once as before. The sweeper appends its `audit.repeat` rows only when the lock is free
+(`try_append_audits`), at most `readwait.BATCH` rows in one insert (`_write_repeats`): it never waits for the lock in a
+statement and holds it only for one short insert, so it never holds up a request that writes to the chain (ADR-1191
+sections 2 and 3); rows it could not append wait in their order for the next sweep. Every further read of the key
+inside the window waits until the first row is stored and only counts. When the window ends - the sweeper runs every
+`sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the IDs of
+the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open: beyond
+that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
 counts of its open windows, never the first row of a key, and a stop loses those of a window whose first row began to
 wait after its final passes began, which it names in the log (`unplaced`). A stop chains the waiting first rows
-first: its final flush waits for the audit lock (`flush(final=True)`), as its writes of the repeats always did. A
-sweep while more windows wait than `max_keys` waits for the lock too, so the windows that wait for their place stay
-bounded. The reads a runner reports through its outbox count in a window whose first row waits like in any other
-(`_recorded`).
+first: its final flush (`flush(final=True)`) goes on until it got the lock for every first row that waited when it
+began and for every repeat row, trying again after short pauses (`readwait.chain`, `readwait.delays`), never waiting
+in a statement. A sweep while more windows wait than `max_keys`, or while more ended windows than `max_keys` wait for
+their repeat row, goes on the same way, so the windows that wait stay bounded. The reads a runner reports through its
+outbox count in a window whose first row waits like in any other (`_recorded`).
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -352,10 +355,11 @@ class ReadLog:
         )
 
     def flush(self, *, all_windows: bool = True, final: bool = False) -> int:
-        """End the windows (all, or only the expired ones) and write the `audit.repeat` rows of those with repeats in
-        one transaction; the number written. On failure the rows wait for the next call. `final` (the flush of `stop`)
-        waits for the audit lock to chain the first rows that wait when it begins, so a stop places their repeat
-        counts; `stop` names the repeats of a later one as lost (`unplaced`)."""
+        """End the windows (all, or only the expired ones) and write the `audit.repeat` rows of those with repeats
+        (`_write_repeats`); the number written. On failure, and in a regular sweep while the audit lock is held, the
+        rows wait for the next call. `final` (the flush of `stop`) goes on until it got the audit lock to chain the
+        first rows that wait when it begins and to write every repeat row, so a stop places their repeat counts; `stop`
+        names the repeats of a later one as lost (`unplaced`)."""
         with self._flushing:
             return self._flush(all_windows=all_windows, final=final)
 
@@ -364,10 +368,11 @@ class ReadLog:
         their `first_seq`, also where another process's pass appended the row. A sweep runs passes that never wait
         for the audit lock (`readwait.chain_all` without `wait`): pass after pass while the lock is free, so the
         waiting rows do not pile up while it is free, and the sweep ends at the first pass that finds it held; the
-        final flush, and a sweep while more windows wait than `max_keys`, run passes that wait for it until every row
-        that waited when they began is appended, so the windows that wait stay bounded and a stop places every repeat
-        count of those rows (background work, never a request). The windows are taken after the passes, so a window
-        whose row began to wait while they ran and that they appended gets its `first_seq` too. A failure is logged;
+        final flush, and a sweep while more windows wait than `max_keys`, run passes that try again after short pauses
+        (never a wait in a statement) until every row that waited when they began is appended, so the windows that wait
+        stay bounded and a stop places every repeat count of those rows (background work, never a request). The
+        windows are taken after the passes, so a window whose row began to wait while they ran and that they appended
+        gets its `first_seq` too. A failure is logged;
         the rows and windows wait for the next sweep, and at a stop `stop` names the repeats that are lost
         (`unplaced`), also those of a read whose row began to wait after the passes began."""
         with self._lock:
@@ -410,15 +415,35 @@ class ReadLog:
             batch = [window for window in settled if not window.failed and window.repeats]
         if not batch:
             return 0
-        try:
-            with transaction(self._pool) as connection:
-                for window in batch:
-                    append_audit(connection, self._repeat_row(window))
-        except BaseException:
-            with self._lock:
-                self._ended = batch + self._ended
-            raise
-        return len(batch)
+        return self._write_repeats(batch, wait=final or len(batch) > self._max_keys)
+
+    def _write_repeats(self, batch: list[_Window], *, wait: bool) -> int:
+        """Append the `audit.repeat` rows of `batch` in its order, at most `readwait.BATCH` in one transaction with one
+        insert (`try_append_audits`), each only while no other transaction holds the audit lock; the number appended.
+        Without `wait` the rows not appended when the lock is held, and with or without it those of a failed
+        transaction, go back to the front of `_ended` in their order for the next call (a failure raises). With `wait`
+        a held lock is tried again after a pause (`readwait.delays`), never waited for in a statement (ADR-1191)."""
+        written = 0
+        pauses = readwait.delays()
+        while written < len(batch):
+            chunk = batch[written : written + readwait.BATCH]
+            try:
+                with transaction(self._pool) as connection:
+                    appended = try_append_audits(connection, [self._repeat_row(window) for window in chunk])
+            except BaseException:
+                with self._lock:
+                    self._ended = batch[written:] + self._ended
+                raise
+            if appended is None:
+                if not wait:
+                    with self._lock:
+                        self._ended = batch[written:] + self._ended
+                    return written
+                readwait.pause(next(pauses))
+                continue
+            written += len(chunk)
+            pauses = readwait.delays()
+        return written
 
     async def _run(self) -> None:
         while True:

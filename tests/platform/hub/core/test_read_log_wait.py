@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -22,12 +24,23 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import readwait
-from agent_hub.audit.chain import AUDIT_LOCK, held, hold, read_audit, try_append_audits, verify_chain
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    AuditRow,
+    StoredAudit,
+    append_audit,
+    held,
+    hold,
+    read_audit,
+    try_append_audits,
+    verify_chain,
+)
 from agent_hub.db.pool import transaction
+from agent_hub.http import readlog
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.core.test_read_log import make_row, stored
-from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.lock_waits import LIMIT, until_waiting, waiting
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 WAITING = "SELECT id, action, chained_seq FROM hub.audit_read_wait ORDER BY id"
@@ -51,12 +64,38 @@ def status(pool: Pool) -> dict[str, Any]:
         return readwait.status(connection)
 
 
-def still_waiting(pool: Pool, future: Future[Any]) -> bool:
-    """The work of `future` waits for the lock the test holds: PostgreSQL shows a connection of the test's database
-    waiting for a lock (`lock_waits.until_waiting`, no fixed sleep, so the waiting statement stays within the budget
-    of `statement_budget.py`), and the work has not ended."""
-    until_waiting(pool, what="the read log's waiting pass")
-    return not future.done()
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The pauses the read log takes before it tries the audit lock again (`readwait.pause`), recorded."""
+    taken: list[float] = []
+
+    def counted(seconds: float) -> None:
+        taken.append(seconds)
+        time.sleep(seconds)
+
+    monkeypatch.setattr(readwait, "pause", counted)
+    return taken
+
+
+def still_trying(pool: Pool, future: Future[Any], pauses: list[float], count: int = 3) -> bool:
+    """The work of `future` goes on while the test holds the lock, but never waits for it in a statement: it tried
+    the lock again at least `count` times (`readwait.pause`), no connection of the test's database waits for a lock
+    (`lock_waits.waiting`) and the work has not ended."""
+    deadline = time.monotonic() + LIMIT
+    while len(pauses) < count:
+        assert time.monotonic() < deadline, "the read log never tried the lock again"
+        assert not future.done(), "the read log's work ended while the lock was held"
+        time.sleep(0.002)
+    return waiting(pool) == 0 and not future.done()
+
+
+def repeats_of(pool: Pool) -> list[tuple[str, int, int]]:
+    """`(action, repeats, first_seq)` of every `audit.repeat` row of the chain, in its order."""
+    return [
+        (str(item.row.detail["action"]), int(str(item.row.detail["repeats"])), int(str(item.row.detail["first_seq"])))
+        for item in stored(pool)
+        if item.row.action == "audit.repeat"
+    ]
 
 
 def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: Pool) -> None:
@@ -128,10 +167,11 @@ def test_an_outbox_read_counts_in_a_window_whose_first_row_waits(hub_pool: Pool)
     assert dict(repeat.row.detail)["first_seq"] == first.seq
 
 
-def test_more_waiting_windows_than_max_keys_wait_for_the_lock(hub_pool: Pool) -> None:
+def test_more_waiting_windows_than_max_keys_go_on_until_the_lock_is_free(hub_pool: Pool, pauses: list[float]) -> None:
     """A window ended beyond `max_keys` while its first row waits stays until its first row has its place. Once more
-    windows wait than `max_keys`, the sweep waits for the lock (background work) - it does not end while the lock is
-    held - and then chains every waiting row, so the windows that wait stay bounded."""
+    windows wait than `max_keys`, the sweep goes on until it got the lock (background work) - it does not end while
+    the lock is held, and it never waits for the lock in a statement (ADR-1191) - and then chains every waiting row,
+    so the windows that wait stay bounded."""
     log = ReadLog(hub_pool, max_keys=1)
     first, second = make_row(), make_row(resource="me.devices")
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -141,14 +181,18 @@ def test_more_waiting_windows_than_max_keys_wait_for_the_lock(hub_pool: Pool) ->
             worker.submit(log.admit, second).result(timeout=10)  # ends the first window early: it waits in `_ended`
             assert log.pending() == 1
             sweep = worker.submit(log.flush, all_windows=False)
-            assert still_waiting(hub_pool, sweep)  # two waiting windows, `max_keys` 1: the sweep waits for the lock
+            assert still_trying(hub_pool, sweep, pauses)  # two waiting windows, `max_keys` 1: the sweep goes on
         assert sweep.result(timeout=10) == 1
     assert [item.row.action for item in stored(hub_pool)] == ["read.me", "read.me.devices", "audit.repeat"]
+    assert all(readwait.RETRY_FIRST_SECONDS <= pause <= readwait.RETRY_MAX_SECONDS for pause in pauses)
 
 
-def test_the_final_flush_waits_for_the_lock_and_chains_every_waiting_row(hub_pool: Pool) -> None:
-    """A stop drops no repeat count: its final flush waits for the lock (it does not end while the lock is held) and
-    then chains every waiting row, and every window's repeat names its first row's place."""
+def test_the_final_flush_goes_on_until_the_lock_is_free_and_chains_every_waiting_row(
+    hub_pool: Pool, pauses: list[float]
+) -> None:
+    """A stop drops no repeat count: its final flush goes on until it got the lock (it does not end while the lock is
+    held, and it never waits for it in a statement) and then chains every waiting row, and every window's repeat names
+    its first row's place."""
     log = ReadLog(hub_pool)
     rows = [make_row(resource=resource) for resource in ("me", "me.devices", "me.agents")]
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -157,10 +201,230 @@ def test_the_final_flush_waits_for_the_lock_and_chains_every_waiting_row(hub_poo
                 worker.submit(log.admit, row).result(timeout=10)
                 worker.submit(log.admit, row).result(timeout=10)
             final = worker.submit(log.flush, final=True)
-            assert still_waiting(hub_pool, final)
+            assert still_trying(hub_pool, final, pauses)
         assert final.result(timeout=10) == 3
     assert log.pending() == 0
     assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
+    firsts = {item.row.action: item.seq for item in stored(hub_pool) if item.row.action != "audit.repeat"}
+    assert sorted(repeats_of(hub_pool)) == sorted((action, 1, seq) for action, seq in firsts.items())
+
+
+def test_a_sweep_appends_no_repeat_while_the_lock_is_held_and_keeps_every_count(hub_pool: Pool) -> None:
+    """The repeat rows of a regular sweep are appended only while the lock is free: while another transaction holds
+    it, the sweep ends at once with nothing appended and no statement waiting, and the next sweep appends every row
+    with its exact count (before this fix the sweep waited for the lock in `append_audit`, ADR-1191)."""
+    log = ReadLog(hub_pool)
+    rows = [make_row(resource=resource) for resource in ("me", "me.devices", "me.agents")]
+    for count, row in enumerate(rows, start=1):
+        for _ in range(count + 1):
+            log.admit(row)  # the lock is free: every first row has its place at once
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        # a regression waits for the lock here: `result` fails after 10 s
+        assert worker.submit(log.flush).result(timeout=10) == 0
+        assert waiting(hub_pool) == 0
+        assert log.pending() == 3
+    assert [item.row.action for item in stored(hub_pool)] == ["read.me", "read.me.devices", "read.me.agents"]
+    assert log.flush() == 3
+    first = {item.row.action: item.seq for item in stored(hub_pool)}
+    assert repeats_of(hub_pool) == [
+        ("read.me", 1, first["read.me"]),
+        ("read.me.devices", 2, first["read.me.devices"]),
+        ("read.me.agents", 3, first["read.me.agents"]),
+    ]
+    assert log.pending() == 0
+    with hub_pool.connection() as connection:
+        assert verify_chain(connection).ok
+
+
+def _windows_with_repeats(log: ReadLog, count: int) -> list[str]:
+    """`count` keys of one read (by their query) with `index + 1` repeats each; their queries in order."""
+    queries = [f"q{index:04d}" for index in range(count)]
+    row = make_row()
+    for index, query in enumerate(queries):
+        for _ in range(index + 2):
+            log.admit(row, query)
+    return queries
+
+
+def test_the_repeat_rows_are_appended_in_batches_in_their_order(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At most `readwait.BATCH` repeat rows per transaction, each batch one insert under one short hold of the lock,
+    in the order the windows ended; every count exact and the chain verifies."""
+    monkeypatch.setattr(readwait, "BATCH", 2)
+    sizes: list[int] = []
+
+    def counted(connection: psycopg.Connection[Any], rows: list[AuditRow]) -> list[StoredAudit] | None:
+        if rows and rows[0].action == readlog.REPEAT_ACTION:
+            sizes.append(len(rows))
+        return try_append_audits(connection, rows)
+
+    log = ReadLog(hub_pool)
+    _windows_with_repeats(log, 5)
+    monkeypatch.setattr(readlog, "try_append_audits", counted)
+    assert log.flush() == 5
+    assert sizes == [2, 2, 1]
+    assert [repeats for _action, repeats, _seq in repeats_of(hub_pool)] == [1, 2, 3, 4, 5]
+    with hub_pool.connection() as connection:
+        assert verify_chain(connection).ok
+
+
+def test_repeat_rows_not_appended_wait_in_their_order(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another writer takes the lock between two batches of a sweep: the rows not appended go back to the front in
+    their order, and the next sweep appends them, none twice and none lost."""
+    monkeypatch.setattr(readwait, "BATCH", 2)
+    calls: list[int] = []
+
+    def held_at_the_second(connection: psycopg.Connection[Any], rows: list[AuditRow]) -> list[StoredAudit] | None:
+        if rows and rows[0].action == readlog.REPEAT_ACTION:
+            calls.append(len(rows))
+            if len(calls) == 2:
+                return None  # as `try_append_audits` answers while another transaction holds the lock
+        return try_append_audits(connection, rows)
+
+    log = ReadLog(hub_pool)
+    _windows_with_repeats(log, 5)
+    later = make_row(resource="me.devices")
+    log.admit(later)
+    log.admit(later)  # a window that ends in the same sweep, after the five
+    monkeypatch.setattr(readlog, "try_append_audits", held_at_the_second)
+    assert log.flush() == 2
+    assert log.pending() == 4
+    assert log.flush() == 4
+    assert [repeats for _action, repeats, _seq in repeats_of(hub_pool)] == [1, 2, 3, 4, 5, 1]
+    assert log.pending() == 0
+
+
+def test_a_failed_batch_keeps_its_rows_and_the_committed_ones_are_not_written_again(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(readwait, "BATCH", 2)
+    calls: list[int] = []
+
+    def broken_at_the_second(connection: psycopg.Connection[Any], rows: list[AuditRow]) -> list[StoredAudit] | None:
+        if rows and rows[0].action == readlog.REPEAT_ACTION:
+            calls.append(len(rows))
+            if len(calls) == 2:
+                raise RuntimeError("database gone")
+        return try_append_audits(connection, rows)
+
+    log = ReadLog(hub_pool)
+    _windows_with_repeats(log, 5)
+    monkeypatch.setattr(readlog, "try_append_audits", broken_at_the_second)
+    with pytest.raises(RuntimeError, match="database gone"):
+        log.flush()
+    assert log.pending() == 3
+    assert log.flush() == 3
+    assert [repeats for _action, repeats, _seq in repeats_of(hub_pool)] == [1, 2, 3, 4, 5]
+
+
+def test_a_writer_of_the_chain_goes_before_the_final_flush_that_tries_the_lock(
+    hub_pool: Pool, pauses: list[float]
+) -> None:
+    """A writer of the chain (a request that appends its audit row) that asks for the lock while the final flush keeps
+    trying for it is not queued behind the flush: PostgreSQL gives the lock to the writer that waits for it, and the
+    flush appends after it."""
+    log = ReadLog(hub_pool)
+    row = make_row()
+    log.admit(row)
+    log.admit(row)
+    request_row = AuditRow(at=FIXED_NOW, actor_kind="hub", action="read.me", result="ok")
+
+    def writer() -> StoredAudit:
+        with transaction(hub_pool) as connection:
+            return append_audit(connection, request_row)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        with audit_lock_held(hub_pool):
+            final = workers.submit(log.flush, final=True)
+            assert still_trying(hub_pool, final, pauses)
+            written = workers.submit(writer)
+            until_waiting(hub_pool, what="the writer of the chain")  # only the writer waits in a statement
+        request_seq = written.result(timeout=10).seq
+        assert final.result(timeout=10) == 1
+    [(action, repeats, _first)] = repeats_of(hub_pool)
+    repeat_seq = next(item.seq for item in stored(hub_pool) if item.row.action == "audit.repeat")
+    assert (action, repeats) == ("read.me", 1)
+    assert request_seq < repeat_seq
+
+
+def test_a_stop_while_the_lock_is_held_cancels_the_sweeper_and_writes_every_repeat(
+    hub_pool: Pool, pauses: list[float]
+) -> None:
+    """A stop while another transaction holds the lock: the sweeper is cancelled, the final flush goes on until the
+    lock is free and then writes every repeat; nothing is named lost."""
+
+    async def scenario(log: ReadLog, holding: threading.Event, stopping: threading.Event) -> None:
+        await log.start()
+        await asyncio.to_thread(holding.wait, 10)
+        stopping.set()
+        await log.stop()
+
+    log = ReadLog(hub_pool, sweep=0.01)
+    rows = [make_row(resource=resource) for resource in ("me", "me.devices")]
+    for row in rows:
+        log.admit(row)
+        log.admit(row)
+    holding, stopping = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with audit_lock_held(hub_pool):
+            stopped = worker.submit(asyncio.run, scenario(log, holding, stopping))
+            holding.set()
+            assert stopping.wait(10)
+            assert still_trying(hub_pool, stopped, pauses)
+        stopped.result(timeout=10)
+    assert log.pending() == 0
+    assert log.unplaced() == 0
+    assert [(action, repeats) for action, repeats, _seq in repeats_of(hub_pool)] == [
+        ("read.me", 1),
+        ("read.me.devices", 1),
+    ]
+
+
+def test_concurrent_reads_and_sweeps_under_contention_keep_every_count(hub_pool: Pool) -> None:
+    """Reads of a few keys from several threads, sweeps in between and another writer that takes the lock again and
+    again: at the end every read is in the chain once, as a first row or in the count of a repeat row, with no
+    duplicate and no loss."""
+    keys = [make_row(resource=resource) for resource in ("me", "me.devices", "me.agents")]
+    log = ReadLog(hub_pool, window=0.05)
+    done = threading.Event()
+    reads_per_thread = 40
+
+    def reader(index: int) -> None:
+        for step in range(reads_per_thread):
+            log.admit(keys[(index + step) % len(keys)])
+
+    def sweeper() -> None:
+        while not done.is_set():
+            log.flush(all_windows=False)
+            time.sleep(0.005)
+
+    def contender() -> None:
+        while not done.is_set():
+            with audit_lock_held(hub_pool):
+                time.sleep(0.02)
+            time.sleep(0.01)
+
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        background = [workers.submit(sweeper), workers.submit(contender)]
+        readers = [workers.submit(reader, index) for index in range(4)]
+        for future in readers:
+            future.result(timeout=60)
+        done.set()
+        for future in background:
+            future.result(timeout=60)
+    assert log.flush(final=True) >= 0
+    assert log.pending() == 0
+    assert log.unplaced() == 0
+    chain = stored(hub_pool)
+    firsts = [item for item in chain if item.row.action != "audit.repeat"]
+    counted = sum(repeats for _action, repeats, _seq in repeats_of(hub_pool))
+    assert len(firsts) + counted == 4 * reads_per_thread
+    first_seqs = {item.seq for item in firsts}
+    assert all(seq in first_seqs for _action, _repeats, seq in repeats_of(hub_pool))
+    assert status(hub_pool)["waiting"] == 0
+    with hub_pool.connection() as connection:
+        assert verify_chain(connection).ok
 
 
 def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
