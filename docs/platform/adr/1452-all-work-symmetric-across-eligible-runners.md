@@ -43,7 +43,8 @@ Every path of the hub that gives a device work, and what this decision does with
     A child bound to its parent (a test workgroup's shared VM, a dedicated Mac) stays as before.
   - Amended by [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) (gap V5, rule E-92): the first placement of a child takes the first usable candidate with room in the one order of every candidate (`placement.order`: the strain, then this order).
     The parent's device is judged like any other, with no tie-break and no check of its own; without a usable eligible device that has room no device is named and the child waits or is denied (`placement.Waits`).
-    The attempt after a refusal and a child that waited take the same order and still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
+    The attempt after a refusal takes the same order at its creation; the sweep places it and a child that waited by the scheduler's order (`choose`, which differs from `placement.order` only when every device is strained).
+    Both still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
 - Path: a move of ADR-631 off a short device and the queue moves of ADR-953 and ADR-1284 (`capacity.room.plan`, `pick`)
   - Now: the targets in the occupancy order; the moves themselves and their rules are unchanged.
 - Path: a central image build (`centralbuilds.store.device_for`)

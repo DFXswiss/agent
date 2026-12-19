@@ -244,8 +244,8 @@ def waiting_reason(
         return CAPACITY_EXHAUSTED
     if eligible:
         return DEVICE_OUTDATED
-    decision = choose(candidates, now=now)
-    return decision.reason if isinstance(decision, NoPlacement) else CAPACITY_EXHAUSTED
+    # nothing eligible: the scheduler's decision over the same candidates is a `NoPlacement` with its reason
+    return cast(NoPlacement, choose(candidates, now=now)).reason
 
 
 def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:

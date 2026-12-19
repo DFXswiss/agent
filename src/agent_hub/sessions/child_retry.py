@@ -45,7 +45,7 @@ eligible device had room, and no full or ineligible device is named instead) is 
 `fitting`, with one difference of protocol: it is no attempt, so its device needs `capacity.move` (it takes a remote
 child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
 parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
-nothing starts it. It too never goes to its parent's device (above).
+nothing starts it, and the sweep ends it `stopped` (`orphaned`). It too never goes to its parent's device (above).
 """
 
 from __future__ import annotations
@@ -275,6 +275,15 @@ WAITING_SQL = (
 def _waiting(connection: Connection, session_id: UUID | str) -> tuple[str, bool, bool, bool] | None:
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     return None if row is None else (str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]))
+
+
+def orphaned(connection: Connection, session_id: UUID | str) -> bool:
+    """A first child that waits since its registration (no attempt) whose `subagent.request` is no longer `accepted`
+    or `executing`: its parent's device no longer waits for it and nothing would start it, so the sweep ends it
+    (`agent_hub.scheduler.reschedule`) instead of leaving it `requested` - which would keep its parent's task busy
+    (`agent_hub.operations.remote.busy`) and list it to the parent's device for a request that is gone."""
+    found = _waiting(connection, session_id)
+    return found is not None and not found[1] and not found[3]
 
 
 def candidates(

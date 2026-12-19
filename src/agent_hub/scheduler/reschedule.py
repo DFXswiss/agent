@@ -14,7 +14,10 @@ of landing on the one with the lowest score: with a device the session is placed
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
 device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
-device, room for a child, the subagent setting); without one it waits on and its task is left as it is. Each session
+device, room for a child, the subagent setting); without one it waits on and its task is left as it is. So does a first
+child that waits since its registration (rule E-92, `agent_hub.operations.placement.Waits`; its device needs
+`capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start it, so the
+hub ends it `stopped` (`child_retry.orphaned`), which also releases its parent's task. Each session
 is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
 that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
@@ -31,10 +34,11 @@ from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry
+from agent_hub.sessions.derive import STOPPED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
-from agent_hub.sessions.transitions import SessionRow, lock_session
+from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 
 _WAITING_FROM = (
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id IS NULL AND s.state = 'requested'"
@@ -81,38 +85,61 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             session = cast(SessionRow, lock_session(connection, session_id))
             if task.state == "closed" or session.device_id is not None or session.state != "requested":
                 continue
-            # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held)
-            occupancy.lock(connection)
-            found = load.candidates(connection, wg, now, online_seconds)
-            owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
-            # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
-            runtime = load.runtime_of(connection, task_id)
-            running = load.with_runtime(connection, owned, runtime)
-            # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
-            running = load.with_model(connection, running, load.task_model(connection, task_id))
-            # a child's attempt after a refusal for capacity: never on its parent's device, and only a placement
-            # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
-            child = child_retry.candidates(connection, session_id, running, now)
-            decision: Decision
-            if child is not None:
-                decision = choose(child, now=now) if child else load.without_device(connection, wg)
-                if isinstance(decision, Placement):
-                    child_retry.place(connection, task, session_id, UUID(decision.device_id), now=now, effects=effects)
-                    placed += 1
+            if child_retry.orphaned(connection, session_id):
+                # a first child that waited for a device and whose `subagent.request` ended meanwhile: no device will
+                # ever start it, so the hub ends it, as a waiting child of an ended parent (rule E-92,
+                # `agent_hub.sessions.child_retry.orphaned`)
+                hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
             else:
-                pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
-                # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
-                avoid = health.avoided(connection, session_id)
-                if owned and not running:
-                    decision = load.no_runtime(cast(str, runtime))
-                elif pick:
-                    decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
-                else:
-                    decision = load.without_device(connection, wg)
-                if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
-                    continue
-                place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
-                if isinstance(decision, Placement):
-                    placed += 1
+                placed += _one(
+                    connection, task, session_id, wg, now=now, online_seconds=online_seconds, effects=effects
+                )
         effects.flush()
     return placed
+
+
+def _one(
+    connection: Any,
+    task: TaskRow,
+    session_id: UUID,
+    wg: UUID,
+    *,
+    now: datetime,
+    online_seconds: int,
+    effects: Effects,
+) -> int:
+    """Place one waiting session whose task and session rows the caller holds (module docstring); 1 when it got a
+    device."""
+    task_id = task.id
+    # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held)
+    occupancy.lock(connection)
+    found = load.candidates(connection, wg, now, online_seconds)
+    owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
+    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
+    runtime = load.runtime_of(connection, task_id)
+    running = load.with_runtime(connection, owned, runtime)
+    # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
+    running = load.with_model(connection, running, load.task_model(connection, task_id))
+    # a child's attempt after a refusal for capacity, or a first child that waits since its registration: never on its
+    # parent's device, and only a placement (`agent_hub.sessions.child_retry`); waiting changes nothing of its task
+    child = child_retry.candidates(connection, session_id, running, now)
+    decision: Decision
+    if child is not None:
+        decision = choose(child, now=now) if child else load.without_device(connection, wg)
+        if isinstance(decision, Placement):
+            child_retry.place(connection, task, session_id, UUID(decision.device_id), now=now, effects=effects)
+            return 1
+        return 0
+    pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
+    # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
+    avoid = health.avoided(connection, session_id)
+    if owned and not running:
+        decision = load.no_runtime(cast(str, runtime))
+    elif pick:
+        decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
+    else:
+        decision = load.without_device(connection, wg)
+    if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
+        return 0
+    place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
+    return 1 if isinstance(decision, Placement) else 0

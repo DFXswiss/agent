@@ -236,17 +236,26 @@ def test_without_room_anywhere_the_child_waits_and_starts_once_a_device_has_room
     assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(1,)]
 
 
-def test_a_waiting_child_whose_request_ended_is_never_started(ops: Ops) -> None:
-    """No start without its request: a first child that waits is placed only while its `subagent.request` lives."""
-    _task, parent = ops.session()
+def test_a_waiting_child_whose_request_ended_is_never_started_and_ends(ops: Ops) -> None:
+    """No start without its request: a first child that waits is placed only while its `subagent.request` lives; once
+    the request ended the sweep ends the child `stopped`, so it no longer keeps its parent's task busy, and the
+    parent's device sees its end."""
+    task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=0.5, low=True)
     operation, answer = ops.decide(parent, SUBAGENT)
     child = str(answer["child_session_id"])
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) == "remote_child"
     ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
     _capacity(ops, ops.scene.other_device, children=3)
     jobs.sweep(ops.hub.app.state.hub)
-    assert _waiting(ops, child)[0] is None
+    assert ops.desk.rows("SELECT state, device_id FROM hub.session WHERE id = %s", child) == [("stopped", None)]
+    with ops.hub.pool.connection() as connection:
+        assert remote.busy(connection, task) is None
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["state"] == "stopped"
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) == [("working",)]
 
 
 def test_a_waiting_child_ends_with_its_parent(ops: Ops, published: MemoryPublisher) -> None:
