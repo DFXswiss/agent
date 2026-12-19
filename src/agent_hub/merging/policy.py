@@ -190,7 +190,10 @@ def hands_over() -> bool:
     (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
     shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
     (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
-    section 5), which every process of the hub knows alike, whether it runs the executor's job or not."""
+    section 5), which every process of the hub knows alike, whether it runs the executor's job or not. These are the
+    global conditions; per link, auto-merge hands over only for an organization the merge writer can write for now
+    (`hand_over_orgs`, read once per report from memory) and a judged workgroup (`automerge.store._writable`,
+    `_judged`)."""
     return _HandOver.on
 
 
