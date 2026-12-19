@@ -46,7 +46,7 @@ What existed before this decision:
 - Access to a repository is a decision of the organization (the owner's clarification of 2026-12-19): a grant is a person's permission for a repository of the form `owner/name` (else `request_invalid` `/repo`), and it is used only within the organization's authorized scope, which every request and the executor check (section 2).
   No list of repositories or tenants in the merge path or its schema decides (migration `20261219110644_merge_repo_scope`).
   The organization's scope is the set of repositories the hub keeps for it, listed and coordinated; the reader of ADR-1137 keeps that set, today the core repositories of its inventory `pulls/core_repos.json` for the one organization of its connection (`AGENT_HUB_CORE_REPOS_ORG`).
-  Deriving the set from the organization's own installation, and a token ask that names the organization, are the shared provider's and the reader's later work; until then no second organization holds a coordinated repository.
+  Deriving the set from the organization's own installation is the shared provider's and the reader's later work; until then no second organization holds a coordinated repository.
 - A release base (`staging`, `main`) is an explicit release route: a grant for it is set only with `release: true`, and a grant with `release: true` names only a release base.
   A request into a release base needs a release grant of its own; a grant for `develop` never covers it.
 - Only an admin of the organization sets and revokes a grant (`org:admin`), never a session (`403 mode_needs_instruction`); the admin's hosted orchestrator acts for its admin ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).

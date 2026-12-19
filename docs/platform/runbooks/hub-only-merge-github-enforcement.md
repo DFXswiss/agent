@@ -7,7 +7,9 @@ The Triage migration, the update-only rulesets, the bypass clean-up and the outa
 The owner's mandate: the hub alone coordinates and carries out every normal merge, releases included, in `agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and the private API repository.
 The internal repository stays outside hub-only merges: it works with direct pushes to `main` and has no CI (the orchestrator's decision of 2026-12-18 within the owner's order of that day, recorded here).
 That exclusion is the organization's decision, held by its configuration: no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
-The organization's own kept and coordinated scope decides what the hub may merge (ADR-1660 section 1), never a list in the code: a repository the hub does not keep for the organization, or that is unlisted or not coordinated, is refused, and the tables of ADR-1660 grant nothing by themselves.
+The organization's own kept and coordinated scope decides what the hub may merge (ADR-1660 section 1), never a list in the code: the owner's clarification of 2026-12-19 removes a hardcoded repository list as the authorization decision and keeps the fail-closed protections until the isolation is verified.
+The fail-closed refusal stays, enforced by that scope: a repository the hub does not keep for the requesting organization, listed and coordinated, and an unknown one are refused at the request, at `enqueue_automatic`, at the hand-over and by the executor's revalidation before every write.
+Today that scope is the reader's inventory for the one organization, the same repositories as before; the tables of ADR-1660 grant nothing by themselves.
 This public text names the private repositories only by their role.
 It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
 It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).
@@ -73,9 +75,9 @@ How the isolation is achieved (the owner's clarification of 2026-12-19):
 
 - Access to a repository is a decision of the organization, never of repository code: the trusted hub grants it from the organization's own GitHub connection or installation and its authorized repository scope, within the workgroup's restrictions and the user's permissions.
 - DEV and STG are isolated by their own organization configuration and identities: no organization of DEV or STG holds a DFX installation, connection or credential, and their test organizations reach only authorized synthetic fixtures.
-- No hardcoded list of DFX repositories, no tenant or organization name and no host or environment test in code is an authorization decision; lists of core repositories such as `core_repos.json` grant nothing, a list that refuses what it does not name is only one of the fail-closed checks below, and the read-only inventory tool above is no gate.
+- No hardcoded list of DFX repositories, no tenant or organization name and no host or environment test in code is an authorization decision; lists of core repositories such as `core_repos.json` grant nothing, a check that refuses what is not authorized is only one of the fail-closed checks below, and the read-only inventory tool above is no gate.
 - The owner list `REAL_OWNERS` of `agent_runner.github.approval_policy` (ADR-871, addendum of 2026-12-19) refuses a policy by owner name and environment; it is such a fail-closed check, and whether it stands against this clarification is open for the owner.
-- No other organization is denied as a whole by this rule, and the existing fail-closed checks stay until the isolation is verified.
+- No other organization is denied as a whole by this rule, and the existing fail-closed checks stay until the isolation is verified: the hub's merges keep refusing every repository outside the requesting organization's kept and coordinated scope (above), which took over the refusal of the removed list.
 
 So "the hub" below is always the production hub, and every step of this runbook that names the App or a real repository is a step of production.
 
