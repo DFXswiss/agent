@@ -25,10 +25,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 96 rows (recounted by #1732 from the route table) - 30 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 66 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
-- Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
+- Measured per request: 97 rows (recounted by #1734 from the route table) - 33 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 64 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Partly measured: 24 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5); since #1734 `POST /v1/device/notices/{id}` is the violation [V24](#v24)).
 - Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
+- Since #1734: `PUT /v1/me/settings` and `PUT /v1/subscriptions/{id}` are the violation [V25](#v25) and `POST /v1/device/notices/{id}` (until then partly measured in [P4](#p4)) the violation [V24](#v24), because GitHub's runners measured requests over 100 ms on develop 82805c81; only `PUT /v1/tasks/{task}/model` still holds in M51.
+- A call with a request or statement over 100 ms measured on CI or a work VM is a violation with its figures, never held, until a run of CI measures it within the bound, also when a repair is merged.
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
@@ -544,6 +546,27 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - State: a violation, because requests over 100 ms were measured on the release runners (above); the figures of #1615, #1624 and #1650 are from work VMs, so the entry stays until a run on the release runners shows that the call holds.
 - Repair: in part #1615 (the workgroup's candidates read once per admission) and #1624 (the partial indexes of the pending and release marks); a run on the release runners decides.
 
+### V24
+
+- Call: `POST /v1/device/notices/{id}` with the outcome `delivered` of a coordinator job reported again (the volume of [P4](#p4), `tests/platform/hub/coordinator/test_coordinator_timing.py`).
+- Cells over 100 ms: warm, on GitHub's runners in platform-runner run 50408601991 (develop 82805c81, job 155529333199, 2026-12-18): 1 of 200 requests, 114.0 ms, its `COMMIT` 105.2 ms in the service's log.
+- Until #1734 the route was partly measured in [P4](#p4) only, although that request was over the bound.
+- Cause: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
+- Repair: #1724 (merged 2026-12-19) answers the repetition from the route's read without the lock; on one 4-core work VM durable commits 1 → 0, WAL median 520 → 0 B, statements 13 to 14 → 11 to 12, slowest 27.5 → 5.7 ms (figures in [P4](#p4)).
+- The repair is not measured on CI yet: the call stays a violation until the job `timing` of `platform-runner` measures it within the bound.
+- Measured: 2026-12-18 by GitHub's runners in the run above (the CI figure); the repair's figures by #1724 on a work VM with 4 cores.
+
+### V25
+
+- Call: `PUT /v1/me/settings` (15 live sessions of the owner) and `PUT /v1/subscriptions/{id}` (a credential store, 15 live sessions), with every session held (the volume of [M51](#m51), `tests/platform/hub/urgency/test_timing_held.py`).
+- Cells over 100 ms: warm, on GitHub's runners in platform-runner run 50408601991 (develop 82805c81, job 155529333235, 2026-12-18), 30 requests each, median and slowest: settings 86.6 and 145.2 ms, credential store 103.5 and 133.5 ms.
+- The same run measured `PUT /v1/tasks/{task}/model` (5 live sessions) at 51.3 and 58.0 ms, which stays held in [M51](#m51), and `POST /v1/device/outbox` at 109.9 and 122.1 ms, which is the violation [V2](#v2).
+- Until #1734 both calls were held in [M51](#m51), on the figures of a work VM that runs about 1.3 to 1.6 times faster than GitHub's runners.
+- Cause: the request made the per-session model access decisions of the owner's live sessions itself, about 144 and 174 statements per request (M51); each request makes one necessary durable commit (the setting or credential with its audit row).
+- Repair: #1673 (open on 2026-12-19) moves those decisions after the answer (`agent_hub.models.pending`); on its head 47aaeb21 the settings request made about 30 statements and one durable commit on a 4-core work VM (measured by #1734 with `pg_walinspect`).
+- The repair is not merged and not measured on CI: both calls stay violations until the job `timing` measures them within the bound.
+- Measured: 2026-12-18 by GitHub's runners in the run above (the CI figures); the repair's statements and commits by #1734 on a work VM with 4 cores.
+
 ## Held
 
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
@@ -999,6 +1022,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The tests bind every measured call to 100 ms since #1663 (`_bound` of `tests/platform/hub/urgency/test_timing.py`); CI's timing job has not run them on the head yet.
 - GitHub's runners ran the base 1.3 to 1.6 times slower than this VM, so the slowest head figures (settings 68.7 and outbox change 65.3 ms on 419fc61, credential store 70.4 ms on fd6ed9b) leave no margin at the upper factor.
 - The ID is M51 since #1678: #1663 had written this entry under M49, which #1660 had taken first, and #1668 takes M50.
+- Since #1734 the settings and the credential store are the violation [V25](#v25): platform-runner run 50408601991 (develop 82805c81) measured them at 145.2 and 133.5 ms on GitHub's runners; the task model (slowest 58.0 ms there) still holds here.
 
 ### M50
 
@@ -1102,6 +1126,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Rule 5 of the guard: 1.9, 1.8, 1.2; 1.5, 1.4, 0.9; 5.3, 4.8, 1.1; `facts.read` with the guard's orders 5.7, 5.6, 4.2; 3.8, 3.6, 2.9; 4.3, 4.2, 3.1, without them 5.2, 5.2, 4.0; 3.9, 3.8, 3.1; 4.4, 4.0, 2.5.
 - `facts.lock_pulls` of the woken task: 1.3, 1.2, 0.5; 0.7, 0.6, 0.3; 0.6, 0.6, 0.3; `_CANDIDATES` in the same runs 2.2, 2.1, 1.2; 1.5, 1.5, 1.1; 1.5, 1.5, 1.0, so this VM was again somewhat slower for the unchanged statement, and every statement stays far below 100 ms.
 - On develop 82805c81 (platform-runner run 50408601991, job 155529333199, GitHub's runners) one of 200 requests of the coordinator's repeated `delivered` took 114.0 ms, its `COMMIT` 105.2 ms: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
+- Since #1734 the route is the violation [V24](#v24) for that request; the figures below are of a work VM and do not lift it until CI measures the call within the bound.
 - #1724 answers a repeated `delivered` from the route's read when the job's `delivered_at` is set (it is set once and never cleared), without the lock; a first report still decides under the lock.
 - Before and after #1724 on one 4-core work VM with PostgreSQL 16 (`tests/platform/hub/coordinator/test_coordinator_timing.py`, WAL read with `pg_walinspect`), per repeated `delivered`: durable commits 1 → 0, WAL median 520 B (one `Heap LOCK` record and the commit) → 0 B, statements 13 to 14 → 11 to 12; slowest, p99 and median 27.5, 5.7, 4.0 → 5.7, 4.8, 3.2 ms.
   The other paths are unchanged: a first `delivered` keeps its one commit (row lock, update and audit), `held` and the GET write nothing.
@@ -1458,7 +1483,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | GET | `/v1/device/notices` | device | plain | partly measured [P4](#p4) |
-| POST | `/v1/device/notices/{id}` | device | plain | partly measured [P4](#p4) |
+| POST | `/v1/device/notices/{id}` | device | plain | violation [V24](#v24) |
 | POST | `/v1/device/operations` | device | plain | holds [M31](#m31) |
 | POST | `/v1/device/orchestrator-pairings` | device | plain | not measured |
 | POST | `/v1/device/outbox` | device | plain | open, section 5; violation [V2](#v2) |
@@ -1570,7 +1595,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/quotas` | browser | plain | not measured |
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
-| PUT | `/v1/me/settings` | browser | plain | holds [M51](#m51) |
+| PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
@@ -1744,7 +1769,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/stream` | browser | stream | open, section 5 |
 | DELETE | `/v1/subscriptions/{id}` | browser | plain | not measured |
 | GET | `/v1/subscriptions/{id}` | browser | plain | not measured |
-| PUT | `/v1/subscriptions/{id}` | browser | plain | open, section 5; holds [M51](#m51) |
+| PUT | `/v1/subscriptions/{id}` | browser | plain | open, section 5; violation [V25](#v25) |
 | GET | `/v1/subscriptions/{id}/limits` | browser | plain | not measured |
 | GET | `/v1/support/releases` | browser | plain | not measured |
 | POST | `/v1/tasks` | browser | plain | violation [V7](#v7) |
