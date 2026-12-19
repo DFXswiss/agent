@@ -74,16 +74,12 @@ class Guarded:
     async def send(self, message: bytes | str) -> None:
         try:
             await self.raw.send(message)
-        except StreamBroken:
-            raise
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
 
     async def recv(self) -> bytes | str:
         try:
             return await self.raw.recv()
-        except StreamBroken:
-            raise
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
 
@@ -138,9 +134,7 @@ async def receive(socket: Socket, timeout: float | None = None) -> tuple[bytes, 
     """The next record as `(kind, body)` (`StreamBroken` for a text message, an empty one or the socket's end)."""
     try:
         message = await (socket.recv() if timeout is None else asyncio.wait_for(socket.recv(), timeout))
-    except (TimeoutError, Exception) as error:
-        if isinstance(error, asyncio.CancelledError):
-            raise
+    except Exception as error:  # a silent peer (`TimeoutError`) or the socket's end; a cancel passes
         raise StreamBroken(type(error).__name__) from None
     if not isinstance(message, bytes) or not message:
         raise StreamBroken("record_invalid")
