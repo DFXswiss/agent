@@ -17,7 +17,8 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - `run cancel`: the source's cancel of a live attempt;
 - `run admission, every target booked full`: every other device books a move that leaves it no room, so every one is
   weighed with its bookings (no cut after `starts.WEIGHED`) and the ticket waits `busy`;
-- `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`.
+- `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
+- `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`.
 """
 
 from __future__ import annotations
@@ -250,6 +251,12 @@ def _measure(
             answers[f"run report {event}"].append(str(response.json()["state"]))
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_PLATFORM)
+
+    # the desired state of the caller (121 sessions of its own, the section `run_placements` among every other one)
+    # and of the target that took the attempts of the report phase
+    at_hub("device state, caller", lambda _index: str(caller.get("/v1/device/state").status_code))
+    reporter_client = fleet.client(reporter)
+    at_hub("device state, target", lambda _index: str(reporter_client.get("/v1/device/state").status_code))
 
     cancelled: list[dict[str, Any]] = []
     at_hub(

@@ -1551,7 +1551,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Report `accepted` 2.3 and 1.3, `alive` 1.4 and 1.2, `started` 1.7 and 1.4, `ended` 1.6 and 1.4; cancel 1.9 and 1.6.
 - Admission with every other target booked full (every target weighed) 10.0 and 8.9; admission without an eligible device (`ineligible`) 6.6 and 5.9.
 - No request and no statement of these calls over 100 ms.
-- Not measured: the WebSocket `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` up to its accept (one statement before it), and the cold page cache.
+- `GET /v1/device/state` with the section `run_placements` at the same volume: the caller (121 sessions of its own) slowest 51.4 and 56.4 ms in two runs, median 35.0 and 35.6; a target 22.8 and 24.1, median 12.1 and 11.8.
+- The WebSocket `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` up to its accept, recorded by the hub's own timing (`Timings.request`) in `tests/platform/hub/stream/test_run_placed_end_to_end.py` on the scene of that test (not at the volume above): slowest 2.8 ms of 16; before its accept it reads the attempt by its primary key (one statement, `store.of_target_or_source`).
+- In the same end-to-end runs: `POST /v1/device/work-start` (kind `run`) slowest 18.6 ms, report 7.8 ms, `GET /v1/device/state` 37.1 ms.
+- Once in one of three runs of the volume test, a statement of the hub's background task `read_log` (`agent_hub.audit.readwait.chain_all`, not changed by #1776, fed by the read audit of the device states) took 246.7 ms; it did not recur in the next run and is not explained here.
+- Not measured: the cold page cache.
 - Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
 - Measured: 2026-12-19 by #1776 on its branch; the ID is M59 since develop gave M58 to the former second M57.
 
@@ -2030,7 +2034,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
 | POST | `/v1/device/run-placements/cancel` | device | plain | holds [M59](#m59) |
 | POST | `/v1/device/run-placements/report` | device | plain | holds [M59](#m59) |
-| WEBSOCKET | `/v1/device/run-placements/{placement}/stream/{phase}/{role}` | device | websocket | not measured |
+| WEBSOCKET | `/v1/device/run-placements/{placement}/stream/{phase}/{role}` | device | websocket | holds [M59](#m59) |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
 | GET | `/v1/device/state` | device | plain | violation [V1](#v1) |
