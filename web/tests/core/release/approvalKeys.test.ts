@@ -289,10 +289,68 @@ describe('the key list', () => {
       { rp_id: RP, approval_passkeys: [{ ...key, created_at: 'today' }] },
       { rp_id: RP, approval_passkeys: [{ ...key, name: 'mine' }] },
       { rp_id: RP, approval_passkeys: Array.from({ length: 21 }, () => key) },
+      { rp_id: RP, approval_passkeys: 'none' },
+      { rp_id: RP, approval_passkeys: [{ ...key, credential_id: '' }] },
+      { rp_id: RP, approval_passkeys: [{ ...key, credential_id: b64uEncode(new Uint8Array(1024)) }] },
     ];
     for (const body of bad) {
       expect(await codeOf(() => approvalKeysOf(body))).toBe('header_invalid');
     }
+  });
+
+  it('checks every member of the options and of the excluded keys', () => {
+    const descriptor = { type: 'public-key', id: 'a2V5' };
+    const ok = (options: Record<string, unknown>) => approvalCreationOptions(options, RP);
+    const { attestation: _a, excludeCredentials: _e, ...minimal } = hubOptions();
+    expect(ok(minimal).excludeCredentials).toEqual([]);
+    expect(
+      ok({ ...hubOptions(), authenticatorSelection: { residentKey: 'required', userVerification: 'required' } })
+        .authenticatorSelection,
+    ).toEqual({ residentKey: 'required', requireResidentKey: true, userVerification: 'required' });
+    const transports = ok({ ...hubOptions(), excludeCredentials: [{ ...descriptor, transports: ['usb', 'hybrid'] }] });
+    expect(transports.excludeCredentials![0]!.transports).toEqual(['usb', 'hybrid']);
+    expect(ok({ ...hubOptions(), excludeCredentials: [descriptor] }).excludeCredentials![0]!.transports).toBeUndefined();
+    const bad: unknown[] = [
+      null,
+      [],
+      { ...hubOptions(), timeout: 60000 },
+      { ...hubOptions(), pubKeyCredParams: { type: 'public-key', alg: -7 } },
+      { ...hubOptions(), authenticatorSelection: null },
+      { ...hubOptions(), authenticatorSelection: { residentKey: 'required', userVerification: 'required', x: 1 } },
+      {
+        ...hubOptions(),
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required', requireResidentKey: false },
+      },
+      { ...hubOptions(), excludeCredentials: {} },
+      { ...hubOptions(), excludeCredentials: Array.from({ length: 21 }, () => descriptor) },
+      { ...hubOptions(), excludeCredentials: [null] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, name: 'x' }] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, type: 'password' }] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, id: '' }] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, id: b64uEncode(new Uint8Array(1024)) }] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, transports: 'usb' }] },
+      { ...hubOptions(), excludeCredentials: [{ ...descriptor, transports: ['carrier-pigeon'] }] },
+    ];
+    for (const options of bad) {
+      expect(() => approvalCreationOptions(options, RP)).toThrow(CryptoError);
+    }
+  });
+
+  it('refuses a register/begin answer that is no object', async () => {
+    const { hub, auth, request, login } = await signedIn();
+    hub.override.set(BEGIN, () => null);
+    expect(await codeOf(() => enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]))).toBe(
+      'header_invalid',
+    );
+    hub.override.set(BEGIN, () => ({ ceremony_id: 7, options: hubOptions() }));
+    expect(await codeOf(() => enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]))).toBe(
+      'header_invalid',
+    );
+    hub.override.set(FINISH, () => null);
+    hub.override.delete(BEGIN);
+    expect(await codeOf(() => enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]))).toBe(
+      'header_invalid',
+    );
   });
 
   it('rebuilds the checked options and asks a roaming authenticator only on another device', () => {

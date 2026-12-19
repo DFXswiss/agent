@@ -131,7 +131,7 @@ export function ApprovalKeys({ onCount }: { readonly onCount?: (count: number) =
       data-testid="release.keys"
       data-status={load.kind}
       data-count={count ?? ''}
-      data-step={step ?? 'done'}
+      data-step={load.kind !== 'ready' ? '' : (step ?? 'done')}
     >
       {load.kind === 'loading' && (
         <p role="status" className="text-sm text-gray-700" data-testid="release.keys.loading">
