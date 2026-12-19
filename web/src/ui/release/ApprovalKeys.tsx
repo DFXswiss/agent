@@ -21,9 +21,12 @@ import {
   type KeyPlace,
   loadApprovalKeys,
   releaseKeyCount,
+  MAX_KEYS,
   REQUIRED_KEYS,
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
+import { OverviewList } from '../calm/Overview';
+import type { RowProps } from '../lists/WindowedList';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -39,36 +42,55 @@ type Load =
 const QUIET =
   'inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-/** The technical data of the keys, for an operator; closed by default. */
+/** One key of the operator details with its number in the person's list. */
+interface NumberedKey {
+  readonly key: ApprovalKey;
+  readonly n: number;
+}
+
+/** One row of the operator details: the key's number, its fingerprint and its allowed-signers line. */
+function KeyRow({ item }: RowProps<NumberedKey>) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="font-semibold">{t('release.keys.item', { n: item.n })}</span>
+      <code className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="release.keys.fingerprint">
+        {item.key.fingerprint}
+      </code>
+      <code
+        className="select-all font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
+        data-testid="release.keys.line"
+      >
+        {item.key.line}
+      </code>
+    </div>
+  );
+}
+
+const numberedKey = (item: NumberedKey): string => item.key.credentialId;
+const keyAttributes = (item: NumberedKey) => ({
+  'data-credential': item.key.credentialId,
+  'data-fingerprint': item.key.fingerprint,
+});
+
+/** The technical data of the keys, for an operator; closed by default. Every active approval key of the person (at
+ *  most `MAX_KEYS`, the hub's `PER_USER`) is one row of the shared list. */
 function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
   const { t } = useI18n();
+  const items = keys.map((key, index): NumberedKey => ({ key, n: index + 1 }));
   return (
     <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <p>{t('release.keys.allowlist')}</p>
-        {/* at most two keys matter here, each a block of its own: no list markup (the shared lists are for rows) */}
-        <div className="flex min-w-0 flex-col gap-2">
-          {keys.map((item, index) => (
-            <div
-              key={item.credentialId}
-              className="flex min-w-0 flex-col gap-1"
-              data-testid="release.keys.item"
-              data-credential={item.credentialId}
-              data-fingerprint={item.fingerprint}
-            >
-              <span className="font-semibold">{t('release.keys.item', { n: index + 1 })}</span>
-              <code className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="release.keys.fingerprint">
-                {item.fingerprint}
-              </code>
-              <code
-                className="select-all font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
-                data-testid="release.keys.line"
-              >
-                {item.line}
-              </code>
-            </div>
-          ))}
-        </div>
+        <OverviewList
+          items={items}
+          getKey={numberedKey}
+          Row={KeyRow}
+          label={t('release.keys.details')}
+          limit={MAX_KEYS}
+          rowAttributes={keyAttributes}
+          testId="release.keys.list"
+        />
       </div>
     </Disclosure>
   );

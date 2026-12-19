@@ -68,11 +68,17 @@ describe('the two key steps', () => {
     // the operator's details: closed until asked for
     const details = screen.getByTestId('release.keys.details');
     expect(details).toHaveAttribute('data-open', 'false');
-    expect(screen.queryAllByTestId('release.keys.item')).toHaveLength(0);
+    expect(screen.queryAllByTestId('release.keys.list.item')).toHaveLength(0);
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
     expect(details).toHaveAttribute('data-open', 'true');
     expect(details).toHaveTextContent('Creating a key does not allowlist it.');
-    expect(screen.getAllByTestId('release.keys.item')).toHaveLength(2);
+    // the shared list of the calm building blocks, one row per key with its number, fingerprint and line
+    const rows = screen.getAllByTestId('release.keys.list.item');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Approval key 1');
+    expect(rows[1]).toHaveTextContent('Approval key 2');
+    expect(new Set(rows.map((row) => row.getAttribute('data-fingerprint'))).size).toBe(2);
+    expect(rows[0]!.getAttribute('data-credential')).toBe(made.hub.users.get(made.userId)!.approvalKeys![0]!.id);
     expect(counts).toEqual([0, 1, 2]);
     expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(2);
   });
