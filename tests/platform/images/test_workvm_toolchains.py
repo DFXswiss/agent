@@ -141,7 +141,8 @@ def test_a_toolchain_other_than_the_pin_stops_the_build(tmp_path: Path, fault: d
 
 def python_bin(tmp_path: Path, downloads: tuple[str, ...]) -> Path:
     """A fake `python3 -m venv` whose pip records every call and its requirements file, downloads `downloads` and
-    builds a wheel of each source distribution; the venv's python is the real one."""
+    builds a wheel of each source distribution; the venv's python is the real one. Every file pip writes is writable
+    by others (0666), so only the block's `chmod -R go-w` makes the result read-only."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "pip.log"
@@ -151,9 +152,11 @@ def python_bin(tmp_path: Path, downloads: tuple[str, ...]) -> Path:
         'args=("$@"); for i in "${!args[@]}"; do\n'
         '  case "${args[$i]}" in\n'
         f'    -r) echo "requirements: $(tr "\\n" " " <"${{args[$((i + 1))]}}")" >>{log} ;;\n'
-        "    -d) for f in " + " ".join(downloads) + '; do : >"${args[$((i + 1))]}/$f"; done ;;\n'
+        "    -d) for f in " + " ".join(downloads) + '; do : >"${args[$((i + 1))]}/$f";'
+        ' chmod 0666 "${args[$((i + 1))]}/$f"; done ;;\n'
         '    -w) for s in "${args[@]}"; do case $s in *.tar.gz) n=$(basename "$s" .tar.gz);'
-        ' : >"${args[$((i + 1))]}/$n-py3-none-any.whl" ;; esac; done ;;\n'
+        ' : >"${args[$((i + 1))]}/$n-py3-none-any.whl"; chmod 0666 "${args[$((i + 1))]}/$n-py3-none-any.whl" ;;'
+        " esac; done ;;\n"
         "  esac\n"
         "done\n"
     )
