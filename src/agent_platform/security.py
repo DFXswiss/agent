@@ -7,6 +7,8 @@
   `null`, unknown).
 - `passkey remove --id`: `DELETE /v1/passkeys/{id}` (the hub refuses the last one with `last_passkey`).
 - `passkey add`: a passkey needs the user's authenticator, so the tool opens the settings page in the user's browser.
+- `release keys`: the user's registered approval keys of the one-step release (ADR-1821, `GET /v1/me/approval-passkeys`)
+  with the fingerprint and allowed-signers line the web client computes (`web/src/core/release/approvalKeys.ts`).
 - `recovery new`: draws a recovery code, seals the identity for the recovery slot with its `KEK_rec` and replaces
   the slot (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`; the agent's signed request is the proof the
   web client gets from a passkey assertion). The code is printed once (`secret_fields`). It needs the user's identity:
@@ -33,6 +35,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from typing import Any
@@ -117,6 +120,57 @@ def passkey_list(account: Account) -> dict[str, Any]:
         if isinstance(item, dict) and isinstance(item.get("credential_id"), str)
     ]
     return {"passkeys": passkeys, "recovery_code": recovery_code_exists(account)}
+
+
+RELEASE_KEYS_REQUIRED = 2
+"""The approval keys a release needs: two distinct ones (ADR-1821)."""
+APPROVAL_KEYS_MAX = 20
+SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
+NS_PRD = "dfx-deploy-prd"
+
+
+def _ssh_string(raw: bytes) -> bytes:
+    return len(raw).to_bytes(4, "big") + raw
+
+
+def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
+    """One approval key of `GET /v1/me/approval-passkeys` with its fingerprint and allowed-signers line, as the web
+    client computes them (`web/src/core/deploy/sshsig.ts`, `agent_hub.deploy.sshsig`); a malformed key is refused."""
+    if not isinstance(item, dict) or set(item) != {"credential_id", "public_key", "created_at"}:
+        raise unverified("response_invalid")
+    credential, public, created = item["credential_id"], item["public_key"], item["created_at"]
+    if not (isinstance(credential, str) and is_b64u(credential) and 0 < len(b64u_decode(credential)) <= 1023):
+        raise unverified("response_invalid")
+    if not (isinstance(public, str) and is_b64u(public) and isinstance(created, str)):
+        raise unverified("response_invalid")
+    point = b64u_decode(public)
+    if len(point) != 65 or point[0] != 0x04:
+        raise unverified("response_invalid")
+    blob = _ssh_string(SK_ECDSA) + _ssh_string(b"nistp256") + _ssh_string(point) + _ssh_string(rp_id.encode("ascii"))
+    encoded = base64.b64encode(blob).decode("ascii")
+    fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
+    line = f'<principal> namespaces="{NS_PRD}" {SK_ECDSA.decode("ascii")} {encoded}'
+    return {"credential_id": credential, "created_at": created, "fingerprint": fingerprint, "line": line}
+
+
+def release_keys(account: Account) -> dict[str, Any]:
+    """`release keys`: the user's registered approval keys of the one-step release (ADR-1821), each with its public
+    fingerprint and allowed-signers line for the operators, and how many distinct keys count towards the two a release
+    needs. Registering a key needs the person's authenticator (the web client's two steps); registered is not
+    allowlisted: an operator adds the line on the target by hand."""
+    body = account.call("GET", "/v1/me/approval-passkeys")
+    if not isinstance(body, dict) or set(body) != {"rp_id", "approval_passkeys"}:
+        raise unverified("response_invalid")
+    rp_id, items = body["rp_id"], body["approval_passkeys"]
+    if not (isinstance(rp_id, str) and 0 < len(rp_id) <= 253 and rp_id.isascii() and rp_id.isprintable()):
+        raise unverified("response_invalid")
+    if " " in rp_id or not isinstance(items, list) or len(items) > APPROVAL_KEYS_MAX:
+        raise unverified("response_invalid")
+    keys = [_approval_key(item, rp_id) for item in items]
+    if len({key["credential_id"] for key in keys}) != len(keys):
+        raise unverified("response_invalid")
+    registered = min(len({key["fingerprint"] for key in keys}), RELEASE_KEYS_REQUIRED)
+    return {"keys": keys, "registered": registered, "required": RELEASE_KEYS_REQUIRED}
 
 
 def passkey_remove(account: Account, credential_id: str) -> dict[str, Any]:
@@ -316,6 +370,10 @@ def _passkey_add(account: Account, args: Any, context: Context) -> dict[str, Any
     return passkey_add(account, context.environ)
 
 
+def _release_keys(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return release_keys(account)
+
+
 def _recovery_new(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return recovery_new(account, context.environ)
 
@@ -384,6 +442,16 @@ def register(tree: Tree) -> None:
         example="agent-platform passkey add",
         words="passkey hinzufügen anmeldeschlüssel neu register new security key",
         then="agent-platform passkey list",
+    )
+    group = tree.group("release", "the one-step production release of DFXswiss/agent (ADR-1821)")
+    tree.command(
+        group,
+        "keys",
+        _release_keys,
+        "your registered approval keys with fingerprint and allowed-signers line (registering one needs your"
+        " authenticator in the web client; registered is not allowlisted)",
+        example="agent-platform release keys",
+        words="freigabeschlüssel release approval keys fingerprint allowlist produktion",
     )
     group = tree.group("recovery", "the recovery code")
     tree.command(

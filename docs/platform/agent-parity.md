@@ -460,7 +460,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: release-keys-list
   - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
-  - Command: `api GET /v1/me/approval-passkeys` (the registered approval keys with their public points; the fingerprints and lines are computed from them)
+  - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
   - State: done
 - Action: release-keys-add
   - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
