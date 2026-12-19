@@ -133,7 +133,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. `hub.urgency_hold` (hub migration `20261214121724_urgency_hold`), one row per hold of a session: `id`, `session_id`, `task_id`, `org_id` (plain IDs, no foreign key), `urgency` (`low`, `normal`, `high`), `threshold` (percent), `variant`, `free_percent` and `measured_at` of the figure at the hold, and `held_at`.
    At its end the row gets `released_at`, `release_cause` and `release_percent` (the figure at the end, null where the hub read none).
    At most one open row per session (the unique index `urgency_hold_open` over `session_id` where `released_at` is null).
-2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait` and `ended` (the session ended).
+2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait`, `ended` (the session ended) and, since [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6, `open_pull` (the task works on an open pull request waiting for no person, with `open_pull_guard` on).
 3. The rows are never deleted (rule E-66): the writer may select, insert and set the end of a row.
    The job `urgency.sweep` ends the open holds of sessions that ended every 60 s (cause `ended`, no figure), whatever the switch says.
    It ends each hold with one `UPDATE ... RETURNING` and audits and counts only the holds it ended itself: a hold the periodic review released in between is neither audited nor counted again.

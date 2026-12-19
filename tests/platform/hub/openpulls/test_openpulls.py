@@ -262,6 +262,47 @@ def test_a_second_report_of_a_delivery_waits_for_the_first_and_writes_nothing(op
     assert _steps(ops, task) == ["notice", "delivered"]
 
 
+def _counted(ops: Ops, repo: str, now: datetime) -> store.Step:
+    """One count of the pull request's head (`store._record`, kind `no_task`) in a transaction of its own."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        found = store.read_pull(connection, UUID(repo), NUMBER)
+        assert found is not None
+        return store._record(connection, found, store.NO_TASK, now)
+
+
+def test_two_passes_that_count_one_head_at_once_count_it_once(ops: Ops) -> None:
+    """ADR-1517 section 6, "Counted": a second pass that read the head uncounted while the first had not committed
+    waits on the unique index `core_pull_order_once` and then counts nothing (`ON CONFLICT DO NOTHING`) - one order
+    and one audit row."""
+    now = _now(ops)
+    repo = _pull(ops, str(uuid7()))  # a link to a task the hub does not know: no responsible task
+    waiting = (
+        "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database()"
+        " AND wait_event_type = 'Lock'"
+    )
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        with ops.hub.pool.connection() as first, first.transaction():
+            found = store.read_pull(first, UUID(repo), NUMBER)
+            assert found is not None
+            counted = store._record(first, found, store.NO_TASK, now)
+            assert counted == store.Step("left", why="no_task", recorded="no_task")
+            second = executor.submit(_counted, ops, repo, now)
+            deadline = time.monotonic() + 30
+            while ops.desk.rows(waiting) == [(0,)]:  # the second pass waits on the unique index
+                assert time.monotonic() < deadline
+                assert not second.done()
+                time.sleep(0.01)
+        assert second.result(timeout=30) == store.Step("left", why="no_task")
+    finally:
+        executor.shutdown()
+    assert _orders(ops, repo) == [("no_task", None, HEAD, False)]
+    [(pull_id,)] = ops.desk.rows("SELECT id::text FROM hub.core_pull WHERE repo_id = %s", repo)
+    assert ops.desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = %s AND target_id = %s", store.AUDIT, pull_id
+    ) == [(1,)]
+
+
 def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     """Rule: the responsible task is closed - the hub reopens it with a new main session of the reason
     `platform_open_pull` (which takes over undelivered prompts), and its notice goes to that session once its start
