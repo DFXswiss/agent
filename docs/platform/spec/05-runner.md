@@ -6137,8 +6137,9 @@ of any other session is answered `refused` and logged (`relay_refused`).
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/export`
   - Request → Response: `{}` → `{pairing_id, files}` (the tool's state directory, relative path → b64u, at most 64 files and 1 MiB); `state_conflict` unless the session's orchestrator is claimed, `unavailable` when the state cannot be read (ADR-320 §4)
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/import`
-  - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`), serves the tool and reloads the agent when idle;
+  - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`; created when a fresh VM has none, through opened descriptors that follow no link), serves the tool and reloads the agent once between turns;
     only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged
+  - Running here, also for keys, handover and the Telegram routes: `working`, `idle`, or a main session whose agent resumed its conversation and waits in its terminal without a prompt (`prompt_delivering` after a wake without input - `terminal_wake`, `telegram_wake`, `platform_wake` -, which the runner reports `idle`; ADR-320 §4); a true start waiting for its first prompt is not running
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`
   - Request → Response: `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`);
     the tool's refusals as in §17.8 item 3 (ADR-706)
@@ -6209,7 +6210,7 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`.
 Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
-claim (the reload once idle, then every launch of the claimed session, also its resume after a pause in the same VM;
+claim (the reload once between turns - `idle`, or resumed and waiting in its terminal -, then every launch of the claimed session, also its resume after a pause in the same VM;
 the route answers while the session starts or runs); Claude Code never starts the tool.
 In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and every command its user may run, but

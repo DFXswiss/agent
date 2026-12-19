@@ -136,6 +136,16 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ("cat <<< `pytest`", "pytest"),
         ('jq . <<< "$json"\necho `pytest`', "pytest"),
         ("echo $((1<<2))\necho `npm test`", "npm test"),
+        # Review 2 of #1606: a `#` right after a substitution or a line continuation inside a word is no comment
+        ("echo $(true)#`pytest`", "pytest"),
+        ("echo a\\\nb#`pytest`", "pytest"),
+        # Review 1 of #1848: a process substitution inside a word runs as well
+        ("echo a<(echo `pytest`)", "pytest"),
+        ("x=<(echo `npm test`)", "npm test"),
+        ("echo a<(true)#`pytest`", "pytest"),
+        # Review 2 of #1848: a process substitution inside a word without a backtick, and one closing inside quotes
+        ("echo a<(pytest)", "pytest"),
+        ('echo "a $(cd web && (npm test)) b"', "npm test"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
 )
@@ -187,6 +197,15 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
         'echo "\\`npm test\\`"',
         'echo "\\$(pytest)"',
         "make build # `pytest` later",
+        # Review 2 of #1606: after a line continuation a `#` at the start of a word still starts a comment
+        "make build \\\n# `pytest` later",
+        "make build \\\n  # `npm test`",
+        # Review 2 of #1848: a here-document inside a substitution is text, also with a `)` in a line of it
+        "notes=$(cat <<'EOF'\n1) build\n2) run `pytest` in the test VM\nEOF\n)",
+        # Review 2 of #1848: the same inside double quotes, the usual form of a commit message
+        "git commit -m \"$(cat <<'EOF'\nFix the parser.\n1) run `pytest` in the test VM\nEOF\n)\"",
+        # a `)` that closes a sub-shell ends a word, so a `#` after a blank is a comment
+        "(cd web && npm run build) # `pytest` later",
         "cat <<'EOF' > notes.md\nrun `pytest` and $(npm test)\nEOF",
         # arithmetic and a here-string are no command
         'echo "$((1 + 2))"',

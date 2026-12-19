@@ -114,7 +114,7 @@ The owner decided on 2026-12-17 (option A), in the owner's words:
   The supervision names a pull request only for a task with a link that moved its head, and the hub deletes no link (E-66), so rule 5 reads the rows of the tasks of those links (index `core_pull_task_pull`, then `task_supervision_task`); no index over `heads` and no migration are needed.
 - The converse holds as well, because the supervision may wake after the guard: it waits for the reader, for an operation or for a quiet attention record, while the guard waits ten minutes after the turn end.
   While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for any task (`hub.core_pull_order`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
-  The supervision reads those orders by the index `core_pull_order_once` of `hub.core_pull_order`.
+  The supervision reads those orders by the index `core_pull_order_head` of `hub.core_pull_order` (`core_pull_order_once` until the amendment of ADR-1517 of 2026-12-19).
 - Both skips are per head: a new head is decided again by either, unless the other one already woke, escalated or ordered for that head.
 - With one switch off the other mechanism reads none of its rows and acts as it did alone, whatever rows exist; with both off nothing acts.
 - With one switch off neither mechanism takes the lock of a pull request (`PULL_LOCK`, below).
