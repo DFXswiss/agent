@@ -21,11 +21,12 @@ import psycopg
 import pytest
 
 from agent_hub.requests import store
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
     DEVICES,
     KIND,
+    SEEDED,
     estate,
     report,
     slowest,
@@ -41,6 +42,7 @@ from tests.platform.hub.credentials.test_device import (
     program_device,
 )
 from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_records as further
 
 
@@ -48,11 +50,12 @@ from tests.platform.hub.subscriptions import test_records as further
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any]
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     assert desk.put(writer, desk.record(writer, KIND, body=PROGRAM_LOGIN), 0).status_code == 200
     estate(desk, owner, _request(desk, writer, device))
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"
     figures: dict[str, float] = {}
@@ -87,11 +90,12 @@ def test_the_second_programs_login_and_record_answer_within_100_ms_at_production
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_100_ms(
-    desk: Desk, owner: psycopg.Connection[Any]
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     assert desk.put(writer, desk.record(writer, further.KIND), 0).status_code == 200
     estate(desk, owner, _request(desk, writer, device))
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"
     found = slowest(lambda: status(client.get(path, extensions=NO_CONTRACT), 404))

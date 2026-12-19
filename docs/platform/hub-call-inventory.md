@@ -24,8 +24,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 559 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 93 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 66 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
+- Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 96 rows (recounted by #1729 from the route table) - 29 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 67 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
 - Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
 - Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
@@ -35,6 +35,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Since #1660: the eight routes of merge grants, merge requests and the merge freeze hold as [M49](#m49).
+- Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
@@ -497,6 +498,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: none yet (a pull request of its own, ADR-1191 section 6).
 - Measured: 2026-12-17 by #1393, with the method of [M27](#m27).
 
+### V22
+
+- Call: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` of a queued request and `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` of an open grant, each with its audit row, at the volume of [M49](#m49).
+- Cells over 100 ms: warm, on GitHub's runners in platform-runner run 50408601991 (develop 82805c81, job 155529333235, 2026-12-18): the cancel 2 of 200 requests, 178.3 and 182.0 ms (median 10.3 ms), its `COMMIT` 171.5 ms in the service's log; the revoke 1 of 200, 110.6 ms.
+- Until #1729 both were held in [M49](#m49) (slowest 3.2 ms each, measured by #1660 on a work VM).
+- Cause: each makes exactly one durable commit, and it is necessary - the request's update and its audit row; the replay nonce's commit writes an unlogged table and waits for no flush of its own.
+- A request over the bound waited for a stall of the runner disk's flush of that one commit.
+- Measured by #1729 on one 4-core work VM with PostgreSQL 16 (`pg_walinspect`): the cancel 18 to 19 statements and 2,816 B of WAL (median), the revoke 20 to 21 statements and 2,344 B; slowest, p99 and median 9.4 / 7.1 / 4.5 ms and 6.1 / 6.0 / 4.1 ms.
+- #1729 removes the durable commit of their repetitions that change nothing ([M49](#m49)); the commit of a change stays, so these figures stay as they are.
+- Repair: none yet (a pull request of its own, ADR-1191 section 6).
+
 ## Held
 
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
@@ -903,6 +915,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The device monitoring's count (`starts.waiting`, the fleet's `work_starts`) took 0.3 ms for the caller on the same estate.
 - Release suites run 50292134000 (staging a0be4251, x86_64 runner): the admissions with move measured 64 to 77 ms and one of them 149.4 ms; run 50208265573 up to about 121 ms.
 - #1615 reads the workgroup's candidates once per admission (the plan of a move took them a second time): medians on a work VM with 4 cores 58.8 to 38.2 ms with grant, 62.2 to 40.4 ms with move.
+- Over the bound before #1615, as its text names: about 121 ms in run 50208265573, and part 14 failed in both attempts of run 50267049231; the job `timing` runs about 1.5 times slower on the x86_64 release runners than on the work VM below (step 13 of parts 4 and 10: 269 s and 178 s against 196 s and 115 s).
+- Cause found by #1615: `starts._admit` read the workgroup's candidates (`load.inputs` -> `load.candidates`), and the plan of a move (`room.plan` -> `load.elsewhere` -> `load.inputs`) read the same rows again in the same transaction; a profile of the 63 admissions of the test showed 125 reads of about 19 ms each, roughly 38 ms of an admission of 56 to 62 ms.
+- Figures of #1615, 20 calls per path, max / median at the hub in ms, before (staging a97edc83) and after (head 47da1990): grant 63.8/58.8 and 40.8/38.2, move 79.7/62.2 and 57.1/40.4, targets booked full 67.7/61.9 and 47.3/41.0.
+- Disk never here but later elsewhere 32.2/28.0 and 28.9/24.8, disk impossible 30.3/26.8 and 31.5/25.1, grant with the pool's disk 34.8/26.1 and 33.5/23.6.
+- Measured: by #1615 (head 47da1990, its Review 1 of 2026-12-18) at the hub in `tests/platform/hub/capacity/test_work_start_timing.py` with the CI command of the job `timing`, before and after on the same work VM with 4 cores (aarch64).
 - #1624 adds the partial indexes `session_device_pending` and `session_release_requested` (migration `20261218125813_admission_pending_and_release_marks`): the candidates' read took 10.2 ms (29,079 buffers) and the count of a source's releases 5.0 ms (1,926 sessions read) in a move.
 - After #1624, on the same VM (develop 845034a3 before, with #1615): medians 34.1 to 29.2 ms with grant, 39.2 to 33.7 ms with move, 39.6 to 33.9 ms booked full; the slowest move 74.4 to 55.1 ms (the first try, which asks the release); the candidates' read 6.0 ms (9,056 buffers).
 - #1650 takes the audit lock before the task and session rows and those rows `SKIP LOCKED` (the deadlocks of 2026-12-18, `starts`, "Lock order"); before, a start that met a writer under the audit lock deadlocked and answered `503` after PostgreSQL's deadlock timeout (1,003.7 ms in the database in `test_work_start_locks.py` on develop e1de2001).
@@ -946,6 +963,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 - Since #1687 the writes of grants and the freeze also check the merge manager, and the two reads answer `can_manage`; the same test on #1687's head, on a work VM with 2 cores: slowest 11.3 ms (a new grant), every other route at most 7.7 ms.
+- Since #1729 the cancel of a queued request and the revoke of an open grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81); their repetitions below stay held here.
+- A repetition that changes nothing still wrote: the cancel of an ended request, the revoke of a revoked grant and a freeze with the state it has took their row `FOR UPDATE` before they found nothing to change, a durable commit of a row lock alone.
+- #1729 answers them from a read without a lock; only a change is locked and read again (one statement more for it), so a row changed between the two reads is kept.
+- Before and after #1729 (the test's rows `(repeated)` and `(unchanged)`), durable commits, WAL (median), statements and slowest / p99 / median in ms follow.
+- Cancel of an ended request: 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 6.2 / 5.3 / 3.0 → 4.8 / 4.7 / 2.7.
+- Revoke of a revoked grant: 1 → 0, 520 → 0 B, 15 to 16 → 15 to 16, 4.2 / 4.2 / 3.0 → 6.5 / 5.9 / 2.8.
+- The same freeze again: 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 5.3 / 5.3 / 3.4 → 4.8 / 4.7 / 2.9.
+  The changing calls keep their one commit and WAL, with one statement more: cancel 9.4 / 7.1 / 4.5 → 6.9 / 6.8 / 4.1, revoke 6.1 / 6.0 / 4.1 → 6.8 / 6.7 / 4.2, freeze 7.0 / 6.8 / 4.5 → 9.2 / 8.2 / 4.7.
 
 ### M51
 
@@ -1091,6 +1116,10 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Measured 2026-12-18 with the same test on one 2-core work VM with PostgreSQL 16, three runs, slowest, p99 and median in ms.
 - Rule 5 of the guard: 1.9, 1.8, 1.2; 1.5, 1.4, 0.9; 5.3, 4.8, 1.1; `facts.read` with the guard's orders 5.7, 5.6, 4.2; 3.8, 3.6, 2.9; 4.3, 4.2, 3.1, without them 5.2, 5.2, 4.0; 3.9, 3.8, 3.1; 4.4, 4.0, 2.5.
 - `facts.lock_pulls` of the woken task: 1.3, 1.2, 0.5; 0.7, 0.6, 0.3; 0.6, 0.6, 0.3; `_CANDIDATES` in the same runs 2.2, 2.1, 1.2; 1.5, 1.5, 1.1; 1.5, 1.5, 1.0, so this VM was again somewhat slower for the unchanged statement, and every statement stays far below 100 ms.
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333199, GitHub's runners) one of 200 requests of the coordinator's repeated `delivered` took 114.0 ms, its `COMMIT` 105.2 ms: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
+- #1724 answers a repeated `delivered` from the route's read when the job's `delivered_at` is set (it is set once and never cleared), without the lock; a first report still decides under the lock.
+- Before and after #1724 on one 4-core work VM with PostgreSQL 16 (`tests/platform/hub/coordinator/test_coordinator_timing.py`, WAL read with `pg_walinspect`), per repeated `delivered`: durable commits 1 → 0, WAL median 520 B (one `Heap LOCK` record and the commit) → 0 B, statements 13 to 14 → 11 to 12; slowest, p99 and median 27.5, 5.7, 4.0 → 5.7, 4.8, 3.2 ms.
+  The other paths are unchanged: a first `delivered` keeps its one commit (row lock, update and audit), `held` and the GET write nothing.
 
 ### P5
 
@@ -1808,13 +1837,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
-| POST | `/v1/workgroups/{wg}/merge-grants/{grant}/revoke` | browser | plain | holds [M49](#m49) |
+| POST | `/v1/workgroups/{wg}/merge-grants/{grant}/revoke` | browser | plain | violation [V22](#v22) |
 | GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M34](#m34) |
 | POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M35](#m35) |
 | POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M36](#m36) |
 | GET | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
-| POST | `/v1/workgroups/{wg}/merge-requests/{request}/cancel` | browser | plain | holds [M49](#m49) |
+| POST | `/v1/workgroups/{wg}/merge-requests/{request}/cancel` | browser | plain | violation [V22](#v22) |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |

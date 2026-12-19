@@ -323,6 +323,24 @@ describe('unsupported browser', () => {
     expect(await missingFeatures({ ...full, crypto: {} })).toEqual(['x25519', 'ed25519']);
   });
 
+  it('runs both key probes at once and names each failing one', async () => {
+    const pending: ((key: CryptoKey) => void)[] = [];
+    const names: string[] = [];
+    const held = {
+      generateKey: vi.fn((algorithm: { name: string }) => {
+        names.push(algorithm.name);
+        if (algorithm.name === 'Ed25519') return Promise.reject(new Error('not supported'));
+        return new Promise<CryptoKey>((resolve) => pending.push(resolve));
+      }),
+    } as unknown as SubtleCrypto;
+    const asked = missingFeatures({ ...full, crypto: { subtle: held } });
+    // the second probe starts before the first one answers (each waits for the browser's crypto)
+    await Promise.resolve();
+    expect(names).toEqual(['X25519', 'Ed25519']);
+    pending.forEach((resolve) => resolve({} as CryptoKey));
+    expect(await asked).toEqual(['ed25519']);
+  });
+
   it('lists the missing features and the supported browsers', () => {
     const { rerender } = render(
       <I18nProvider value={createI18n('de')}>
