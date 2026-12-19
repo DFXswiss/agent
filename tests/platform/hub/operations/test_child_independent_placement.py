@@ -169,12 +169,19 @@ def test_a_workgroup_of_one_device_never_lets_a_child_wait(placed: Any) -> None:
 
 def test_eligible_devices_that_take_no_remote_child_are_named_as_the_reason(placed: Any) -> None:
     """The only eligible device has room but its runner takes no remote child, and the parent's device is full:
-    nothing is named, the reason says why (`device_outdated`)."""
+    nothing is named, the reason says why (`device_outdated`). A third, current device that is not eligible now (no
+    score) could take the child later, so it waits; without that device nothing could ever start it, so the request
+    is denied (`routable` False)."""
     full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
     other = device(ULTRA, studio(), 90)
-    assert placed(STUDIO, full, other, outdated=(ULTRA,)) == placement.Waits("capacity_exhausted", routable=True)
+    later = replace(device(MINI, studio(), 10), load=None)
+    waits = placement.Waits("capacity_exhausted", routable=True)
+    assert placed(STUDIO, full, other, later, outdated=(ULTRA,)) == waits
     stale = replace(device(STUDIO, studio(), 10), load=None)
-    assert placed(STUDIO, stale, other, outdated=(ULTRA,)) == placement.Waits("device_outdated", routable=True)
+    outdated = placement.Waits("device_outdated", routable=True)
+    assert placed(STUDIO, stale, other, later, outdated=(ULTRA,)) == outdated
+    assert placed(STUDIO, full, other, outdated=(ULTRA,)) == placement.Waits("capacity_exhausted", routable=False)
+    assert placed(STUDIO, stale, other, outdated=(ULTRA,)) == placement.Waits("device_outdated", routable=False)
 
 
 def test_protocol_compatibility_is_the_only_difference_of_the_parents_device(placed: Any) -> None:
