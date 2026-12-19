@@ -287,7 +287,8 @@ def test_an_image_archive_out_of_its_bounds_is_refused(
 
 def test_an_opening_out_of_form_is_refused(tmp_path: Path) -> None:
     served = channel(tmp_path, order("upload"))
-    for body in (b"not json", b'{"transfer": {}}', json.dumps({"other": 1}).encode()):
+    deep = b"[" * 20_000  # nested deeper than the JSON parser goes: a bad request, never an exception
+    for body in (b"not json", b'{"transfer": {}}', json.dumps({"other": 1}).encode(), deep):
         with pytest.raises(builds.Refused, match=archive.REQUEST_INVALID):
             served.open_image(BUILD, DEVICE, 1, body, sig(kind=archive.IMAGE, body=body))
     big = b"x" * (archive.OPEN_BYTES + 1)

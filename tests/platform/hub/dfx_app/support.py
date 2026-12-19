@@ -163,6 +163,8 @@ class GitHub:
             listed = [{"full_name": f"{login}/{name}"} for name in names]
             return httpx.Response(200, json={"total_count": len(listed), "repositories": listed})
         status, answer, headers = self.answers.get((request.method, path), (200, {}, {}))
+        if isinstance(answer, bytes):
+            return httpx.Response(status, content=answer, headers=headers)
         return httpx.Response(status, json=answer, headers=headers)
 
     installation_id: int = INSTALLATION

@@ -22,7 +22,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.config import ConfigError, load_config
-from agent_hub.dfx_app import boundary, jobs, shared
+from agent_hub.dfx_app import boundary, jobs, shared, socket_key
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppError, DfxAppProvider
 from tests.platform.hub.conftest import hub_environ
@@ -285,6 +285,17 @@ def test_a_key_in_the_environment_stops_the_start_without_naming_it(value: str) 
             assert value not in str(raised.value)
 
 
+def test_the_reader_app_and_the_one_app_are_never_configured_together(key: rsa.RSAPrivateKey) -> None:
+    environ = _environ(
+        AGENT_HUB_GITHUB_APP_ID="42",
+        AGENT_HUB_GITHUB_APP_INSTALLATION_ID="77",
+        AGENT_HUB_GITHUB_APP_KEY=b64(key),
+    )
+    with pytest.raises(ConfigError, match="no parallel credentials") as raised:
+        load_config(environ)
+    assert b64(key)[60:120] not in str(raised.value)
+
+
 def test_no_repository_list_enters_the_provider(key: rsa.RSAPrivateKey) -> None:
     """The core repository list is an inventory: an alias mapping changes nothing of the scope, which the
     organization's installation decides (ADR-1759 section 1)."""
@@ -368,6 +379,39 @@ def test_a_failed_delivery_leaves_every_use_refused_with_its_reason_and_is_tried
     assert raised.value.code == "delivery_unavailable"
     assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 0
     assert caplog.text.count("dfx_app.delivery refused") == 2
+
+
+def test_a_trickled_delivery_times_out_in_the_job_and_the_next_pass_takes_the_key(
+    key: rsa.RSAPrivateKey, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The socket read runs only in the job `dfx_app.verify`: a service that trickles its answer ends that pass with
+    `delivery_timeout` at the answer's one deadline, and the next pass takes the key without a restart."""
+    caplog.set_level(logging.INFO)
+    github = GitHub()
+    original = shared.build
+
+    def build(config: Any, pool: Any, **_options: Any) -> DfxAppProvider | None:
+        return original(
+            config,
+            pool,
+            fetch=lambda path: socket_key.fetch(path, timeout=0.3),
+            binding=Bindings(),
+            transport=httpx.MockTransport(github.handler),
+            clock=lambda: github.clock[0],
+        )
+
+    monkeypatch.setattr(shared, "build", build)
+    answer = f"AGENT_HUB_DFX_APP_KEY={b64(key)}\n".encode()
+    with serve(answer, trickle=0.02) as path:
+        loaded = load_config(_environ(socket=str(path)))
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 0
+    assert "dfx_app.delivery refused code=delivery_timeout" in caplog.text
+    assert shared.current() is None
+    with serve(answer) as path:
+        loaded = load_config(_environ(socket=str(path)))
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 1
+    assert shared.current() is not None
+    assert b64(key)[60:120] not in caplog.text
 
 
 def test_without_a_provider_every_role_is_refused_not_configured() -> None:

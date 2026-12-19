@@ -5,8 +5,10 @@ GitHub installation, never from repository code, an environment name or a host n
 this module, with the organization it acts for.
 
 - **The installation of an organization** (`Installation`): the organization-owned GitHub installation the hub holds
-  for one organization. Today a hub holds at most one: the App of `AGENT_HUB_GITHUB_APP_*` (ADR-1137 section 2),
-  provisioned for the organization `AGENT_HUB_CORE_REPOS_ORG`. `installation_for(org_id)` answers it for that
+  for one organization. Today a hub reads with at most one, for the organization `AGENT_HUB_CORE_REPOS_ORG`: the
+  installation that organization chose for the one App of DFX Agent (`AGENT_HUB_DFX_APP_*`, its role `reader`,
+  ADR-1759 section 7), else the reader App of `AGENT_HUB_GITHUB_APP_*` (ADR-1137 section 2) with its provisioning
+  record; the start refuses both at once. `installation_for(org_id)` answers the reader App's installation for that
   organization and None for every other one: an organization without an installation on this hub gets nothing read or
   written for it, and the hub keeps running.
 - **The authorized scope** (`Scope`): the intersection of what the organization's installation reaches as GitHub
@@ -373,36 +375,75 @@ class _Process:
     scope: Scope | None = None
 
 
+def _provider_installed() -> frozenset[str] | None:
+    """What the installation the organization chose for the one App of DFX Agent reaches, as GitHub reports it to the
+    process's provider (`DfxAppProvider.installed_repositories`); None while the key has not arrived from the secrets
+    socket or GitHub gives no answer (the scope stays unknown or keeps its last answer)."""
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+
+    provider = shared.current()
+    return None if provider is None else provider.installed_repositories()
+
+
+def _shared_reader(config: Any) -> bool:
+    """Whether the hub reads through the one App of DFX Agent (`AGENT_HUB_DFX_APP_*` with its organization, ADR-1759
+    section 7): the reader App of ADR-1137 is then never configured (no parallel credentials)."""
+    return getattr(config, "dfx_app", None) is not None and getattr(config, "core_repos_org", None) is not None
+
+
 def _made(config: Any) -> None:
-    """Make the installation and its scope of `config` (once per configuration: a hub process has one)."""
+    """Make the installation and its scope of `config` (once per configuration: a hub process has one): the reader
+    App's installation of the provisioning record, else the installation the organization chose for the one App."""
     with _Process.lock:
         if _Process.config is config:
             return
         installation = installation_of(config)
         _Process.installation = installation
-        _Process.scope = (
-            None if installation is None else Scope(installation.org_id, InstalledRepositories(installation))
-        )
+        if installation is not None:
+            _Process.scope = Scope(installation.org_id, InstalledRepositories(installation))
+        elif _shared_reader(config):
+            _Process.scope = Scope(str(config.core_repos_org), _provider_installed)
+        else:
+            _Process.scope = None
         _Process.config = config
 
 
-def scope_of(context: Any) -> Scope | None:
-    """The scope of this hub's installation, None without one."""
-    _made(context.config)
+def scope_for(config: Any) -> Scope | None:
+    """The scope of the installation this hub reads with (`client_for`), None without one."""
+    _made(config)
     return _Process.scope
 
 
-def client_of(context: Any) -> GitHubApp | None:
-    """A scoped App client of this hub's installation (module docstring), None without one: every job of the hub that
-    reads GitHub takes its client here and nowhere else. Each job keeps its own (one per event loop), and all share
-    the installation's one scope; each job checks the organization it acts for with `Scope.permits` before it calls."""
-    _made(context.config)
+def scope_of(context: Any) -> Scope | None:
+    """`scope_for` of the context's configuration."""
+    return scope_for(context.config)
+
+
+def client_for(config: Any) -> GitHubApp | None:
+    """A scoped read client of the installation this hub reads with (module docstring), None without one: every job of
+    the hub that reads GitHub takes its client here and nowhere else (`agent_hub.pulls.reader.app_of`). With the one
+    App of DFX Agent it is the provider's role `reader` (`dfx_app.scoped_reader.ScopedReaderApp`, ADR-1759 section 7),
+    None until the key arrived from the secrets socket, so the caller asks again at its next pass; else the reader App
+    of the provisioning record at its API. Each job keeps its own (one per event loop), and all share the one scope;
+    each job checks the organization it acts for with `Scope.permits` before it calls."""
+    _made(config)
     installation, scope = _Process.installation, _Process.scope
-    if installation is None or scope is None:
+    if scope is None:
         return None
+    if installation is None:
+        from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+        from agent_hub.dfx_app.scoped_reader import ScopedReaderApp  # noqa: PLC0415
+
+        provider = shared.current()
+        return None if provider is None else ScopedReaderApp(provider, scope.covers)
     from agent_hub.pulls.github_app import GitHubApp  # noqa: PLC0415 - the client module imports the configuration
 
     return GitHubApp(installation.credentials, api_url=installation.api_url, scope=scope.covers)
+
+
+def client_of(context: Any) -> GitHubApp | None:
+    """`client_for` of the context's configuration."""
+    return client_for(context.config)
 
 
 def refresh(context: Any, connection: Any) -> Scope | None:

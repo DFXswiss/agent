@@ -458,12 +458,28 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
 _state: dict[str, Reader | None] = {"reader": None}
 
 
+def app_of(config: Any) -> GitHubApp | None:
+    """The reader's client from the configuration: with the settings of the one App of DFX Agent
+    (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7) once the
+    job `dfx_app.verify` received the key from the secrets socket - None (`not_configured`) until then, never a wait for
+    the socket here -, else the reader App of ADR-1137 section 2 where its provisioning record admitted it, else None.
+    The hub never starts with both (no parallel credentials). Either is bound to the scope of the installation it reads
+    with (`agent_hub.github_access.client_for`, ADR-1778): a read outside it is refused `not_found` before a token."""
+    return github_access.client_for(config)
+
+
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the organization's installation the configuration
-    provisioned, with its scope (`agent_hub.github_access`, ADR-1778); without one it reads nothing."""
+    """The reader of this hub process, made from the configuration (`app_of`) with the scope of the installation it
+    reads with (`agent_hub.github_access`, ADR-1778) and kept once it has a client; while the one App's key has not
+    arrived, each pass gets a reader without a client (`not_configured`) and asks again; without any installation it
+    reads nothing."""
     found = _state["reader"]
     if found is None:
-        found = Reader(github_access.client_of(context), github_access.scope_of(context))
+        app = app_of(context.config)
+        scope = github_access.scope_of(context)
+        if app is None and getattr(context.config, "dfx_app", None) is not None:
+            return Reader(None, scope)
+        found = Reader(app, scope)
         _state["reader"] = found
     return found
 

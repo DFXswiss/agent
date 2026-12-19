@@ -35,7 +35,8 @@ This replaces the first version of this ADR in the same pull request, which keye
 ### 1. The organization's installation and scope (`agent_hub.github_access`)
 
 1. **Installation**: `installation_for(config, org)` answers the installation the hub holds for organization `org`, and None for every other organization.
-   Today a hub holds at most one, the App of `AGENT_HUB_GITHUB_APP_*` for `AGENT_HUB_CORE_REPOS_ORG`, at the API its record names (section 3).
+   Today a hub reads with at most one installation, for `AGENT_HUB_CORE_REPOS_ORG`: the one the organization chose for the one App of DFX Agent (`AGENT_HUB_DFX_APP_*`, its role `reader`, #1765), else the reader App of `AGENT_HUB_GITHUB_APP_*` at the API its record names (section 3); the start refuses both at once.
+   On the one App the scope's GitHub side is what the provider reads of its installation (`installed_repositories`), and the client is `dfx_app.scoped_reader.ScopedReaderApp`, which refuses a read outside the scope as the reader App's client does; `github_access.client_for` makes either, and `pulls.reader.app_of`, the glance and the central builds take it there.
 2. **Scope**: the intersection of what the installation reaches as GitHub reports it and what the organization lists.
    `InstalledRepositories` reads `GET /installation/repositories` with a token that may read metadata only, at most every 300 seconds and at most 1,000 repositories, outside every request and transaction, and keeps the answer in the process (a failed read keeps the last answer; before the first answer the scope is empty).
    `Scope.refresh(connection)` reads the organization's listed rows of `hub.core_repo` in one statement keyed by `org_id` (index `core_repo_org`) at the start of a job's pass ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
@@ -133,7 +134,7 @@ They cover the device's hub mismatch, no request to any other host, and the scop
 
 ## Consequences
 
-- PRD keeps its reader, builds and glance once its record and `AGENT_HUB_GITHUB_API_URL` are set and its installation reaches its listed repositories; without them its credential is not loaded (an operator step of the deploy).
+- PRD's reader, builds and glance read through the one App when `AGENT_HUB_DFX_APP_*` is set (#1765), in the scope of the installation the organization chose; with the reader App of `AGENT_HUB_GITHUB_APP_*` instead they read once its record and `AGENT_HUB_GITHUB_API_URL` are set, and without them its credential is not loaded (an operator step of the deploy).
 - PRD's merge executor and the auto-merge hand-over need only the shared provider and `AGENT_HUB_CORE_REPOS_ORG`, as on develop; they merge only repositories the provider's chosen installation reaches and the organization lists.
 - DEV and STG run every feature; with their own installation they read and write their own synthetic repositories, without one they read nothing.
 - A pull request that adds a GitHub path takes its client from `github_access.client_of`, checks the organization it acts for with `Scope.permits`, or binds its writer to it.
