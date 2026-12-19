@@ -12,7 +12,9 @@ import io
 import ipaddress
 import json
 import os
+import socket
 import ssl
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -609,3 +611,113 @@ def test_a_head_archive_the_device_cannot_trust_leaves_no_file(
 
     asyncio.run(run())
     assert not (tmp_path / "head").exists()
+
+
+# -- Review 2 of #1632 at c5e13e30 ------------------------------------------------------------------------------------
+
+
+def test_an_idle_connection_stops_no_other_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D2: the TLS handshake runs in the connection's own thread, bounded by `TIMEOUT_S`; `accept()` of the serving
+    thread never waits for a client. With one slot: a connection that sends nothing holds it until `TIMEOUT_S`, one
+    more that sends nothing is closed at once, and then a real client is served."""
+    monkeypatch.setattr(archive, "TIMEOUT_S", 1.0)
+    cert = tls_material(tmp_path / "tls")
+    server = archive.Server(channel(tmp_path), "127.0.0.1", 0, archive.tls_context(tmp_path / "tls"), limit=1)
+    server.start()
+    trust = ssl.create_default_context(cafile=str(cert))
+    idle = socket.create_connection(("127.0.0.1", server.port))
+    over = None
+    try:
+        time.sleep(0.2)  # the first one holds the slot
+        over = socket.create_connection(("127.0.0.1", server.port))
+        over.settimeout(5)
+        assert over.recv(1) == b""  # over the limit: closed without a handshake
+        time.sleep(1.5)  # the first one's handshake timed out: its slot is free
+
+        async def run() -> None:
+            async with httpx.AsyncClient(verify=trust, timeout=5) as client:
+                answer = await client.get(f"https://127.0.0.1:{server.port}/archive/v1/other")
+                assert (answer.status_code, answer.json()) == (400, {"error": archive.REQUEST_INVALID})
+
+        asyncio.run(run())
+    finally:
+        idle.close()
+        if over is not None:
+            over.close()
+        server.stop()
+
+
+def answer_of(seen: list[str], answer: bytes, answer_sig: str | None, part: Any) -> httpx.MockTransport:
+    """An executor whose opening answer carries `answer_sig` (None: no header) and whose parts and acknowledgements are
+    sealed and signed correctly (`part(request)` the sealed part), so only the answer's signature can refuse."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.method)
+        if request.method == "POST":
+            headers = {} if answer_sig is None else {archive.SIGNATURE_HEADER: answer_sig}
+            return httpx.Response(200, content=answer, headers=headers)
+        index = int(request.url.path.rsplit("/", 1)[1])
+        kind = archive.HEAD if request.method == "GET" else archive.IMAGE
+        sealed = part(request)
+        signed = handover.sign_part(
+            EXE.sig, executor=EXECUTOR, kind=kind, operation_id=BUILD, session_id=DEVICE, index=index, part=sealed
+        )
+        content = sealed if request.method == "GET" else b""
+        return httpx.Response(200, content=content, headers={archive.SIGNATURE_HEADER: signed})
+
+    return httpx.MockTransport(handler)
+
+
+def forged_answer_sig(answer: bytes, how: str) -> str | None:
+    """No signature, one of another key, or the executor's of another build's answer."""
+    if how == "missing":
+        return None
+    signer = Party().sig if how == "other key" else EXE.sig
+    operation = BUILD if how == "other key" else "01a27e33-0000-7000-8000-0000000000b2"
+    return handover.sign_answer(
+        signer, executor=EXECUTOR, kind="key", operation_id=operation, session_id=DEVICE, sealed=answer
+    )
+
+
+@pytest.mark.parametrize("how", ["missing", "other key", "other build"])
+def test_a_forged_head_opening_answer_is_refused_before_any_part(tmp_path: Path, how: str) -> None:
+    """D4: the opening answer is sealed correctly to the device and its part would pass; only the answer's signature
+    is not the executor's for this build, and the device asks for no part."""
+    data = b"x" * 10
+    header = builds.build_header(
+        kind=archive.HEAD, build_id=BUILD, device=DEVICE, size=10, parts=1, sha256=handover.digest(data)
+    )
+    key = handover.new_key()
+    item = handover.seal_key(DEV.keys.kem, header, DEVICE, key)
+    answer = json.dumps(
+        {"descriptor": {"bytes": 10, "parts": 1, "sha256": handover.digest(data)}, "key": b64u_encode(item)}
+    ).encode()
+    seen: list[str] = []
+    sealed = handover.seal_part(key, header, 0, data)
+    transport = answer_of(seen, answer, forged_answer_sig(answer, how), lambda request: sealed)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(builds.Refused, match=archive.SIGNATURE_INVALID):
+                await archive.fetch_head(client, peer(1), BUILD, 1, tmp_path / "head")
+
+    asyncio.run(run())
+    assert seen == ["POST"]
+    assert not (tmp_path / "head").exists()
+
+
+@pytest.mark.parametrize("how", ["missing", "other key", "other build"])
+def test_a_forged_image_opening_answer_is_refused_before_any_part(tmp_path: Path, how: str) -> None:
+    """D4: the device sends no part of the image archive after an opening answer the executor did not sign."""
+    answer = b'{"ok":true}'
+    seen: list[str] = []
+    transport = answer_of(seen, answer, forged_answer_sig(answer, how), lambda request: request.content)
+    (tmp_path / "image").write_bytes(IMAGE_DATA)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=transport) as client:
+            with pytest.raises(builds.Refused, match=archive.SIGNATURE_INVALID):
+                await archive.upload_image(client, peer(1), BUILD, 1, tmp_path / "image")
+
+    asyncio.run(run())
+    assert seen == ["POST"]
