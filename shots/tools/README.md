@@ -28,6 +28,7 @@ The data set is invented; nothing comes from production.
   Long pages are shot whole.
 - `pack.py shrink <dir>...`: 256-colour PNGs. `pack.py pair <app> <proto> <out> [names]`: app | prototype sheets.
 - `index.py <shots dir> <app sha> <develop sha> <prototype sha>`: `index.md`.
+- `ocr_check.py <dir>...`: reads every image with tesseract and lists text that looks like a secret or personal data (e-mail outside the example domains, keys, tokens, long hex or base64 runs, IBANs, phone numbers, IP addresses); exit code 1 on a finding.
 
 ## Commands
 
