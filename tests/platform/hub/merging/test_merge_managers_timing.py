@@ -477,6 +477,7 @@ def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, de
         scans = _audit_scans(plan["Plan"])
         assert {index for index, _rows, _loops in scans} == {"audit_org_target_newest"}, (name, plan)
         assert "audit_pkey" not in json.dumps(plan), (name, plan)
+        assert len(scans) == 2, (name, plan)  # noqa: PLR2004
         page, stats = scans  # the page's scan, then the window's size behind it (`target_window_statement`)
         if name == "scattered target":  # a full page: limit + 1 rows of the target, the window's size never read
             assert page[1:] == (201, 1), (name, scans)

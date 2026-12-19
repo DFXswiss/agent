@@ -74,6 +74,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
+- Since #1755: `GET /v1/orgs/{org}/audit` is the violation [V44](#v44) (one more row with a violation than the counts above): with the filter `target` a cold first execution took 422 ms in Review 2 of #1709.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1304,6 +1305,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - WORK-DISK (#1602) adds `work_starts` to every device row (`starts.waiting`, one grouped statement over the listed devices).
 - At the volume of [V43](#v43), 20 warm requests per run, two runs each, the slowest at the hub: 42.6 and 42.3 ms on develop ad2afe5 → 49.9 and 45.3 ms on 99e1c6a with 1,000 live waiting tickets spread over the devices (`test_runner_version_timing.py`), measured 2026-12-18 on a work VM with 4 cores.
 
+### V44
+
+- Call: `GET /v1/orgs/{org}/audit` with the filter `target` (until #1755 held in [M52](#m52)); its one statement `agent_hub.audit.query.target_window_statement`.
+- Cells over 100 ms: Review 2 of #1709 measured one first execution of 422 ms for a scattered target of 511 rows at 12,000,000 audit rows, directly after the bulk load, the target's pages not cached (work VM, PostgreSQL 16).
+- The same state again peaked at 9.6 ms; after a restart with the page cache dropped first executions took 21 to 60 ms.
+- The cause: the window read up to 2,000 of the target's rows from the table even when the page needed fewer, and on a cold cache every row of a scattered target is one random read of the table.
+- #1755 reproduced it at 12,120,001 rows on a work VM with 8 cores and PostgreSQL 16, cold (PostgreSQL restarted, page cache dropped), first execution on a new connection, base → #1755 in ms.
+- A target of 2,000 rows, each on its own page, with a member clause that matches nothing: 67.9 and 76.3 → 23.5 (1,899 → 476 pages read from disk, planning 4.4 ms).
+- Full pages of 200: a scattered target of 514 rows 27.5 → 15.8, an old one of 500 rows 24.5 → 15.7, the dense organization target 20.0 → 10.3, its leaf action (540 scattered rows) 30.1 → 15.9, behind a deep cursor 24.6 → 12.2.
+- Short pages that read the whole window: the group `org` 20.1 → 21.3, a member 21.5 → 17.2, a scattered target of 514 rows as a member 29.3 → 28.3.
+- With a 3 GiB write running beside it, the same cold cells stayed at 19 to 29 ms (base) and 10 to 19 ms (#1755); the 422 ms did not reappear on that disk.
+- Repair: #1755: the page takes the window's rows one by one and stops at `limit + 1`, the window's size is read only behind a short page, and `TARGET_SCAN` is 500.
+- So one request reads at most 500 of the target's rows from the table; the time of a cold request is that count times the disk's random read time.
+- The timing test asserts it right after its bulk load, before ANALYZE and VACUUM, on new connections; CI has not measured it yet, so the call stays a violation.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1618,6 +1634,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M52
 
+- Since #1755 `GET /v1/orgs/{org}/audit` with the filter `target` is the violation [V44](#v44) (a cold first execution of 422 ms); its figures below stay as measured, the three merge-manager routes hold.
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
@@ -2200,7 +2217,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention/summary` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/audit` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/audit` | browser | plain | violation [V44](#v44) |
 | GET | `/v1/orgs/{org}/audit/verify` | browser | plain | violation [V41](#v41) |
 | GET | `/v1/orgs/{org}/billing` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
