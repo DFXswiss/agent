@@ -28,7 +28,8 @@ What existed before this decision:
 
 - ADR-695 and ADR-1276: the hub decides auto-merge of a link and the watching device carries out the merge call with the organization's merge account.
 - ADR-1433: an admin's merge order lifts `not_eligible` for a person's pull requests into `develop`; no session merges; `staging` and `main` are never a base of an order.
-- ADR-1316 D-1: the hub held no GitHub write credential; P6 (the hub merges itself) waited for the owner, who decided it on 2026-12-18: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!" - the owner creates the hub's merge App and its key.
+- ADR-1316 D-1: the hub held no GitHub write credential; P6 (the hub merges itself) waited for the owner, who decided it on 2026-12-18: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
+  On 2026-12-19 the owner decided that the hub merges with the one existing App of DFX Agent, with no separate merge App (section 7).
 - ADR-1471: a base with a merge queue needs the hub's own enqueue, which waited for P6 as well (section 4 now does it).
 - Nothing let a person ask the hub for one merge, and nothing gave a person a scoped right to do so: a person with write on GitHub merged by hand.
 
@@ -69,7 +70,7 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub holds its merge App and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
 - With all four, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
   Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
@@ -144,11 +145,13 @@ What existed before this decision:
 ### 7. Staged behind safe defaults
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
-- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key).
-  The job wires the writer once at its first pass; without the three variables it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
-- It is the hub's one GitHub merge writer, and its merge App is the one merge credential: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
-  No other module of the hub holds a merge writer, a merge token or a variable of its own for one.
-- Only the hub's isolated installation holds the App's key; an installation token lives in the hub's memory for at most an hour and is never handed to a device, a session, a work VM, a log line or an answer.
+- Its writer is `agent_hub.merging.github_writer.AppWriter` with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of D-1 of ADR-1316).
+  It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, task #2218) for a token of exactly the request's repository and exactly the operation's permissions.
+  `READ` serves its reads, `WRITE` (`contents` and `pull_requests` write) the merge and the merge queue's mutations; never an installation-wide token, also not as a fallback.
+  The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
+- It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
+  No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging.
+- Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
 ## Consequences
@@ -156,7 +159,7 @@ What existed before this decision:
 - A person merges only through the hub and only what an admin granted them, at the head they saw.
 - Releases (`staging`, `main`) have an explicit route with grants of their own; nothing automatic reaches them.
 - Losing rights, a revoked grant, a moved head, a new policy version or a freeze stops a queued merge before its write.
-- Until the merge App's three variables are set and the switch is on, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
+- Until the shared provider is in place and the switches are on, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
 
 ## Alternatives considered
 

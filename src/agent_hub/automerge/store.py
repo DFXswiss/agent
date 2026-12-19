@@ -84,12 +84,12 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   settled from the pull request with the merge account (`agent_runner.github.automerge.outcome_of`), so while
   `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and
   assigned until the account is valid again and the device opens the link, and nothing merges meanwhile.
-- **Executed by the hub** (ADR-1660 section 3, `merging.policy.hands_over`): while the hub runs its merge executor
-  with its merge App, an attempt ordered for a pull request of the executor's mandate (`merging.MERGE_REPOS`) goes into
-  the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a person's
-  order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's assignment
-  neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is its
-  outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
+- **Executed by the hub** (ADR-1660 section 3, `merging.policy.hands_over`): while the hub runs its executor with
+  DFX Agent's one App, an attempt ordered for a pull request of the executor's mandate (`merging.MERGE_REPOS`) goes
+  into the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a
+  person's order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's
+  assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is

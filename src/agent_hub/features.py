@@ -175,7 +175,8 @@ eleven routes of `agent_hub.merging.routes` and the filter `target` of `GET /v1/
 2026-12-18). Off, none of them exists; the tables stay. Nothing merges through them while `merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
-claims nothing until the hub holds its merge App (`AGENT_HUB_MERGE_APP_*`, `HubConfig.merge_app`)."""
+claims nothing until the hub's shared credential provider of the one App of DFX Agent is in place
+(`merging.jobs.tokens_of`)."""
 HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 """The shadow of the hub's pull request orchestration (ADR-1661 step 2, `agent_hub.prflow.jobs`): the job
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in

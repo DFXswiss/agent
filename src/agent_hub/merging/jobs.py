@@ -3,15 +3,16 @@ seconds, runs one pass of `executor.run_pass`. While the feature `merge_executor
 nothing.
 
 With it on, the hub's start has put the assessor in place (`agent_hub.mergepolicy.engine.install`, ADR-1688), and the
-first pass wires the writer once (`wire`): when the hub holds its merge App (`HubConfig.merge_app`,
-`AGENT_HUB_MERGE_APP_*`) the writer is `github_writer.AppWriter`; without it the writer stays fail-closed
-(`policy.Unconfigured`) and the executor claims nothing.
+first pass wires the writer once (`wire`): when the hub's start put the shared credential provider of the one App of
+DFX Agent in place (`context.github_tokens`, a `policy.TokenSource`, task #2218) the writer is
+`github_writer.AppWriter` with it; without it the writer stays fail-closed (`policy.Unconfigured`) and the executor
+claims nothing. There is no other way to a token: no variable of a separate App, no installation-wide token.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from agent_hub.features import MERGE_EXECUTOR
 from agent_hub.jobs import Job
@@ -29,14 +30,19 @@ class _Wired:
     done = False
 
 
+def tokens_of(context: Any) -> policy.TokenSource | None:
+    """The hub's shared credential provider (module docstring), None while the hub's start has none."""
+    return cast(policy.TokenSource | None, getattr(context, "github_tokens", None))
+
+
 def wire(context: Any) -> bool:
-    """Set the writer of the hub's merge App (module docstring), keeping the assessor in place; whether the hub has
-    one."""
-    app = getattr(context.config, "merge_app", None)
-    if app is None:
+    """Set the writer on the shared credential provider (module docstring), keeping the assessor in place; whether the
+    hub has one."""
+    tokens = tokens_of(context)
+    if tokens is None:
         return False
-    policy.configure(assessor=policy.current(), writer_=AppWriter(app))
-    LOG.info("merging.execute wired app_id=%d", app.app_id)
+    policy.configure(assessor=policy.current(), writer_=AppWriter(tokens))
+    LOG.info("merging.execute wired the shared provider")
     return True
 
 

@@ -544,15 +544,19 @@ def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
 
 
 def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1316 D-7: with every switch on and the merge App present, the hub hands nothing to its executor while it
-    keeps no workgroup constraints (the executor would refuse every request), so the device keeps carrying auto-merge
-    out; once a check of the kept constraints is in place, it hands over."""
-    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})), merge_app=object())
-    assert app._merging_started(None, cast(Any, on), run_jobs=False) is False
+    """ADR-1316 D-7: with every switch on and the shared provider of DFX Agent's App present, the hub hands nothing to
+    its executor while it keeps no workgroup constraints (the executor would refuse every request), so the device keeps
+    carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
+    provider it never does."""
+    on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    with_tokens = SimpleNamespace(github_tokens=object())
+    assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
-    app._merging_started(None, cast(Any, on), run_jobs=False)
+    app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
     assert policy.hands_over() is True
+    app._merging_started(SimpleNamespace(), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
 

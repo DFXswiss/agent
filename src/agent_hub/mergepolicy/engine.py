@@ -15,8 +15,8 @@
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
-  `merge_executor` is on; the writer stays as it is - the executor's job sets the hub's merge App writer
-  (`agent_hub.merging.jobs.wire`, ADR-1316 D-1 as the owner decided it on 2026-12-18, ADR-1660 section 7).
+  `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
+  (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
 - ADR-1316 D-7: the workgroup's merge criteria, separate duties and protected branches hold for the hub's merges as
   they are, never replaced by weaker ones. While the owner's switch `merge_criteria_hub` is off, every request fails on
   `merge_criteria`, of every stage. With it on, the request passes only when the workgroup's own constraints, as the
