@@ -58,7 +58,7 @@ def _local_key_for_path(method: str, path: str) -> str | None:
     return None
 
 
-def _build_local_response(method: str, path: str, local_data: Any) -> dict[str, Any]:
+def _build_local_response(method: str, path: str, local_data: Any) -> dict[str, Any] | None:
     """Build a response dict from local state that mimics GitHub's REST response shape."""
     if local_data is None:
         return None
@@ -73,12 +73,12 @@ def _build_local_response(method: str, path: str, local_data: Any) -> dict[str, 
 _e93_active: bool = False
 
 
-def activate_e93():
+def activate_e93() -> None:
     global _e93_active
     _e93_active = True
 
 
-def deactivate_e93():
+def deactivate_e93() -> None:
     global _e93_active
     _e93_active = False
 
@@ -97,7 +97,8 @@ def _parse_repo_from_path(path: str) -> tuple[str, str] | None:
 
 def e93_read_repo_state(owner: str, name: str) -> dict[str, Any] | None:
     """Read a repository's synced state from local storage."""
-    return get_local_state(f"repo:{owner}/{name}")
+    result = get_local_state(f"repo:{owner}/{name}")
+    return result if isinstance(result, dict) or result is None else None
 
 
 def e93_read_pr_state(owner: str, name: str, number: int) -> dict[str, Any] | None:
@@ -106,7 +107,8 @@ def e93_read_pr_state(owner: str, name: str, number: int) -> dict[str, Any] | No
     if repo is None:
         return None
     pulls = repo.get("pulls", {})
-    return pulls.get(str(number))
+    result = pulls.get(str(number))
+    return result if isinstance(result, dict) or result is None else None
 
 
 def e93_read_checks_state(owner: str, name: str, head_sha: str) -> list[dict[str, Any]] | None:
@@ -115,7 +117,8 @@ def e93_read_checks_state(owner: str, name: str, head_sha: str) -> list[dict[str
     if repo is None:
         return None
     checks = repo.get("checks", {})
-    return checks.get(head_sha, [])
+    result = checks.get(head_sha, [])
+    return result if isinstance(result, list) else None
 
 
 def e93_read_branch_state(owner: str, name: str, branch: str) -> dict[str, Any] | None:
@@ -124,4 +127,5 @@ def e93_read_branch_state(owner: str, name: str, branch: str) -> dict[str, Any] 
     if repo is None:
         return None
     branches = repo.get("branches", {})
-    return branches.get(branch)
+    result = branches.get(branch)
+    return result if isinstance(result, dict) or result is None else None

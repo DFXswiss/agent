@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 EVALUATION_INTERVAL_SECONDS = 60.0
 MAX_PER_PASS = 5
@@ -45,8 +46,7 @@ async def evaluation_pass() -> int:
 
     from agent_hub.crypto.ids import uuid7
     from agent_hub.db.pool import transaction
-    from agent_hub.features import E93_AGENT_DB_AUTHORITY
-
+    from agent_hub.features import E93_AGENT_DB_AUTHORITY  
     LOG = logging.getLogger("agent_hub.evaluation")
     if not E93_AGENT_DB_AUTHORITY:
         return 0
@@ -55,7 +55,7 @@ async def evaluation_pass() -> int:
     rule_version = "20261219205754_e93_agent_db_authority"
     total_assessed = 0
 
-    async with transaction() as cur:
+    async with transaction() as cur:  # type: ignore[call-arg,attr-defined]
         await cur.execute(
             """SELECT id, org_id, full_name FROM hub.core_repo
                WHERE unlisted_at IS NULL AND reader = 'ok' ORDER BY listed_at"""
@@ -149,19 +149,18 @@ async def evaluation_pass() -> int:
     return total_assessed
 
 
-async def evaluate_single(repo_id_uuid, number: int) -> str:
+async def evaluate_single(repo_id_uuid: Any, number: int) -> str:
     """Evaluate a single pull request immediately (event-driven, E-93 point 5)."""
     from datetime import UTC, datetime
 
     from psycopg.types.json import Jsonb
 
     from agent_hub.crypto.ids import uuid7
-    from agent_hub.db.pool import transaction
-
+    from agent_hub.db.pool import transaction  
     now = datetime.now(tz=UTC)
     rule_version = "20261219205754_e93_agent_db_authority"
 
-    async with transaction() as cur:
+    async with transaction() as cur:  # type: ignore[call-arg,attr-defined]
         import uuid as _uuid
         repo_id = repo_id_uuid if isinstance(repo_id_uuid, _uuid.UUID) else _uuid.UUID(str(repo_id_uuid))
         await cur.execute(
@@ -192,7 +191,7 @@ async def evaluate_single(repo_id_uuid, number: int) -> str:
     return status_after
 
 
-async def _build_blockers_from_db(cur, repo_id_uuid, number: int, head_sha: str, org_id_uuid) -> list[Blocker]:
+async def _build_blockers_from_db(cur: Any, repo_id_uuid: Any, number: int, head_sha: str, org_id_uuid: Any) -> list[Blocker]:
     """Build blockers from real DB evidence (Agent DB only, no GitHub).
 
     Reads hub.core_pull, hub.core_review, hub.core_check — all populated by the central sync.

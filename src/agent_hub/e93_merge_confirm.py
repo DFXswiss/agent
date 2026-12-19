@@ -14,8 +14,6 @@ und er wird nie blind wiederholt (E-93 point 8).
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -55,8 +53,8 @@ async def db_merged_at(pool: Pool, org: str, repo: str, number: int, head_sha: s
     if row["state"] != "merged":
         return None
     # Verify the merge was at the exact head we asked for (E-93 point 7)
-    # The merge commit SHA is stored by the sync; it must match
-    return row["merge_commit_sha"]  # TODO: add merge_commit_sha column to core_pull
+    sha: str | None = row["merge_commit_sha"]
+    return sha
 
 
 def db_merged_at_sync(
@@ -76,10 +74,10 @@ def db_merged_at_sync(
     if row["state"] != "merged":
         return None
     # The sync stores the merge actor; presence confirms the merge
-    if row["merged_by"] is None:
+    merged_by: str | None = row["merged_by"]
+    if merged_by is None:
         return None
-    # The merge was recorded — the DB is the authority
-    return row["merged_by"]  # merge commit SHA is not in core_pull today; use merged_by as evidence
+    return merged_by
 
 
 def db_queued(pool: Pool, org: str, repo: str, number: int) -> bool:

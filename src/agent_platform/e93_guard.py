@@ -120,13 +120,13 @@ class E93Violation(Exception):
         self.target = target
 
 
-def activate_guard():
+def activate_guard() -> None:
     global _guard_active
     _guard_active = True
     LOG.info("E-93 guard activated: only central sync may read GitHub")
 
 
-def deactivate_guard():
+def deactivate_guard() -> None:
     global _guard_active
     _guard_active = False
     LOG.info("E-93 guard deactivated")

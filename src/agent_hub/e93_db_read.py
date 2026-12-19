@@ -196,7 +196,8 @@ class DBRead:
         row = await self._cur.fetchone()
         if row is None:
             return None
-        return row["content"]
+        content = row["content"]
+        return str(content) if content is not None else None
 
     # -- helpers ------------------------------------------------------------
 
