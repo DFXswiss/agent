@@ -408,6 +408,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
         if cpus != req.cpus or operation is None or str(operation) != str(req.operation_id):
             raise HubError("id_conflict")
         if closed is not None:
+            runplace.settle_started(db, seq, now)
             return runplace.ended_outcome(db, seq) or {"state": "closed"}
         placed = _placed_run(db, seq, now, closed=False)
         if placed is not None:

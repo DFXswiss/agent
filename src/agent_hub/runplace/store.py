@@ -305,6 +305,16 @@ def _end(
     return row is not None
 
 
+def settle_started(connection: Connection, work_start: int, now: datetime) -> None:
+    """A started attempt of the ticket whose lease ran out ends `lost` (`device_lost`); it is never placed again (module
+    docstring). The ticket closed at the start, so this runs when the source asks after it (`ended_outcome`)."""
+    connection.execute(
+        "UPDATE hub.run_placement SET state = 'lost', reason = %s, ended_at = %s"
+        " WHERE work_start = %s AND state = 'running' AND expires_at <= %s",
+        (REASON_LOST, now, work_start, now),
+    )
+
+
 def ended_outcome(connection: Connection, work_start: int) -> dict[str, Any] | None:
     """The newest attempt of the ticket once it ended while running (`lost` after its start, or `ended`): the source
     then takes the result from the relay, or fails the run `vm_lost` (`lost`). None otherwise."""
