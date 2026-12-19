@@ -106,6 +106,17 @@ This section is the owner's decision of 2026-12-19.
 - The page reads again on every frame `pulls`, on "Reload" and every 20 seconds while visible, one read at a time, the page of the address kept.
 - Each row holds GitHub's facts and whether the reader ignores it; the read joins no task, workgroup or review, so it widens neither the access to a workgroup nor to coordination; its statement is the second one that takes repositories with `coordinated` false (section 2).
 
+### 6. The filter by responsible person
+
+This section is the owner's decision of 2026-12-19; the semantics were decided by the task's orchestrator on the owner's standing rule.
+
+- The landing page offers "Responsible person" (default "All") in its head; the choice stands in the address as `?person=<user ID>` and goes with "Show all", the repository pages, their pages and the live reads.
+- The hub filters `open-counts` and `open-list` by `person`: a pull request counts for the responsible person of its responsible task (ADR-1137 section 6), the task's person, else its owner, an agent read as its user - the rule `agent_hub.tasks.people.PERSON_SQL` that the workgroup's pages fall back to.
+- Only a task in a workgroup the caller reads names a person, so the filter reveals nothing of another workgroup, and the options are the people of the organization the page already knows.
+- The person a member sets on one workgroup link by hand is not part of it: those links are sealed and name no repository the hub could count (ADR-014), so a hub count by them is impossible and a count in the browser would break E-58 and read every link page.
+- A repository the hub reads only for the overview links no task (section 2): with a person chosen it counts zero.
+- Cost: the person's tasks are read once, the rule runs once in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) and only for the unclaimed ones whose title names one of the person's tasks; measured in `test_pull_overview_timing.py`.
+
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.

@@ -456,3 +456,120 @@ def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, 
     ]
     # no count at all: the total is no false zero
     assert (answer["total"], answer["uncounted"]) == (None, 2)
+
+
+def people_world(desk: Desk, seed: Seed) -> dict[str, str]:
+    """Two people's pull requests in two repositories of the setting (`test_..._responsible_person_...`): links, a
+    title, a task's person, a closed creating task beside an open working one and a workgroup the reader cannot read."""
+    writer, admin = str(desk.scene.writer.id), str(desk.scene.admin.id)
+    hidden = seed.id()
+    seed.run(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)",
+        {"id": hidden, "org": seed.org},
+    )
+    # the admin reads it (ADR-058: an admin's inherited read of every other workgroup), the reader does not
+    seed.run(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, inherited)"
+        " VALUES (%(wg)s, %(user)s, 'read', 0, true)",
+        {"wg": hidden, "user": admin},
+    )
+    mine = seed.task(desk.scene.wg, writer)
+    theirs = seed.task(desk.scene.wg, admin)
+    handed = seed.task(desk.scene.wg, admin)
+    desk.fleet.rows("UPDATE hub.task SET assignee_id = %s WHERE id = %s RETURNING id", writer, handed)
+    secret = seed.task(hidden, writer)
+    app = seed.repo("example-org/app", read_at=seed.now)
+    lib = seed.repo("example-org/lib", read_at=seed.now)
+
+    def link(repo: str, number: int, task: str, role: str = "created") -> None:
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "task_id": task,
+                "operation_id": seed.id(),
+                "role": role,
+                "source": "operation",
+                "at": seed.now,
+            },
+        )
+
+    def created(repo: str, number: int, task: str, **values: Any) -> None:
+        seed.pull(repo, number, **values)
+        link(repo, number, task)
+
+    created(app, 1, mine)
+    created(app, 2, theirs)
+    created(app, 3, secret)
+    seed.pull(app, 4)
+    # a task of its own prefix (the tasks above share theirs, being made in the same millisecond): the title names it
+    titled = "abcdef01-0000-7000-8000-000000000001"
+    seed.run(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s)",
+        {"id": titled, "org": seed.org, "wg": desk.scene.wg, "owner": writer, "now": seed.now},
+    )
+    seed.pull(app, 5, title=f"{titled[:8]} - by its title only")
+    created(lib, 1, mine, draft=True, **{"class": "draft"})
+    created(lib, 2, handed)
+    # the writer created it in a task now closed, the admin's open task pushed to it: the open working task is
+    # responsible (the rule `working` before `created_closed`), so it is the admin's
+    done = seed.task(desk.scene.wg, writer, state="closed", session=None)
+    created(lib, 3, done)
+    link(lib, 3, theirs, "pushed")
+    put(desk, ["example-org/app", "example-org/lib"])
+    return {"writer": writer, "admin": admin, "mine": mine, "theirs": theirs, "titled": titled, "app": app, "lib": lib}
+
+
+def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(desk: Desk, seed: Seed) -> None:
+    """The owner's decision of 2026-12-19 (ADR-1516 section 6): two people, two repositories and the unfiltered view.
+    A pull request counts for the person of its responsible task (the task's person, else its owner) - by its task link
+    or by its title's task prefix - and only while that task lies in a workgroup the caller reads; another workgroup's
+    task attributes nothing to the reader, and every count without the filter stays GitHub's."""
+    w = people_world(desk, seed)
+    writer, admin = w["writer"], w["admin"]
+    path = counts_path(desk)
+
+    def counted(actor: Any = None, **params: str) -> tuple[dict[str, Any], Any, Any]:
+        response = (actor or desk.scene.reader).browser.get(path, params=params)
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        return {row["repo"]: row["open"] for row in answer["repos"]}, answer["total"], answer["uncounted"]
+
+    # unfiltered: every open pull request, as before
+    assert counted() == ({"example-org/app": 5, "example-org/lib": 3}, 8, 0)
+    # the writer: by link, by title and by a task's person, not by the task of a workgroup the reader cannot read
+    assert counted(person=writer) == ({"example-org/app": 2, "example-org/lib": 2}, 4, 0)
+    assert counted(person=admin) == ({"example-org/app": 1, "example-org/lib": 1}, 2, 0)
+    # someone without a task: a real zero
+    assert counted(person=str(desk.scene.stranger.id)) == ({"example-org/app": 0, "example-org/lib": 0}, 0, 0)
+    # the grouped rule names the same task as the rule of one pull request (`tasks.responsible`)
+    with desk.hub.pool.connection() as connection:
+        named = tasks.responsible(
+            connection, UUID(seed.org), [(UUID(w["lib"]), 3), (UUID(w["lib"]), 1), (UUID(w["app"]), 5)]
+        )
+    assert {(str(repo), number): found and found["task_id"] for (repo, number), found in named.items()} == {
+        (w["lib"], 3): w["theirs"],
+        (w["lib"], 1): w["mine"],
+        (w["app"], 5): w["titled"],
+    }
+    # the admin reads every workgroup: the hidden workgroup's task counts for the writer there
+    assert counted(desk.scene.admin, person=writer)[0] == {"example-org/app": 3, "example-org/lib": 2}
+
+
+def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, seed: Seed) -> None:
+    """The list of a repository applies the filter of the counts to its count and its rows (ADR-1516 section 6)."""
+    w = people_world(desk, seed)
+    writer, admin, path = w["writer"], w["admin"], counts_path(desk)
+    listed = open_list(desk, repo="example-org/app", person=writer)
+    assert (listed["open"], [item["number"] for item in listed["pulls"]]) == (2, [5, 1])
+    assert [item["number"] for item in open_list(desk, repo="example-org/app")["pulls"]] == [5, 4, 3, 2, 1]
+    assert [item["number"] for item in open_list(desk, repo="example-org/lib", person=admin)["pulls"]] == [3]
+    # a malformed person is refused with its pointer
+    refused = desk.scene.reader.browser.get(path, params={"person": "nobody"}, extensions=NOT_CONTRACT)
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == {"pointers": ["/person"]}
+    open_list(desk, status=400, repo="example-org/app", person="nobody")

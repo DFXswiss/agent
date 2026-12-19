@@ -287,33 +287,48 @@ class OverviewRequest(Closed):
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts", auth="browser", right="org:member", read_resource="org.pull_open_counts"
 )
-async def get_open_counts(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    now = context.clock()
-    return await _read(
-        context,
-        principal,
-        org,
-        "open_counts",
-        lambda connection, org_id, _user: overview.counts(connection, org_id, now),
-    )
+async def get_open_counts(
+    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None
+) -> dict[str, Any]:
+    now, wanted = context.clock(), _id("person", person)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted))
+
+    return await _read(context, principal, org, "open_counts", work)
+
+
+def _person(connection: Any, org_id: UUID, user: UUID, wanted: UUID | None) -> overview.Person | None:
+    """The filter by responsible person of the overview's reads (`overview.Person`), with the workgroups the caller
+    reads; None without `person`."""
+    if wanted is None:
+        return None
+    wgs = overview.readable(connection, org_id, user)
+    return overview.Person(overview.candidates(connection, org_id, wanted, wgs))
 
 
 @router.get("/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list")
 async def get_open_list(
-    context: Context, principal: CurrentPrincipal, org: str, *, repo: str | None = None, after: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    repo: str | None = None,
+    after: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
     if repo is None or REPO_RE.fullmatch(repo) is None:
         raise _invalid("repo")
     if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
         raise _invalid("after")
     now, name, page_after = context.clock(), repo.lower(), None if after is None else int(after)
-    return await _read(
-        context,
-        principal,
-        org,
-        "open_list",
-        lambda connection, org_id, user: overview.open_list(connection, org_id, user, name, after=page_after, now=now),
-    )
+    wanted = _id("person", person)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        found = _person(connection, org_id, user, wanted)
+        return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found)
+
+    return await _read(context, principal, org, "open_list", work)
 
 
 @router.get("/v1/orgs/{org}/pull-overview", auth="browser", right="org:member", read_resource="org.pull_overview")

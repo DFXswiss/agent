@@ -14,7 +14,14 @@ No feature switch.
 - Contract: `enums/ui-views.json`
   - Added: the routes `/o/:org/pulls/repos` and `/o/:org/pulls/repos/:owner/:name` (view type `pulls`).
 
-Nothing existing changes: the new route is an addition, and no field of an existing answer changes.
+## Changed
+
+- Contract: `api/pulls-open-counts.request.json`
+  - Added: the optional query parameter `person` (a user ID): the counts of that responsible person only (ADR-1516 section 6); without it the answer is as before.
+- Contract: `api/pulls-open-list.request.json`
+  - Added: the optional query parameter `person`, the same filter.
+
+No field of an existing answer changes, and a request without `person` answers as before.
 The routes `/o/:org/open-pulls` and `/o/:org/open-pulls/all` stay in `enums/ui-views.json`: they exist and lead to their new addresses.
 
 ## Fixtures
@@ -22,3 +29,4 @@ The routes `/o/:org/open-pulls` and `/o/:org/open-pulls/all` stay in `enums/ui-v
 - `api/pulls-open-list.request/valid/first.json`, `valid/after.json`, `invalid/missing-repo.json`, `invalid/extra-field.json`.
 - `api/pulls-open-list.response/valid/basic.json`, `valid/uncounted.json`, `invalid/task-field.json`, `invalid/missing-next.json`.
 - `audit/read.org.pull_open_list/valid/basic.json`, `invalid/extra-field.json`.
+- `api/pulls-open-counts.request/valid/person.json`, `invalid/person-not-an-id.json`; `api/pulls-open-list.request/valid/person.json`.
