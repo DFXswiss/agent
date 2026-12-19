@@ -1,0 +1,114 @@
+"""The person's side of the step confirmations (ADR-1750 gap G1; `gate` stores and consumes them).
+
+- `open_confirmations` (`GET /v1/me/step-confirmations`): the user's open confirmations - undecided and unexpired -
+  newest first, at most `LIST_LIMIT` (`cut` says whether more exist): for the web client and for the user's agents
+  alike, each with the agent whose request it is, the step (method and route template), its concrete target and its
+  times.
+- `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only: the route is an entry of
+  `agents.scope.EXCEPTIONS`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as before a
+  further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`: `recovery_code.take` consumes the caller's open
+  ceremony in a commit of its own, one attempt per challenge, then `recovery_code.verify_assertion` checks it like a
+  sign-in against an active passkey of the caller and keeps its counter); then the open, unexpired confirmation of the
+  caller becomes `confirmed` with the confirming passkey (`proven_by`). A confirmation of another user or an unknown
+  one is `404 not_found`, a decided or expired one `409 conflict`.
+- `decline` (`POST /v1/me/step-confirmations/{id}/decline {}`, the person or an agent of the user: declining takes no
+  capability): the open, unexpired confirmation becomes `declined`; the gate then refuses the request until it expires.
+
+Both decisions are audited as `auth.step_confirmation` (`gate.audit`); the rows stay (rule E-66).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.http.context import HubContext
+from agent_hub.me import recovery_code
+from agent_hub.me.recovery_code import RecoveryAssertion
+from agent_hub.stepconfirm.gate import audit
+
+Connection = psycopg.Connection[Any]
+LIST_LIMIT = 50
+"""The open confirmations one answer lists at most (there are rarely more than one or two)."""
+_COLUMNS = "id, agent_id, method, route, target, created_at, expires_at"
+_OPEN = (
+    f"SELECT {_COLUMNS} FROM hub.step_confirmation WHERE user_id = %s AND outcome IS NULL AND expires_at > %s"
+    " ORDER BY expires_at DESC, id DESC LIMIT %s"
+)
+_ROW = f"SELECT {_COLUMNS}, outcome FROM hub.step_confirmation WHERE id = %s AND user_id = %s FOR UPDATE"
+
+
+def _view(row: tuple[Any, ...]) -> dict[str, Any]:
+    ident, agent, method, route, target, created, expires = row[:7]
+    return {
+        "confirmation_id": str(ident),
+        "agent_id": str(agent),
+        "method": method,
+        "route": route,
+        "target": target,
+        "created_at": format_time(created),
+        "expires_at": format_time(expires),
+    }
+
+
+def open_confirmations(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
+    """`GET /v1/me/step-confirmations` (module docstring)."""
+    rows = connection.execute(_OPEN, (user, now, LIST_LIMIT + 1)).fetchall()
+    return {"confirmations": [_view(row) for row in rows[:LIST_LIMIT]], "cut": len(rows) > LIST_LIMIT}
+
+
+def _open_row(connection: Connection, user: UUID, ident: UUID, now: datetime) -> tuple[Any, ...]:
+    row = connection.execute(_ROW, (ident, user)).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    if row[7] is not None or row[6] <= now:
+        raise HubError("conflict")
+    return tuple(row)
+
+
+def _decide(
+    connection: Connection, user: UUID, row: tuple[Any, ...], *, outcome: str, proven_by: str | None, now: datetime
+) -> dict[str, Any]:
+    connection.execute(
+        "UPDATE hub.step_confirmation SET decided_at = %s, outcome = %s, proven_by = %s WHERE id = %s",
+        (now, outcome, proven_by, row[0]),
+    )
+    audit(
+        connection,
+        user=user,
+        confirmation=row[0],
+        step=outcome,
+        method=row[2],
+        route=row[3],
+        agent=row[1],
+        now=now,
+        acting=False,
+    )
+    return {**_view(row), "outcome": outcome}
+
+
+def confirm(context: HubContext, user: UUID, ident: UUID, assertion: RecoveryAssertion) -> dict[str, Any]:
+    """`POST /v1/me/step-confirmations/{id}/confirm` (module docstring): the consumed proof ceremony stays a commit of
+    its own; the passkey's counter, the decision and its audit row share one."""
+    now = context.clock()
+    proof = recovery_code.take(context, user, assertion, now)
+    with transaction(context.pool) as connection:
+        proven_by = recovery_code.verify_assertion(
+            connection, context, user_id=user, assertion=assertion, ceremony=proof, now=now
+        )
+        row = _open_row(connection, user, ident, now)
+        return _decide(connection, user, row, outcome="confirmed", proven_by=proven_by, now=now)
+
+
+def decline(context: HubContext, user: UUID, ident: UUID) -> dict[str, Any]:
+    """`POST /v1/me/step-confirmations/{id}/decline` (module docstring)."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        row = _open_row(connection, user, ident, now)
+        return _decide(connection, user, row, outcome="declined", proven_by=None, now=now)

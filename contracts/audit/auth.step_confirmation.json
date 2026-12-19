@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/auth.step_confirmation.json",
+  "title": "audit detail auth.step_confirmation",
+  "description": "detail of audit rows with action auth.step_confirmation (ADR-1750 gap G1): the person's single-use confirmation of one request of an agent on a step of the person; the confirmation is target_id (target_kind step_confirmation). step: requested (the gate stored it and refused the request, the agent acting), used (the gate consumed it and admitted the repeated request, the agent acting), confirmed (the person confirmed it with a fresh passkey assertion) or declined (the person or an agent declined it); method and route name the step, agent the agent whose request it is. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "requested",
+        "used",
+        "confirmed",
+        "declined"
+      ]
+    },
+    "method": {
+      "type": "string",
+      "enum": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "route": {
+      "type": "string",
+      "pattern": "^/v1/[ -~]{1,252}$"
+    },
+    "agent": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "step",
+    "method",
+    "route",
+    "agent"
+  ],
+  "additionalProperties": false
+}

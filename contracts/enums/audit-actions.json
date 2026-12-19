@@ -14,6 +14,10 @@
       "group": "auth"
     },
     {
+      "action": "auth.step_confirmation",
+      "group": "auth"
+    },
+    {
       "action": "auth.passkey_add",
       "group": "auth"
     },
@@ -1719,6 +1723,10 @@
     },
     {
       "action": "read.me.approval_passkeys",
+      "group": "read"
+    },
+    {
+      "action": "read.me.step_confirmations",
       "group": "read"
     },
     {

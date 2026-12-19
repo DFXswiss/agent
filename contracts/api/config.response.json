@@ -290,6 +290,10 @@
         "merge_criteria_hub": {
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "step_confirmation": {
+          "type": "boolean",
+          "description": "ADR-1750 gap G1: on, an active agent of an account with a passkey, a local agent and the hosted orchestrator alike, takes a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS and the trust entry of an organization) only with the person's single-use confirmation of exactly that request, given with a fresh passkey assertion, and the routes /v1/me/step-confirmations exist; off, those routes do not exist and the gate is as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

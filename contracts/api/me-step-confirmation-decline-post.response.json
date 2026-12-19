@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation-decline-post.response.json",
+  "title": "POST /v1/me/step-confirmations/{confirmation_id}/decline response",
+  "description": "Body of a successful response to POST /v1/me/step-confirmations/{confirmation_id}/decline (ADR-1750 gap G1): the confirmation with its outcome declined.",
+  "$ref": "objects.json#/$defs/step_confirmation_decided"
+}

@@ -16,6 +16,9 @@
   user (any number, ADR-432) with name, kind (`local` or `platform`), place (computer or session), last use and state;
   `agents revoke --id` ends exactly one (`revoke.py`). `agents list --org` lists one person's main agents instead
   (`mainagents`, KOR-52).
+- `confirmations list|decline` (ADR-1750 gap G1, feature `step_confirmation`): the open confirmations of steps of the
+  person (`GET /v1/me/step-confirmations`) and the decline of one; the person confirms one in the web client with a
+  passkey assertion, never an agent (the twin of `web/src/core/account/stepConfirmations.ts`).
 - `platform invite|list|revoke`: platform user invitations of users with the platform role `inviter`, or of every
   user while the switch `open_platform_invites` is on (both read from the verified platform log, never from the hub's
   word; ADR-079): the code is drawn here, only `invite_id`, `pk_inv` and the validity in hours go to the hub, which
@@ -356,6 +359,38 @@ def _security(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return security(account)
 
 
+# --- step confirmations (ADR-1750 gap G1) ---
+
+CONFIRMATION_FIELDS = ("confirmation_id", "agent_id", "method", "route", "target", "created_at", "expires_at")
+
+
+def confirmations_list(account: Account) -> dict[str, Any]:
+    """`GET /v1/me/step-confirmations`: the open confirmations of steps of the person, newest first (the person
+    confirms each in the web client with the passkey; no agent confirms one)."""
+    answer = account.call("GET", "/v1/me/step-confirmations")
+    rows = [
+        {key: row.get(key) for key in CONFIRMATION_FIELDS}
+        for row in rows_of(answer, "confirmations")
+        if isinstance(row.get("confirmation_id"), str)
+    ]
+    return {"confirmations": rows, "cut": answer.get("cut") is True}
+
+
+def confirmations_decline(account: Account, confirmation_id: str) -> dict[str, Any]:
+    """`POST /v1/me/step-confirmations/{id}/decline`: the open confirmation is declined; the hub then refuses its
+    request until it expires."""
+    answer = account.call("POST", f"/v1/me/step-confirmations/{segment(confirmation_id)}/decline", {})
+    return {"declined": confirmation_id, "outcome": answer.get("outcome")}
+
+
+def _confirmations_list(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return confirmations_list(account)
+
+
+def _confirmations_decline(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return confirmations_decline(account, args.id)
+
+
 def register(tree: Tree) -> None:
     group = tree.group("passkey", "the user's passkeys")
     tree.command(
@@ -422,6 +457,25 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--id")
     sub.add_argument("--all", action="store_true")
+    group = tree.group("confirmations", "the person's confirmations of steps of the person (ADR-1750)")
+    tree.command(
+        group,
+        "list",
+        _confirmations_list,
+        "the open confirmations of steps of the person that your user confirms in the web with the passkey",
+        example="agent-platform confirmations list",
+        words="bestätigungen bestätigen offene schritte person passkey freigabe confirm step approval pending",
+        trim="first",
+    )
+    sub = tree.command(
+        group,
+        "decline",
+        _confirmations_decline,
+        "decline an open confirmation (only the person confirms one, in the web)",
+        example="agent-platform confirmations decline --id <confirmation_id>",
+        words="bestätigung ablehnen schritt zurückweisen decline reject step",
+    )
+    sub.add_argument("--id", required=True, help="confirmation_id of `confirmations list`")
     group = tree.group("platform", "platform invitations and the platform's switches")
     sub = tree.command(
         group,

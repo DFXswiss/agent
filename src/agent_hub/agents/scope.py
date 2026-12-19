@@ -33,6 +33,13 @@ sessions). The resolver marks the agent by the
 profile snapshot of the agent's own task (`agent_hub.agents.keys.resolve_agent`), which never changes
 (`hosted.locked`), so the exceptions stay with the agent for its whole life. Every request of it is audited with the
 agent (`agent_hub.audit.chain.ACTING_AGENT`), as for every agent.
+
+While the feature `step_confirmation` is on (ADR-1750 gap G1, the decision of 2026-12-19), one requirement holds for
+both kinds of agent of a user with a passkey: a local agent and the hosted orchestrator take a step of
+`ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request, given with a fresh
+passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
+session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
+above. The person's confirmation itself is an entry of `EXCEPTIONS`, so no agent confirms a step.
 """
 
 from __future__ import annotations
@@ -55,6 +62,8 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/passkeys/register/finish"): "finishes the create() ceremony of a new passkey (authenticator)",
     ("POST", "/v1/me/recovery/begin"): "starts a WebAuthn get() ceremony for a passkey assertion (authenticator); "
     "an agent replaces the recovery code with its signed request instead",
+    ("POST", "/v1/me/step-confirmations/{confirmation_id}/confirm"): "the person's confirmation of an agent's step "
+    "with a fresh passkey assertion (authenticator): no agent confirms a step of the person (ADR-1750 gap G1)",
 }
 
 
@@ -114,21 +123,40 @@ def session_paired(principal: Principal) -> bool:
     )
 
 
+def steps_confirmable(principal: Principal) -> bool:
+    """Whether the person's step confirmation (ADR-1750 gap G1, `agent_hub.stepconfirm`) applies to `principal`: an
+    agent of the user - a local agent paired to no session, or the hosted orchestrator's agent. An agent paired to a
+    session that is not the hosted orchestrator (a main orchestrator made from a session, E-72) acts as a session and
+    keeps the refusal of `ORCHESTRATOR_EXCEPTIONS`."""
+    return orchestrator_agent(principal) or (principal.kind == "agent" and not session_paired(principal))
+
+
+def needs_confirmation(method: str, path: str, auth: str) -> bool:
+    """Whether `method path` (path template) is a step of the person that the gate decides with the person's step
+    confirmation while the feature `step_confirmation` is on: a route of `ORCHESTRATOR_EXCEPTIONS`, for a local agent
+    and the hosted orchestrator alike (the connection origin never decides it, ADR-1750 section 1)."""
+    return auth != "agent" and (method, path) in ORCHESTRATOR_EXCEPTIONS
+
+
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:
     """Whether an agent paired to a session may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS`
     (ADR-1528); the agent's own routes (class `agent`) always."""
     return auth == "agent" or (method, path) not in ORCHESTRATOR_EXCEPTIONS
 
 
-def agent_allowed(method: str, path: str, auth: str, state: object, *, in_session: bool = False) -> bool:
+def agent_allowed(
+    method: str, path: str, auth: str, state: object, *, in_session: bool = False, confirmed_steps: bool = False
+) -> bool:
     """Whether an agent in `state` may call the route `method path` (path template as declared) of the
     authentication class `auth`; an agent paired to a session (`in_session`) only the routes of
-    `orchestration_allowed`. A `HEAD` is decided as the `GET` of the same route."""
+    `orchestration_allowed`, unless the person's step confirmation decides its steps (`confirmed_steps`: the feature
+    `step_confirmation` is on and `steps_confirmable` holds; the gate then admits the route only with the person's
+    confirmation of the request, `agent_hub.stepconfirm.gate`). A `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
     if state != ACTIVE or (method, path) in EXCEPTIONS:
         return False
-    if in_session and not orchestration_allowed(method, path, auth):
+    if in_session and not confirmed_steps and not orchestration_allowed(method, path, auth):
         return False
     return auth in BROWSER_ADMITTED

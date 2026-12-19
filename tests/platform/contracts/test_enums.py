@@ -48,7 +48,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
-    " mode_needs_instruction",
+    " mode_needs_instruction"
+    # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
+    " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"

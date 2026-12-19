@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -53,6 +55,12 @@ requests a second (`agent_hub.http.limits`), so a refusal names one second; 30 s
 commands, and a call still refused after them fails as before."""
 RATE_FALLBACK_S = 1.0
 """The wait after a `429 rate_limited` without a usable `Retry-After` (the refill of one request of the bucket)."""
+CONFIRMATIONS = "/v1/me/step-confirmations"
+CONFIRM_POLL_S = 3.0
+"""How often `AgentClient.call` looks whether the person decided a step confirmation it waits for."""
+CONFIRM_WAIT_MAX_S = 300.0
+"""How long `AgentClient.call` waits for the person's decision at most: the time a confirmation stays open."""
+TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
 def key_id(agent_id: str) -> str:
@@ -75,6 +83,16 @@ def refused(
     devices = found.get("devices")
     if code == "peer_outdated" and isinstance(devices, list) and devices and all(is_uuid7(d) for d in devices):
         extra["devices"] = devices
+    if code == "confirmation_required":
+        # a step of the person (ADR-1750 gap G1): the person confirms exactly this request, then it is repeated
+        extra["reason"] = "confirmation_required"
+        ident, expires = found.get("confirmation_id"), found.get("expires_at")
+        if isinstance(ident, str) and is_uuid7(ident):
+            extra["confirmation_id"] = ident
+        if isinstance(expires, str) and TIME.fullmatch(expires):
+            extra["expires_at"] = expires
+    if code == "forbidden" and found.get("reason") == "confirmation_declined":
+        extra["reason"] = "confirmation_declined"
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error
@@ -157,6 +175,8 @@ class AgentClient:
         """Held around `on_revoked`; shared with every `twin`, so a client and its twins never run it at once."""
         self.wait_rate = True
         """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
+        self.wait_confirmation = True
+        """Whether `call` waits for the person's decision on a step confirmation (`call`)."""
 
     def twin(self) -> AgentClient:
         """A client of the same agent with an event loop and connections of its own, for another thread: one client
@@ -190,7 +210,45 @@ class AgentClient:
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
         """The verified JSON object of a 2xx answer; `PlatformError` otherwise (`key_revoked` runs `on_revoked`). A
-        `429 rate_limited` is waited out and the request sent again (module docstring) while `wait_rate` is on."""
+        `429 rate_limited` is waited out and the request sent again (module docstring) while `wait_rate` is on.
+
+        A `403 confirmation_required` (a step of the person, ADR-1750 gap G1) names the next step on stderr once - the
+        user confirms it in the web client with the passkey - and, while `wait_confirmation` is on, waits for the
+        person's decision (`GET /v1/me/step-confirmations` every `CONFIRM_POLL_S`, at most `CONFIRM_WAIT_MAX_S`) and
+        then sends exactly the same body once more: the confirmation is bound to that body, so a command that draws a
+        new key or code each run (`credentials rotate`) still completes. A decline or an expiry ends in the hub's
+        refusal of the repetition."""
+        try:
+            return self._call_rate(method, path, body)
+        except PlatformError as error:
+            ident = error.fields.get("confirmation_id")
+            if error.fields.get("reason") != "confirmation_required" or not isinstance(ident, str):
+                raise
+            print(
+                f"agent-platform: this is a step of the person: ask your user to confirm it in the web client "
+                f'(Settings, "Confirmations", with the passkey) before {error.fields.get("expires_at", "it expires")}; '
+                + ("waiting for the decision." if self.wait_confirmation else "then run the same command again."),
+                file=sys.stderr,
+            )
+            if not self.wait_confirmation or not self._await_decision(ident):
+                raise
+        return self._call_rate(method, path, body)
+
+    def _await_decision(self, ident: str) -> bool:
+        """Whether the person decided the confirmation `ident` (it left the open list) within the wait."""
+        waited = 0.0
+        while waited < CONFIRM_WAIT_MAX_S:
+            time.sleep(CONFIRM_POLL_S)
+            waited += CONFIRM_POLL_S
+            listed = self._call_rate("GET", CONFIRMATIONS, None).get("confirmations")
+            if not isinstance(listed, list):
+                return False
+            if all(not isinstance(item, dict) or item.get("confirmation_id") != ident for item in listed):
+                return True
+        return False
+
+    def _call_rate(self, method: str, path: str, body: object | None) -> dict[str, Any]:
+        """One call with the key's limit waited out while `wait_rate` is on."""
         waited = 0.0
         while True:
             try:

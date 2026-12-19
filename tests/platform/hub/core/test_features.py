@@ -67,6 +67,7 @@ ALL = frozenset(
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -151,6 +152,7 @@ def test_the_features_the_hub_knows() -> None:
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -191,6 +193,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
     assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
+    assert features.STEP_CONFIRMATION == "step_confirmation"
+    assert features.STEP_CONFIRMATION not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -257,8 +261,8 @@ def test_switches_of_an_environment() -> None:
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " pull_supervision,"
             " pulls_stale_by_person, referral, repo_overview,"
-            " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
-            " vm_classes, work_management, workspace_usage",
+            " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
+            " urgency_quota_pause, vm_classes, work_management, workspace_usage",
         ),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
@@ -422,6 +426,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pr_merge_handoff",
                 "hub_pr_live",
                 "merge_criteria_hub",
+                "step_confirmation",
             }
         ),
     )

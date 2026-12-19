@@ -387,7 +387,8 @@
         "combination_fixed",
         "combination_unavailable",
         "vm_size_invalid",
-        "backup_unhealthy"
+        "backup_unhealthy",
+        "confirmation_required"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },
@@ -1715,6 +1716,14 @@
                   "type": "null"
                 }
               ]
+            },
+            "confirmation_id": {
+              "description": "confirmation_required: the pending confirmation of exactly this request the person confirms or declines (ADR-1750 gap G1)",
+              "$ref": "#/$defs/uuid"
+            },
+            "expires_at": {
+              "description": "confirmation_required: until when the person may confirm it and the agent may repeat the identical request",
+              "$ref": "#/$defs/time"
             }
           },
           "additionalProperties": false
