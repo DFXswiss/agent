@@ -12,11 +12,14 @@ rulesets' `integration_id`, read by the auto-merge facts of a repository whose g
 feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs
 no gate at all.
 
-**Real DFX repositories only in production** (owner rule of 2026-12-19, ADR-871 addendum): DEV and STG are
-development environments without any access to a real DFX repository. `parse` refuses a policy that switches `dev` or
-`stg` on while `repositories` names a repository of a real DFX owner (`REAL_OWNERS`, for example `DFXswiss/*`), so no
-policy edit can turn a non-production gate on against real repositories; `Policy.enabled` refuses it as well for a
-policy built without `parse`. Outside production the gate may only serve synthetic fixtures of other owners.
+**Real DFX repositories only in production, features everywhere** (owner rule of 2026-12-19 and its correction on
+#1782, ADR-871 addenda): DEV and STG are development environments without any access to a real DFX repository, a real
+credential or live GitHub, but they keep their features and test them on isolated synthetic fixtures. So the switch of
+an environment only turns the gate on (`Policy.enabled`); what it may serve is its scope (`Policy.scoped`): production
+serves `repositories`, every other environment only the synthetic `fixtures` (`parse` refuses a real DFX owner there,
+`REAL_OWNERS`), and `Policy.serves` refuses a repository of a real DFX owner outside production also for a policy
+built by hand. Outside production the gate also refuses a live GitHub API (`live_github`) and the production App
+(`check_app_id`), so a configuration mistake leaves it idle, never reaching a real repository.
 
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
 fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, the same Review 2
@@ -34,7 +37,7 @@ import fnmatch
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,6 +51,10 @@ PRODUCTION = "prd"
 production")."""
 REAL_OWNERS = frozenset({"dfxswiss"})
 """The GitHub owners (lower case) whose repositories are real DFX repositories: never served outside `PRODUCTION`."""
+LIVE_GITHUB = ("github.com", "githubusercontent.com")
+"""The DNS zones of live GitHub (`live_github`): a gate outside `PRODUCTION` never talks to a host in them."""
+FIXTURES_KEY = "fixtures"
+"""The optional key of the synthetic repositories the gate serves outside `PRODUCTION` (`Policy.fixtures`)."""
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
@@ -137,6 +144,11 @@ class Policy:
     check_app_id: int = 0
     """The ID of the GitHub App whose check run `check_name` is the gate's verdict (`check_app_id`, the rulesets'
     `integration_id`, ADR-871 section 2): a check run of that name from any other App counts for nothing."""
+    fixtures: tuple[str, ...] = ()
+    """The synthetic repositories (patterns) the gate serves outside `PRODUCTION` (`fixtures`); never a real DFX
+    owner (`parse` refuses one)."""
+    environment: str = PRODUCTION
+    """The environment this policy is scoped to (`scoped`); a policy as loaded is production's."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
@@ -147,15 +159,33 @@ class Policy:
         return named(self.a38_inline), named(self.a38_guard_removed)
 
     def enabled(self, environment: str | None) -> bool:
-        """The feature switch: on only for a known environment whose switch is true, and outside `PRODUCTION` only
-        while the policy serves no real DFX repository (module docstring)."""
-        if environment is None or self.environments.get(environment) is not True:
-            return False
-        return environment == PRODUCTION or not real_repositories(self.repositories)
+        """The feature switch: on only for a known environment whose switch is true. What it may serve there is
+        `scoped`'s decision (module docstring)."""
+        return environment is not None and self.environments.get(environment) is True
+
+    def scoped(self, environment: str) -> Policy:
+        """This policy for `environment`: production keeps it; every other environment serves only the synthetic
+        `fixtures`, and its A38 lists keep no real DFX repository."""
+        if environment == PRODUCTION:
+            return self
+
+        def kept(patterns: tuple[str, ...]) -> tuple[str, ...]:
+            return tuple(pattern for pattern in patterns if not real_repositories((pattern,)))
+
+        return replace(
+            self,
+            repositories=kept(self.fixtures),
+            a38_inline=kept(self.a38_inline),
+            a38_guard_removed=kept(self.a38_guard_removed),
+            environment=environment,
+        )
 
     def serves(self, repo: str) -> bool:
-        """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
+        """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case); outside
+        `PRODUCTION` never a repository of a real DFX owner, whatever the patterns say."""
         name = repo.lower()
+        if self.environment != PRODUCTION and name.split("/", 1)[0] in REAL_OWNERS:
+            return False
         return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.repositories)
 
 
@@ -175,6 +205,13 @@ def real_repositories(patterns: tuple[str, ...]) -> tuple[str, ...]:
     """The entries of `patterns` (`owner/name` or `owner/*`) that name a repository of a real DFX owner
     (`REAL_OWNERS`, compared in lower case)."""
     return tuple(pattern for pattern in patterns if pattern.split("/", 1)[0].lower() in REAL_OWNERS)
+
+
+def live_github(api_url: str | None) -> bool:
+    """Whether `api_url` may reach live GitHub: a host in `LIVE_GITHUB`, and also no URL or no host at all, which a
+    client completes with live GitHub's default - fails closed."""
+    host = (urlsplit(api_url).hostname or "").lower().rstrip(".") if api_url else ""
+    return not host or any(host == zone or host.endswith(f".{zone}") for zone in LIVE_GITHUB)
 
 
 def _bool(value: Any, where: str) -> bool:
@@ -245,7 +282,7 @@ def _rule(data: Mapping[str, Any]) -> Rule:
 
 def parse(data: Any) -> Policy:
     """The central policy of `data` (the loaded JSON); `PolicyInvalid` for anything out of form."""
-    entry = _object(data, TOP_KEYS, "policy")
+    entry = _object(data, TOP_KEYS | {FIXTURES_KEY}, "policy", required=TOP_KEYS)
     if entry["schema"] != SCHEMA:
         raise PolicyInvalid(f"schema must be {SCHEMA}")
     check = entry["check_name"]
@@ -257,20 +294,19 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    real = real_repositories(repositories)
-    outside = [name for name in ENVIRONMENTS if name != PRODUCTION and environments[name]]
-    if real and outside:
-        raise PolicyInvalid(
-            f"environments.{outside[0]} must be false while repositories names a real DFX repository ({real[0]}):"
-            " only production reaches real DFX repositories"
-        )
+    fixtures = _strings(entry.get(FIXTURES_KEY, []), PATTERN_RE, FIXTURES_KEY, empty=True)
+    real = real_repositories(fixtures)
+    if real:
+        raise PolicyInvalid(f"fixtures names a real DFX repository ({real[0]}): fixtures are synthetic only")
     a38 = _object(entry["a38"], A38_KEYS, "a38")
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+    return Policy(
+        check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id, fixtures=fixtures
+    )
 
 
 def load(path: Path | None = None) -> Policy:
