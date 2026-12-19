@@ -199,12 +199,14 @@ def _open_list(person: bool) -> LiteralString:
 
 READABLE: LiteralString = (
     "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
     " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL"
 )
 """The workgroups of the organization the caller reads by the caller's own access (`hub.wg_access`, an admin's
-inherited read rows included): one statement, whatever the number of workgroups - the set the live channel reads
-too (`agent_hub.stream.sse.readable_scopes`). A support release gives no workgroup here: the filter is
-a member's, and it may only ever narrow what is attributed, never widen it."""
+inherited read rows included, and only while the caller is a member of the organization): one statement, whatever
+the number of workgroups - the own-access condition of `agent_hub.orgs.rights.readable_wgs` (`_READERS`) and the set
+the live channel reads (`agent_hub.stream.sse.readable_scopes`). A support release gives no workgroup here: the
+filter is a member's, and it may only ever narrow what is attributed, never widen it."""
 
 
 def readable(connection: Connection, org_id: UUID, user: UUID) -> list[UUID]:
