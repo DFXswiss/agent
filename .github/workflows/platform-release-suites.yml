@@ -23,9 +23,10 @@
 # failed read or dispatch is a notice or a warning, never a red check, since the run's own `workflow_run` events and
 # the gate's schedule (both from the default branch's file) judge it as well.
 # These follow-ups belong to the manual start, not to a push.
-# Transition: the release pull request's required `pull_request` run of the gate runs main's file. Until the release
-# that brings the amendment of 2026-12-19 reaches main, main's older gate still dispatches this workflow on staging when
-# no run of it shows at the head; from that release on, no gate file starts a heavy suite.
+# No event starts it automatically: the release pull request's `pull_request` run of the gate runs the file of its
+# merge ref (the tree of staging), which starts nothing. Only a person's dispatch of the gate on main runs main's older
+# gate until this release reaches main; that older gate dispatches this workflow on staging when no run of it shows at
+# the head.
 #
 # No pull request, label, comment or push starts it, so an ordinary pull request gets no run; on any branch other than
 # staging its suites are skipped. No job name is the name of a release gate status or of a required check.

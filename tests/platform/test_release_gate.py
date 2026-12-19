@@ -562,9 +562,8 @@ def test_the_summary_shows_kind_state_detail_and_link_of_every_item(tmp_path: Pa
 
 @pytest.mark.parametrize("context", sorted(SUITE_CONTEXTS.values()) + sorted(RECORD_CONTEXTS.values()))
 def test_a_former_item_status_on_the_head_is_kept_up_to_date(tmp_path: Path, context: str) -> None:
-    """A head that carries a former item status (posted before this change, or by the older gate file of main that the
-    required run uses until the change is released) has it updated, so it never stands stale; a head without it gets
-    none."""
+    """A head that carries a former item status (posted before this change, or by an older gate file that a dispatch on
+    main ran) has it updated, so it never stands stale; a head without it gets none."""
     stale = [{"sha": HEAD, "context": context, "state": "pending", "description": "old", "target_url": "x"}]
     run = run_release_gate(tmp_path, existing=stale)
     assert {status["context"] for status in run.statuses} == {CONTEXT, context}
