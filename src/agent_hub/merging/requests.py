@@ -20,9 +20,10 @@ person's hosted orchestrator does for its person (ADR-1528).
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
 
-A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): `create` refuses it `403 forbidden`
-with the reason `release_approval_required`, whoever asks and whatever grant they hold; only the second of two release
-approvals orders it (`insert_release`, origin `release`, `agent_hub.release.approvals`).
+A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): the one insert of every path
+(`_insert`) refuses it `403 forbidden` with the reason `release_approval_required` for every origin but `release`, and
+`create` refuses it before it looks for a grant; only the second of two release approvals orders it (`insert_release`,
+`agent_hub.release.approvals`).
 """
 
 from __future__ import annotations
@@ -226,6 +227,7 @@ def _insert(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
+    release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
     row = connection.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
         " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
@@ -295,7 +297,7 @@ def insert_release(
         base=base,
         head=head,
         actor=actor,
-        origin="release",
+        origin=release_text.ORIGIN,
         grant=grant,
         order=None,
         key=key,
@@ -324,8 +326,7 @@ def create(
     name = repo.lower()
     if name not in MERGE_REPOS:
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
-    if release_text.governs(name, base):  # ADR-1821 section 5: only two release approvals order this merge
-        raise HubError("forbidden", detail={"reason": "release_approval_required"})
+    release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
     _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"

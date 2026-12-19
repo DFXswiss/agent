@@ -92,6 +92,22 @@ def governs(repo: str, base: str) -> bool:
     return repo.lower() == REPO and base.lower() == BRANCH
 
 
+ORIGIN = "release"
+"""The origin of the one merge request the second release approval inserts (`merging.requests.insert_release`)."""
+
+
+def refuse_unapproved(repo: str, base: str, origin: str) -> None:
+    """The guard of the one insert of every merge request (`merging.requests._insert`, ADR-1821 section 5): a request
+    into `main` of `dfxswiss/agent` of any origin but `release` - the ordinary route, an automatic path, a merge order,
+    a merge on demand - is refused `403 forbidden` with the reason `release_approval_required`, and the origin
+    `release` names no other target. The executor's check right before its write is the second line
+    (`release.gate.check_merge`)."""
+    if governs(repo, base) and origin != ORIGIN:
+        raise HubError("forbidden", detail={"reason": "release_approval_required"})
+    if origin == ORIGIN and not governs(repo, base):
+        raise HubError("request_invalid", detail={"pointers": ["/base"]})
+
+
 def request_id(text: str) -> str:
     """The lower-case hex SHA-256 of the text's bytes."""
     return hashlib.sha256(text.encode("ascii")).hexdigest()
