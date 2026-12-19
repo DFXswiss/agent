@@ -265,16 +265,25 @@ def test_a_person_who_did_not_write_the_settings_sets_nothing(checkpoints: Check
 # ---------------------------------------------------------------------------------------------- the check
 
 
-def request(checkpoints: Checkpoints, number: int, base: str = "develop", head: str = HEAD) -> Pinned:
-    """A queued merge request of the hub's own path for pull request `number` of `dfxswiss/agent`."""
+def request(
+    checkpoints: Checkpoints,
+    number: int,
+    base: str = "develop",
+    head: str = HEAD,
+    *,
+    org: str | None = None,
+    wg: str | None = None,
+) -> Pinned:
+    """A queued merge request of the hub's own path for pull request `number` of `dfxswiss/agent` of `org` and `wg`
+    (the scene's by default)."""
     desk, ident = checkpoints.outbox.desk, uuid7()
     desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
         " policy_version, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, %s,"
         " %s, 'hub', 'auto_merge', 'v1', %s, 'queued', now(), now())",
         ident,
-        desk.org,
-        desk.wg,
+        org or desk.org,
+        wg or desk.wg,
         number,
         base,
         head,
@@ -443,6 +452,52 @@ def test_the_assessor_applies_the_kept_constraints_before_its_own_rules(checkpoi
     assert (found.passes, found.reasons) == (False, (constraints.PROTECTED,))
     keep(checkpoints)
     assert assessor.assess(pinned).reasons not in ((constraints.CRITERIA,), (constraints.PROTECTED,))  # the assessment
+
+
+def test_two_organizations_never_share_constraints_or_facts(checkpoints: Checkpoints) -> None:
+    """The same code for two organizations with different scopes: each holds the repository name in its own kept
+    repository (`hub.core_repo` of the organization) and keeps its own workgroup's constraints. One organization's
+    constraints, facts and checks never stand for a request of the other, and no repository list decides it."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    other_org, other_wg = str(uuid7()), str(uuid7())
+    # organization A (the scene's): green checks asked for and shown for its head
+    pull(checkpoints, 70)
+    keep(checkpoints, merge_criteria={"checks_green": True})
+    run(checkpoints, "check_run", "lint", "completed", "success")
+    facts(checkpoints, 70)
+    own = request(checkpoints, 70)
+    assert check(checkpoints, own) is None
+    # organization B: the same repository name and number in its own scope, nothing kept for its workgroup
+    pull(checkpoints, 70, org=other_org)
+    foreign = request(checkpoints, 70, org=other_org, wg=other_wg)
+    assert check(checkpoints, foreign) == constraints.CRITERIA  # A's constraints never stand for B
+    # B keeps its own constraints; A's facts and green checks of the same name and head never count for B
+    desk.execute(
+        "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
+        " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
+        " published_at) VALUES (%s, %s, 0, NULL, 0, 'review', true, 0, false, '{}', 'device', %s, now())",
+        other_wg,
+        other_org,
+        checkpoints.scene.device.id,
+    )
+    assert check(checkpoints, foreign) == constraints.UNREAD  # B has no kept facts of its own
+    desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, 70, %s, %s, 'develop', %s, true, %s, now() + interval '1 day')",
+        repo_id(checkpoints, other_org),
+        other_org,
+        HEAD,
+        Jsonb({"open": True}),
+        hub.clock(),
+    )
+    assert check(checkpoints, foreign) == constraints.NOT_GREEN  # B's own head has no check run; A's lint is A's
+    assert check(checkpoints, own) is None  # B's constraints change nothing for A
+    # a request that names B's organization with A's workgroup finds no kept constraints: never A's
+    mixed = request(checkpoints, 71, org=other_org)
+    assert check(checkpoints, mixed) == constraints.CRITERIA
+    with hub.pool.connection() as connection:
+        found = constraints.judged(connection, [UUID(str(desk.wg)), UUID(other_wg)])
+    assert found == {UUID(str(desk.wg)), UUID(other_wg)}  # each workgroup judged on its own row
 
 
 def test_the_pattern_matches_as_the_device_does() -> None:

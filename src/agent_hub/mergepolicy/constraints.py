@@ -55,6 +55,10 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   (`JUDGED`). Auto-merge hands an ordered attempt to the hub's executor only for a link of such a workgroup
   (`agent_hub.automerge.store._hand_over`); every other link keeps the device's way.
 
+Scope: the constraints are a workgroup's and its organization's (`hub.wg_merge_constraints` by workgroup with its
+organization, the check by the request's workgroup and organization, the facts by the organization's own kept
+repository, `hub.core_repo` of that organization); no repository list, tenant name or host decides anything here.
+
 Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
 `20261219082645_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M59).
 """
@@ -118,9 +122,12 @@ KEPT = (
     "SELECT m.base, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
     " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = m.wg_id AND e.kind = 'settings.workgroup'"
     " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties"
-    " FROM hub.merge_request m LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = m.wg_id WHERE m.id = %s"
+    " FROM hub.merge_request m LEFT JOIN hub.wg_merge_constraints c ON c.wg_id = m.wg_id AND c.org_id = m.org_id"
+    " WHERE m.id = %s"
 )
-"""A merge request's base, the kept constraints of its workgroup and the newest settings event of the workgroup."""
+"""A merge request's base, the kept constraints of its workgroup and the newest settings event of the workgroup. The
+kept row must be of the request's own organization as well as its workgroup, so no organization's constraints ever
+stand for a request of another organization (a workgroup belongs to one organization, and `publish` keeps that one)."""
 JUDGED = (
     "SELECT c.wg_id FROM hub.wg_merge_constraints c WHERE c.wg_id = ANY(%s::uuid[])"
     " AND c.disputed_at IS NULL AND c.passed_verdicts = 0 AND NOT c.separate_duties"
