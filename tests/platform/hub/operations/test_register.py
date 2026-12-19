@@ -456,6 +456,10 @@ CORE_PULL_TABLES = (
     # ADR-1517 (migration `20261217203000_core_pull_orders`): the orders of the guard of open pull requests for a pull
     # request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_pull_order",
+    # ADR-1661, built on ADR-1137 (migration `20261218175158_pr_flow_intent`): the intents the hub's pull request
+    # orchestration records for a pull request of a listed core repository (`repo_id` references `hub.core_repo`,
+    # `org_id` set), metadata only
+    "core_pull_intent",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})

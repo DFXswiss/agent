@@ -25,6 +25,8 @@ OTHER_BRACES = {
     "20261216134418_central_builds": "'^[0-9a-f]{40}$'",
     "20261217171330_core_pull_open_counts": "`GET /v1/orgs/{org}/pulls/summary`",
     "20261217193407_work_start_queue": "'^[0-9a-f]{16}$'",
+    # a route named in a comment of the target filter of the audit list (ADR-1660 amendment of 2026-12-18)
+    "20261218190123_audit_target": "`GET /v1/orgs/{org}/audit`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

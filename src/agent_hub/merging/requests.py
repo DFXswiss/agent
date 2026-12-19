@@ -370,28 +370,42 @@ def enqueue_automatic(
     return view(row)
 
 
+def _settled(row: tuple[Any, ...]) -> bool:
+    """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
+    (`enqueued_at`) and is marked `cancel_requested` already."""
+    state, marked, enqueued = row[14], bool(row[16]), row[24] is not None
+    return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
+
+
 def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
     organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
     merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
-    it out of the merge queue first; an ended one stays as it is."""
+    it out of the merge queue first; an ended one stays as it is.
+
+    A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
+    without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
+    changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
+    was marked between the two reads stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
-    row = connection.execute(
-        f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s FOR UPDATE", (request, wg)
-    ).fetchone()
+    read = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
+    row = connection.execute(read, (request, wg)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[8] != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=row[1]):
         raise HubError("forbidden")
-    state, marked, enqueued = row[14], row[16], row[24] is not None
-    if state not in ("queued", "running") or (marked and (state == "running" or enqueued)):
+    if _settled(row):
         unchanged()
         return view(row)
-    if state == "queued" and not enqueued:
+    row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (request, wg)).fetchone())  # never deleted
+    if _settled(row):
+        unchanged()  # ended or marked between the read and the lock
+        return view(row)
+    if row[14] == "queued" and row[24] is None:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",
