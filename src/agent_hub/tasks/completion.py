@@ -107,8 +107,8 @@ repeats at no cost of GitHub.
 **A report that stores nothing** (ADR-1191 section 4, violation V9 of `docs/platform/hub-call-inventory.md`): such a
 repetition still locks its tasks and their attention rows, as every report does, so it decides exactly as one that
 stores; but its commit waits for no flush of the write-ahead log when the transaction inserted, updated and deleted no
-row (`agent_hub.db.stored`, `report`). On GitHub's runners a stall of that flush - the locks were the only thing it
-wrote - put one repeated report at 417.4 ms.
+row and changed no sequence (`agent_hub.db.stored`, `report`). On GitHub's runners a stall of that flush - the locks
+were the only thing it wrote - put one repeated report at 417.4 ms.
 """
 
 from __future__ import annotations
