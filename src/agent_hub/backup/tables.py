@@ -446,6 +446,8 @@ RULES: tuple[TableRule, ...] = (
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
+    # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
+    TableRule("metric_latest", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),

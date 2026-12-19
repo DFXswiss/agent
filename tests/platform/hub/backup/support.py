@@ -1006,6 +1006,12 @@ class Estate:
                 (device.id, now, device.id, now),
             ),
             (
+                # the newest sample of the device, as the outbox handler keeps it (`handlers_metrics.LATEST`)
+                "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state)"
+                " VALUES ('device', %s, %s, %s, 'active')",
+                (device.id, now, device.id),
+            ),
+            (
                 "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
                 " free_vm_slots_avg, reachable, state) VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 0.25,"
                 " 1.5, true, 'active')",

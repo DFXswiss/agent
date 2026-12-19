@@ -391,6 +391,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
   },
+  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
+  RunnerBelow: {
+    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
+      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
+      'same field through this one component; each page shows it once',
+  },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {
     modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/home/PullLine.tsx'],

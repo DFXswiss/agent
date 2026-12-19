@@ -1408,10 +1408,30 @@ class SessionManager:
             return False
         running = _Running(status_file=status_file, started=self.monotonic(), start=replace(start, token=""))
         self._running[session_id] = running
-        self._remember_run(session_id, status_file, deferred=self._deferred.get(session_id))
+        self._remember_run(
+            session_id, status_file, deferred=self._deferred.get(session_id), resumed=start.resume is not None
+        )
         running.started_at = self.context.journal.clock.now()
         self._start_watch(session_id, running)
         return True
+
+    def waits_resumed(self, session_id: str) -> bool:
+        """The session's agent resumed an existing conversation and waits in its terminal without a prompt: state
+        ``prompt_delivering``, its current run started with ``--resume`` (``run.resumed`` of the meta file, also
+        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``), first
+        program only. Such a session is between turns like an ``idle`` one: a wake without input (``terminal_wake``,
+        ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it ``idle``, leaves it there
+        until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of its own are never it."""
+        session = self.context.state.session(session_id)
+        if session is None or session.state != "prompt_delivering" or session.claude_session_id is None:
+            return False
+        run = self._meta(session_id).get("run")
+        if not isinstance(run, dict) or run.get("resumed") is not True or run.get("deferred_prompt_id") is not None:
+            return False
+        try:
+            return self.agent_kind(session_id) == "claude"
+        except relay.RelayError:
+            return False
 
     def restart(self, session_id: str) -> bool:
         """Run the agent of a session that is still ``agent_starting`` again (module docstring); ``False`` when the
@@ -1420,18 +1440,20 @@ class SessionManager:
         return self._rerun(session_id, "agent_starting", lambda start, session: start)
 
     def reload(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
-        """Run the agent of an ``idle`` session again with ``--resume`` and the further MCP configurations
-        ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section 17.5); the
-        session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is not idle,
-        has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new token, the state stays
-        (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
+        """Run the agent of an ``idle`` session - or of one that resumed its conversation and waits in its terminal
+        without a prompt (``waits_resumed``: between turns as well) - again with ``--resume`` and the further MCP
+        configurations ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section
+        17.5); the session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is
+        in neither state, has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new
+        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
 
         def change(start: _Start, session: Session) -> _Start:
             return replace(start, resume=session.claude_session_id, mcp_configs=mcp_configs)
 
         if self.agent_kind(session_id) == "codex":
             return self._reload_codex(session_id, mcp_configs, sentence)
-        return self._rerun(session_id, "idle", change, sentence=sentence)
+        state = "prompt_delivering" if self.waits_resumed(session_id) else "idle"
+        return self._rerun(session_id, state, change, sentence=sentence)
 
     def _reload_codex(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
         """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
@@ -1510,7 +1532,7 @@ class SessionManager:
                 or session_id in self._stopping
                 or running is None
                 or running.start is None
-                or (state == "idle" and session.claude_session_id is None)
+                or (state != "agent_starting" and session.claude_session_id is None)
             ):
                 return False
             running.stopped = True  # its watcher must not report the end as an exit of the agent
@@ -1842,13 +1864,17 @@ class SessionManager:
 
     # -- restart of the control process ---------------------------------------------------------------
 
-    def _remember_run(self, session_id: str, status_file: str, deferred: tuple[str, str] | None) -> None:
-        """What a restarted control process needs to watch this run (meta file, root only; never the prompt text)."""
+    def _remember_run(
+        self, session_id: str, status_file: str, deferred: tuple[str, str] | None, *, resumed: bool = False
+    ) -> None:
+        """What a restarted control process needs to watch this run (meta file, root only; never the prompt text), and
+        whether the run resumed an existing conversation (``resumed``, ``waits_resumed``)."""
         meta = self._meta(session_id)
         meta["run"] = {
             "status_file": status_file,
             "started_at": self.context.journal.clock.now(),
             "deferred_prompt_id": None if deferred is None else deferred[0],
+            "resumed": resumed,
         }
         try:
             self._write_meta(session_id, meta)

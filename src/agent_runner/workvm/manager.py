@@ -218,6 +218,11 @@ GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
+PLACED_REFUSED = "placed_refused"
+"""The `cause` of the device's refusal of a VM the hub placed (`hub_placed`, a central image build) in `_queued`: its
+one physical check found no room, or a move of its task held it before any look. No VM exists and nothing ran, so the
+build reports `refused` and the hub places just that VM elsewhere (`agent_runner.ci.central_build`, ADR-1774 section
+1.4). No other refusal carries it."""
 ASK_AGAIN_S = 61.0
 """Above the pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`): the `retry_after`
 of a central time-out and of a capacity refusal of a device-bound VM (05-runner.md section 3.7); a queue time-out of a
@@ -1853,7 +1858,11 @@ class WorkVms:
                     self.queue.append(waiter)
                     return found
             if waiter.hub_placed:  # a central build reports the refusal through the build protocol
-                raise OperationFailed("workvm_unavailable", message="No capacity for the device-bound VM.")
+                # the device's own physical refusal of a VM the hub placed, before any VM exists: the one cause the
+                # central build reports as `refused`, so the hub places just that VM on another device (ADR-1774 1.4)
+                raise OperationFailed(
+                    "workvm_unavailable", message="No capacity for the device-bound VM.", cause=PLACED_REFUSED
+                )
             # a resume or a login VM can start only on this device: no room now is a capacity outcome, never final
             raise OperationFailed(
                 "timeout",
