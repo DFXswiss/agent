@@ -39,6 +39,13 @@ like the attempt of a main session:
   (`child_capacity_refusal_limit`);
 - the parent's device learns of the attempt through its device state (`remote_children` with `retry_of`,
   `operation_id` and the `reason` it waits, `agent_hub.operations.remote.listing`) and the hint `reconcile`.
+
+**A first child that waits since its registration** (`agent_hub.operations.placement.Waits`, rule E-92: no usable
+eligible device had room, and no full or ineligible device is named instead) is placed by the same sweep and the same
+`fitting`, with one difference of protocol: it is no attempt, so its device needs `capacity.move` (it takes a remote
+child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
+parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
+nothing starts it. It too never goes to its parent's device (above).
 """
 
 from __future__ import annotations
@@ -52,7 +59,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import SUBAGENT_RETRY, announced, outdated_devices
+from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_RETRY, announced, outdated_devices
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, settings
@@ -158,15 +165,25 @@ def device_for(
 
 
 def fitting(
-    connection: Connection, candidates: list[Candidate], parent_device: str, now: datetime, *, setting: bool
+    connection: Connection,
+    candidates: list[Candidate],
+    parent_device: str,
+    now: datetime,
+    *,
+    setting: bool,
+    attempt: bool = True,
 ) -> list[Candidate]:
-    """The one filter of the devices of a child's attempt, at its creation (`device_for`) and in the sweep
-    (`candidates`), in the candidates' order: announced `subagent.retry` (`following`), not the parent's device, room
-    for a child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
+    """The one filter of the devices of a child placed after its registration, at an attempt's creation (`device_for`)
+    and in the sweep (`candidates`), in the candidates' order: for an attempt announced `subagent.retry` (`following`),
+    for a first child that waits since its registration (`attempt` False, `agent_hub.operations.placement.Waits`)
+    announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); not the parent's
+    device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
+    child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`)."""
+    taking = following(connection, candidates) if attempt else _moving(connection, candidates)
     return [
         item
-        for item in following(connection, candidates)
+        for item in taking
         if item.device_id != parent_device
         and placement.room(connection, item, now)
         and not (setting and placement.outdated_for_setting(connection, UUID(item.device_id)))
@@ -177,6 +194,12 @@ def following(connection: Connection, candidates: list[Candidate]) -> list[Candi
     """The candidates that announced `subagent.retry`, in their order: an older runner would refuse the field
     `retry_of` of the attempt in its device state and the parent's instructions that name the first child."""
     outdated = set(outdated_devices(connection, [item.device_id for item in candidates], SUBAGENT_RETRY))
+    return [item for item in candidates if item.device_id not in outdated]
+
+
+def _moving(connection: Connection, candidates: list[Candidate]) -> list[Candidate]:
+    """The candidates that announced `capacity.move` (they take a remote child, ADR-1284 decision 6), in their order."""
+    outdated = set(outdated_devices(connection, [item.device_id for item in candidates], CAPACITY_MOVE))
     return [item for item in candidates if item.device_id not in outdated]
 
 
@@ -234,43 +257,52 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
 
 
 def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
-    """The device a waiting child attempt is never placed on (`agent_hub.scheduler.reschedule`): its parent's device
-    (the parent requested it, so it has one); None for a session that is no child attempt."""
-    row = connection.execute(
-        "SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        " WHERE c.id = %s AND c.retry_of IS NOT NULL",
-        (session_id,),
-    ).fetchone()
-    return None if row is None else str(row[0])
+    """The device a waiting child is never placed on (`agent_hub.scheduler.reschedule`): its parent's device (the
+    parent requested it, so it has one); None for a session that is no child."""
+    found = _waiting(connection, session_id)
+    return None if found is None else found[0]
+
+
+WAITING_SQL = (
+    "SELECT p.device_id::text, c.retry_of IS NOT NULL, c.subagent_setting_model IS NOT NULL,"
+    " o.state IN ('accepted', 'executing') FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+    " JOIN hub.operation o ON o.id = c.origin_operation_id WHERE c.id = %s"
+)
+"""A child's parent's device, whether it is an attempt, whether it took the subagent setting and whether its
+`subagent.request` still lives - one statement by primary keys (`candidates`)."""
+
+
+def _waiting(connection: Connection, session_id: UUID | str) -> tuple[str, bool, bool, bool] | None:
+    row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
+    return None if row is None else (str(row[0]), bool(row[1]), bool(row[2]), bool(row[3]))
 
 
 def candidates(
     connection: Connection, session_id: UUID | str, found: list[Candidate], now: datetime
 ) -> list[Candidate] | None:
-    """The candidates of a waiting child attempt (`agent_hub.scheduler.reschedule`), by the same filter as at its
-    creation (`fitting`: announced `subagent.retry`, never its parent's device, room for a child, the subagent
-    setting); None for a session that is no child attempt."""
-    parent = parent_device(connection, session_id)
-    if parent is None:
+    """The candidates of a waiting child (`agent_hub.scheduler.reschedule`) - an attempt after a refusal, or a first
+    child that waits since its registration (`agent_hub.operations.placement.Waits`) - by the same filter as at its
+    creation (`fitting`); none for a first child whose `subagent.request` ended meanwhile (its parent's device no longer
+    waits for it: no start without its request); None for a session that is no child."""
+    found_child = _waiting(connection, session_id)
+    if found_child is None:
         return None
-    setting = cast(
-        tuple[bool],
-        connection.execute(
-            "SELECT subagent_setting_model IS NOT NULL FROM hub.session WHERE id = %s", (session_id,)
-        ).fetchone(),
-    )[0]
-    return fitting(connection, found, parent, now, setting=bool(setting))
+    parent, attempt, setting, live = found_child
+    if not attempt and not live:
+        return []
+    return fitting(connection, found, parent, now, setting=setting, attempt=attempt)
 
 
 def place(
     connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
 ) -> None:
-    """Place a waiting child attempt on `device` (`agent_hub.scheduler.reschedule`), as `start` places one: the hub
-    decides its model access as for a child, the device gets `session.start` and the parent's device `reconcile`."""
+    """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
+    (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
+    device gets `session.start` and the parent's device `reconcile`."""
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     effects.hint(device, START_HINT, {"session_id": str(session_id)})
-    effects.hint(UUID(cast(str, parent_device(connection, session_id))), RECONCILE_HINT, {})  # an attempt: it has one
+    effects.hint(UUID(cast(str, parent_device(connection, session_id))), RECONCILE_HINT, {})  # a child: it has one
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)

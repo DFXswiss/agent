@@ -234,6 +234,12 @@ CHILD_VERSION_REFUSAL = "workvm_unavailable"
 version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
 existing code of the closed list that an older runner reads, and that says what is true for the session - no place
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
+CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
+parent's runner has not announced `capacity.move`, so the child cannot wait for a device elsewhere (rule E-92,
+`agent_hub.operations.placement.Waits`): the same existing code of the closed list as `CHILD_VERSION_REFUSAL`, read
+by every runner, and what is true - no place for a work VM of the child now, ask again later. No full or ineligible
+device is named instead."""
 
 
 class DedupeRequest(Strict):
@@ -905,11 +911,14 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device."""
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); one with
+    no usable eligible device with room whose parent's runner cannot follow a child elsewhere (`placement.Waits`, not
+    `routable`) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
+    version), a routable one is accepted and waits without a device; every other decision unchanged, without a
+    device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -920,10 +929,13 @@ def _child_placement(
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
     )
-    if device is None:
+    if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
+        if old:
+            return "denied", CHILD_VERSION_REFUSAL, None
+        # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
+        return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device
 
 

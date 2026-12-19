@@ -21,6 +21,7 @@ import pytest
 from agent_hub.central import store
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import ed25519_public_raw
+from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.operations.device_state import API
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.central.handover import verify_boot
@@ -311,7 +312,10 @@ def children(ops: Ops, session: str) -> int:
 def test_a_lost_hand_over_of_a_subagent_request_creates_no_child(scene: Scene, ops: Ops) -> None:
     """The child's device is chosen while the decision is still `accepted`; the routing then writes it `rejected` with
     `params_lost` (step 5), and only the decision written counts: no child session exists. Without the hand-over the
-    same session's request is accepted with its child, so the device was chosen in the lost case as well."""
+    same session's request is accepted with its child, so the device was chosen in the lost case as well. The
+    session's device announces `capacity.move` as a current runner does: without an eligible device that has room the
+    child then waits without one (rule E-92) instead of the request being denied."""
+    scene.announce(scene.device, store.HANDOVER, CAPACITY_MOVE)
     session = scene.session()
     operation = new_id()
     body = scene.registration(session, operation, "subagent.request")

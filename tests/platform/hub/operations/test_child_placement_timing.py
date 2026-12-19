@@ -12,7 +12,11 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 - `POST /v1/device/operations` registering a `subagent.request`, at the hub (`HubTime`: from the request handed to the
   application to the last byte of its answer). The route is violation V33 of `docs/platform/hub-call-inventory.md`
   (single registrations over 100 ms on other operation types, before this change): measured here for the record of
-  the child's registration and held to the bound as well.
+  the child's registration and held to the bound as well;
+- then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
+  registration of a waiting child, the sweep's filter of a waiting child (`child_retry.candidates`), the parent's
+  `remote_children` (`remote.listing`, whose statement now reads the reason of a waiting child) and - for the record,
+  violation V1 - the parent's `GET /v1/device/state`.
 
 The file runs unchanged on the base of the pull request (`develop`): both functions keep their signatures, so the
 figures before and after come from the same scene.
@@ -22,13 +26,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.operations import placement
+from agent_hub.operations import placement, remote
 from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -108,6 +112,70 @@ def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     return task, parent
 
 
+_FULL = """
+UPDATE hub.device SET capacity = capacity || jsonb_build_object('vm_memory_budget_mib', 1048576,
+  'memory_free_mib', 1024) WHERE id IN (SELECT device_id FROM hub.wg_device WHERE wg_id = %(wg)s)
+"""
+"""Every device of the workgroup full: its capacity warning on and no free RAM for a child (rule E-92: no device is
+named, the child waits)."""
+
+
+def _full_phase(
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    task: str,
+    parent: str,
+    *,
+    hub_time: HubTime,
+    figures: dict[str, list[float]],
+) -> None:
+    """The paths of a child that finds no device with room (module docstring): the placement, the registration, the
+    sweep's filter of a waiting child (`child_retry.candidates`) and the parent's `remote_children`
+    (`remote.listing`, whose statement reads the reason of a waiting child) and its `GET /v1/device/state` (V1)."""
+    hub = ops.hub
+    with owner.transaction():
+        owner.execute(_FULL, {"wg": ops.desk.wg})
+    now, online = hub.clock(), hub.config.device_online_seconds
+    with hub.pool.connection() as connection:
+        locked = cast(TaskRow, lock_task(connection, task))
+        figures["placement.device_for (none with room)"] = _slowest(
+            lambda: placement.device_for(connection, locked, UUID(ops.device.id), now, online)
+        )
+        connection.rollback()
+    registered: list[float] = []
+    children: list[str] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        hub.clock.advance(1)
+        children.append(str(ops.decide(parent, SUBAGENT)[1]["child_session_id"]))
+        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        registered.append(hub_time.seconds[-1])
+    figures["POST /v1/device/operations (subagent.request, none with room)"] = registered
+    now = hub.clock()
+    with hub.pool.connection() as connection:
+        found = load.candidates(connection, ops.desk.wg, now, online)
+        figures["child_retry.candidates (waiting child)"] = _slowest(
+            lambda: child_retry.candidates(connection, children[-1], found, now)
+        )
+        figures["remote.listing (parent's device)"] = _slowest(
+            lambda: remote.listing(connection, UUID(ops.device.id), now)
+        )
+    state: list[float] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        response = ops.fleet.client(ops.device).get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        state.append(hub_time.seconds[-1])
+        assert len(hub_time.seconds) == before + 1
+    # violation V1 of the hub call inventory (before this change): measured for the record, not held here
+    figures["GET /v1/device/state (parent's device, V1)"] = state
+
+
+UNBOUNDED = frozenset({"GET /v1/device/state (parent's device, V1)"})
+"""Measured for the record: the known violation V1 of `docs/platform/hub-call-inventory.md`, held to the bound by
+its own repair (ADR-1191 section 6)."""
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
@@ -144,6 +212,7 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])
     figures["POST /v1/device/operations (subagent.request)"] = registered
+    _full_phase(ops, owner, task, parent, hub_time=hub_time, figures=figures)
     print(
         "\n".join(
             f"E-92 V5 {name}: {max(found) * 1000:.1f} ms; median"
@@ -151,4 +220,4 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
             for name, found in figures.items()
         )
     )
-    assert all(max(found) < BOUND for found in figures.values()), figures
+    assert all(max(found) < BOUND for name, found in figures.items() if name not in UNBOUNDED), figures

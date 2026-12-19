@@ -50,7 +50,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     def run(
         parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
-    ) -> UUID | None:
+    ) -> UUID | placement.Waits | None:
         found[:] = candidates
         older.clear()
         older.update(outdated)
@@ -106,14 +106,16 @@ def test_a_strained_parent_and_a_strained_other_are_ordered_alike(placed: Any) -
     assert _each_parent(placed, one_queued, three_queued) == {UUID(STUDIO)}
 
 
-def test_without_room_anywhere_the_first_in_the_order_admits_or_refuses_it(placed: Any) -> None:
-    """No device has room: the child goes to the first usable device in the order - its admission refuses it for
-    capacity and `child_retry` takes over - not to the parent's device as a fallback."""
+def test_without_room_anywhere_no_device_is_named(placed: Any) -> None:
+    """No device has room: no full device is named and the parent's is no fallback - the child waits with the typed
+    reason `capacity_exhausted` (routable: the parent's runner follows a child elsewhere), wherever the parent runs."""
     full_a = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
     full_b = device(ULTRA, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 60)
     assert full_a.capacity.low
     assert full_b.capacity.low
-    assert _each_parent(placed, full_a, full_b) == {UUID(STUDIO)}
+    assert _each_parent(placed, full_a, full_b) == {placement.Waits("capacity_exhausted", routable=True)}
+    # a parent whose runner cannot follow a child elsewhere: not routable, the registration denies it
+    assert placed(STUDIO, full_a, full_b, outdated=(STUDIO,)) == placement.Waits("capacity_exhausted", routable=False)
 
 
 def test_room_comes_before_the_order_among_the_usable_devices(placed: Any) -> None:
@@ -125,34 +127,55 @@ def test_room_comes_before_the_order_among_the_usable_devices(placed: Any) -> No
 
 def test_fewer_eligible_devices(placed: Any) -> None:
     """One eligible device takes the child wherever the parent runs; a parent device that is not eligible (it
-    reported no score) is passed over; with no eligible device at all the registration names the parent's device (its
-    admission decides), and None for a parent below the minimum runner version."""
+    reported no score) is passed over; with no eligible device at all nothing is named - the child waits with the
+    scheduler's typed reason, also on a parent below the minimum runner version."""
     stale = replace(device(STUDIO, studio(), 10), load=None)  # it never reported a score: not eligible
     free = device(ULTRA, studio(), 90)
     assert placed(STUDIO, stale, free) == UUID(ULTRA)
     assert placed(ULTRA, stale, free) == UUID(ULTRA)
     assert placed(ULTRA, free) == UUID(ULTRA)
-    # zero eligible
-    assert placed(STUDIO, stale) == UUID(STUDIO)
-    assert placed(STUDIO, stale, below=(STUDIO,)) is None
-    assert placed(STUDIO) == UUID(STUDIO)
+    # zero eligible: the reason is the scheduler's own (`load_unknown` for a device without a score)
+    assert placed(STUDIO, stale) == placement.Waits("load_unknown", routable=True)
+    assert placed(STUDIO, stale, below=(STUDIO,)) == placement.Waits("load_unknown", routable=True)
+    offline = replace(device(STUDIO, studio(), 10), online=False)
+    assert placed(STUDIO, offline) == placement.Waits("device_offline", routable=True)
+    assert placed(STUDIO) == placement.Waits("device_offline", routable=True)
+
+
+def test_eligible_devices_that_take_no_remote_child_are_named_as_the_reason(placed: Any) -> None:
+    """The only eligible device has room but its runner takes no remote child, and the parent's device is full:
+    nothing is named, the reason says why (`device_outdated`)."""
+    full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 10)
+    other = device(ULTRA, studio(), 90)
+    assert placed(STUDIO, full, other, outdated=(ULTRA,)) == placement.Waits("capacity_exhausted", routable=True)
+    stale = replace(device(STUDIO, studio(), 10), load=None)
+    assert placed(STUDIO, stale, other, outdated=(ULTRA,)) == placement.Waits("device_outdated", routable=True)
 
 
 def test_protocol_compatibility_is_the_only_difference_of_the_parents_device(placed: Any) -> None:
-    """ADR-1284 decision 6: a parent whose runner has not announced `capacity.move` keeps its child (its parser
-    refuses `child_elsewhere`); a candidate without it is passed over. That is the protocol, not the order: with every
-    runner current the same scene has one answer."""
+    """ADR-1284 decision 6: a parent whose runner has not announced `capacity.move` can take its child only on its own
+    device (its parser refuses `child_elsewhere`), and only while the order finds that device eligible with room; a
+    candidate without it is passed over. That is the protocol, not the order: with every runner current the same scene
+    has one answer."""
     better, parent = device(ULTRA, studio(), 10), device(STUDIO, studio(), 70)
     assert _each_parent(placed, better, parent) == {UUID(ULTRA)}
     assert placed(STUDIO, better, parent, outdated=(STUDIO,)) == UUID(STUDIO)
     assert placed(STUDIO, better, parent, outdated=(ULTRA,)) == UUID(STUDIO)
+    # the older parent's device is full or not eligible: no fallback to it, the request is denied (not routable)
+    full = device(STUDIO, studio(memory_free_mib=1024, memory_measured_free_mib=1024), 70)
+    assert placed(STUDIO, better, full, outdated=(STUDIO,)) == placement.Waits("capacity_exhausted", routable=False)
+    stale = replace(parent, load=None)
+    assert placed(STUDIO, better, stale, outdated=(STUDIO,)) == placement.Waits("device_outdated", routable=False)
 
 
 def test_a_parent_below_the_minimum_runner_version_is_never_chosen(placed: Any) -> None:
     old = replace(device(MINI, studio(), 1), below_minimum=True)
     other = device(ULTRA, studio(), 90)
     assert placed(MINI, old, other, below=(MINI,)) == UUID(ULTRA)
-    assert placed(MINI, old, below=(MINI,)) is None
+    assert placed(MINI, old, below=(MINI,)) == placement.Waits("device_outdated", routable=True)
+    assert placed(MINI, old, other, below=(MINI,), outdated=(MINI,)) == placement.Waits(
+        "device_outdated", routable=False
+    )
 
 
 def test_one_device_and_two_devices_give_the_same_device(placed: Any) -> None:

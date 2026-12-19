@@ -18,8 +18,9 @@ import pytest
 
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
+from agent_hub.scheduler import jobs
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import CAPACITY
@@ -177,40 +178,131 @@ def test_the_least_strained_device_takes_the_child_whatever_the_scores(ops: Ops)
     assert _device_of(ops, answer["child_session_id"]) == third.id
 
 
-def test_without_room_on_another_device_the_child_stays_with_its_parent(ops: Ops) -> None:
+def _retrying(ops: Ops, *devices: Actor) -> None:
+    """The devices announce `subagent.retry`, so the parent's device state lists the `reason` a child waits for."""
+    for device in devices:
+        ops.desk.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_RETRY, device.id
+        )
+
+
+def _waiting(ops: Ops, child: str) -> tuple[Any, ...]:
+    """`(device, state, reason of the first transition, placed_at is set)` of the child."""
+    rows = ops.desk.rows(
+        "SELECT s.device_id::text, s.state, t.reason, s.placed_at IS NOT NULL FROM hub.session s"
+        " JOIN hub.session_transition t ON t.session_id = s.id AND t.seq = 1 WHERE s.id = %s",
+        child,
+    )
+    return tuple(rows[0])
+
+
+def test_without_room_anywhere_the_child_waits_and_starts_once_a_device_has_room(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """Rule E-92 (ADR-1774 gap V5): no device has room. No full device is named and the parent's device is no fallback:
+    the child is accepted without a device (`child_elsewhere`, its device is not its parent's), with its typed reason,
+    listed `requested` to the parent's device, and no device is told to start it. Recovery: once a device has room the
+    sweep places it there with the request as its first instruction - never on the parent's device, even when that one
+    has room first (its runner starts only a child it requested itself, gap V5 (a))."""
+    _retrying(ops, ops.device, ops.scene.other_device)
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=0.5, low=True)
-    _operation, answer = ops.decide(parent, SUBAGENT)
+    published.clear()
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child) == (None, "requested", "capacity_exhausted", False)
+    assert hints(published, ops.device, "session.start") == []
+    assert hints(published, ops.scene.other_device, "session.start") == []
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert (listed[child]["state"], listed[child]["reason"]) == ("requested", "capacity_exhausted")
+    assert "retry_of" not in listed[child]
+    # the parent's device gets room first: still no placement there (protocol, not order)
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=5)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] is None
+    # another device gets room: the sweep places the child there, with its request
+    published.clear()
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child) == (ops.scene.other_device.id, "requested", "capacity_exhausted", True)
+    assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
+    placed = {item["session_id"]: item for item in _state(ops, ops.scene.other_device)["sessions"]}
+    assert placed[child]["parent_elsewhere"] is True
+    assert [entry["operation_id"] for entry in placed[child]["child_prompts"]] == [operation]
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(1,)]
+
+
+def test_a_waiting_child_whose_request_ended_is_never_started(ops: Ops) -> None:
+    """No start without its request: a first child that waits is placed only while its `subagent.request` lives."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] is None
+
+
+def test_a_waiting_child_ends_with_its_parent(ops: Ops, published: MemoryPublisher) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    child = str(ops.decide(parent, SUBAGENT)[1]["child_session_id"])
+    ops.desk.walk(parent, "stopping", "stopped")
+    assert ops.desk.rows("SELECT state, device_id FROM hub.session WHERE id = %s", child) == [("stopped", None)]
+
+
+def test_an_older_parent_without_room_is_denied_not_started_on_a_full_device(ops: Ops) -> None:
+    """A parent whose runner has not announced `capacity.move` cannot follow a child elsewhere: with its own device
+    full the request is denied with the existing code `workvm_unavailable`, no child exists; with room there it starts
+    on its own device."""
+    _task, parent = ops.session()
+    _older(ops, ops.device)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    _capacity(ops, ops.device, children=3)
+    operation, answer = ops.decide(parent, SUBAGENT)
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
 
 
-def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move(ops: Ops) -> None:
+def test_a_parent_on_an_older_runner_gets_no_child_elsewhere_and_no_capacity_move(ops: Ops) -> None:
     """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
-    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
-    `capacity_move`, as before; a current runner gets both."""
+    `child_elsewhere`, so its child can only start on its own device - which is short, so the request is denied
+    (`workvm_unavailable`, rule E-92: no start on a full device) although another device has room - and its device
+    state carries no `capacity_move`, as before; a current runner gets both."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _older(ops, ops.device)
     _operation, answer = ops.decide(parent, SUBAGENT)
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
     assert "capacity_move" not in _state(ops, ops.device)
     assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
 
 
 def test_a_child_never_goes_to_an_older_runner(ops: Ops) -> None:
-    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
-    stays with its parent."""
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child is
+    not placed there and not on its parent's short device - it waits without a device (rule E-92)."""
     _task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     _older(ops, ops.scene.other_device)
     _operation, answer = ops.decide(parent, SUBAGENT)
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, answer["child_session_id"])[0] is None
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, answer["child_session_id"])[0] is None  # nor by the sweep
 
 
 def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:
@@ -270,7 +362,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
 def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(ops: Ops) -> None:
     """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
     child that takes the setting is placed on another device only when that device announced `model.access_order`;
-    a device that did not is not eligible, so the child stays with its parent."""
+    a device that did not is not eligible, so the child waits without a device (the parent's device is short, and
+    rule E-92 names no full device); once the other device announced the feature, it is placed there."""
     task, parent = ops.session()
     [(owner,)] = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
     ops.desk.execute(
@@ -288,11 +381,13 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     _capacity(ops, ops.scene.other_device, children=3)
     _operation, kept = ops.decide(parent, SUBAGENT)
     assert kept["state"] == "accepted"
-    assert "child_elsewhere" not in kept
-    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
-    # once the other device announced the feature, the next child goes there
+    assert kept.get("child_elsewhere") is True
+    assert _waiting(ops, kept["child_session_id"])[0] is None
+    # once the other device announced the feature, the waiting child is placed there and the next child goes there
     other = ops.scene.other_device.id
     ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, kept["child_session_id"])[0] == other
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
@@ -408,13 +503,24 @@ def test_a_child_leaves_a_parents_device_without_room_even_when_it_is_not_short(
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
-def test_without_a_device_with_room_the_child_stays_with_its_parent(ops: Ops) -> None:
+def test_with_no_eligible_device_at_all_the_child_waits_with_the_schedulers_reason(ops: Ops) -> None:
+    """Zero eligibility (rule E-92): the other device is offline and the parent's device has no load score - neither
+    is eligible. Nothing is named, the reason is the scheduler's own (`load_unknown`), and once the other device comes
+    back with room the sweep places the child there."""
+    _retrying(ops, ops.device, ops.scene.other_device)
     _task, parent = ops.session()
-    _short(ops, ops.device)
-    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    ops.desk.offline(ops.scene.other_device)
+    ops.desk.execute("UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", ops.device.id)
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    child = str(answer["child_session_id"])
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, child)[:3] == (None, "requested", "load_unknown")
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert listed[child]["reason"] == "load_unknown"
+    ops.desk.online(ops.scene.other_device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == ops.scene.other_device.id
 
 
 def _close(ops: Ops, device: Actor) -> None:
@@ -431,7 +537,8 @@ def _close(ops: Ops, device: Actor) -> None:
 def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): a closed
     parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
-    with none it still starts on its parent's device, also a closed one."""
+    with none it waits without a device, never on the closed parent's device (rule E-92: the parent's device is no
+    fallback)."""
     _task, parent = ops.session()
     _capacity(ops, ops.device, children=5)
     _capacity(ops, ops.scene.other_device, children=2)
@@ -441,8 +548,8 @@ def test_a_closed_parent_device_has_no_room_for_a_new_child(ops: Ops) -> None:
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
     _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert "child_elsewhere" not in answer
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert answer.get("child_elsewhere") is True
+    assert _waiting(ops, answer["child_session_id"])[0] is None
 
 
 def test_a_child_in_a_dedicated_vm_stays_with_its_parent(ops: Ops) -> None:
@@ -471,7 +578,9 @@ def test_a_device_without_the_workgroup_key_is_never_chosen(ops: Ops) -> None:
     _short(ops, ops.device)
     _capacity(ops, other, children=3)
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert _waiting(ops, answer["child_session_id"])[0] is None  # not there, and not on the short parent (E-92)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, answer["child_session_id"])[0] is None
 
 
 def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops) -> None:
@@ -538,13 +647,14 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
 
 def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> None:
     """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
-    1): an open release mark whose target is `other_device` books the moving task's need there, so the child of a
-    parent on a short device stays with its parent; once the mark is cleared, the next child goes there. The children
-    themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
+    1): an open release mark whose target is `other_device` books the moving task's need there, so the child goes to
+    the next device of the order with room, the parent's; once the mark is cleared, the next child goes to the first
+    device of the order again. The children themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
     _task, parent = ops.session()
     _moving_task, moving_session = ops.session()
     other = ops.scene.other_device
-    _short(ops, ops.device)
+    _capacity(ops, ops.device, children=5)
+    ops.occupy(ops.device, 4)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     now = ops.hub.clock()
     ops.desk.execute(
@@ -569,10 +679,12 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
-    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
+    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM). The
+    parent's device has room but comes later in the order (rule E-92: it takes a child only by the order)."""
     task, parent = ops.session()
     other = ops.scene.other_device
-    _short(ops, ops.device)
+    _capacity(ops, ops.device, children=8)
+    ops.occupy(ops.device, 8)  # the parent's device comes after `other_device` in the order (ADR-1452)
     _capacity(ops, other, children=1.5)
     first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]

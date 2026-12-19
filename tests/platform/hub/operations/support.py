@@ -20,6 +20,10 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item
 
+CHILD_MIB = 8192
+"""`agent_hub.operations.placement.CHILD_MIB` (not imported: the size of one child's VM)."""
+CHILD_ROOM = 6
+"""The children a requesting device of these suites has room for unless the test says otherwise (`Ops.child_room`)."""
 NOT_CONTRACT = {"contract": False}
 NO_IDENTITY = {"github_identity": None, "triggered_by": None}
 """The identity fields of an `operation.*` audit detail of a registration without them (ADR-078 section 6)."""
@@ -143,7 +147,22 @@ class Ops:
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:
+        if body.get("type") == "subagent.request":
+            self.child_room(device or self.device)
         return self.fleet.client(device or self.device).post("/v1/device/operations", json=body, **options)
+
+    def child_room(self, device: Actor) -> None:
+        """The requesting device reports the free RAM of `CHILD_ROOM` children - only while the scene never stated its
+        RAM (`memory_free_mib`): every runner at or above the minimum runner version reports it, and without it the hub
+        finds no room for a child anywhere and names no device (rule E-92, `agent_hub.operations.placement.Waits`). A
+        test that sets the device's capacity itself keeps it. The scene's other device keeps its default (no room), so
+        the order, not the parent's location, puts such a child on the requesting device."""
+        self.desk.execute(
+            "UPDATE hub.device SET capacity = capacity || jsonb_build_object('memory_free_mib', %s::int)"
+            " WHERE id = %s AND NOT (capacity ? 'memory_free_mib')",
+            CHILD_ROOM * CHILD_MIB,
+            device.id,
+        )
 
     def decide(self, session: str, op_type: str = "github.comment", **options: Any) -> tuple[str, Json]:
         """Register an operation that must be answered 200; its ID and the answer."""

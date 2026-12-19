@@ -5700,8 +5700,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   (running with room, restarted, or new).
   That is the choice within its
   parent's device; the device itself is the hub's (ADR-631 §7, always since ADR-1284): the first usable device with
-  room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5),
-  else the first usable device in that order, else - with no eligible device at all - the parent's device; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5);
+  with none, no device: the child is accepted as a child on another device that waits (`child_elsewhere`, listed
+  `requested` with its reason) until the hub places it on a device with room - never its parent's, which starts only
+  children it requested itself - or, for a parent whose runner has not announced `capacity.move`, the request is
+  denied with `workvm_unavailable`; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another

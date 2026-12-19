@@ -19,23 +19,34 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   device when both runners announced `capacity.move`, below) and has **room** for it - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
   warning is on has no room;
-- with none that has room, to the first usable candidate in the same order (its admission refuses the child for
-  capacity, and `agent_hub.sessions.child_retry` takes it from there); with no usable candidate at all, to the
-  parent's device, unless that is below the minimum runner version.
+- **No room**: with no usable eligible candidate that has room - all full, none eligible at all, or none that may take
+  a remote child - no device is named (`Waits`, with the scheduler's typed reason): never a full or ineligible device,
+  and never the parent's device for want of another. When the parent's runner announced `capacity.move` the child is
+  created without a device, the registration answers `child_elsewhere` (its device is not its parent's), the parent's
+  device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
+  and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
+  `agent_hub.sessions.child_retry.candidates`). When it did not, that runner cannot follow a child elsewhere, so the
+  request is denied with `workvm_unavailable` (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`).
 
 **The parent's location is no condition** (rule E-92, ADR-1774 section 1 point 3, gap V5): the parent's device is one
-candidate among the others, judged and ordered like each of them. It has no tie-break of its own, no check the others
-skip or pass, and no fallback while another usable device is eligible: a child on one device with its parent and a
-child on another device follow the same order. Only what the order cannot decide keeps the parent's device: a child that
-shares its parent's VM or Mac (`_bound`, two processes of one task VM, never an independent VM), a parent whose runner
-cannot take part in a remote child (protocol compatibility, below), and a registration with no eligible device at all
-(the answer of the registration has no form for a child that waits without a device; the parent's device then admits or
-refuses it).
+candidate among the others, judged and ordered like each of them, with no tie-break, no check of its own and no
+fallback: a child on one device with its parent and a child on another device follow the same order. What remains
+tied to the parent's device is protocol or ownership, never the order:
+
+- a child that shares its task's one VM (`_bound`, ADR-112: a second process in that VM, not an independent VM, never
+  split) or of a task whose dedicated Mac its parent's device steers (ADR-325) stays with its parent;
+- a parent whose runner has not announced `capacity.move` can take its child only on its own device, and only when
+  the order finds that device eligible with room;
+- a child placed later (`Waits` above, and the attempt after a refusal, `agent_hub.sessions.child_retry`) never goes
+  to its parent's device: the parent's runner starts only a child it requested itself (`subagent_not_requested`), so
+  that device is no candidate of a placement after the registration until a runner feature lets it start a child the
+  hub placed there (ADR-1774 gap V5 (a), open).
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
-the answer `child_elsewhere`, and an older runner does not take a remote child. A parent on a device without it keeps
-its child, as before; a candidate without it is passed over.
+the answer `child_elsewhere`, and an older runner does not take a remote child. A parent on a device without it gets
+its child only on its own device while that device is eligible with room, else the request is denied; a candidate
+without it is passed over.
 
 **The task's model** (ADR-641 section 2 as amended 2026-12-12): when the task's model is chosen and the parent's
 device has not announced `task.model` (`outdated_parent`; its runner would run the access default instead of the
@@ -54,9 +65,8 @@ judged for the feature (`_for_setting`), so such a child placed elsewhere goes o
 
 **The minimum runner version** (KONZEPT E-89, ADR-1299): a device whose running runner is below the minimum runner
 version is no candidate (`agent_hub.scheduler.load.candidates`), and a parent device below it (`below_minimum`) is
-never the child's device, also not as the fallback, for a child bound to its parent or for a parent without
-`capacity.move`: such a child goes only to another candidate that announced `capacity.move` (when the parent's device
-announced it too), else `device_for` answers None and the registration denies the request
+never the child's device: a bound child is refused (`device_for` answers None); a parent that announced
+`capacity.move` gets its child on another candidate with room or waiting (`Waits`); one that did not is denied
 (`agent_hub.operations.register.CHILD_VERSION_REFUSAL`).
 
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
@@ -73,7 +83,7 @@ moved sessions without a VM).
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -84,7 +94,14 @@ from agent_hub.capacity import room as capacity_room
 from agent_hub.device import runner_version
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Candidate, room_key
+from agent_hub.scheduler.core import (
+    CAPACITY_EXHAUSTED,
+    DEVICE_OUTDATED,
+    Candidate,
+    NoPlacement,
+    choose,
+    room_key,
+)
 from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
@@ -165,21 +182,24 @@ def device_for(
     online_seconds: int,
     *,
     setting: bool = False,
-) -> UUID | None:
-    """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); None
-    whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child that takes
-    the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the request is
-    refused."""
+) -> UUID | Waits | None:
+    """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); `Waits`
+    when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
+    is denied); None whenever the parent's device does not run the task's chosen model (`outdated_parent`), for a child
+    that takes the subagent setting (`setting`) has not announced `model.access_order` (`outdated_for_setting`), or
+    holds a bound child below the minimum runner version: the request is refused."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
-    # KONZEPT E-89: a parent device below the minimum runner version takes no child, also not as a fallback
+    # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
     old = below_minimum(connection, parent_device)
-    if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
-        # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
-        # or, on a parent below the minimum runner version, is refused
+    if _bound(connection, task):
+        # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
+        # independent VM placed by load (module docstring, ADR-1774 gap V5 (c), open)
         return None if old else parent_device
+    # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): only its own device is usable for it
+    moving = announced(connection, parent_device, CAPACITY_MOVE)
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
@@ -190,15 +210,42 @@ def device_for(
     # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
     # lock costs nothing)
     candidates = load.refreshed(connection, candidates)
-    ordered = usable(connection, order(candidates, now), parent_device)
+    eligible = order(candidates, now)
+    ordered = usable(connection, eligible, parent_device, moving=moving)
     # the first usable candidate with room, in the one order (rule E-92: the parent's device is judged like any other)
     chosen = next((item for item in ordered if room(connection, item, now)), None)
-    if chosen is None and ordered:
-        chosen = ordered[0]  # none has room: the least loaded usable one admits or refuses it (`child_retry`)
     if chosen is not None:
         return UUID(chosen.device_id)
-    # no eligible device at all: the registration names a device, so the parent's admits or refuses the child
-    return None if old else parent_device
+    # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one
+    return Waits(waiting_reason(candidates, eligible, ordered, now), routable=moving)
+
+
+@dataclass(frozen=True)
+class Waits:
+    """No usable eligible device has room for the child now (module docstring, "No room"): with `routable` the child is
+    created without a device and waits, listed to its parent's device with `reason`, until the sweep places it
+    (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.candidates`); without (the parent's runner has
+    not announced `capacity.move` and cannot follow a child elsewhere) the registration denies the request
+    (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`)."""
+
+    reason: str
+    """Why it waits, in the scheduler's typed reasons (03-api.md section 4.6.2): `capacity_exhausted` while usable
+    devices are eligible but none has room, `device_outdated` while the eligible ones cannot take a remote child, else
+    the reason of the scheduler's own decision over the candidates (`device_offline`, `load_unknown`,
+    `credit_exhausted`, `keys_pending`, `device_outdated`, `capacity_exhausted`)."""
+    routable: bool
+
+
+def waiting_reason(
+    candidates: list[Candidate], eligible: list[Candidate], ordered: list[Candidate], now: datetime
+) -> str:
+    """The `reason` of `Waits` (its docstring): no new judgement, the scheduler's own words."""
+    if ordered:
+        return CAPACITY_EXHAUSTED
+    if eligible:
+        return DEVICE_OUTDATED
+    decision = choose(candidates, now=now)
+    return decision.reason if isinstance(decision, NoPlacement) else CAPACITY_EXHAUSTED
 
 
 def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
@@ -209,11 +256,15 @@ def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))]
 
 
-def usable(connection: Connection, ordered: list[Candidate], parent_device: UUID) -> list[Candidate]:
+def usable(
+    connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool = True
+) -> list[Candidate]:
     """The ordered candidates that may take the child, in their order: the parent's device, and another device only
-    when its runner takes a remote child (`capacity.move`, ADR-1284 decision 6; the caller checked the parent's).
-    Protocol compatibility only: it orders nothing and prefers nothing."""
+    when both runners take a remote child (`capacity.move`, ADR-1284 decision 6: `moving` is the parent's). Protocol
+    compatibility only: it orders nothing and prefers nothing."""
     own = str(parent_device)
+    if not moving:
+        return [item for item in ordered if item.device_id == own]
     others = [item.device_id for item in ordered if item.device_id != own]
     older = set(outdated_devices(connection, others, CAPACITY_MOVE))
     return [item for item in ordered if item.device_id == own or item.device_id not in older]

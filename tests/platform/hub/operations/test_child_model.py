@@ -204,9 +204,11 @@ def test_choosing_the_model_ends_a_child_still_waiting_to_start_on_an_outdated_d
 
 
 def test_choosing_the_model_keeps_a_waiting_child_on_a_device_that_runs_it(ops: Ops) -> None:
-    """A child still `requested` on a device that announced `task.model` is not ended by the choice."""
+    """A child still `requested` on a device that announced `task.model` is not ended by the choice. Both devices
+    announce it: the order of every candidate decides where the child waits (rule E-92), not its parent's location."""
     task, parent = ops.session()
     _announce(ops, ops.device)
+    _announce(ops, ops.scene.other_device)
     _operation, answer = ops.decide(parent, SUBAGENT)
     _choose_model(ops, task)
     assert _ended(ops, answer["child_session_id"])[0] == "requested"
@@ -223,12 +225,17 @@ def test_a_child_of_a_task_without_a_model_stays_with_its_parent(ops: Ops) -> No
 
 
 def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there(ops: Ops) -> None:
-    """The parent's device runs the model and no device reports room for a child: the child starts there as before."""
+    """The parent's device runs the model and has room for a child: the child starts there; the other device does not
+    run the model, so it is no candidate. Without room on the parent's device no device is named (rule E-92)."""
     task, parent = ops.session()
     _announce(ops, ops.device)
     _choose_model(ops, task)
+    _room(ops, ops.device)
     operation, _answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.device.id,)]
+    _room(ops, ops.device, children=0.5)
+    operation, _answer = ops.decide(parent, SUBAGENT)
+    assert _children(ops, operation) == [(None,)]
 
 
 def test_a_full_parent_device_sends_the_child_to_the_device_with_the_model(ops: Ops) -> None:
