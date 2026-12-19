@@ -20,6 +20,7 @@ from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
+from agent_hub.operations.register import CHILD_VERSION_REFUSAL
 from agent_hub.scheduler import jobs
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
@@ -328,11 +329,41 @@ def test_a_workgroup_of_one_full_device_denies_the_request_instead_of_waiting_fo
     operation, answer = ops.decide(parent, SUBAGENT)
     assert (answer["state"], answer["error_code"]) == ("denied", "workvm_unavailable")
     assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    # below the minimum runner version: denied as well, with the version's code (the same `workvm_unavailable`)
+    ((version,),) = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", ops.device.id)
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", ops.device.id)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert (answer["state"], answer["error_code"]) == ("denied", CHILD_VERSION_REFUSAL)
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=3)
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+def test_the_sweep_keeps_a_waiting_child_off_a_runner_that_takes_no_remote_child(ops: Ops) -> None:
+    """Review 2 of #1845 at c0c2b3d, defect 1: the parent's device is full, an older runner (no `capacity.move`) has
+    room, a third device with `capacity.move` has none. The child waits (the third could start it), the sweep never
+    places it on the older runner, and it is placed on the third once that one has room (`child_retry.fitting` with
+    `attempt` False, `_moving`)."""
+    third = _third(ops)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _capacity(ops, third, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(operation) == "accepted"
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:2] == (None, "requested")
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] is None  # not on the older runner, which has room
+    _capacity(ops, third, children=3)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _waiting(ops, child)[0] == third.id
 
 
 def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None:
