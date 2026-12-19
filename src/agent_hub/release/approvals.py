@@ -22,8 +22,11 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
 8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
    over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
    (`401 signature_invalid`, `gate.verify_approval`);
-9. no approval of the request has the key's fingerprint (`key_used`); the same signature again is a repetition and
-   answers the request unchanged.
+9. no approval of the request has the key's fingerprint (`key_used`).
+
+A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
+same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
+ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture.
 
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in its own commit before the
 refusal, keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce. The
@@ -76,6 +79,12 @@ _LIST = (
     f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
+_REPEATED = (
+    "SELECT 1 FROM hub.release_approval WHERE release_id = %s AND person_id = %s AND credential_id = %s"
+    " AND signature = %s"
+)
+"""The stored approval of a retry (`_stored`): the unique index `(release_id, fingerprint)` finds the request's few
+rows."""
 _PASSKEY = (
     "SELECT public_key FROM hub.approval_passkey WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
 )
@@ -181,6 +190,16 @@ def _proposal(connection: Connection, wg: UUID, body: Approval, release: Release
         raise HubError("conflict", detail={"reason": "proposal_mismatch"})
 
 
+def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Approval) -> bool:
+    """The caller's approval with exactly this credential and signature is stored for the request `row` already: a
+    retry after a lost reply, answered with the stored state whatever happened since (ordered, merged, void)."""
+    raw = b64url_decode(body.credential_id)
+    if raw is None:
+        return False
+    found = connection.execute(_REPEATED, (row[0], user, raw, body.signature)).fetchone()
+    return found is not None
+
+
 def _point(connection: Connection, user: UUID, credential: str) -> bytes:
     """Step 8: the point of the caller's active approval passkey `credential` (unpadded base64url)."""
     raw = b64url_decode(credential)
@@ -269,6 +288,9 @@ def approve(
         raise HubError("forbidden", detail={"reason": "no_grant"})
     requests.lock_pull(connection, org, REPO, release.pull)
     row = connection.execute(_BY_TEXT, (wg, release.request_id)).fetchone()
+    if row is not None and _stored(connection, row, user, body):
+        unchanged()  # a retry after a lost reply: the stored state, no second count, no new gesture
+        return _views(connection, [row])[0], None
     if row is not None and row[5] == "void":
         raise HubError("conflict", detail={"reason": "request_void"})
     _proposal(connection, wg, body, release)
@@ -282,11 +304,8 @@ def approve(
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
-    if any(item[1] == fingerprint for item in given):
-        if any(item[1] == fingerprint and item[4] == body.signature for item in given):
-            unchanged()  # the same approval again: a repetition
-            return _views(connection, [cast(tuple[Any, ...], row)])[0], None
-        raise HubError("conflict", detail={"reason": "key_used"})
+    if any(item[1] == fingerprint for item in given):  # the same key with another signature (a repetition answered
+        raise HubError("conflict", detail={"reason": "key_used"})  # above, before every other check)
     if row is not None and row[5] != "open":
         raise HubError("conflict", detail={"reason": "request_ordered"})
     if row is None:

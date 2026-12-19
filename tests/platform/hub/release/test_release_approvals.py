@@ -112,6 +112,51 @@ def test_the_same_key_twice_counts_once_and_a_repetition_changes_nothing(checkpo
     assert _merge_requests(checkpoints) == []
 
 
+def test_a_retry_after_a_lost_reply_answers_the_stored_state_and_orders_once(checkpoints: Checkpoints) -> None:
+    """The same signature of the same key for the same request again: `200` with the stored state - the second
+    approval's retry answers the same one merge request, also after the facts moved or the text expired - never a
+    second count, never `key_used`, no new gesture."""
+    writer, device, release = _ready(checkpoints)
+    first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
+    seq, signed = device.propose(release)
+    one, two = first.approve(release), second.approve(release)
+    status, opened = approve(checkpoints, writer, device, first, release, seq=seq, proposal_sig=signed, signature=one)
+    assert (status, opened["count"]) == (200, 1)
+    again = approve(checkpoints, writer, device, first, release, seq=seq, proposal_sig=signed, signature=one)
+    assert again == (200, opened)
+    status, ordered = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, signature=two)
+    assert (status, ordered["state"], ordered["count"]) == (200, "ordered", 2)
+    for change in (
+        lambda: None,
+        lambda: facts(checkpoints, main="1" * 40),
+        lambda: release_pull(checkpoints, state="merged"),  # merged meanwhile: the reply of the order was lost
+    ):
+        change()
+        retried = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, signature=two)
+        assert retried == (200, ordered)
+    assert len(_merge_requests(checkpoints)) == 1
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(2,)]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, approvals.AUDIT)]
+    assert events == ["approved", "approved", "ordered"]
+
+
+def test_a_retry_of_an_approval_of_a_void_request_answers_it_void(checkpoints: Checkpoints) -> None:
+    writer, device, release = _ready(checkpoints)
+    key = enroll(checkpoints, writer.id)
+    seq, signed = device.propose(release)
+    signature = key.approve(release)
+    assert (
+        approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed, signature=signature)[0] == 200
+    )
+    facts(checkpoints, main="1" * 40)
+    other = enroll(checkpoints, writer.id)
+    assert approve(checkpoints, writer, device, other, release, seq=seq, proposal_sig=signed)[1]["detail"] == {
+        "reason": "stale_base"
+    }
+    status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed, signature=signature)
+    assert (status, body["state"], body["count"]) == (200, "void", 1)
+
+
 def test_a_single_approval_orders_nothing(checkpoints: Checkpoints) -> None:
     writer, device, release = _ready(checkpoints)
     status, body = approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
