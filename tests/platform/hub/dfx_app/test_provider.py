@@ -55,7 +55,7 @@ def made(github: GitHub, key: rsa.RSAPrivateKey) -> DfxAppProvider:
 
 
 def _merge(repo: str = "DFXswiss/agent", number: int = 7, head: str = HEAD) -> Authorization:
-    return Authorization("req-1", repo, number, head)
+    return Authorization("req-1", repo, number, head, node_id="PR_1")
 
 
 # --- the identity binding ---------------------------------------------------------------------------------------------
@@ -425,10 +425,23 @@ def test_graphql_follows_the_operations_rules(made: DfxAppProvider, github: GitH
     assert raised.value.code == "graphql_refused"
     writer = made.role("writer").client("merge", "DFXswiss/agent", tenant=TENANT, authorization=_merge())
     writer.graphql(ENQUEUE, {"id": "PR_1", "head": HEAD})
-    writer.graphql(DEQUEUE, {"id": "MQE_1"})
-    with pytest.raises(DfxAppError) as raised:
-        writer.graphql(ENQUEUE, {"id": "PR_1", "head": "b" * 40})
-    assert raised.value.code == "authorization_mismatch"
+    writer.graphql(DEQUEUE, {"id": "PR_1"})
+    for mismatch in (
+        (ENQUEUE, {"id": "PR_1", "head": "b" * 40}),  # another head
+        (ENQUEUE, {"id": "PR_2", "head": HEAD}),  # another pull request with the authorized head
+        (DEQUEUE, {"id": "PR_2"}),  # another pull request out of the queue
+        (DEQUEUE, {}),
+    ):
+        with pytest.raises(DfxAppError) as raised:
+            writer.graphql(*mismatch)
+        assert raised.value.code == "authorization_mismatch"
+    without_node = made.role("writer").client(
+        "merge", "DFXswiss/agent", tenant=TENANT, authorization=Authorization("req-2", "DFXswiss/agent", 7, HEAD)
+    )
+    for mutation in (ENQUEUE, DEQUEUE):
+        with pytest.raises(DfxAppError) as raised:
+            without_node.graphql(mutation, {"id": "PR_1", "head": HEAD})
+        assert raised.value.code == "authorization_mismatch"
     for refused in (
         "mutation { mergePullRequest(input: {pullRequestId: 1}) { clientMutationId } }",
         "mutation { updateRef(input: {refId: 1, oid: 2, force: true}) { clientMutationId } }",

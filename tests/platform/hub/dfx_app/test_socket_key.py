@@ -120,3 +120,44 @@ def test_a_service_that_does_not_close_times_out() -> None:
 def test_the_contract_of_the_existing_client() -> None:
     """The limits are the existing client's: 1 MiB and 180 seconds (`fetch.js`)."""
     assert (socket_key.MAX_BYTES, socket_key.TIMEOUT_SECONDS, socket_key.NAME) == (1024 * 1024, 180.0, NAME)
+
+
+def test_a_socket_file_without_a_listener_is_unavailable(tmp_path: Path) -> None:
+    """A socket file left behind by a stopped service: the connection is refused."""
+    import socket as socket_module  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+
+    folder = Path(tempfile.mkdtemp(prefix="dfxs-", dir="/tmp"))
+    path = folder / "s.sock"
+    stale = socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM)
+    stale.bind(str(path))
+    stale.close()
+    try:
+        with pytest.raises(DfxAppError) as raised:
+            socket_key.fetch(path)
+        assert raised.value.code == "delivery_unavailable"
+    finally:
+        path.unlink()
+        folder.rmdir()
+
+
+def test_a_connection_lost_while_reading_is_unavailable_and_keeps_nothing(key: rsa.RSAPrivateKey) -> None:
+    class Lost:
+        def __init__(self) -> None:
+            self.sent = False
+            self.closed = False
+
+        def recv(self, size: int) -> bytes:
+            if not self.sent:
+                self.sent = True
+                return f"{NAME}={b64(key)[:100]}".encode()
+            raise ConnectionResetError
+
+        def close(self) -> None:
+            self.closed = True
+
+    lost = Lost()
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, connect=lambda _path, _timeout: lost)  # type: ignore[arg-type,return-value]
+    assert raised.value.code == "delivery_unavailable"
+    assert lost.closed

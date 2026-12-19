@@ -19,11 +19,22 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.config import ConfigError, load_config
-from agent_hub.dfx_app import jobs, shared
+from agent_hub.dfx_app import boundary, jobs, shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.dfx_app.socket_fixture import b64, serve
-from tests.platform.hub.dfx_app.support import INSTALLATION, TENANT, GitHub
+from tests.platform.hub.dfx_app.support import INSTALLATION, PRD, TENANT, GitHub
+
+NON_PRODUCTION = (
+    "https://dev-agent.dfx.swiss",
+    "https://stg-agent.dfx.swiss",
+    "http://localhost:8788",
+    "https://agent.dfx.swiss.example",
+    "https://hub.example.com",
+    "https://agent.dfx.swiss:8443",
+    "http://agent.dfx.swiss",
+)
+"""DEV, STG, local hubs and unknown or near-miss hosts: none of them is the production hub."""
 
 ROOT = Path(__file__).resolve().parents[4]
 SOCKET = "/run/dfx-secrets/agent-hub.sock"
@@ -41,21 +52,76 @@ def no_provider() -> Any:
     shared.configure(None)
 
 
-def _with(overrides: dict[str, str]) -> dict[str, str]:
+def _with(overrides: dict[str, str], url: str = PRD) -> dict[str, str]:
     environ = hub_environ()
+    environ["AGENT_HUB_PUBLIC_URL"] = url
     environ.update(overrides)
     return environ
 
 
-def _environ(socket: str = SOCKET, **more: str) -> dict[str, str]:
+def _environ(socket: str = SOCKET, url: str = PRD, **more: str) -> dict[str, str]:
     return _with(
         {
             "AGENT_HUB_DFX_APP_INSTALLATION_ID": str(INSTALLATION),
             "AGENT_HUB_DFX_APP_KEY_SOCKET": socket,
             "AGENT_HUB_CORE_REPOS_ORG": TENANT,
         }
-        | more
+        | more,
+        url,
     )
+
+
+# --- no socket and no key outside the production hub -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("url", NON_PRODUCTION)
+def test_the_socket_settings_are_refused_on_every_hub_but_production(url: str) -> None:
+    with pytest.raises(ConfigError, match="only the production hub"):
+        load_config(_environ(url=url))
+
+
+@pytest.mark.parametrize("name", boundary.REAL_ACCESS)
+def test_any_single_setting_of_real_access_is_refused_outside_production(name: str) -> None:
+    with pytest.raises(ConfigError, match=f"^{name} must not be set: only the production hub"):
+        load_config(_with({name: "x"}, url="https://stg-agent.dfx.swiss"))
+
+
+@pytest.mark.parametrize("origin", NON_PRODUCTION)
+def test_no_socket_is_read_outside_production(origin: str, key: rsa.RSAPrivateKey) -> None:
+    """A configuration made around the start's check never reads the socket nor reaches GitHub."""
+    read: list[Path] = []
+
+    def fetch(path: Path) -> rsa.RSAPrivateKey:
+        read.append(path)
+        return key
+
+    config = SimpleNamespace(
+        dfx_app=SimpleNamespace(installation_id=INSTALLATION, socket=Path(SOCKET)),
+        core_repos_org=TENANT,
+        core_repo_aliases={},
+        github_app=None,
+        public=SimpleNamespace(origin=origin),
+    )
+    with pytest.raises(DfxAppError) as raised:
+        shared.build(config, fetch=fetch)
+    assert raised.value.code == "environment_refused"
+    assert read == []
+
+
+def test_the_job_on_a_non_production_configuration_reads_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    config = SimpleNamespace(
+        dfx_app=SimpleNamespace(installation_id=INSTALLATION, socket=Path("/nonexistent/s.sock")),
+        core_repos_org=TENANT,
+        core_repo_aliases={},
+        github_app=None,
+        public=SimpleNamespace(origin="https://dev-agent.dfx.swiss"),
+    )
+    assert jobs.verify(SimpleNamespace(config=config)) == 0
+    assert "dfx_app.delivery refused code=environment_refused" in caplog.text
+    with pytest.raises(DfxAppError) as raised:
+        shared.role("reader")
+    assert raised.value.code == "environment_refused"
 
 
 def test_without_the_settings_there_is_no_provider() -> None:
@@ -134,6 +200,7 @@ def test_the_reader_apps_key_is_never_repurposed(key: rsa.RSAPrivateKey) -> None
         core_repos_org=TENANT,
         core_repo_aliases={},
         github_app=SimpleNamespace(key=key),
+        public=SimpleNamespace(origin=PRD),
     )
     with pytest.raises(DfxAppError) as raised:
         shared.build(config, fetch=lambda _path: key)
@@ -156,6 +223,7 @@ def test_the_job_takes_the_key_from_the_socket_verifies_and_logs_no_secret(
         assert jobs.verify(SimpleNamespace(config=loaded)) == 1
     made = shared.current()
     assert made is not None
+    assert shared.role("reader").role == "reader"
     assert "dfx_app.delivery ok key=SHA256:" in caplog.text
     assert "dfx_app.verify ok app_id=6080269" in caplog.text
     github.app["id"] = 1

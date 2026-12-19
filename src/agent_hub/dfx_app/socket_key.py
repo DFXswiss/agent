@@ -99,15 +99,10 @@ def _value(buffer: bytearray) -> bytes:
     if not buffer or not buffer.endswith(b"\n"):
         raise DfxAppError("delivery_invalid")
     lines = bytes(buffer[:-1]).split(b"\n")
-    found: bytes | None = None
-    for line in lines:
-        match = _LINE_RE.fullmatch(line)
-        if match is None or match.group(1) != NAME.encode() or found is not None:
-            raise DfxAppError("delivery_invalid")
-        found = match.group(2)
-    if found is None:
+    match = _LINE_RE.fullmatch(lines[0]) if len(lines) == 1 else None
+    if match is None or match.group(1) != NAME.encode():
         raise DfxAppError("delivery_invalid")
-    return found
+    return match.group(2)
 
 
 def _key(value: bytes) -> rsa.RSAPrivateKey:

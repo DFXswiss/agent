@@ -137,3 +137,7 @@ def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
         assert installed.token("DFXswiss/agent", WRITE).startswith("ghs_")
     finally:
         shared.configure(None)
+
+
+def test_drop_without_a_provider_does_nothing() -> None:
+    HubTokens(lambda: None).drop("DFXswiss/agent", WRITE, "ghs_" + "x" * 40)
