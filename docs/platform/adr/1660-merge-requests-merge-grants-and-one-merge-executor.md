@@ -73,6 +73,7 @@ What existed before this decision:
 - With all three, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
   Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
+  One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 

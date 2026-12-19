@@ -312,6 +312,67 @@ def test_a_report_that_waited_once_hands_nothing_else_over(
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
 
 
+def test_a_report_tries_at_most_its_hand_overs(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A report tries at most `HAND_OVERS_PER_REPORT` hand-overs, whatever their end (`Prefetched.tried`): during a
+    freeze every ordered item of a report would run the queue's checks to the freeze, so the first frozen refusal uses
+    up the budget and the report's later items order nothing; the report's own `Prefetched` is only observed."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    seen: list[automerge_store.Prefetched] = []
+    prefetch = automerge_store.prefetch
+
+    def observed(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
+        seen.append(prefetch(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(automerge_store, "prefetch", observed)
+    items = automerge_store.HAND_OVERS_PER_REPORT + 2
+    found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
+    assert [entry["attempt"] for entry in found] == [None] * items
+    # one try, refused by the freeze, which fills the budget at once
+    assert [len(entry.tried) for entry in seen] == [1 + automerge_store.HAND_OVERS_PER_REPORT]
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false")
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+
+
+def test_a_report_stops_at_its_budget_of_hand_overs(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another live request on the pull request refuses every try (`duplicate`) without filling the budget: the report
+    tries exactly `HAND_OVERS_PER_REPORT` hand-overs and its later items order nothing."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop', %s,"
+        " 'hub', 'coordinator', 'coordinator-live-2', 'queued', now(), now())",
+        str(uuid7()),
+        desk.org,
+        desk.wg,
+        NUMBER,
+        "a" * 40,
+    )
+    seen: list[automerge_store.Prefetched] = []
+    prefetch = automerge_store.prefetch
+
+    def observed(*args: Any, **kwargs: Any) -> automerge_store.Prefetched:
+        seen.append(prefetch(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(automerge_store, "prefetch", observed)
+    items = automerge_store.HAND_OVERS_PER_REPORT + 2
+    found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
+    assert [entry["attempt"] for entry in found] == [None] * items
+    assert [len(entry.tried) for entry in seen] == [automerge_store.HAND_OVERS_PER_REPORT]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
 def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
     """A later report while the executor still holds the marked request marks nothing again and audits nothing."""
     ready(checkpoints)

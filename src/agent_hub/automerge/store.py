@@ -95,7 +95,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
   still being let go or comes from another path), and a pull request whose lock the report cannot take within
   `HAND_OVER_LOCK_TIMEOUT` (the report holds the audit lock; once per report, the report's later hand-overs then
-  wait for nothing) order nothing that round and count nothing: the link is decided again at its next report. Any
+  wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
+  nothing that round and count nothing: the link is decided again at its next report. Any
   other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
   instead, and a repository outside the mandate keeps the device's way.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
@@ -1025,6 +1026,8 @@ class Prefetched:
     waited: list[bool] = field(default_factory=list)
     """Filled once a hand-over of this report waited out `HAND_OVER_LOCK_TIMEOUT` (`_hand_over`): the report's later
     hand-overs then order nothing, so a report waits for a busy pull request at most once."""
+    tried: list[bool] = field(default_factory=list)
+    """One entry per hand-over this report tried (`_hand_over`, `HAND_OVERS_PER_REPORT`), whatever its end."""
 
 
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
@@ -1040,10 +1043,6 @@ _EXECUTED = (
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
-_PULL_OF = (
-    "SELECT r.full_name, p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %s"
-    " WHERE r.id = %s"
-)
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
 HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"})
@@ -1080,6 +1079,11 @@ def _executed(connection: Connection, link: Link, state: State, *, gone: bool) -
 HAND_OVER_LOCK_TIMEOUT = "20ms"
 """The longest a report waits for a lock of the hub's merge queue when it hands an attempt over (`_hand_over`), at most
 once per report (`Prefetched.waited`): ADR-1191's bound of the report route keeps room for it."""
+HAND_OVERS_PER_REPORT = 2
+"""The most hand-overs one report tries (`Prefetched.tried`), whatever their end (handed, a freeze, another live
+request): each costs a savepoint, the queue's checks, an insert and an audit row, so a report of many finished links
+(the first after a freeze is lifted) would grow with them; the report's later ordered links order nothing and are
+decided again at their next report (ADR-1191, the report route)."""
 
 
 def _not_ordered(decision: Decision, before: State | None, ordered: State, attempt: UUID) -> None:
@@ -1115,6 +1119,7 @@ def _hand_over(
     now: datetime,
     *,
     waited: list[bool],
+    tried: list[bool],
 ) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
@@ -1123,14 +1128,15 @@ def _hand_over(
     refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
     instead."""
     ordered = cast(State, decision.ordered)
-    row = connection.execute(_PULL_OF, (found.number, found.repo_id)).fetchone()
-    if row is None or str(row[0]).lower() not in MERGE_REPOS:
+    if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
-    if waited:
-        _not_ordered(decision, link.state, ordered, attempt)  # this report waited for a busy pull request already
+    if waited or len(tried) >= HAND_OVERS_PER_REPORT:
+        # this report waited for a busy pull request already, or tried its hand-overs: decided at the next report
+        _not_ordered(decision, link.state, ordered, attempt)
         return
+    tried.append(True)
     previous = cast(tuple[Any, ...], connection.execute("SELECT current_setting('lock_timeout')").fetchone())[0]
     try:
         with connection.transaction():
@@ -1141,9 +1147,9 @@ def _hand_over(
                 connection,
                 link.wg_id,
                 origin=origin,
-                repo=str(row[0]),
+                repo=found.repo,
                 number=found.number,
-                base=str(row[1]),
+                base=found.base,
                 head_sha=cast(str, ordered.head_sha),
                 key=_key_of(attempt),
                 now=now,
@@ -1155,7 +1161,10 @@ def _hand_over(
         _not_ordered(decision, link.state, ordered, attempt)  # the pull request is busy: decided at the next report
         return
     except HubError as error:
-        if (error.detail or {}).get("reason") in ("frozen", "duplicate"):
+        reason = (error.detail or {}).get("reason")
+        if reason == "frozen":
+            tried.extend([True] * HAND_OVERS_PER_REPORT)  # the freeze holds the organization: the report tries no more
+        if reason in ("frozen", "duplicate"):
             # an emergency freeze orders nothing, and any other live request (a person's, another workgroup's, or the
             # hub's own still being let go) holds the pull request: decided again at the next report
             _not_ordered(decision, link.state, ordered, attempt)
@@ -1268,6 +1277,7 @@ def decide(
                     found,
                     now,
                     waited=[] if prefetched is None else prefetched.waited,
+                    tried=[] if prefetched is None else prefetched.tried,
                 )
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
