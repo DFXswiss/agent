@@ -4,7 +4,9 @@ write-ahead log; the appointment's repeat does not wait for the organization's l
 row and writes it; a second end that read the row live while the first had not committed waits for the row and then
 finds it ended, and a second appointment of the same person that waited for the lock finds the first one live.
 
-On develop 3b01b9cc an end of an ended manager took its row `FOR UPDATE` before it found nothing to change."""
+On develop 3b01b9cc an end of an ended manager took its row `FOR UPDATE` before it found nothing to change, and a
+repeated appointment took the organization's lock first, so it waited for an uncommitted appointment of another
+person."""
 
 from __future__ import annotations
 
@@ -23,6 +25,8 @@ WAITING = (
     " AND wait_event_type IN ('Lock', 'Advisory')"
 )
 XID = "SELECT pg_catalog.pg_current_xact_id_if_assigned()"
+HELD = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_catalog.pg_backend_pid()"
+"""The advisory locks the connection's own backend holds (the organization's lock of an appointment among them)."""
 
 
 def _ended(checkpoints: Checkpoints, manager: str) -> tuple[dict[str, Any], Any]:
@@ -51,6 +55,23 @@ def _waits(checkpoints: Checkpoints) -> None:
     while checkpoints.outbox.desk.rows(WAITING) == [(0,)]:
         assert time.monotonic() < deadline, "no request waited for the lock"
         time.sleep(0.02)
+
+
+def test_a_repeated_appointment_does_not_wait_for_the_organizations_lock(checkpoints: Checkpoints) -> None:
+    """A new appointment of another person holds the organization's lock until its commit; the same live manager
+    appointed again meanwhile answers at once, with the lock still held and no backend waiting for a lock (on develop it
+    took the lock first and waited for that commit)."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    made = manage(checkpoints, scene_.writer.id)
+    with hub.pool.connection() as connection, ThreadPoolExecutor(1) as pool, connection.transaction():
+        managers.appoint(
+            connection, UUID(scene_.admin.id), UUID(str(scene_.org)), person=UUID(scene_.reader.id), now=hub.clock()
+        )
+        answer, xid = pool.submit(_appointed, checkpoints, scene_.writer.id).result(timeout=5)
+        assert checkpoints.outbox.desk.rows(WAITING) == [(0,)]
+        [(held,)] = connection.execute(HELD).fetchall()
+        assert held >= 1  # the organization's lock is still held by the uncommitted appointment
+    assert (answer, xid) == (made, None)
 
 
 def test_a_repeated_end_or_appointment_takes_no_row_lock(checkpoints: Checkpoints) -> None:

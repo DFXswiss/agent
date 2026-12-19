@@ -27,6 +27,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 562 rows (route and method, recounted by #1745 from the route table on `develop` d5b9c6cc), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 112 rows - 77 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V50](#v50), until then held in [M52](#m52), so the 112 rows measured per request are 79 with a violation and 33 held (two rows more with a violation and two fewer held than the line above says).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
 - Not measured: 320 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
@@ -1559,7 +1560,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Since #1762 the appointment and the end of a merge manager are the violation [V50](#v50) (a commit of 115.5 ms in a run of #1755, and over 100 ms behind the audit lock on a delayed disk); `GET /v1/orgs/{org}/merge-managers` holds.
 - #1762 measures the end of an ended manager as well, 200 calls after 20 warm ones at 2,000,000 audit rows: 7.7 / 7.6 / 4.2 and 4.4 / 4.3 / 2.6 in two runs.
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
-- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for the three routes of the merge managers.
+- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for `GET /v1/orgs/{org}/merge-managers` only, the appointment and the end are the violation [V50](#v50) since #1762.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.

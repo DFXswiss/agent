@@ -33,8 +33,12 @@ stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms 
 a new connection, its `FIRST` first executions (custom plans) and `WARM` more (psycopg prepares it, PostgreSQL may
 choose a generic plan), every one below 100 ms. The 99th percentile and the median are printed only as an aid for
 reports. The writes are measured on a fresh state each call, prepared through the owner's connection outside the timer:
-a new manager (the timed person's live row ended before), the same live manager again, and the end of a fresh live
-manager."""
+a new manager (the timed person's live row ended before), the same live manager again, the end of a fresh live
+manager, and the end of an ended manager again (`ended_one`, appointed and ended once in `prepare`: since #1762 it is
+answered from an unlocked read and waits for no flush of the WAL). After the calls, `assert_manager_statements` reads
+the hub's own figures of every statement the two write routes ran in the bench, warm calls included
+(`agent_hub.http.timing.TIMINGS`): it prints each with its count and slowest run, requires a `COMMIT` of both routes
+among them, and asserts none over 100 ms (#1762)."""
 
 from __future__ import annotations
 
