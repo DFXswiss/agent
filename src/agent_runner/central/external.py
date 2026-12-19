@@ -73,9 +73,12 @@ TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REVISION_RE = re.compile(r"^[1-9][0-9]{0,5}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-DIRECTIVE_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=[\t\n\f\r ]*(.+?)[\t\n\f\r ]*")
+DIRECTIVE_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=")
+DIRECTIVE_SPACE = "\t\n\f\r "
 """BuildKit's directive after its comment prefix: `directiveRegexp` of `frontend/dockerfile/parser/directives.go` at
-v0.29.0, `^([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*(.+?)\\s*$`, where Go's `\\s` is `[\\t\\n\\f\\r ]`."""
+v0.29.0, `^([a-zA-Z][a-zA-Z0-9]*)\\s*=\\s*(.+?)\\s*$`, where Go's `\\s` is `[\\t\\n\\f\\r ]` (`DIRECTIVE_SPACE`). Read
+in linear time (`directive`): the key and `=` by `DIRECTIVE_RE`, the value stripped of that space (Review 1 of #1771
+at 9d5963cf: the whole pattern with `fullmatch` backtracked quadratically over a value's inner space)."""
 DIRECTIVES = frozenset({"syntax", "escape", "check"})
 """BuildKit's `validDirectives`: any other key ends the directives."""
 DIRECTIVE_PREFIXES = ("#", "//")
@@ -102,6 +105,18 @@ CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen`
 (`LOCKED_RE`)."""
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
+COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
+"""Where a shell text ends one command (`_check_cargo`): `&&`, `||`, `;`, a pipe, `&` and a newline."""
+COMMENT_RE = re.compile(r"(?:^|\s)#.*", re.DOTALL)
+"""A shell comment: a word starting with `#` to the end of the command; its `--locked` counts for nothing."""
+SHELLS = frozenset({"sh", "bash", "ash", "dash"})
+"""The shells whose `-c` script `shell_script` reads."""
+SHELL_SPACE_RE = re.compile(r"[ \t\r\n]*")
+SHELL_WORD_RE = re.compile(r"""(?:[^ \t\r\n'"\\]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+""")
+SHELL_PART_RE = re.compile(r"""\\([\s\S])|'([^']*)'|"((?:[^"\\]|\\[\s\S])*)\"""")
+SHELL_DOUBLE_ESCAPE_RE = re.compile(r"""\\(["\\])""")
+"""`shell_words`: the space between words, one word (its alternatives start with different characters, so the regular
+expression never backtracks), its quoted parts and escapes, and the escapes inside `"..."`."""
 USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
 """The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
 taken - its uid is whatever the image's own `/etc/passwd` says, so `toor` may be uid 0 - nor a sign or a space."""
@@ -330,12 +345,29 @@ def _directives(text: str, prefix: str, *, parse: bool = False) -> list[tuple[st
         line = raw_line.rstrip("\r").lstrip(GO_SPACE) if parse else raw_line.removesuffix("\r")
         if not line.startswith(prefix):
             break
-        match = DIRECTIVE_RE.fullmatch(line.removeprefix(prefix).lstrip(GO_SPACE))
-        key = match.group(1).lower() if match is not None else None
+        match = directive(line.removeprefix(prefix).lstrip(GO_SPACE))
+        key = match[0].lower() if match is not None else None
         if match is None or key not in DIRECTIVES or any(key == seen for seen, _ in found):
             break
-        found.append((str(key), match.group(2)))
+        found.append((str(key), match[1]))
     return found
+
+
+def directive(line: str) -> tuple[str, str] | None:
+    """`(key, value)` of a directive line after its prefix, as BuildKit's `directiveRegexp` matches the whole line
+    (`DIRECTIVE_RE`), None for no directive: the value is the rest after `=` stripped of `DIRECTIVE_SPACE`; a rest of
+    that space only gives its last character other than `\\n` (the pattern's `(.+?)` takes one, and `.` takes no
+    `\\n`), an empty rest or a value with a `\\n` inside no directive."""
+    match = DIRECTIVE_RE.match(line)
+    if match is None:
+        return None
+    rest = line[match.end() :]
+    value = rest.strip(DIRECTIVE_SPACE)
+    if not value:
+        value = rest.replace("\n", "")[-1:]
+    if not value or "\n" in value:
+        return None
+    return match.group(1), value
 
 
 def syntax_of(text: str) -> str | None:
@@ -441,10 +473,77 @@ def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     if word != "RUN":
         return
     words = exec_words(remaining)
-    text = rest if words is None else " ".join(words)  # the exec form: the words BuildKit runs
-    for command in re.split(r"&&|;|\|\|", text):
-        if cargo_build(command) and LOCKED_RE.search(command) is None:
-            raise Refused(CARGO_UNLOCKED)
+    if words is None:
+        _check_cargo([rest])
+    else:  # the exec form: the words BuildKit runs, of a shell with `-c` its script alone
+        script = shell_script(words)
+        _check_cargo([" ".join(words) if script is None else script])
+
+
+def _check_cargo(texts: list[str]) -> None:
+    """Every cargo build (`cargo_build`) of the shell texts passes `--locked` or `--frozen` (`cargo_unlocked`), fail
+    closed (Review 1 of #1771 at 9d5963cf): a text is split into commands at `&&`, `||`, `;`, `|`, `&` and a newline
+    (`COMMAND_SPLIT_RE`), a shell comment is dropped before `LOCKED_RE` looks (`COMMENT_RE`), and of a shell with `-c`
+    (`shell_script`) only its script is checked, as a text of its own."""
+    pending = list(texts)
+    while pending:
+        for part in COMMAND_SPLIT_RE.split(pending.pop()):
+            command = COMMENT_RE.sub("", part)
+            if not cargo_build(command):
+                continue
+            try:
+                script = shell_script(shell_words(command)) if _starts_a_shell(command) else None
+            except ValueError:  # quotes that do not close: the command is checked as it is
+                script = None
+            if script is not None:
+                pending.append(script)  # the shell runs only its script: a `--locked` after it is the shell's
+            elif LOCKED_RE.search(command) is None:
+                raise Refused(CARGO_UNLOCKED)
+
+
+def _starts_a_shell(command: str) -> bool:
+    """The first word of the command names a shell of `SHELLS` (unquoted, by any path): only then are its words read."""
+    first = command.split(None, 1)
+    return bool(first) and first[0].rsplit("/", 1)[-1] in SHELLS
+
+
+def shell_words(text: str) -> list[str]:
+    """The words of a shell text as `shlex.split` (POSIX) reads them, in linear time (`shlex` reads character by
+    character in Python, 0.75 s for one `sh -c` script at `DOCKERFILE_BYTES`): split at ` `, tab, `\\r` and `\\n`;
+    outside quotes `\\` takes the next character, `'...'` is taken as it is, inside `"..."` only `\\"` and `\\\\` are
+    escapes. A quote that does not close or a final `\\` is `ValueError`, as for `shlex`."""
+    words: list[str] = []
+    pos, end = 0, len(text)
+    while True:
+        space = SHELL_SPACE_RE.match(text, pos)  # `*`: it always matches
+        pos = space.end() if space is not None else pos
+        if pos == end:
+            return words
+        found = SHELL_WORD_RE.match(text, pos)
+        if found is None or (found.end() < end and text[found.end()] not in " \t\r\n"):
+            raise ValueError("a quote that does not close or a final backslash")
+        words.append(SHELL_PART_RE.sub(_unquoted, found.group()))
+        pos = found.end()
+
+
+def _unquoted(part: re.Match[str]) -> str:
+    escaped, single, double = part.groups()
+    if escaped is not None:
+        return escaped
+    if single is not None:
+        return single
+    return SHELL_DOUBLE_ESCAPE_RE.sub(r"\1", double)
+
+
+def shell_script(words: list[str]) -> str | None:
+    """The script of `sh -c <script>` (also `bash`, `ash`, `dash`, by any path, and an option word holding `c` such as
+    `-ec`), an empty script after a final `-c`; None for any other command."""
+    if not words or words[0].rsplit("/", 1)[-1] not in SHELLS:
+        return None
+    for index, word in enumerate(words[1:], start=1):
+        if word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
+            return words[index + 1] if index + 1 < len(words) else ""
+    return None
 
 
 def cargo_build(command: str) -> bool:

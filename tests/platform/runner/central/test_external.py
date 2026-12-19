@@ -745,6 +745,13 @@ def test_the_fields_of_a_mount_spec() -> None:
         f'FROM rust{PIN}\nRUN \xa0["cargo","build"]\n',
         f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r \u2003["cargo","install","x"]\n',
         f'FROM rust{PIN}\nRUN ["cargo","-q","build"]\n',
+        # Review 1 of #1771 at 9d5963cf: a `--locked` outside the command that builds
+        f'FROM rust{PIN}\nRUN ["sh","-c","cargo build","--locked"]\n',  # an argument of the shell, not of cargo
+        f'FROM rust{PIN}\nRUN ["/bin/bash","-ec","cargo build","--locked"]\n',
+        f'FROM rust{PIN}\nRUN sh -c "cargo build" --locked\n',
+        f"FROM rust{PIN}\nRUN cargo build # --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build | tee --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build & echo --locked\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -754,6 +761,16 @@ def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
 
 def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
     external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["sh","-c","cargo build --locked && echo ok"]\n'.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["/bin/bash","-ec","cargo build --frozen","x"]\n'.encode())
+    assert external.shell_script(["/usr/bin/dash", "-x", "-c", "s", "a"]) == "s"
+    assert external.shell_script(["sh", "-c"]) == ""
+    assert external.shell_script(["sh", "--login", "s"]) is None
+    assert external.shell_script(["cargo", "-c", "s"]) is None
+    assert external.shell_words('sh -c "a \\"b\\" \\x" \'c d\'e\\ f ""') == ["sh", "-c", 'a "b" \\x', "c de f", ""]
+    for broken in ('a "b', "a 'b", "a\\"):
+        with pytest.raises(ValueError, match="does not close"):
+            external.shell_words(broken)
     external.check_dockerfile(f'FROM rust{PIN}\nRUN \u3000["cargo","build","--locked"]\n'.encode())
     external.check_dockerfile(f'FROM rust{PIN}\nRUN \xa0["cargo","-q","build","--frozen"]\n'.encode())
     assert external.exec_words(' ["a", "b"]') == ["a", "b"]
@@ -763,39 +780,72 @@ def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("command", "locked"),
     [
         # Review 1 of #1771: cargo's global options before the subcommand
-        "cargo -q build",
-        "cargo --color never build --release",
-        "cargo -v -Z unstable-options b",
-        "cargo +nightly -q install x",
-        "/usr/local/cargo/bin/cargo --config net.retry=2 build",
+        ("cargo -q build", None),
+        ("cargo --color never build --release", None),
+        ("cargo -v -Z unstable-options b", None),
+        ("cargo +nightly -q install x", None),
+        ("/usr/local/cargo/bin/cargo --config net.retry=2 build", None),
+        # Review 1 of #1771 at 9d5963cf: a `--locked` of another command, of the shell or in a comment
+        ('sh -c "cargo build" --locked', 'sh -c "cargo build --locked"'),
+        ("cargo build # --locked", "cargo build --locked # a comment"),
+        ("cargo build | tee --locked", "cargo build --locked | tee log"),
+        ("cargo -q b & wait --locked", "cargo -q b --locked & wait"),
     ],
 )
-def test_a_cargo_build_after_global_options_needs_locked(command: str) -> None:
+def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: str | None) -> None:
     with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
         external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
-    external.check_dockerfile(f"FROM rust{PIN}\nRUN {command} --locked\n".encode())
+    external.check_dockerfile(f"FROM rust{PIN}\nRUN {locked or command + ' --locked'}\n".encode())
 
 
-@pytest.mark.parametrize("form", ["shell", "exec"])
+@pytest.mark.parametrize("form", ["shell", "exec", "sh -c"])
 def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
     `DOCKERFILE_BYTES` must not take quadratic time (on a work VM with 4 cores the lazy `cargo.*?build` of 1d9930ea took
     76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
-    about 90 times)."""
+    about 90 times). The script of one `sh -c` of locked builds (Review 1 at 9d5963cf) is read by `shell_words`, not
+    `shlex` (0.75 s there)."""
     head = f"FROM rust{PIN}\nRUN "
     room = external.DOCKERFILE_BYTES - len(head) - 1
     if form == "shell":
         text = head + "cargo " * (room // 6) + "\n"
-    else:
+    elif form == "exec":
         text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
+    else:
+        text = head + 'sh -c "' + "cargo build --locked " * ((room - 8) // 21) + '"\n'
     raw = text.encode()
-    assert external.DOCKERFILE_BYTES - 8 <= len(raw) <= external.DOCKERFILE_BYTES
+    assert external.DOCKERFILE_BYTES - 32 <= len(raw) <= external.DOCKERFILE_BYTES
     start = time.perf_counter()
     external.check_dockerfile(raw)  # no build after any `cargo`: nothing to lock
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("space", [" ", "\t"])
+@pytest.mark.parametrize("prefix", ["#", "//"])
+def test_a_directive_line_at_the_bound_is_read_in_linear_time(prefix: str, space: str) -> None:
+    """Review 1 of #1771 at 9d5963cf: the directive pattern with `fullmatch` backtracked quadratically over the inner
+    space of a value (one line `#a=x`, then spaces, then `y`: about 275 s at `DOCKERFILE_BYTES`, read up to ten times
+    per check in the executor's event loop). `directive` reads it in linear time."""
+    head = f"{prefix}a=x"
+    raw = (head + space * (external.DOCKERFILE_BYTES - len(head) - 1) + "y").encode()
+    assert len(raw) == external.DOCKERFILE_BYTES
+    start = time.perf_counter()
+    with pytest.raises(Refused):  # no known directive and no `FROM`
+        external.check_dockerfile(raw)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_a_directive_is_read_as_the_whole_pattern_reads_it() -> None:
+    assert external.directive("syntax = a b \t") == ("syntax", "a b")
+    assert external.directive("a=  \t") == ("a", "\t")  # a value of space only: its last character
+    assert external.directive("a=") is None
+    assert external.directive("a = x\ny") is None  # `.` takes no newline
+    assert external.directive("a= \n") == ("a", " ")
+    assert external.directive("=x") is None
+    assert external.directive("1a=x") is None
 
 
 @pytest.mark.parametrize("depth", [20_000, 100_000])
