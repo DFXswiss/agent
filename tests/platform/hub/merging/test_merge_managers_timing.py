@@ -31,11 +31,13 @@ that and drops again), printed only, for the report "before" (hub-call inventory
 
 Cold first calls (`cold_cases`, #1755): first of all, right after the bulk load (no ANALYZE, no VACUUM, the rows'
 hint bits unset) and before any statement read the rows they read, each statement's very first execution on a new
-connection is timed below 100 ms - scattered targets whose every row lies on its own page of the table (`COLD_ROWS`),
-alone, with a `wg` that matches nothing and as a member, and the organization's dense target alone, with the leaf and
-with the group behind the deep cursor. Three more such statements run first as `EXPLAIN (ANALYZE, BUFFERS)`: a full
-page reads `limit + 1` rows of the target through `audit_org_target_newest` and never the window's size, and a window
-that matches nothing reads `query.TARGET_SCAN` rows, never more.
+connection is timed below 100 ms - scattered targets whose every row lies on its own page of the table, on pages no
+other cold target uses (`COLD_ROWS`), alone, with a `wg` that matches nothing, as a member and with a group action that
+matches nothing, and the organization's dense target alone, with the leaf and with the group behind the deep cursor.
+Four more such statements run first as `EXPLAIN (ANALYZE, BUFFERS)`: a full page reads `limit + 1` rows of the target
+through `audit_org_target_newest` and never the window's size, a window that matches nothing reads
+`query.TARGET_SCAN` rows, never more, and each scan touches at most a page per row read plus `HEAP_SLACK`, so the bound
+of a cold request is a count of pages that does not depend on the disk or on what the operating system still caches.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); each statement is timed on
@@ -81,10 +83,16 @@ FREEZE_EVERY = 20_000
 """One in every this many of the rows is `org.merge_freeze`, always one of the organization's own rows."""
 TARGET_ROWS = 400
 """The rows of the merge request's target, one in every `audit_rows() // TARGET_ROWS`."""
-COLD_ROWS, COLD_TARGETS = 1000, 6
-"""The cold first calls' own targets `cold-0` to `cold-5`: about `COLD_ROWS` rows each, scattered over the measured
-organization's rows so that every row lies on its own page of the table, and read by no statement before the cold
-phase (`cold_cases`); more rows than `query.TARGET_SCAN`, so a window that matches nothing reads a full window."""
+COLD_ROWS, COLD_TARGETS = 1000, 8
+"""The cold first calls' own targets `cold-0` to `cold-7`: about `COLD_ROWS` rows each, scattered over the measured
+organization's rows so that every row lies on its own page of the table and no two cold targets share a page (Review 2
+of #1755), and read by no statement before the cold phase (`cold_cases`); more rows than `query.TARGET_SCAN`, so a
+window that matches nothing reads a full window."""
+COLD_GAP_MIN = 100
+"""The fewest rows between two cold targets' rows: more than a page of the table holds (about 25 rows of the seed)."""
+HEAP_SLACK = 32
+"""The pages besides the target's rows one scan of `hub.audit` may touch in the cold phase: the index's root, inner
+and leaf pages and the member clause's lookup (`assert_cold_first_calls`)."""
 TARGET = "0193002d-0000-7000-8000-0000000000aa"
 FIRST, WARM = 5, 15
 """Executions of each statement on a new connection: the first ones (custom plans) and the warm ones after them."""
@@ -107,7 +115,8 @@ SELECT %(head)s + i, %(at)s + i * interval '1 millisecond', 'hub',
   CASE WHEN i <= %(mine)s AND i %% 4 <> 3 AND i %% (2 * %(every)s) = 0 THEN %(wg)s::uuid END, 'merge_request',
   CASE WHEN i > %(mine)s THEN %(newest)s::text WHEN i %% 4 = 3 THEN %(third)s::text WHEN i %% %(every)s = 0
     THEN %(target)s WHEN i %% 2 = 1 THEN %(org)s::text
-    WHEN i %% %(cold_every)s BETWEEN 2 AND %(cold_last)s THEN 'cold-' || (i %% %(cold_every)s / 2 - 1)
+    WHEN i %% %(cold_every)s %% %(cold_gap)s = 2 AND i %% %(cold_every)s / %(cold_gap)s < %(cold_targets)s
+    THEN 'cold-' || (i %% %(cold_every)s / %(cold_gap)s)
     ELSE 'other-' || (i %% 50000) END,
   '{}'::jsonb,
   CASE WHEN i = 1 THEN %(hash)s ELSE encode(sha256(convert_to((%(head)s + i - 1)::text, 'UTF8')), 'hex') END,
@@ -139,6 +148,11 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
     deep = mine // 2
     while deep % 4 != 1:  # an odd row of the measured organization: its own target (`_AUDIT`)
         deep += 1
+    # the cold targets (`COLD_ROWS`): one row of each in every block of `cold_every` rows, `cold_gap` rows apart, so no
+    # two of them share a page of the table; both even, so every such row is even and none the organization's target
+    cold_every = mine // COLD_ROWS // 4 * 4
+    cold_gap = cold_every // COLD_TARGETS // 2 * 2
+    assert cold_gap >= COLD_GAP_MIN, (cold_every, cold_gap)
     values = {
         "head": int(found[0]),
         "hash": str(found[1]),
@@ -150,8 +164,9 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
         "mine": mine,
         "target": TARGET,
         "every": count // TARGET_ROWS,
-        "cold_every": mine // COLD_ROWS // 4 * 4,
-        "cold_last": 2 * COLD_TARGETS,
+        "cold_every": cold_every,
+        "cold_gap": cold_gap,
+        "cold_targets": COLD_TARGETS,
         "freeze": FREEZE_EVERY,
         "count": count,
     }
@@ -455,14 +470,16 @@ def cold_cases(org: str, wg: str, member: str, deep: int) -> tuple[dict[str, Cas
         "scattered target": ({"target": "cold-0"}, None, None),
         "scattered target&wg, nothing matches": ({"target": "cold-1", "wg": wg}, None, None),
         "member: scattered target, nothing matches": ({"target": "cold-2"}, member, None),
+        "scattered target&action group, nothing matches": ({"target": "cold-3", "action": "org"}, None, None),
         "org target": ({"target": org}, None, None),
         "org target&action leaf": ({"target": org, "action": "org.merge_freeze"}, None, None),
         "org target&action group, deep cursor": ({"target": org, "action": "org"}, None, deep),
     }
     explained: dict[str, Case] = {
-        "scattered target": ({"target": "cold-3"}, None, None),
-        "scattered target&wg, nothing matches": ({"target": "cold-4", "wg": wg}, None, None),
-        "member: scattered target, nothing matches": ({"target": "cold-5"}, member, None),
+        "scattered target": ({"target": "cold-4"}, None, None),
+        "scattered target&wg, nothing matches": ({"target": "cold-5", "wg": wg}, None, None),
+        "member: scattered target, nothing matches": ({"target": "cold-6"}, member, None),
+        "scattered target&action group, nothing matches": ({"target": "cold-7", "action": "org"}, None, None),
     }
     return timed, explained
 
@@ -478,11 +495,20 @@ def first_calls(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) ->
     return found
 
 
-def _audit_scans(node: dict[str, Any]) -> list[tuple[str, int, int]]:
-    """The index scans of `hub.audit` in a plan of `EXPLAIN (ANALYZE, FORMAT JSON)`: index, actual rows, loops."""
+def _audit_scans(node: dict[str, Any]) -> list[tuple[str, int, int, int, int]]:
+    """The scans of `hub.audit` in a plan of `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`: index (empty for a scan without
+    one), actual rows, loops, and the pages it found in shared buffers and the pages it read from outside them."""
     found = []
-    if node.get("Relation Name") == "audit" and "Index Name" in node:
-        found.append((str(node["Index Name"]), int(node["Actual Rows"]), int(node["Actual Loops"])))
+    if node.get("Relation Name") == "audit":
+        found.append(
+            (
+                str(node.get("Index Name", "")),
+                int(node["Actual Rows"]),
+                int(node["Actual Loops"]),
+                int(node.get("Shared Hit Blocks", 0)),
+                int(node.get("Shared Read Blocks", 0)),
+            )
+        )
     for child in node.get("Plans", []):
         found.extend(_audit_scans(child))
     return found
@@ -503,25 +529,35 @@ def explained_first(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]
 
 def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, deep: int) -> None:
     """The cold phase (module docstring, `cold_cases`): every first execution below 100 ms, and the explained ones read
-    the window through `audit_org_target_newest` only as far as their page needs."""
+    the window through `audit_org_target_newest` only as far as their page needs.
+
+    The bound that does not depend on the disk (Review 2 of #1755): the explained statement's page scan touches at most
+    as many pages as it reads rows of the target plus `HEAP_SLACK` (each row of a cold target on its own page, the rest
+    the index), and the scan of the window's size behind a short page reads no page from outside shared buffers - so a
+    request reads at most `query.TARGET_SCAN + HEAP_SLACK` pages from the disk, whatever the disk's random read time,
+    and the test's bulk load leaving the pages in the operating system's cache changes none of these counts."""
     timed, explained = cold_cases(org, wg, member, deep)
     cold = first_calls(connect, statements(org, timed))
     for name, took in cold.items():
         print(f"ms statement cold first {name} {took * 1000:.1f}")
     plans_ = explained_first(connect, statements(org, explained))
     for name, (plan, took) in plans_.items():
-        print(f"ms statement cold explained {name} {took * 1000:.1f}")
         scans = _audit_scans(plan["Plan"])
-        assert {index for index, _rows, _loops in scans} == {"audit_org_target_newest"}, (name, plan)
+        print(f"ms statement cold explained {name} {took * 1000:.1f} scans {scans}")
+        assert {scan[0] for scan in scans} == {"audit_org_target_newest"}, (name, plan)
         assert "audit_pkey" not in json.dumps(plan), (name, plan)
         assert len(scans) == 2, (name, plan)
         page, stats = scans  # the page's scan, then the window's size behind it (`target_window_statement`)
         if name == "scattered target":  # a full page: limit + 1 rows of the target, the window's size never read
-            assert page[1:] == (201, 1), (name, scans)
+            assert page[1:3] == (201, 1), (name, scans)
             assert stats[2] == 0, (name, scans)
         else:  # nothing matches: the whole window, and its size read again from the rows just read
-            assert page[1:] == (query.TARGET_SCAN, 1), (name, scans)
-            assert stats[1:] == (query.TARGET_SCAN, 1), (name, scans)
+            assert page[1:3] == (query.TARGET_SCAN, 1), (name, scans)
+            assert stats[1:3] == (query.TARGET_SCAN, 1), (name, scans)
+            assert stats[4] == 0, (name, scans)  # every page of the second scan is in shared buffers already
+        # every row of a cold target lies on a page of its own: a page per row read, never more than the window's
+        assert page[1] <= page[3] + page[4] <= page[1] + HEAP_SLACK, (name, scans)
+        assert page[3] + page[4] <= query.TARGET_SCAN + HEAP_SLACK, (name, scans)
     slow = {name: took for name, took in cold.items() if took >= BOUND_SECONDS}
     slow.update({name: took for name, (_plan, took) in plans_.items() if took >= BOUND_SECONDS})
     assert not slow, slow

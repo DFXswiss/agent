@@ -1611,7 +1611,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
 - The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for the three routes of the merge managers.
 - Since #1755 the end of a manager is the violation [V50](#v50) (a commit of 115.5 ms) and the cold first call of the read is part of [V49](#v49) (a first execution of 422 ms); their figures below stay as measured, and this entry holds for the other two routes of the merge managers.
-- Since #1755 a list with `target` reads at most 500 of the target's newest rows (`TARGET_SCAN`), the page stops at `limit + 1` rows, and the window's size is read only behind a short page (figures in [V49](#v49)).
+- Since #1755 a list with `target` reads at most 250 of the target's newest rows (`TARGET_SCAN`), the page stops at `limit + 1` rows, and the window's size is read only behind a short page (figures in [V49](#v49)).
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.

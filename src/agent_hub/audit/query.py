@@ -28,7 +28,7 @@ order `(- seq)` is one only these two indexes return, so no plan reads another i
 (`target_window_statement`, Review 2 of #1709). The page takes the window's rows one by one and stops at the first
 `limit + 1` that pass every clause, so a full page reads no more of the target's rows from the table than it needs; only
 a page that stays short reads the whole window (#1755: on a cold cache every row of a scattered target is one random
-read of the table).
+read of the table, so the window's size `TARGET_SCAN` bounds the random reads of a request).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -90,10 +90,11 @@ _FILTER_COLUMNS = {
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 _TARGET_RE = re.compile(r"[ -~]{1,128}")
 """A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
-TARGET_SCAN = 500
+TARGET_SCAN = 250
 """At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
-every row of a scattered target is one random read of the table: 2,000 such rows took 75 ms cold at 12,000,000 audit
-rows on a fast disk (#1755), so the window holds a quarter of that, still more than a page of `LIST_MAX` rows."""
+every row of a scattered target is one random read of the table, so a page that stays short costs up to `TARGET_SCAN`
+random reads: 500 such rows took up to 180 ms cold on a disk with 0.1 ms per random 8 KiB read (Review 2 of #1755),
+250 at most 52 ms. The window still holds more than a page of `LIST_MAX + 1` rows, so a full page fits in it."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
