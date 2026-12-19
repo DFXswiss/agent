@@ -89,6 +89,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
+  // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
+  // request page, and the person's two approval keys with their operator details, in that card's dialog only
+  ReleaseCard: 'src/ui/screens/pulls/PullsScreen.tsx',
+  ApprovalKeys: 'src/ui/release/ReleaseCard.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
