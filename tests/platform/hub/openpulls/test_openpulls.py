@@ -354,7 +354,7 @@ def test_a_task_works_on_an_open_pull_request(ops: Ops) -> None:
 
     assert not works(task)
     repo = _pull(ops, task)
-    _pull(ops, waiting, labels=["waits-for:owner-login"])
+    _pull(ops, waiting, labels=["waits-for:owner-login"], name="invented-org/invented-other")
     assert works(task)
     assert not works(waiting)
     assert not works(other)

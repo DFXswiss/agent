@@ -255,21 +255,15 @@ def _due(found: tuple[datetime, bool] | None, now: datetime, *, delivered: bool 
     return found[0] <= now - REPEAT_AFTER and (found[1] or not delivered)
 
 
-def _insert(
-    connection: Connection, pull: Pull, task_id: UUID | None, *, kind: str, session: UUID | None, now: datetime
-) -> None:
-    connection.execute(
-        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task_id, kind, session, now),
-    )
-
-
 def _order(
     connection: Connection, pull: Pull, task: TaskRow, *, kind: str, session: UUID | None, now: datetime
 ) -> None:
     """Store the order and audit it on the task (module docstring)."""
-    _insert(connection, pull, task.id, kind=kind, session=session, now=now)
+    connection.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now),
+    )
     detail = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
 
@@ -281,7 +275,14 @@ def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Ste
     why = "person" if kind == WAITS else "no_task"
     if _ordered(connection, pull, kind):
         return Step("left", why=why)
-    _insert(connection, pull, pull.task_id, kind=kind, session=None, now=now)
+    inserted = connection.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s) ON CONFLICT (repo_id, number, head_sha, kind)"
+        " WHERE kind IN ('gave_up', 'waits', 'no_task') DO NOTHING RETURNING id",
+        (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, pull.task_id, kind, now),
+    ).fetchone()
+    if inserted is None:  # a concurrent pass counted this head first (`core_pull_order_once`)
+        return Step("left", why=why)
     detail: dict[str, str | int | bool | None] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     target = ("task", str(pull.task_id)) if pull.task_id is not None else ("core_pull", str(pull.pull_id))
     place = None
