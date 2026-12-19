@@ -1,8 +1,8 @@
 """Step 5 of ADR-1661: the hub carries out the GitHub writes its orchestration recorded (`prflow.live`).
 
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on, the hub is PRD's
-(`LIVE_ENVIRONMENTS`; a hub of DEV, STG or a local one writes nothing on GitHub, whatever its switches say) and the
-hub's writer is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
+(`LIVE_ENVIRONMENTS`; a hub of DEV, STG or a local one writes nothing on GitHub, whatever its switches say) and
+the hub's writer is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
 `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in the mode `live`
 within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after
 the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an

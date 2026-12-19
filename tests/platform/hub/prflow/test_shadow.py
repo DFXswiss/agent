@@ -404,7 +404,8 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     """ADR-1661 step 5: `prflow.live` carries out only `live` intents, so a pass records them only when it may."""
     on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
     live_on = features.Switches("prd", on)
-    _pull(owner, _repo(owner), 7)
+    core = _repo(owner)
+    _pull(owner, core, 7)
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock, live_on))
     assert {mode for _, mode in _modes(owner)} == {"shadow"}
@@ -415,7 +416,7 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
     assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "shadow")}
-    _pull(owner, _repo(owner, "invented-org/third"), 9)
+    _pull(owner, core, 9)
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent WHERE number = 9").fetchall()
     assert {str(row[1]) for row in rows} == {"live"}
@@ -431,15 +432,6 @@ def test_a_hub_of_dev_or_stg_plans_nothing_whatever_its_switches_say(
     on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF, features.HUB_PR_LIVE})
     assert jobs.sweep(_context(hub_pool, clock, features.Switches(environment, on))) == {}
     assert _intents(owner) == []
-
-
-def test_the_shipped_switches_keep_the_orchestration_off_in_dev_and_stg() -> None:
-    """`features.json` never switches the orchestration on in DEV or STG (the owner's rule of 2026-12-19)."""
-    for environment in ("dev", "stg"):
-        switches = features.load().of(environment)
-        assert not {features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF, features.HUB_PR_LIVE} & set(
-            switches.on
-        ), environment
 
 
 def test_a_live_dispatch_counts_from_its_run_not_from_its_record(

@@ -2,8 +2,7 @@
 
 Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on and the hub is PRD's or a local one
 (`live.ORCHESTRATED_ENVIRONMENTS`: DEV and STG have no real access to the DFX repositories, so a hub there plans
-nothing, whatever its switches say), one pass plans at most `SWEEP_LIMIT` pull
-requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
+nothing, whatever its switches say), one pass plans at most `SWEEP_LIMIT` pull requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
 (`store.record_new`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
 longer than one decision (ADR-1191 section 3). A pass:
 
@@ -137,11 +136,8 @@ def sweep(context: Any) -> dict[str, int]:
     counted: dict[str, int] = {}
     budget = WRITE_BUDGET
     handing = switches.enabled(HUB_PR_MERGE_HANDOFF)
-    writing = (
-        switches.environment in live.LIVE_ENVIRONMENTS
-        and switches.enabled(HUB_PR_LIVE)
-        and live.WRITER[0].available()
-    )
+    real = switches.environment in live.LIVE_ENVIRONMENTS
+    writing = real and switches.enabled(HUB_PR_LIVE) and live.WRITER[0].available()
     mode = store.LIVE if writing else store.SHADOW
     for repo_id, number in [*opened, *ended]:
         handed: list[str] | None = [] if handing else None
