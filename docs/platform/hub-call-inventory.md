@@ -25,6 +25,17 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 100 rows (recounted by #1732, one more since #1733, three since #1496) - 30 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 70 held (four of them, `GET /v1/device/pull`, `GET /{rest:path}`, `PUT /v1/subscriptions/{id}` and `POST /v1/me/credentials/rotate`, also open calls; section [Held](#held)).
+- Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
+- Not measured: 323 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1733: `GET /v1/platform/ui-health` holds as [M50](#m50) with `POST /v1/telemetry/ui`, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2; up to 8 reports at once no longer wait for each other's commit.
+- Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
+- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
+- #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
+- #1496 then measured two rows of the route table that were not measured, `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` (M53, M54).
+- #1496 recounted the rows and the held rows on `develop` bdabf44 with the three rows of #1687 (M52), which the counts above had left out.
+- How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
+- Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Measured per request: 106 rows (recounted by #1734 from the route table after its merge of `develop` 23f7b0c) - 69 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 37 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
@@ -62,6 +73,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1604: the page `/o/{org}/t/{task}/children`, the full list of a task's children (WM-08), is served on a direct load and holds as [M48](#m48) (counted above; #1605 had taken M47 first).
 - Since #1668: `POST /v1/telemetry/ui` held as M50, since #1734 the violation [V35](#v35) (counted above; #1660 had taken M49 first); #1668 recounted the rows of the route table after its merge of `develop` c67a7c3, which counts the eight routes of #1660 and the three of #1663 as well (559 rows, 93 measured, 66 held, 328 not measured): a report no longer waits for an advisory lock of its day.
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
+- Since #1496: `PUT /v1/me/credentials/{kind}` holds as [M53](#m53) and `PUT /v1/device/credentials/{owner}/{kind}` as [M54](#m54) (#1605, #1604, #1660, #1663 and #1687 had taken M47 to M49, M51 and M52 first, and #1668 takes M50), and the open call `POST /v1/me/credentials/rotate` also holds as [M55](#m55).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
 - Of #1415's entries M19 and M20 are since #1734 the violations [V28](#v28) and [V43](#v43).
@@ -168,6 +180,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Their reads are per-task and per-session index probes, `org_device` per organization and a range over the device's VMs, so what runs 8 to 11 show for this call rests on that limit and does not cover the VM range at production's rows.
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
+- Since #1496 an `access_observation` `429` of an owner's own subscription also reads the time of the record's write, and a `quota` item of the own subscription that the usage endpoint refused decides again for a session waiting on it.
+- Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and #1496 at ed23203 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
+- On a second, slower work VM, base and a head of #1496 before 251fc4c (without the row locks): the `429` 35.3 and 42.9 ms (medians about 13.5 and 14.5 ms); the refused reading 31.0 and 36.5 ms (medians about 28 and 31 ms).
+- #1496 at 7e3a246, with the share lock of the owner's principal in the grace read and the streak counted after a mark's end by a version: the `429` 36.0 ms, the refused reading 17.7 ms (2026-12-18, one 4-core work VM).
+- Since #1496 the naming of a `quota` item with an `account_ref` (`accounts.NAME`) leaves an upload's naming of the same account as it is.
+- That statement alone at the volume of `tests/platform/hub/credentials/test_own_login_store_timing.py` (a naming of every record, quieted), 20 runs each, slowest, base bdabf44 / #1496 at 9916bb9: the account the upload named 0.3 / 0.3 ms, another account 0.2 / 0.2 ms (2026-12-19, one 1-core work VM).
+- Measured: 2026-12-17 by #1496; 0 of 160 pushes over 100 ms.
 - Repair: none yet.
 - #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
 - On the base of #1403 (f0949e4): with windows 82.3, 61.0 and 64.7 ms, with `unavailable` 46.4, 45.0 and 37.9 ms.
@@ -1279,6 +1298,93 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The same freeze again: 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 5.3 / 5.3 / 3.4 → 4.8 / 4.7 / 2.9.
   The changing calls keep their one commit and WAL, with one statement more: cancel 9.4 / 7.1 / 4.5 → 6.9 / 6.8 / 4.1, revoke 6.1 / 6.0 / 4.1 → 6.8 / 6.7 / 4.2, freeze 7.0 / 6.8 / 4.5 → 9.2 / 8.2 / 4.7.
 
+### M51
+
+- Calls: `PUT /v1/me/settings` (15 live sessions), `PUT /v1/subscriptions/{id}` (a credential store, 15 live sessions) and `PUT /v1/tasks/{task}/model` (5 live sessions), which decide the model access of the owner's live sessions again.
+- Beside them `POST /v1/device/outbox` with a reading of the subscription 15 sessions run on, which keeps its state [V2](#v2) for its body.
+- The volume is that of `tests/platform/hub/urgency/test_timing.py` and `test_timing_held.py`: 200,000 sessions, 100,000 ended holds and 20 further subscriptions with a reading each.
+- Before #1663 each decision read every further subscription's newest reading and its owner's eligibility on the device statement by statement (`agent_hub.models.access`).
+- It also read the organization's subscriptions, the owner's own record and duplicate account and the limits of the same keys once per session.
+- #1663 reads each of them in one statement for all subscriptions (`subscriptions.store.readings_of`, `credentials.eligibility.eligible_owners`) and once per pass of `decide_again` (`Pass.shared`).
+- The decisions, the audit rows and the commits stay the same.
+- Statements per request, base c048c1e to head: settings 967.5 to 144.5, credential store 996.5 to 173.5, task model 339.5 to 76.5.
+- The outbox reading over all its scenarios: 474.8 to 116.2 statements per request.
+- The commits per request stay the same: settings 3, credential store 4, outbox reading 3.7, task model 3.
+- Median and slowest of 30 requests in ms follow, two rounds of the base, then two of the head, as "nothing held / every session held".
+- Settings: base 170.1, 216.4 and 163.9, 205.9 / 170.6, 211.0 and 168.8, 211.3; head 33.0, 48.0 and 33.9, 50.9 / 40.2, 68.7 and 39.6, 51.3.
+- Credential store: base 175.3, 196.8 and 165.0, 186.0 / 179.8, 202.9 and 176.9, 183.6; head 39.9, 54.8 and 40.3, 42.1 / 46.2, 48.9 and 46.6, 48.3.
+- Task model: base 63.3, 101.4 and 46.5, 63.2 / 62.6, 67.2 and 63.9, 84.3; head 19.9, 22.9 and 20.1, 22.8 / 22.2, 26.0 and 21.5, 25.2.
+- Outbox reading with every session held: base 180.6, 212.9 and 182.6, 196.9; head 47.6, 53.1 and 48.4, 52.7.
+- Outbox reading that changes every order: base 80.5, 120.9 and 79.5, 119.0; head 46.4, 58.9 and 46.3, 65.3.
+- Of five head runs of `test_timing_held.py`, one failed the bound on a single outbox request of the held scenario at 173.5 ms (median 45.0), a P1 overrun whose cause is not traced (the traced requests of that call spend about 25 ms in statements).
+- Measured: 2026-12-18 by #1663 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; the statements from the hub's own recording (`agent_hub.http.timing`).
+- The tests bind every measured call to 100 ms since #1663 (`_bound` of `tests/platform/hub/urgency/test_timing.py`); CI's timing job has not run them on the head yet.
+- GitHub's runners ran the base 1.3 to 1.6 times slower than this VM, so the slowest head figures (settings 68.7 and outbox change 65.3 ms on 419fc61, credential store 70.4 ms on fd6ed9b) leave no margin at the upper factor.
+- The ID is M51 since #1678: #1663 had written this entry under M49, which #1660 had taken first, and #1668 takes M50.
+
+### M53
+
+- Call: `PUT /v1/me/credentials/{kind}`: the next version of the owner's own subscription with an `account_ref`, through the hub's application from the request to the last byte, 20 calls per case, the slowest named.
+- Since #1496 the route reads whether the upload is a login of the same account and, for another account, ends the used-up marks of the own key before the write's audit rows; the decision after the commit decides again for the owner's two live sessions.
+- Volume: the sessions, decisions, limits and observations of `tests/platform/hub/models/test_program_limits_timing.py`, the requests, records and notices of `tests/platform/hub/credentials/login_timing.py` and a naming of the account of every record (`hub.subscription_account`).
+- A login of another account (a mark ended), base 250e7d1 / #1496 at 567982f: 40.7 and 37.8 / 31.8, 28.9 and 37.5 ms.
+- #1496 at 7e3a246, with the lock of the owner's principal in `occasions.new_version` (0.9 ms with a mark to end): another account 26.9 ms, the same login again 30.5 ms (2026-12-18).
+- #1496 at cad1f50 (the upload's naming as its own statement, `accounts.UPLOADED`): another account 27.2 ms, the same login again 36.1 ms; after it, with the upload naming timed by the hub and `same` reading it alone: 20.4 and 22.7 ms on a 2-core work VM (2026-12-18).
+- #1496 at bc107c7, the seeded tables quieted before the timed calls (`tests/platform/hub/quiet.py`): another account 28.5 ms, the same login again 31.5 ms (2026-12-18, a 2-core work VM).
+- #1496 at fbfa3a8, `accounts.SAME` locking the naming row it reads, after `quiet`: another account 34.0 ms, the same login again 25.9 ms (2026-12-18, a 1-core work VM).
+- Base bdabf44 / #1496 at 9916bb9 (a repeat of the stored bytes names no account), after `quiet`: another account 32.7 / 22.6 ms, the same login again 13.7 / 22.9 ms (2026-12-19, one 1-core work VM).
+- The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
+- The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
+- The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
+- Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
+
+### M54
+
+- Call: `PUT /v1/device/credentials/{owner}/{kind}`: the next version of the owner's second program's subscription by the device answering the owner's `program.login`, a block of the family's key ended, through the hub's application, 20 calls, the slowest named.
+- Since #1496 the route ends the used-up marks of the own key before the write's audit rows, unless the write is a renewal of the stored login.
+- Volume: as [M53](#m53) without the namings.
+- Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
+- Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
+- Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
+
+### M55
+
+- Call: `POST /v1/me/credentials/rotate`: the rotation of every record of the owner to the next epoch, through the hub's application from the request to the last byte, 20 calls, the slowest named.
+- Since #1496 the rotation keeps the upload naming of the owner's primary record made since its last version current (`records._NAMED_SINCE`), so a later upload of the same account still counts as the same login; since fbfa3a8 it leaves the namings of further records as they are, and a rotation chosen as a deadlock victim runs once more.
+- Volume: as [M53](#m53), with a naming of every record of the owner as well.
+- Base b4b17bf: 17.5 ms; #1496 at f1ce39f: 18.1 and 21.1 ms, at 7e3a246: 23.8 ms, with `seen_at` never moved back (`GREATEST`): 24.9 ms; the statement `_NAMED_SINCE` alone 0.4 and 0.5 ms (f1ce39f), 0.5 ms with `GREATEST`.
+- #1496 at bc107c7, the seeded tables quieted before the timed calls: 23.0 ms; `_NAMED_SINCE` alone 0.5 ms (2026-12-18, a 2-core work VM).
+- #1496 at fbfa3a8, `_NAMED_SINCE` on the primary record's upload naming only, after `quiet`: 20.5 ms; `_NAMED_SINCE` alone 0.3 ms (2026-12-18, a 1-core work VM).
+- Measured: 2026-12-18 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
+
+### M50
+
+- Calls: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`) and, since #1733, its read by platform operators `GET /v1/platform/ui-health` (`store.rows`).
+- Before #1668 (`develop` ae979f4): every report of a day took the advisory lock of that day before its upserts, so it waited for every other holder until its commit.
+- #1656 measured `pg_advisory_xact_lock` of the route at 502.8 ms behind a lock held for 0.5 s, and a report beside a lock held for 5 s still waited when the test gave up (`test_a_report_waits_for_no_lock_of_its_day` fails on `develop`, three of three runs).
+- Since #1668: one upsert of all views of the report in their sorted order, no lock of the day; a report waits only for the row locks of another report's single statement until its commit.
+- Volume: `hub.ui_health_daily` with 1,095 days before the measured day of every view type in both kept versions (the rows the hub keeps after three years, rule E-66), quieted before the timed calls (`tests/platform/hub/telemetry/test_ui_report_timing.py`).
+- Beside a held lock of the former key, the day's first report (insert) and the next (update): slowest 3.7, 3.9 and 4.3 ms in three runs; `develop` ae979f4 waits for the whole hold (the test fails, two of two runs).
+- 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 15.4, 17.2 and 17.9 ms in three runs, median 10.6 to 11.2 ms, 0 of 240 over 100 ms and no `hub.statement` line; `develop` ae979f4 in the same test: slowest 18.5 and 18.7 ms.
+- Measured: 2026-12-18 by #1668 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 on 127.0.0.1:55432, on a work VM with 4 cores; the ID is M50 since #1660 took M49 first.
+- Over the bound on GitHub's runners after #1668: in the timing job of develop e326b1f2 (run 50420114762, part 13/20) 16 of the 80 reports at once took 169.3 to 215.4 ms.
+- The cause: each report waited for the row locks of every report before it until that one's commit had flushed, and with the 4 connections of the test hub's pool the others waited for a connection meanwhile.
+- A work VM reproduces it on a disk that delays each write by 5 ms (dm-delay under PostgreSQL 16's data directory): with the test hub's pool of 4 slowest 150.9 ms, median 78.4 ms, one upsert 235.9 ms in the statement log (`hub.statement`).
+- With a pool of the hub's own size (10, `open_pool`) the same code took up to 246.6 ms, median 59.3 ms, 17 of 80 requests over 100 ms.
+- Since #1733: a report adds to one of 8 slots of its day, version and view (`hub.ui_health_slot`, migration `20261219013056_ui_health_slot`), the first whose transaction-scoped advisory lock it gets without waiting; the read sums the slots with the rows of `hub.ui_health_daily`.
+- So up to 8 reports at once never touch the same row; a report beyond them adds to the slot of its backend's process ID and waits for that slot's holders until their commits.
+- Every report still waits for the flush of its own commit, which no change of this entry removes (every durability setting stays).
+- Volume of #1733 in the same test: `hub.ui_health_slot` seeded with every slot of every view of the 1,095 days beside `hub.ui_health_daily` (928,560 and 116,070 rows).
+- The figures of #1733 are the slowest and the median request in ms; a p99 of these samples would be extrapolated.
+- The telemetry tests of #1733 run the hub with a pool of the hub's own size, 10 connections (`tests/platform/hub/telemetry/conftest.py`), so all 8 slots and the slot of the process are reached through the route.
+- #1733 on the delayed disk, two runs of the whole file: 8 reporters at once (80 requests) 35.9 and 39.1, median 22.2 and 20.4 (before 246.6, median 59.3).
+- #1733 on the delayed disk: 10 reporters at once, as many as the pool has connections (100 requests) 50.7 and 51.0, median 26.6 and 26.5; 8 reporters at once while a session holds every slot's lock, so each report takes the slot of its process (80 requests) 44.0 and 41.0, median 18.1 and 18.2.
+- #1733 on the delayed disk, 2 requests each: beside the former lock 24.5 and 24.3, median 18.7 and 17.9; beside another report's open transaction 25.1 and 24.1, median 18.5 and 17.7.
+- #1733 on the delayed disk, `GET /v1/platform/ui-health` (20 requests each): 7 days 14.9 and 15.6, median 3.8 and 3.9; 90 days 39.6 and 42.6, median 28.1 and 28.8; no `hub.statement` line.
+- #1733 on the same VM without the delay: 8 at once 17.2, median 9.2; 10 at once 16.6, median 9.8; every slot taken 16.3, median 8.5; beside the former lock 5.0, median 3.4; beside an open report 4.5, median 3.2; the read 7 days 5.6, median 3.9, 90 days 30.1, median 28.0.
+- In an earlier run with the pool of 4, single requests of the first test of a pytest session took up to 169.1 ms (median 20.0) while autovacuum worked on the catalog of the fresh template database: the sampled backends waited for the WAL flush (`WALSync`, `WALWrite`), none for a row or an advisory lock.
+- Measured by #1733: 2026-12-19 at the hub with the same timer, PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk, `fdatasync` 10.0 ms in `pg_test_fsync`), on a work VM with 4 cores; 16 slots read 90 days in up to 69.7 ms there, so the table has 8.
+
 ### M52
 
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
@@ -1628,7 +1734,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
 | GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
-| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
+| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M54](#m54) |
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | violation [V17](#v17) |
@@ -1738,9 +1844,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
 | PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |
 | GET | `/v1/me/credentials` | browser | plain | not measured |
-| POST | `/v1/me/credentials/rotate` | browser | plain | open, section 5 |
+| POST | `/v1/me/credentials/rotate` | browser | plain | open, section 5; holds [M55](#m55) |
 | DELETE | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
+| PUT | `/v1/me/credentials/{kind}` | browser | plain | holds [M53](#m53) |
+| GET | `/v1/me/devices` | browser | plain | holds [M38](#m38) |
+| GET | `/v1/me/github-identities` | browser | plain | holds [M25](#m25) |
+| GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
 | PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/devices` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/me/github-identities` | browser | plain | violation [V29](#v29) |

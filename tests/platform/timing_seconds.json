@@ -22,6 +22,7 @@
   "hub/contexts/test_untold_pass_timing.py": 6.5,
   "hub/coordinator/test_coordinator_timing.py": 37.4,
   "hub/core/test_static_headers.py": 3.8,
+  "hub/credentials/test_own_login_store_timing.py": 129.2,
   "hub/credentials/test_program_login_decide_timing.py": 115.3,
   "hub/credentials/test_program_login_store_timing.py": 121.6,
   "hub/credentials/test_program_login_timing.py": 34.8,
