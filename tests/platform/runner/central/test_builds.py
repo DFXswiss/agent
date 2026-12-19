@@ -388,10 +388,22 @@ def test_the_path_filter_of_judge(
 ) -> None:
     """ADR-865 section 7: a head that changed no file at or below the rule's paths since the commit the channel tag
     names is not built; every case the filter cannot decide is built as without it."""
-    reads, registry = Reads(changes=changes), Registry(tagged=tagged)
+    reads, registry = Reads(changes=changes), Registry(tagged=tagged, built=LABELS)
     found = steps(tmp_path, reads, registry)
     assert run(found, order("judge", rule=with_rule(PATHS_RULE))) == outcome
     assert registry.calls == []  # the channel tag stays where it is
+
+
+@pytest.mark.parametrize("built", [None, {}, inputs("deploy/other", None)])
+def test_the_path_filter_builds_when_the_tagged_image_has_other_inputs(
+    tmp_path: Path, built: dict[str, str] | None
+) -> None:
+    """A new rule version that changes only the context is built even when the head changed nothing under the paths:
+    the image the channel tag names was built from other inputs."""
+    changes = {(OLDER, HEAD): ("ahead", ["README.md"])}
+    registry = Registry(tagged=OLDER, built=built)
+    found = steps(tmp_path, Reads(changes=changes), registry)
+    assert run(found, order("judge", rule=with_rule(PATHS_RULE))) == ("build", None)
 
 
 def test_the_path_filter_leaves_the_tagged_head_to_the_registry(tmp_path: Path) -> None:

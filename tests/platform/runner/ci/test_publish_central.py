@@ -52,6 +52,20 @@ def test_the_commit_a_channel_tag_names() -> None:
     assert client.revision(IMAGE, TAG) is None
 
 
+def test_the_labels_of_a_tags_image() -> None:
+    """`Publisher.labels` (ADR-865 section 7): the text labels of the tag's image; None for a configuration that is no
+    JSON."""
+    double = registry()
+    client = publisher(double)
+    _tagged(double, {"swiss.dfx.build.context": "deploy/server", "number": 5})
+    assert client.labels(IMAGE, TAG) == {"swiss.dfx.build.context": "deploy/server"}  # a value that is no text drops
+    config = b"not json"
+    double.blobs[(IMAGE, descriptor(CONFIG_TYPE, config)["digest"])] = config
+    double.tag(IMAGE, TAG, OCI_MANIFEST, encode({"config": descriptor(CONFIG_TYPE, config)}))
+    assert client.labels(IMAGE, TAG) is None
+    assert client.revision(IMAGE, TAG) is None
+
+
 def test_a_push_of_only_the_commit_tag(tmp_path: Path) -> None:
     path = tmp_path / "image.tar"
     entries, _raw = image_entries()

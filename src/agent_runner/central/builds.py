@@ -30,7 +30,8 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
     expects no such label, as every image built before.
   - `paths`: before the registry's state, **judge** compares the commit the channel tag names (its revision label,
     `Registry.revision`) with the head; when the head is ahead of it and GitHub's complete list of the changed files
-    names no file at or below one of the rule's paths, the head is not built: `unchanged` with the reason
+    names no file at or below one of the rule's paths, and the image the channel tag names carries the rule's build
+    inputs, the head is not built: `unchanged` with the reason
     `paths_unchanged`, and the channel tag stays where it is. Without such a commit, with another comparison or a list
     GitHub may have cut (`Reads.changed` None), the head is judged as without the filter.
   - `version_file` and `version_key`: **judge** and **publish** read the file at the head (in the rule's `context`,
@@ -362,7 +363,11 @@ class Steps:
         if found is None or found[0] != "ahead":
             return False
         paths = [str(path) for path in rule["paths"]]
-        return not any(file == path or file.startswith(path + "/") for file in found[1] for path in paths)
+        if any(file == path or file.startswith(path + "/") for file in found[1] for path in paths):
+            return False
+        # the image the channel tag names must be one of this rule's build inputs, else the head is built
+        built = await asyncio.to_thread(self.registry(rule).labels, image, tag)
+        return _inputs(built or {}) == _wanted(rule)
 
     async def _judge(  # noqa: PLR0911 - one return per outcome
         self, rule: Mapping[str, Any], order: Mapping[str, Any], label: str
