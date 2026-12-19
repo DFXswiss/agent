@@ -188,13 +188,26 @@ pyvenv=/tmp/workvm-python-venv
 pydl=/tmp/workvm-python-download
 rm -rf /opt/workvm-python "$pyvenv" "$pydl"
 python3 -m venv "$pyvenv"
-# Every pin, wheel or source distribution, checked against its hash.
-"$pyvenv/bin/pip" download -q --require-hashes --no-deps -r "$IMAGES/workvm/python-ci.txt" -d "$pydl"
+install -d -m 0755 "$pydl"
+# The build backend first, from its own entries of the lock with their hashes: the download below prepares the
+# metadata of a source distribution (pyaes has no wheel) with it instead of an isolated build environment, which would
+# install an unpinned setuptools from the index.
+"$pyvenv/bin/python" -I - "$IMAGES/workvm/python-ci.txt" "$pydl/build.txt" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+blocks = re.findall(r"^((?:setuptools|wheel)==\S+(?: \\\n +--hash=sha256:[0-9a-f]{64})+)$", text, re.MULTILINE)
+if sorted(block.split("==")[0] for block in blocks) != ["setuptools", "wheel"]:
+    sys.exit("workvm-image: the lock lacks hashed entries of setuptools and wheel")
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(blocks) + "\n")
+PY
+"$pyvenv/bin/pip" install -q --require-hashes --no-deps -r "$pydl/build.txt"
+rm "$pydl/build.txt"
+# Every pin, wheel or source distribution, checked against its hash; no build dependency comes from the index.
+"$pyvenv/bin/pip" download -q --require-hashes --no-deps --no-build-isolation -r "$IMAGES/workvm/python-ci.txt" \
+  -d "$pydl"
 install -d -m 0755 /opt/workvm-python/wheels
 find "$pydl" -maxdepth 1 -name '*.whl' -exec mv -t /opt/workvm-python/wheels {} +
-# A source distribution (pyaes has no wheel) is built offline with the locked setuptools and wheel only: no build
-# dependency comes from the index without a hash.
-"$pyvenv/bin/pip" install -q --no-index --no-deps --find-links /opt/workvm-python/wheels setuptools wheel
+# A source distribution is built into a wheel offline with that locked build backend.
 find "$pydl" -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
   xargs -0 -r "$pyvenv/bin/pip" wheel -q --no-index --no-deps --no-build-isolation -w /opt/workvm-python/wheels
 [ -z "$(find "$pydl" -maxdepth 1 -type f ! -name '*.tar.gz' ! -name '*.zip')" ] || die "unexpected Python download"

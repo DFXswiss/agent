@@ -15,8 +15,10 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import tarfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -41,7 +43,13 @@ PROVISION = IMAGES / "workvm" / "provision.sh"
 VERSIONS = json.loads((IMAGES / "versions.json").read_text(encoding="utf-8"))
 
 
-CONSTANTS = ("DEFAULT_DIR=/usr/local/lib/nodejs", "SIDE_ROOT=/opt", "OWNER=0", "NODE_TIMEOUT_S=10")
+CONSTANTS = (
+    "DEFAULT_DIR=/usr/local/lib/nodejs",
+    "SIDE_ROOT=/opt",
+    "OWNER=0",
+    "NODE_TIMEOUT_S=10",
+    "NODE_ON_PATH=/usr/local/bin/node",
+)
 """The trust constants of the deployed selector: never read from the environment."""
 
 
@@ -85,6 +93,7 @@ def isolated(opt: Path, owner: int | None = None) -> Path:
             f"SIDE_ROOT={opt}",
             f"OWNER={os.getuid() if owner is None else owner}",
             "NODE_TIMEOUT_S=2",
+            f"NODE_ON_PATH={opt.parent / 'localbin' / 'node'}",
         ),
         strict=True,
     ):
@@ -255,6 +264,77 @@ def test_the_image_installs_and_checks_the_pinned_runtime_side_by_side() -> None
     assert "/usr/local/bin/workvm-node selftest" in text
     assert image.NODE_RUNTIMES_CHECK in image.SMOKE_SCRIPT.split(" && ")
     assert {"node24", "node24_tarball_url", "node24_tarball_sha256"} <= set(image.SOURCE_PINS)
+
+
+# The image's own check: `workvm-node selftest` (image.NODE_RUNTIMES_CHECK), run on an image-like fixture
+
+
+@pytest.fixture
+def image_opt(tmp_path: Path) -> Path:
+    """An image as provision.sh leaves it: the default runtime with its node linked as NODE_ON_PATH, and one pinned
+    runtime of another major side by side with its digest record."""
+    opt = tmp_path / "opt"
+    opt.mkdir()
+    default = runtime(tmp_path / "default", "26.13.1")
+    side = runtime(opt / "node-v24.24.0", "24.24.0")
+    (side / ".workvm-tarball.sha256").write_text(f"{'0' * 64}  node-v24.24.0-linux-arm64.tar.xz\n", encoding="utf-8")
+    (tmp_path / "localbin").mkdir()
+    (tmp_path / "localbin" / "node").symlink_to(default / "bin" / "node")
+    return opt
+
+
+def selftest(opt: Path, *, on_path: bool = True) -> subprocess.CompletedProcess[str]:
+    path = f"{opt.parent / 'localbin'}:/usr/bin:/bin" if on_path else "/usr/bin:/bin"
+    return selector(opt, "selftest", env={"PATH": path})
+
+
+def test_the_selftest_passes_on_the_image_as_provision_leaves_it(image_opt: Path) -> None:
+    done = selftest(image_opt)
+    assert (done.returncode, done.stdout) == (0, "workvm-node: selftest passed\n"), done.stderr
+
+
+def _wrong_exec(opt: Path) -> None:
+    """A side runtime whose node answers its version only when it is not first on PATH, as under `exec`."""
+    node = opt / "node-v24.24.0" / "bin" / "node"
+    node.write_text(
+        f'#!/bin/sh\ncase "$PATH" in {node.parent}:*) echo v24.0.0;; *) echo v24.24.0;; esac\n', encoding="utf-8"
+    )
+
+
+def _wrong_npm(opt: Path) -> None:
+    cli = opt / "node-v24.24.0" / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    cli.write_text('#!/usr/bin/env node\necho "{\\"node\\": \\"26.13.1\\"}"\n', encoding="utf-8")
+
+
+def _moved_default(opt: Path) -> None:
+    link = opt.parent / "localbin" / "node"
+    link.unlink()
+    link.symlink_to(opt / "node-v24.24.0" / "bin" / "node")
+
+
+@pytest.mark.parametrize(
+    ("breakage", "on_path", "message"),
+    [
+        (lambda opt: None, False, "node on PATH is not the default runtime"),
+        (_moved_default, True, "default moved"),
+        (lambda opt: runtime(opt / "node-v26.13.1", "26.13.1"), True, "exact 26.13.1 resolves to"),
+        (lambda opt: runtime(opt / "node-v24.9.0", "24.9.0"), True, "major of 24.9.0"),
+        (lambda opt: (opt / "node-v24.24.0" / ".workvm-tarball.sha256").unlink(), True, "has no digest record"),
+        (_wrong_exec, True, "exec 24.24.0"),
+        (_wrong_npm, True, "npm of 24.24.0 does not run on it"),
+        (lambda opt: shutil.rmtree(opt / "node-v24.24.0"), True, "no side-by-side runtime"),
+    ],
+)
+def test_the_selftest_fails_on_each_broken_image(
+    image_opt: Path, breakage: Callable[[Path], object], on_path: bool, message: str
+) -> None:
+    """Review 2 of agent#1854: every check of the selftest the image build relies on fails when its fact breaks.
+    The last check (a refused spec accepted) is a guard of `resolve`, whose refusals the spec tests above cover."""
+    breakage(image_opt)
+    done = selftest(image_opt, on_path=on_path)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert message in done.stderr
+    assert "selftest passed" not in done.stdout
 
 
 def test_the_web_clients_nvmrc_is_served_by_the_image() -> None:
