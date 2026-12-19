@@ -4186,15 +4186,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
-- **Wortlaut:** „Only the central, independent background synchronizer may read GitHub.
-  The Agent database is the sole authoritative source of GitHub information throughout the entire platform, including outside merge decisions.
-  Consumers use Agent API backed solely by that database, frontend only Agent API.
-  No direct, delegated, local, proxy, fallback, on-demand or operation-triggered reads, including before, during or after checks, final authorization, execution, retries and verification.
-  Missing/stale/inconsistent facts are explicit synchronization blockers in DB, never trigger reads.
-  Only dedicated central executors may issue authorized writes to GitHub; merge executor sends only the approved merge command bound to exact approved head; no verification reads, confirm success only via independently synchronized DB facts.
-  Periodic complete reassessment of ALL open PRs is mandatory, plus prompt reassessment on relevant DB changes.
-  One authoritative persisted decision and status with all blockers, rule version and head.“
-  (Auftrag des Auftraggebers vom 2026-12-19, über den Agenten erteilt.)
 - **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
   Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
   Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
