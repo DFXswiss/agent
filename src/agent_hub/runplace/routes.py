@@ -5,7 +5,7 @@ and `agent_hub.runplace.stream`).
 |---|---|
 | `POST /v1/device/run-placements/report` | `device`: the target of the attempt (`404 not_found` for any other) |
 | `POST /v1/device/run-placements/cancel` | `device`: the source of the attempt (`404 not_found` for any other) |
-| `GET /v1/device/run-placements/{placement}/stream/{phase}` (WebSocket) | `device`: the source or the target |
+| `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` (WebSocket) | `device`: the recorded `role` |
 
 The work start of kind `run` itself is `POST /v1/device/work-start` (`agent_hub.capacity.starts`), and the target
 reads its orders from `run_placements` of its desired state (`agent_hub.runplace.device_state`).
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
@@ -116,22 +117,32 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: CancelReq
     return answer
 
 
-def _side(connection: Any, device: UUID, placement: UUID, phase: str) -> tuple[str, store.Attempt]:
-    """The side the device takes in the phase's stream (`stream.SOURCE` or `stream.TARGET`), `not_found` for a device
-    that is neither or an attempt the phase is over for: the workspace streams while the attempt is placed or accepted,
-    the result while it runs or once it ended after its start. A placement on the session's own device has both sides
-    on one device: the side follows the order of the connections - the first connection of the device is the source,
-    whose runner opens the workspace stream; its second, the target. The hub decides nothing else by the device."""
+ROLES = ("source", "target")
+"""The explicit role a device names in the stream's path; never inferred from the order of the connections."""
+
+
+def _admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> store.Attempt:
+    """The attempt a stream end may join, judged only from the authenticated device, the role its path names and the
+    attempt's recorded row - never from the relay's pairing state or the order of the connections (rule E-92: a
+    placement on the session's own device is judged exactly like one on two devices). `not_found` unless: the device
+    is the attempt's recorded `source` (role `source`) or `target` (role `target`) - one device that is both may join
+    as either, each role once (`agent_hub.vnc.relay.Tunnels` refuses a second end of a side); the phase is open - the
+    workspace while the attempt is placed or accepted, the result while it runs or within `stream.RESULT_SECONDS`
+    after it ended after its start; and a live attempt's lease has not run out."""
+    if role not in ROLES or phase not in stream.PHASES:
+        raise HubError("not_found")
     found = store.of_target_or_source(connection, device, placement)
+    if (found.source if role == "source" else found.target) != device:
+        raise HubError("not_found")
+    if found.state in store.LIVE and found.expires_at <= now:
+        raise HubError("not_found")
     if phase == "workspace" and found.state not in ("placed", "accepted"):
         raise HubError("not_found")
-    if phase == "result" and found.state not in ("running", "ended"):
+    if phase == "result" and not (
+        found.state == "running" or (found.state == "ended" and store.ended_within(connection, found.id, now))
+    ):
         raise HubError("not_found")
-    pair = stream.TUNNELS.pairs.get(stream.pair_id(found.id, phase))
-    taken = set() if pair is None else set(pair.ends)
-    if found.source == device and found.target == device:
-        return (stream.TARGET if stream.SOURCE in taken else stream.SOURCE), found
-    return (stream.SOURCE if found.source == device else stream.TARGET), found
+    return found
 
 
 def _auditor(context: HubContext, device: UUID, placement: UUID, phase: str) -> relay.Audit:
@@ -158,27 +169,26 @@ def _auditor(context: HubContext, device: UUID, placement: UUID, phase: str) -> 
     return audit
 
 
-@router.hub_websocket("/v1/device/run-placements/{placement}/stream/{phase}", auth="device", right="device")
-async def run_stream(websocket: WebSocket, principal: ActiveDevice, placement: str, phase: str) -> None:
-    """One end of a phase's stream (`agent_hub.runplace.stream`): closed with a policy violation before anything is
-    relayed when the device is neither side or the phase is over."""
+@router.hub_websocket("/v1/device/run-placements/{placement}/stream/{phase}/{role}", auth="device", right="device")
+async def run_stream(websocket: WebSocket, principal: ActiveDevice, placement: str, phase: str, role: str) -> None:
+    """One end of a phase's stream in the role its path names (`agent_hub.runplace.stream`): closed with a policy
+    violation before anything is relayed when the device does not hold that role, the phase is over or the lease ran
+    out (`_admitted`)."""
     context = cast(HubContext, websocket.app.state.hub)
-    device = device_id(principal)
+    device, now = device_id(principal), context.clock()
     try:
         attempt_id = UUID(placement)
-        if phase not in stream.PHASES:
-            raise HubError("not_found")
 
-        def load() -> tuple[str, store.Attempt]:
+        def load() -> store.Attempt:
             with transaction(context.pool) as connection:
-                return _side(connection, device, attempt_id, phase)
+                return _admitted(connection, device, attempt_id, phase=phase, role=role, now=now)
 
-        side, found = await asyncio.to_thread(load)
+        found = await asyncio.to_thread(load)
     except (HubError, ValueError):
         await websocket.close(relay.POLICY_VIOLATION)
         return
     await stream.TUNNELS.run(
-        side,
+        stream.SOURCE if role == "source" else stream.TARGET,
         websocket,
         stream.pair_id(found.id, phase),
         seconds=stream.STREAM_SECONDS,

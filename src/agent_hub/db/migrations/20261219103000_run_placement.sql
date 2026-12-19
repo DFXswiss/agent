@@ -26,6 +26,12 @@ ALTER TABLE hub.work_start ADD CONSTRAINT work_start_check CHECK (
   target IS NULL OR (closed_at IS NULL AND (target = caller OR kind = 'run'))
 );
 ALTER TABLE hub.work_start ADD COLUMN operation_id uuid;
+-- `ineligible`: no device of the workgroup may take the placed run now (keys, feature, version, a refusal within the
+-- hold); the ticket is judged again every retry
+ALTER TABLE hub.work_start DROP CONSTRAINT work_start_reason_check;
+ALTER TABLE hub.work_start ADD CONSTRAINT work_start_reason_check
+  CHECK (reason IN ('turn','busy','disk','moving','refused','ineligible'));
+CREATE INDEX work_start_operation ON hub.work_start(operation_id) WHERE operation_id IS NOT NULL;
 ALTER TABLE hub.work_start ADD CONSTRAINT work_start_run_operation CHECK ((kind = 'run') = (operation_id IS NOT NULL))
   NOT VALID;
 

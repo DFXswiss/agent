@@ -55,6 +55,9 @@ from agent_hub.errors import HubError
 
 Connection = Any
 
+REFUSAL_HOLD = timedelta(seconds=60)
+"""How long a device that refused or lost a ticket's attempt is left out of that ticket's placement
+(`eligible_targets`): long enough for the next device to be asked first, never for good."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -97,23 +100,67 @@ def new_id() -> UUID:
 # -- the source's ticket ---------------------------------------------------------------------------------------------
 
 
-def eligible_targets(connection: Connection, source: str, devices: Iterable[str], work_start: int) -> dict[str, str]:
+def eligible_targets(
+    connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime
+) -> dict[str, str]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
     on - the source among them, judged like every other (rule E-92: the same path on one device or two): active
     certified platform devices (their keys are in every runner's verified platform log) that announced `run.placed`,
-    without an attempt of this ticket that ended `refused` or `lost` (a device that refused the start is not asked for
-    it again; it still takes other starts). Empty while the source itself is no such device - its runner could neither
-    seal to a target nor open a result -, also when only its own attempt was refused. One statement."""
+    without an attempt of this ticket that ended `refused` or `lost` within `REFUSAL_HOLD` (a device that refused the
+    start is not asked for it again at once; after the hold it is judged like every other, so no refusal bars a device
+    for good). Empty while the source itself is no such device - its runner could neither seal to a target nor open a
+    result; the ticket then waits `ineligible` and confers no local permission. One statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
-        " AND p.target = d.id AND p.state IN ('refused', 'lost')) FROM hub.device d WHERE d.id = ANY(%s::uuid[])"
-        " AND d.state = 'active' AND d.kind = 'platform' AND %s = ANY(d.features)",
-        (work_start, wanted, RUN_PLACED),
+        " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
+        " WHERE d.id = ANY(%s::uuid[]) AND d.state = 'active' AND d.kind = 'platform' AND %s = ANY(d.features)",
+        (work_start, now - REFUSAL_HOLD, wanted, RUN_PLACED),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
         return {}
     return {str(row[0]): str(row[1]) for row in rows if row[1] is not None and not row[2]}
+
+
+LIVE_OPERATION = ("accepted", "executing")
+"""The states of a `test.run` operation whose run may be placed (`check_operation`)."""
+
+
+def check_operation(
+    connection: Connection,
+    operation_id: UUID,
+    *,
+    session_id: UUID,
+    task_id: UUID,
+    device: UUID,
+    cpus: int,
+    key: tuple[Any, ...],
+) -> None:
+    """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
+    authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
+    (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
+    it: a ticket of the same operation with other cores, or of another session, is `409 id_conflict`. The hub cannot
+    read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
+    the size every later ticket must repeat. Two statements over primary and partial indexes."""
+    row = connection.execute(
+        "SELECT session_id, task_id, device_id, type, state FROM hub.operation WHERE id = %s", (operation_id,)
+    ).fetchone()
+    if (
+        row is None
+        or row[3] != "test.run"
+        or row[0] != session_id
+        or row[1] != task_id
+        or row[2] != device
+        or row[4] not in LIVE_OPERATION
+    ):
+        raise HubError("not_found")
+    other = connection.execute(
+        "SELECT cpus, session_id FROM hub.work_start WHERE operation_id = %s"
+        " AND NOT (session_id = %s AND ticket = %s AND caller = %s AND kind = %s) ORDER BY seq LIMIT 1",
+        (operation_id, *key),
+    ).fetchone()
+    if other is not None and (other[0] != cpus or other[1] != session_id):
+        raise HubError("id_conflict")
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:
@@ -304,6 +351,20 @@ def of_target_or_source(connection: Connection, device: UUID, attempt_id: UUID) 
     if found is None or device not in (found.source, found.target):
         raise HubError("not_found")
     return found
+
+
+RESULT_KEEP = timedelta(minutes=30)
+"""How long after its end a started attempt's result may still be streamed to its source (the target keeps its sealed
+copy as long, `agent_runner.runplace.target`)."""
+
+
+def ended_within(connection: Connection, attempt_id: UUID, now: datetime) -> bool:
+    """The attempt ended after its start within `RESULT_KEEP` (its result stream is open)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.run_placement WHERE id = %s AND started_at IS NOT NULL AND ended_at > %s",
+        (attempt_id, now - RESULT_KEEP),
+    ).fetchone()
+    return row is not None
 
 
 def of_source(connection: Connection, device: UUID, attempt_id: UUID) -> Attempt:
