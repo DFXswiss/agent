@@ -19,7 +19,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs.runner import Job
-from agent_hub.models import access, choice, jobs, limits, moves, occasions, quotas
+from agent_hub.models import access, choice, jobs, limits, moves, occasions, pending, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
@@ -28,6 +28,7 @@ from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -354,21 +355,12 @@ def test_a_subscription_that_does_not_cover_the_model_of_a_session(keys: Keys) -
 
 
 def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) -> list[str]:
-    """The occasion of a stored (or removed) record of the owner, as the credential routes call it; the sessions
-    asked."""
-    effects, notices = Effects(), list[Notification]()
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        asked = occasions.credential(
-            connection,
-            UUID(owner),
-            kind,
-            _now(keys),
-            config=keys.hub.config,
-            effects=effects,
-            notices=notices,
-            **options,
-        )
-    return [str(session) for session in asked]
+    """The occasion of a stored (or removed) record of the owner, as the credential routes leave it, decided as the
+    worker decides it after the answer; the sessions decided."""
+    return left(
+        keys,
+        lambda connection, effects: pending.credential(connection, effects, UUID(owner), kind, _now(keys), **options),
+    )
 
 
 def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewed(keys: Keys) -> None:
@@ -599,7 +591,9 @@ def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chai
     monkeypatch.setattr(occasions, "lock_task", lock_task)
     assert sorted(_stored(keys, writer)) == sorted([one, other])
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
-    assert locked == [(tasks[0], False), (tasks[1], False)]
+    # both task rows before the rows `renewed`, then each session's own decision with its task row first
+    decided = [_task_of(keys, session) for session in sorted([one, other])]
+    assert locked == [(tasks[0], False), (tasks[1], False), *((task, False) for task in decided)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 
@@ -872,7 +866,7 @@ def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_
     keys: Keys, published: MemoryPublisher
 ) -> None:
     """The decision that follows a reported observation or refusal is made after its push and may fail
-    (`occasions.reported`). For a session on an own subscription, an own API key or DFX access no other occasion
+    (`agent_hub.models.pending`). For a session on an own subscription, an own API key or DFX access no other occasion
     would make it: the job finds the session by the limit that was kept (`limits.undecided`)."""
     writer, hub = keys.bill.scene.writer.id, keys.hub
     device = keys.bill.platform(keys.device)

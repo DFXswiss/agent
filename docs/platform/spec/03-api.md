@@ -312,7 +312,11 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices}}` (`cred_holders`: the devices holding a wrap of the user's current `CK` epoch, KOR-04; IDs only)
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
+  - `cred_holders` names IDs only.
+  - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
+  - `access_decisions.platform`: only for a user with a platform role, the same of the decisions after the readings of the platform's token files
 - Endpoint: `GET /v1/me/bundles/recovery`
   - Right: user
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)

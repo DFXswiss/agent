@@ -58,6 +58,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1673: `GET /v1/me` and `POST /v1/tasks/{task}/model-consent` hold as [M57](#m57), measured in the tests of [V25](#v25) (two rows more held and two fewer not measured than the counts above say); #1673 repairs V25 on a work VM, and V25 stays a violation until a run of CI measures it within the bound.
 - Since #1733: `GET /v1/platform/ui-health` holds, since #1734 as [M53](#m53) (#1733 had put it into M50 with `POST /v1/telemetry/ui`, the violation [V35](#v35) since #1734, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) held as M51 from #1663 until #1734, since then the violation [V25](#v25) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
 - Since #1734: `PUT /v1/me/settings` and `PUT /v1/subscriptions/{id}` are the violation [V25](#v25) and `POST /v1/device/notices/{id}` and `GET /v1/device/notices` (until then partly measured as P4) the violation [V24](#v24), because GitHub's runners measured requests over 100 ms on develop 82805c81.
@@ -894,8 +895,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The task model: 51.3 and 58.0 ms in the same run, but slowest 101.4 ms on a work VM before #1663 (below), so it is a violation as well; `POST /v1/device/outbox` measured 109.9 and 122.1 ms there and is the violation [V2](#v2).
 - Until #1734 the three calls were held in M51, on the figures of a work VM that runs about 1.3 to 1.6 times faster than GitHub's runners.
 - Cause: the request made the per-session model access decisions of the owner's live sessions itself, about 144, 174 and 77 statements per request (below); each request makes one necessary durable commit (the setting or credential with its audit row).
-- Repair: #1673 (open on 2026-12-19) moves those decisions after the answer (`agent_hub.models.pending`); on its head 47aaeb21 the settings request made about 30 statements and one durable commit on a 4-core work VM (measured by #1734 with `pg_walinspect`).
-- The repair is not merged and not measured on CI: the three calls stay violations until the job `timing` measures them within the bound.
+- Repair: #1673 moves those decisions after the answer (`agent_hub.models.pending`); on its head 47aaeb21 the settings request made about 30 statements and one durable commit on a 4-core work VM (measured by #1734 with `pg_walinspect`).
+- The repair is measured on work VMs only (below), not on CI: the three calls stay violations until the job `timing` measures them within the bound.
 - Measured: 2026-12-18 by GitHub's runners in the run above (the CI figures); the repair's statements and commits by #1734 on a work VM with 4 cores.
 - Until #1734 this entry was M51 (held); its record follows.
 - Calls: `PUT /v1/me/settings` (15 live sessions), `PUT /v1/subscriptions/{id}` (a credential store, 15 live sessions) and `PUT /v1/tasks/{task}/model` (5 live sessions), which decide the model access of the owner's live sessions again.
@@ -919,6 +920,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The tests bind every measured call to 100 ms since #1663 (`_bound` of `tests/platform/hub/urgency/test_timing.py`); CI's timing job has not run them on the head yet.
 - GitHub's runners ran the base 1.3 to 1.6 times slower than this VM, so the slowest head figures (settings 68.7 and outbox change 65.3 ms on 419fc61, credential store 70.4 ms on fd6ed9b) leave no margin at the upper factor.
 - The ID is M51 since #1678: #1663 had written this entry under M49, which #1660 had taken first, and #1668 takes M50.
+- #1673 takes the decisions out of these requests (ADR-1191 section 4): each writes its change and one open row of `hub.access_pending` in its transaction (migration `20261218193348_access_pending`), and the notification worker decides right after the answer, one session per transaction (`agent_hub.models.pending`).
+- The same holds for `POST /v1/tasks/{task}/model-consent`, the stores and removals of `/v1/me/credentials/{kind}`, `/v1/device/credentials/{owner}/{kind}`, `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`, and the outbox facts of a model access; `GET /v1/me` counts a person's open rows (`access_decisions`, one indexed statement); both hold as [M57](#m57).
+- The request's work no longer grows with the live sessions; the worker's grows, one short transaction per session.
+- Median and slowest of 30 requests in ms, base e3dc522 then head, two rounds each, "nothing held / every session held", in the same tests (`_writes` binds the real worker and waits for it after each request, outside the measure).
+- Settings: base 26.2, 42.1 and 28.5, 40.7 / 29.7, 38.9 and 37.1, 64.2; head 8.9, 15.6 and 8.3, 13.1 / 8.7, 14.4 and 7.9, 13.2.
+- Credential store: base 30.3, 32.6 and 36.2, 41.8 / 38.2, 44.5 and 39.5, 47.4; head 11.5, 13.1 and 12.7, 15.2 / 12.8, 17.4 and 12.6, 15.1.
+- Task model: base 15.4, 18.0 and 16.6, 20.1 / 17.8, 22.5 and 21.1, 27.7; head 9.6, 14.6 and 9.7, 13.6 / 9.5, 13.9 and 8.4, 11.0.
+- Outbox reading: base 13.8, 15.7 and 16.0, 18.8 / 38.5, 73.5 and 41.1, 46.4; head 15.1, 17.6 and 17.0, 21.0 / 14.6, 25.4 and 12.5, 18.5; the reading that changes every order: base 36.4, 48.9 and 34.5, 51.9, head 16.1, 19.2 and 17.0, 20.8.
+- The worker after them: about 430 statements per settings change or credential store of 15 sessions, 150 per task model change of 5, 510 per outbox reading of 15 held sessions; 0 of every statement of the worker over 100 ms, the longest 3.5 ms (`agent_hub.http.timing`, owner `signal notifications`).
+- A third head run after the review fixes (a failed decision stays open for its retry; every row names the person it concerns): requests at most 20.0 ms, the worker's longest statement 68.4 ms once and 0 over 100 ms.
+- The tests bind every measured request and every statement of the worker after it to 100 ms (`_writes` and `_bound` of `tests/platform/hub/urgency/test_timing.py`), the reading that changes every order as well since #1673.
+- Measured: 2026-12-18 by #1673 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; these are figures of a work VM only, so the three calls stay this violation until a run of CI measures them within the bound.
 
 ### V26
 
@@ -1715,6 +1728,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 16 slots instead of 8 read 90 days in up to 69.7 ms, so the table has 8.
 - Measured: 2026-12-19 by #1733 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk), on a work VM with 4 cores; CI has not reported a figure of it.
 
+### M57
+
+- Calls: `GET /v1/me` with the count of a person's open model access decisions (`access_decisions`, one indexed statement of `hub.access_pending`) and `POST /v1/tasks/{task}/model-consent`, which since #1673 writes one open row of `hub.access_pending` and leaves the decision to the notification worker after the answer.
+- Volume: that of [V25](#v25), `tests/platform/hub/urgency/test_timing.py` and `test_timing_held.py`: 200,000 sessions, 100,000 ended holds and 20 further subscriptions with a reading each.
+- Median and slowest of 30 requests in ms, two rounds each, "nothing held / every session held".
+- `GET /v1/me` (head only): 4.7, 5.3 and 4.8, 5.9 / 4.6, 5.6 and 4.7, 6.0.
+- Consent (one session): base e3dc522 8.7, 10.5 and 10.9, 14.0 / 9.5, 11.2 and 11.4, 13.6; head 11.0, 13.2 and 11.2, 14.0 / 11.2, 14.1 and 11.0, 13.3.
+- No request or statement of either call over 100 ms is recorded; the worker's statements after a consent are bound with those of [V25](#v25).
+- Measured: 2026-12-18 by #1673 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; CI has not reported a figure of them.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2141,7 +2164,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/mailboxes/{id}` | browser | plain | not measured |
 | PUT | `/v1/mailboxes/{id}` | browser | plain | open, section 5 |
 | PUT | `/v1/mailboxes/{id}/write` | browser | plain | not measured |
-| GET | `/v1/me` | browser | plain | not measured |
+| GET | `/v1/me` | browser | plain | holds [M57](#m57) |
 | DELETE | `/v1/me/agents` | browser | plain | not measured |
 | GET | `/v1/me/agents` | browser | plain | not measured |
 | POST | `/v1/me/agents` | browser | plain | open, section 5 |
@@ -2379,7 +2402,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | violation [V25](#v25) |
-| POST | `/v1/tasks/{task}/model-consent` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M57](#m57) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
 | PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/tasks/{task}/monitor` | browser | plain | not measured |

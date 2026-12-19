@@ -674,6 +674,12 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    "access_pending": (
+        "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
+        " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
+        " audit chain, a restored hub's next changes write such rows again, and the periodic review"
+        " (models.access_review) decides again for the live sessions it covers"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"

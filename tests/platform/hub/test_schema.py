@@ -1242,6 +1242,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the model access decisions a request or a device push leaves for just after its answer (ADR-1191 section 4,
+    # migration 20261218193348_access_pending)
+    "access_pending": [
+        ("occasion", T),
+        ("subject", T),
+        ("trigger", T),
+        ("user_id", U),
+        ("kind", T),
+        ("record_id", U),
+        ("removed", BOOL),
+        ("pos", BI),
+        ("requested_at", TS),
+        ("decided_at", TS),
+        ("attempts", INT),
+        ("retry_at", TS),
+    ],
     # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
     "merge_manager": [
         ("id", U),
@@ -3083,6 +3099,8 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)
+    "access_pending": ("occasion", "subject", "trigger"),
     # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
     # migration 20261215092422_urgency_figure)
     "urgency_figure": ("org_id", "variant"),
@@ -4119,6 +4137,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_grant",  # revoked, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_request",  # ended, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
+            "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",

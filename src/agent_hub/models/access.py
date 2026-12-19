@@ -21,10 +21,11 @@ what the runners observe, and every reader - this decision, "My subscriptions" a
 through the same functions (`quotas.further_usage`, `quotas.own_release`, `quotas.operator_files`); a token file
 also keeps the limit state a runner from before this decision still reports in its snapshot (a current runner
 reports `usable` or `ignored` only). `decide_again` decides again for the sessions on an access when an observation
-limits it or a reading shows it used up, and for the session whose runner refused its order - after the commit of
-the outbox push that reported the fact, in a transaction of its own (`agent_hub.models.outbox`,
-`agent_hub.models.occasions.reported`): such a session keeps its subscription while that stays eligible and gets a
-new order only when its access must change; a new order is announced to its device with the hint `reconcile {}`.
+limits it or a reading shows it used up, and for the session whose runner refused its order - right after the
+answer of the outbox push that reported the fact, on the notification worker, one session per short transaction
+(`agent_hub.models.outbox`, `agent_hub.models.pending`): such a session keeps its subscription while that stays
+eligible and gets a new order only when its access must change; a new order is announced to its device with the hint
+`reconcile {}`.
 The model of a child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a
 required model), else the model of the task owner's setting for subagents the hub kept with it
 (`hub.session.subagent_setting_model`, a required model too, ADR-1032), else the task's or the owner's. The budget
@@ -2436,7 +2437,7 @@ TASKS = "SELECT DISTINCT task_id FROM hub.session WHERE id = ANY(%s) ORDER BY ta
 def lock_tasks(connection: Connection, sessions: Iterable[UUID]) -> None:
     """Lock the task rows of `sessions`, in the order of the task IDs: two callers never hold them in different
     orders. A caller that writes audit rows for several sessions takes them all here first, before its first write
-    takes the lock of the audit chain (`decide_again`, `agent_hub.models.occasions.credential`)."""
+    takes the lock of the audit chain (`decide_again`, `agent_hub.models.occasions.credential_sessions`)."""
     for (task,) in connection.execute(TASKS, (sorted(set(sessions)),)).fetchall():
         lock_task(connection, task)
 
