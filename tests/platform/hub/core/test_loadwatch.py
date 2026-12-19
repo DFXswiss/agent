@@ -122,7 +122,7 @@ def test_a_quiet_hub_writes_its_heartbeat_at_the_start_and_then_every_five_minut
     assert level == logging.INFO
     assert line == (
         'hub.load reason=heartbeat in_flight=0 oldest_ms=0.0 oldest="" threads_busy=0 threads_queued=0 threads=0'
-        " pool=none http_connections=none loop_lag_ms=0.0"
+        " device_threads_busy=0 device_threads_queued=0 pool=none http_connections=none loop_lag_ms=0.0"
     )
     loop.run()
     for now in (100.5, 110.0, 110.5, 399.0, 400.5):  # snapshots at 110 and 399, no heartbeat due
@@ -217,6 +217,7 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     loop, clock = Loop(), Clock()
     executor = timing.TimedExecutor(4)
     executor.busy, executor.queued = 4, 9
+    executor.device_busy, executor.device_queued = 3, 7
     pool = FakePool({"pool_size": 10, "pool_available": 0, "requests_waiting": 7, "pool_max": 10}, row=(10, 1, 6, 2.81))
     watched = watch(loop, clock, executor=executor, pool=lambda: pool, connections=lambda: 63)
     watched.tick()
@@ -225,9 +226,27 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     assert level == logging.WARNING
     assert line == (
         'hub.load reason=pool_waiting,threads_queued in_flight=0 oldest_ms=0.0 oldest="" threads_busy=4'
-        " threads_queued=9 threads=4 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63"
+        " threads_queued=9 threads=8 device_threads_busy=3 device_threads_queued=7"
+        " pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63"
         " loop_lag_ms=0.0 db_active=10 db_idle_in_transaction=1 db_lock_waits=6 db_oldest_transaction_ms=2810.0"
     )
+
+
+def test_a_high_load_names_the_general_pool(figures: timing.Timings, lines: pytest.LogCaptureFixture) -> None:
+    """The served hub's general pool (`agent_hub.db.pool.HubPool.general`) is named apart; a borrower waiting for it is
+    a high load as well."""
+    loop, clock = Loop(), Clock()
+    pool = FakePool({"pool_size": 10, "pool_available": 4, "requests_waiting": 0, "pool_max": 10}, row=(1, 0, 0, 0.0))
+    pool.general = FakePool({"pool_size": 3, "pool_available": 0, "requests_waiting": 2, "pool_max": 10})  # type: ignore[attr-defined]
+    watched = watch(loop, clock, pool=lambda: pool, connections=lambda: 5)
+    watched.tick()
+    [(level, line)] = written(lines, "hub.load")
+    assert level == logging.WARNING
+    assert line.startswith("hub.load reason=pool_waiting ")
+    assert (
+        " pool_size=10 pool_available=4 pool_waiting=0 pool_max=10"
+        " general_pool_size=3 general_pool_available=0 general_pool_waiting=2 general_pool_max=10 "
+    ) in line
 
 
 def test_the_databases_activity_in_every_state(

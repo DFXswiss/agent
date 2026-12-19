@@ -150,7 +150,7 @@ export function LinkForm({
   };
   return (
     <form
-      className={framed ? 'flex flex-col gap-2 rounded border border-gray-200 p-3' : 'flex flex-col gap-2'}
+      className={framed ? 'flex flex-col gap-2 rounded border border-gray-200 p-4' : 'flex flex-col gap-2'}
       aria-label={t('pulls.link.title')}
       onSubmit={(event) => {
         event.preventDefault();

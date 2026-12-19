@@ -1,7 +1,8 @@
 """U-HUB-usage (HOT-39, ADR-081 section 8): a windows `quota` item may name the account behind the measured token
 (`account_ref`). An own subscription whose account is a subscription of one of the owner's organizations is thereby
 recognised at the next measurement: `GET /v1/me/subscriptions` marks it `duplicate`, the device state lists its owner
-in `subscriptions.duplicates` (the runner skips it) and announces `subscriptions.api` 3. The newer naming wins."""
+in `subscriptions.duplicates` (the runner skips it) and announces `subscriptions.api` 3. The newer naming wins,
+except that a measurement of the account an upload already named leaves the upload's naming (`accounts.NAME`)."""
 
 from __future__ import annotations
 

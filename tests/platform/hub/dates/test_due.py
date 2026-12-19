@@ -6,7 +6,6 @@ all while the feature is off."""
 
 from __future__ import annotations
 
-import contextlib
 import threading
 from datetime import date
 from types import SimpleNamespace
@@ -19,6 +18,7 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.jobs.runner import Job
 from agent_hub.notifications import work
 from tests.platform.hub.dates.support import capture, dates, fields, ok, set_clock
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.watchers.support import access, audits
 
@@ -167,19 +167,22 @@ def test_a_run_is_bounded_and_the_rest_waits_for_the_next(desk: Desk, monkeypatc
 
 
 def test_two_runs_at_once_tell_every_task_once(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first run holds its inserted rows uncommitted until the second has started its insert (the barrier waits
-    for a notify of the second run, which never comes: its insert waits on the key of the first one's rows); then the
-    first commits and the second inserts nothing."""
+    """The first run holds its inserted rows uncommitted until the second has started its insert, which waits on the
+    key of the first one's rows (read from `pg_stat_activity`, `lock_waits`, not a barrier that timed out after 3 s
+    and made the wait a hub statement over the budget); then the first commits and the second inserts nothing."""
     scene = desk.scene
     set_clock(desk, "2026-11-21T12:00:00.123Z")
     tasks = [_task(desk, TODAY, scene.reader) for _ in range(5)]
-    inserted = threading.Barrier(2, timeout=3)
+    arrived: list[None] = []
+    arriving = threading.Lock()
     original = work.notify
 
     def slow(*args: Any, **kwargs: Any) -> Any:
-        # both runs have selected the same tasks before either commits
-        with contextlib.suppress(threading.BrokenBarrierError):
-            inserted.wait()
+        with arriving:
+            arrived.append(None)
+            first = len(arrived) == 1
+        if first:  # both runs have selected the same tasks before either commits: the second waits for the first
+            until_waiting(desk.hub.pool, what="the second run's insert")
         return original(*args, **kwargs)
 
     monkeypatch.setattr(work, "notify", slow)

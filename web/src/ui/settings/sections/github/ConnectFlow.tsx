@@ -50,7 +50,8 @@ type Phase =
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
   | { readonly kind: 'error'; readonly code: string };
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON =
+  'min-h-11 self-start rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 const PRIMARY = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white';
 
 export type ConnectMethod = 'device_flow' | 'token';
@@ -84,7 +85,7 @@ function DeviceCode({ progress }: { readonly progress: Extract<ConnectProgress, 
     }
   };
   return (
-    <div className="flex flex-col gap-3" data-testid="github.code">
+    <div className="flex flex-col gap-4" data-testid="github.code">
       <p>{t('github.code.intro')}</p>
       <p className="font-mono text-3xl font-semibold tracking-widest" data-testid="github.code.value">
         {progress.userCode}
@@ -202,7 +203,7 @@ function TokenField({ field }: { readonly field: RefObject<HTMLInputElement> }) 
         spellCheck={false}
         data-1p-ignore="true"
         data-lpignore="true"
-        className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+        className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 font-mono text-sm"
         data-testid="github.token.input"
       />
     </div>
@@ -268,7 +269,7 @@ export function ConnectFlow({
   };
   const retry = () => setPhase({ kind: 'devices' });
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid="github.flow">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="github.flow">
       <h3 className="font-semibold">{method === 'token' ? t('github.token.title') : t('github.flow.title')}</h3>
       {method === 'token' && (
         <>
@@ -316,7 +317,7 @@ export function ConnectFlow({
           <label htmlFor={selectId}>{t('github.devices.label')}</label>
           <select
             id={selectId}
-            className="min-h-11 rounded border border-gray-400 px-3"
+            className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
             value={phase.selected}
             onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
             data-testid="github.devices.select"

@@ -29,6 +29,10 @@ import { MOVE_ACTION } from '../../src/core/sessions/moves';
 import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
+
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
 
 afterEach(() => vi.useRealTimers());
 
@@ -239,9 +243,8 @@ describe('countdown panel', () => {
     );
     expect(screen.getByTestId('countdown.delayed')).toHaveTextContent('Verzögert');
     expect(screen.getByTestId('countdown.elapsed')).toHaveTextContent(/^Sandbox bereit – 12,\d s$/);
-    expect(screen.getByTestId('countdown.step.vm-ready').querySelector('time')).toHaveTextContent(
-      /^\d\d:\d\d:\d\d[.,]\d{3}$/,
-    );
+    // a log time: `HH:MM:SS`, never milliseconds (06-web.md section 12.4)
+    expect(screen.getByTestId('countdown.step.vm-ready').querySelector('time')).toHaveTextContent(/^\d\d:\d\d:\d\d$/);
     expect(screen.getByTestId('countdown.announce')).toHaveTextContent('Verzögert, 10 Sekunden: Sandbox bereit');
   });
 
@@ -664,9 +667,14 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     expect(screen.getByTestId('tasks.title')).toHaveTextContent(/^Tasks of Default$/);
-    // the hub names Ada as owner of both: only the task with her signed task.meta shows her, the other has none yet
-    expect(screen.getAllByTestId('tasks.row.owner')[0]).toHaveTextContent('Ada');
-    expect(screen.getAllByTestId('tasks.row.owner')[1]).toHaveTextContent('Member');
+    // the rows are the card table of the design (title, state, last activity), as on the Tasks page: no owner column
+    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-layout', 'card');
+    expect(screen.queryByTestId('tasks.row.owner')).toBeNull();
+    // a row opens its task in the preview, as on the Tasks page (here its dialog: below 1100 px); "Open task" there
+    fireEvent.click(screen.getAllByTestId('tasks.row.select')[0]!);
+    const dialog = screen.getByTestId('tasks.preview-dialog');
+    expect(within(dialog).getByTestId('tasks.preview.open').getAttribute('href')).toContain('?tab=details');
+    fireEvent.click(within(dialog).getByTestId('tasks.preview-dialog.cancel'));
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
     // the last activity is a relative time without milliseconds; its button shows the exact time (C7) and stands
     // beside the row's link, never inside it
@@ -683,7 +691,6 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));
@@ -694,10 +701,9 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    // a row without the hub's attention record shows loading: the client never guesses a state
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('Loading…');
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-situation', '');
-    expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
+    // a row without the hub's task state shows none: the client never guesses a state
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent(/^$/);
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-work-state', '');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>
       putTasks(t.store, [
@@ -725,8 +731,8 @@ describe('task list and home', () => {
     const now = Date.UTC(2026, 11, 8, 12, 0, 0);
     const ago = (ms: number) => relativeTime(now - ms, { locale: 'en', timeZone: 'UTC', now });
     expect(ago(3 * 86_400_000)).toBe('3 days ago');
-    expect(ago(2 * 3_600_000)).toBe('2 hr. ago');
-    expect(ago(5 * 60_000)).toBe('5 min. ago');
+    expect(ago(2 * 3_600_000)).toBe('2 h ago');
+    expect(ago(5 * 60_000)).toBe('5 min ago');
     // never seconds: within a minute, and for a time just ahead of the clock, the label reads "now"
     expect(ago(12_000)).toBe('now');
     expect(ago(-5)).toBe('now');
@@ -1161,9 +1167,8 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    // "Finished today" links the default workgroup's tasks; "New task" (the composer and its context line) is opened
-    // by the address
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done&new=1`);
+    // "New task" (the composer and its context line) is opened by the address
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?new=1`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));
@@ -1175,7 +1180,6 @@ describe('task list and home', () => {
     ]);
     fireEvent.change(select, { target: { value: '0190f000-0000-7000-8000-00000000000a' } });
     expect(select).toHaveValue('0190f000-0000-7000-8000-00000000000a');
-    expect(screen.getByTestId('home.all-tasks')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     act(() => setLog(t.store, t.org, log));
     expect(select).toHaveValue(t.wg);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'someone-else' })));
@@ -1239,22 +1243,26 @@ describe('task page', () => {
       ]),
     );
     expect(screen.getByTestId('task.title')).toHaveTextContent('Hello');
-    expect(screen.getAllByTestId('chat.prompt.text')[0]).toHaveTextContent('Hello there');
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.text'))[0]).toHaveTextContent('Hello there');
     fireEvent.click(screen.getByTestId('countdown.retry'));
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${row.task_id}/prompts`)).toHaveLength(1));
   });
 
-  it('names device and VM of the main session in the header and the sessions tab (ADR-075)', async () => {
+  it('names device and VM of the main session in the card "Agent" and the sessions tab (ADR-075)', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'working' });
     putTasks(t.store, [{ ...row, main_session_id: '0190f000-0000-7000-8000-0000000000a1' } as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working', vm_id: 'vm-1a2b3c4d' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=sessions`);
+    sessionSheet(await screen.findByTestId('sessions.node'));
+    expect(screen.getByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
+    closeSessionSheet();
+    // the card "Agent" of the tab "Details" names the same (the DFX Work design keeps it out of the head)
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
     const placement = await screen.findByTestId('task.placement');
     expect(placement).toHaveAttribute('data-device', '0190f000-0000-7000-8000-0000000000d1');
     expect(placement).toHaveAttribute('data-vm', 'vm-1a2b3c4d');
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
-    expect(await screen.findByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
     act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
     act(() => putSession(t.store, sessionRow(t, { state: 'requested', device_id: null }) as never, [], 0));

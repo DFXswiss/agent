@@ -45,6 +45,9 @@ class Reads:
     async def compare(self, repo: str, base: str, head: str) -> str | None:
         return self.statuses.get((base, head))
 
+    async def contents(self, repo: str, sha: str, path: str) -> bytes | None:
+        raise AssertionError("a branch rule reads no recipe")
+
     async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
         self.fetched.append(sha)
         target.write_bytes(b"head")
@@ -73,6 +76,9 @@ class Registry:
 
     def revision(self, image: str, tag: str) -> str | None:
         return self.tagged
+
+    def __getattr__(self, name: str) -> Any:  # the calls of an external rule: never made for a branch rule
+        raise AssertionError(name)
 
 
 def steps(tmp_path: Path, reads: Reads, registry: Registry) -> builds.Steps:

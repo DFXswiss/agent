@@ -13,6 +13,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit import query
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.merging import managers
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -229,6 +231,57 @@ def test_the_audit_filters_by_its_target(checkpoints: Checkpoints) -> None:
     assert too_long == (400, {"error": "request_invalid", "detail": {"pointers": ["/target"]}})
     control = error(admin.get(path, params={"target": "a\tb"}, extensions=NOT_CONTRACT))
     assert control == (400, {"error": "request_invalid", "detail": {"pointers": ["/target"]}})
+    # a cursor beyond a bigint is refused before any statement (Review 2 of #1709)
+    beyond = {"target": one["id"], "before": b64u_encode(f'{{"seq":{2**63}}}'.encode())}
+    refused = error(admin.get(path, params=beyond, extensions=NOT_CONTRACT))
+    assert refused == (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
+
+
+def test_the_target_filter_reads_a_bounded_window_and_pages_on(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1687 (ADR-1191): a list with `target` reads at most `TARGET_SCAN` rows of the target; a page that
+    the window did not fill says where to go on (`next_before`), so every filter combination finds every row, and
+    `next_before` null is still the end. A leaf action narrows the window itself; a group does not."""
+    scene_ = checkpoints.scene
+    admin = scene_.admin.browser
+    one = grant(checkpoints, scene_.writer.id)[1]
+    assert error(admin.post(f"{grants_path(checkpoints)}/{one['id']}/revoke", json={}))[0] == 200
+    path = f"/v1/orgs/{scene_.org}/audit"
+    monkeypatch.setattr(query, "TARGET_SCAN", 1)
+
+    def pages(**filters: str) -> list[list[str]]:
+        """Every page of the list in order, each as its rows' actions."""
+        found, before = [], None
+        while True:
+            params = {"target": one["id"], "limit": "200", **filters, **({} if before is None else {"before": before})}
+            status, body = error(admin.get(path, params=params))
+            assert status == 200, body
+            found.append([row["action"] for row in body["rows"]])
+            before = body["next_before"]
+            if before is None:
+                return found
+
+    revoke, made = "workgroup.merge_grant_revoke", "workgroup.merge_grant"
+    assert pages() == [[revoke], [made], []]
+    assert pages(action="workgroup") == [[revoke], [made], []]  # a group reads the target's window, then filters
+    assert pages(action=made) == [[made], []]  # a leaf action takes only its own rows into the window
+    assert pages(wg=new_id()) == [[], [], []]  # nothing matches, and the list still ends
+    # a full window that matches more rows than `limit`: the cursor is the page's last row, not the window's oldest one,
+    # so the second page reads the rest of the window, which no longer fills, and ends the list
+    monkeypatch.setattr(query, "TARGET_SCAN", 2)
+    assert pages(limit="1") == [[revoke], [made]]
+    assert pages(action="workgroup", limit="1") == [[revoke], [made]]  # the same for a page a group filters
+    monkeypatch.setattr(query, "TARGET_SCAN", 2000)
+    assert pages() == [[revoke, made]]
+    assert pages(action=made, wg=str(scene_.wg)) == [[made]]
+
+
+def test_a_leaf_action_names_no_dotted_group() -> None:
+    assert query._leaf("workgroup.merge_grant")  # `workgroup.merge_grant_revoke` is no dotted child
+    assert not query._leaf("workgroup")  # a group, no action
+    assert not query._leaf("read.org.costs")  # `read.org.costs.person` lies below it
+    assert not query._leaf("no.such.action")
 
 
 @switched_off

@@ -538,6 +538,29 @@ def seal_parts(
     ]
 
 
+def seal_part(key: bytes, header: dict[str, object], index: int, piece: bytes) -> bytes:
+    """Part `index` of a transfer sealed one at a time, as `seal_parts` seals it, for a transfer too large to hold in
+    memory (the archive channel of the image builds, `agent_runner.central.archive`): `header_invalid` for an index
+    the header does not name or a piece out of its bounds."""
+    checked = check_header(header)
+    if not 0 <= index < cast(int, checked["parts"]) or not 1 <= len(piece) <= PART_BYTES:
+        fail("header_invalid")
+    return aead.seal_blob(key, piece, _part_aad(checked, index))
+
+
+def open_part(key: bytes, header: dict[str, object], index: int, part: bytes) -> bytes:
+    """The plaintext of part `index` of a transfer opened one at a time (`seal_part`): `size_exceeded` above
+    `PART_CT_BYTES`, `header_invalid` for an index the header does not name, `decrypt_failed` for a changed part or one
+    of another index. The receiver checks the whole against `bytes` and `sha256` after the last part, as
+    `open_parts` does."""
+    checked = check_header(header)
+    if len(part) > PART_CT_BYTES:
+        fail("size_exceeded")
+    if not 0 <= index < cast(int, checked["parts"]):
+        fail("header_invalid")
+    return aead.open_blob(key, part, _part_aad(checked, index))
+
+
 def open_parts(key: bytes, header: dict[str, object], parts: Sequence[bytes]) -> bytes:
     """The whole plaintext of a transfer: every part at most `PART_CT_BYTES` (`size_exceeded`), as many as the header
     names (`header_invalid`), each opened in order (`decrypt_failed`: a changed or reordered part), and the whole

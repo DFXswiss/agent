@@ -20,7 +20,7 @@ function State({ item }: ChatItemProps) {
   const reason = mac.reason === null ? '' : t(`mac.reason.${mac.reason}`);
   return (
     <div
-      className="flex flex-col gap-1 rounded border border-gray-200 p-3 text-sm"
+      className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4 text-sm"
       data-testid="chat.mac.state"
       data-state={mac.state}
       data-mac={mac.mac_id}

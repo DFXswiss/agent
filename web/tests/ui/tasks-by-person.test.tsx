@@ -162,9 +162,9 @@ function mount(t: TaskWorld, search = '') {
   return router;
 }
 
-/** The select "My tasks" of the calm filter bar ('1': only the reader's own tasks). */
-const mineSelect = () =>
-  document.querySelector<HTMLSelectElement>('[data-testid="calm.filter.select"][data-key="mine"]')!;
+/** "Only my tasks" of the filter card (checked: only the reader's own tasks). */
+/** "Only my tasks" of the filter card. */
+const mineBox = () => document.querySelector<HTMLInputElement>('[data-testid="tasks.filter.mine"]')!;
 
 const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
 const header = (group: string) =>
@@ -219,20 +219,20 @@ describe('the dashboard by responsible person', () => {
     const query = () => router.state.location.search;
     await waitFor(() => expect(open()).toBeChecked());
     expect(query()).toBe('?group=person&filters=1');
-    // switched off by its chip: the address says so, and a reload keeps it off
-    fireEvent.click(screen.getByTestId('calm.filter.chip'));
+    // switched off by its box: the address says so, and a reload keeps it off
+    fireEvent.click(open());
     expect(open()).not.toBeChecked();
     expect(query()).toBe('?group=person&filters=1&open=0');
     cleanup();
     const again = mount(t, '?group=person&open=0');
     await waitFor(() => expect(screen.getAllByTestId('tasks.group.header').length).toBeGreaterThan(0));
     expect(open()).not.toBeChecked();
-    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(screen.queryByTestId('tasks.filter.actives')).toBeNull();
     // switched on again: the link's default, so the address names it no more; "Reset" switches it off
     fireEvent.click(open());
     expect(open()).toBeChecked();
     expect(again.state.location.search).toBe('?group=person&filters=1');
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
     expect(open()).not.toBeChecked();
     expect(again.state.location.search).toBe('?group=person&filters=1&open=0');
     cleanup();
@@ -262,20 +262,12 @@ describe('the dashboard by responsible person', () => {
         ),
       ).toBe(true),
     );
-    // "Only open tasks" stands behind "More filters": it is a chip of the bar, whose one "Reset" clears it
-    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'open');
-    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent(/^Only open tasks: Yes$/);
-    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('1 active');
+    // "Only open tasks" stands behind "More filters and counts", no chip: the card's one "Reset" clears it
+    expect(screen.queryByTestId('tasks.filter.actives')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
-    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
-    // its chip removes it alike
-    fireEvent.click(screen.getByTestId('tasks.filter.open'));
-    expect(screen.getByTestId('tasks.filter.open')).toBeChecked();
-    fireEvent.click(screen.getByTestId('calm.filter.chip'));
-    expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
-    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
     // the table groups the same way, with the same figures
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
@@ -333,17 +325,17 @@ describe('the dashboard by responsible person', () => {
     expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
     // "My tasks" is the hub's filter: it asks the hub for the list and the figures per person again (`mine=1`), and
     // is no narrowing of the browser
-    fireEvent.change(mineSelect(), { target: { value: '1' } });
+    fireEvent.click(mineBox());
     await waitFor(() =>
       expect(t.client.calls.some((call) => call.target.includes('people=1') && call.target.includes('mine=1'))).toBe(
         true,
       ),
     );
     expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
-    fireEvent.change(mineSelect(), { target: { value: '' } });
+    fireEvent.click(mineBox());
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
     // the search narrows the rows: the third person has no row that passes, so no group; the figures stay the hub's
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'rotate' } });
+    fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'rotate' } });
     await waitFor(() =>
       expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
     );
@@ -352,7 +344,7 @@ describe('the dashboard by responsible person', () => {
       "The figures per person count the open tasks under the hub's filters; the search, labels and the table's filters narrow only the rows below them.",
     );
     // without a browser filter the person is a group again
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: '' } });
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
     expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
   });

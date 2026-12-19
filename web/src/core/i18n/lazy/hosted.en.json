@@ -48,5 +48,11 @@
   "task.title": "Orchestrator",
   "task.prompt": "You are my orchestrator. Get an overview of my open tasks and report briefly what runs, what waits and what needs a decision.",
   "task.resume": "I opened the page Orchestrator. Continue where you stopped and tell me briefly what runs, what waits and what needs a decision.",
-  "label": "My hosted orchestrator"
+  "label": "My hosted orchestrator",
+  "list": "Orchestrators",
+  "state.starting": "Starting",
+  "state.waiting": "Waiting",
+  "state.failed": "Failed",
+  "state.running": "Running",
+  "terminal": "Claude Code"
 }

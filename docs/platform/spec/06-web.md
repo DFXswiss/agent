@@ -185,12 +185,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: recovery (§3.5)
   - Right: anon
 - Route: `/o/:org`
-  - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
-  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
-  - Also on that start page: the overview of the tasks as the hub's numbers per situation, without a single task (`home.netfree.tasks`, §4.0)
+  - Screen: home: "New task with agent" (the first-task composer, §4), the organization card with its five task states, "Model availability", "Waiting for you", "My tasks" and the link "Situations" (§4.0, ADR-796)
+  - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
-  - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
+  - Screen: the situations of the open tasks: the overview of all tasks and every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
   - Way back while the feature `start_net_free` is on: "Home" to `/o/:org`, whose numbers link this sub-page (§4.0, ADR-1189 §9)
   - Right: org:member
 - Route: `/o/:org/people`
@@ -217,6 +216,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/s/:session`
+  - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
+    then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
+    and the card of the tabs Chat, Subagents (`?tab=children`), Browser and Details (`?tab=details`: the session's whole ID and its VM in the monospace, and its start; the view type `session.details` of the UI health report).
+  - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
+  - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
     (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
@@ -229,7 +233,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link).
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
-    Nothing is shown for a session the hub never decided for
+    Nothing is shown for a session the hub never decided for.
+    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
+    Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
@@ -271,7 +277,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
-  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count
+  - Screen: the open pull request overview, a calm page without exception (ADR-1516 section 4, owner decision of 2026-12-18): heading, the hub's two figures, the first ten rows "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page; a dash where the hub holds no count; one read at a time, live and 20 s after the newest while visible
   - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
@@ -324,7 +330,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
 - Route: `/settings/preferences`
-  - Screen: personal rules, push notifications, language, and on a hub with work management switched on the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
+  - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
   - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
@@ -738,45 +744,38 @@ Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a.
 
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
-The home of an organization shows ONE overview of all tasks, across every organization of the user and every
-workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
-In this order: the
-overview with the link to the subscriptions in its head, "New task" (the composer), the list of the chosen tile.
+Home (`/o/:org`, `HomeScreen.tsx`, `home.screen`) is a calm landing page in the form of the DFX Work prototype's Home (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c).
+It shows, in this order, and nothing else:
+
+1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
+2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
+3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release and the trend of the last 24 hours with its preview;
+5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
+6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+
+The page's opening summary is the five tiles of the organization card, five figures (C14).
+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
+"Model availability" is a card of its own, not part of the summary.
+The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
+An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
 This is the start page while the feature `start_net_free` (`src/agent_hub/features.json`) is off.
 While it is on, `/o/:org` shows the start page of net free instead ("Start page of net free" at the end of this section, [ADR-1189](../adr/1189-start-page-net-free.md)); the sub-pages `/o/:org/situation` and `/o/:org/people` stay in both states.
 
-- **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
-  [calm-pages-work-packages.md](../calm-pages-work-packages.md)).
-  The summary shows six figures, the situations that
-  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of its list,
-  and the hint of the chosen situation stands below the heading of that list.
-  The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
-  control "More situations" (`overview.more`, open while one of them is shown), each a line with its number, name and
-  hint; none is removed.
-  The other organizations a number counts stand behind "In other organizations"
-  (`overview.elsewhere`).
-  "New task" (`home.new`, `?new=1`) is one control right below the summary, reachable without
-  scrolling, that opens the composer of §4.1 with its context line, the suggestions and "Optimize processes" (the
-  composer with its model, device and attachment controls is a third of a screen); it stands open while the
-  organization has no task yet.
-  The list shows the first ten entries of the chosen tile and
-  the link "Show all {n}" with the hub's number of this organization to the sub-page
-  `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
-  search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or
-  by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on
-  request ("Load more").
-  An entry is one line: the
-  title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never
-  milliseconds, C7).
-  Its detail, closed until it is asked for (its control reads "Next step" when the entry has one,
-  else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
-  automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the
-  exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
-  `?by=person` stays a view of
-  the same page: the first ten people, and "Show all {n}" to the sub-page `/o/:org/people` (§4.0a); an agent of a
-  person is the same kind of line.
+- **The sub-page of the situations** (`/o/:org/situation?show=<tile>`, `HomeSituationScreen`, `home.situation`; work package WP-1 of [calm-pages-work-packages.md](../calm-pages-work-packages.md)) shows ONE overview of all tasks, across every organization of the user and every workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
+  It stands in the sub-page shell (`FullListPage`) with the way back "Home" to `/o/:org`.
+  Its introduction holds, in this order, the overview (`overview`), what the shown situation means (`home.situation.hint`) and its numbers (`home.situation.scope`).
+  The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
+  The other situations (`paused`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number, name and hint; none is removed.
+  The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
+  The switch "By person" leads to `/o/:org/people` (§4.0a).
+  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to "My subscriptions" with the hub's number.
+  The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on request ("Load more").
+  An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
+  Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
+  The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
 
-- **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
+- **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
   as the hub sums them (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the page shows the hub's `total`,
   `open_total` and each org's counters and adds nothing up but the subscriptions of "Needs a decision") – one tile per
@@ -840,9 +839,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations.
   The navigation entry Home (sidebar,
-  icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
-  (`needs_decision_mine`) as a badge.
-  While the feature `start_net_free` is on, the same badge stands on the navigation entry "Tasks" instead, never on both (§5.1a, ADR-1189 §6).
+  icon rail, phone bottom bar) carries as its red count the hub's number of Home's card "Waiting for you" (the user's
+  tasks in the states "Waiting" and "Waiting for merge", `mine` with the overview `waiting`), so the two never differ.
+  Home shows that card in both states of the feature `start_net_free`, so the badge stays on Home in both; while the feature is on, the navigation entry "Tasks" also carries the count of decisions on the user's own tasks (`needs_decision_mine`, §5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
@@ -1134,9 +1133,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
-     home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
-     page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
+     sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
+     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to this
+     page with the hub's number, `home.situation.subscriptions`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
@@ -1259,11 +1258,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
-  The start page shows its
-  first ten entries in the calm overview list (`OverviewList` of §12.3c, as the first people of "By person" and the
-  first rows of the task lists) and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
-  with that number: the tasks alone, which is what the sub-page lists (the subscriptions above the tasks of "Needs a
-  decision" are no entries of the list and lead to "My subscriptions"); the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
+  The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
+  decision" are no entries of the list and lead to "My subscriptions") in the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
@@ -1338,7 +1334,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
   `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
-  Each tile of the start page holds the tasks of one situation
+  Each tile of the sub-page of the situations holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
@@ -1380,8 +1376,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer."
   The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
-- **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
-  composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
+- **New task**: "New task with agent" in the head of Home (`home.new.toggle`) is the one control of the composer
+  of §4.1 (`home.new`, `?new=1`), right below the head (context line with the workgroup selector and the prompt field); it stands open
   while the organization has no task yet, so a new task is always one step away.
   Its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions".
@@ -1391,39 +1387,34 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   second); works fully on a phone (single column, controls
   ≥ 44 px).
 - **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
-  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` instead of the situation view above.
-  Of the situation view only its summary stands there, as numbers without a single task (item 4).
+  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
-  1. the heading "Home" for screen readers only (`sr-only`), the page's one heading of level 1;
-  2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
-  3. the chart "Net free over time" (`home.netfree.chart`) with the range, "Preview", the legend and the (i), in the general variant (no switch "Fable" and no chart "Token use per hour") and in the compact form below;
-  4. the overview of the tasks (`home.netfree.tasks`): the heading "All tasks" with the hub's open total in its line, the first five situations that need a person as figures, "Result ready" first and the others with "Finished today" behind "More situations", each number a link to `/o/:org/situation?show=<tile>`; no task and no list.
+  1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
+  2. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  3. the card "Model availability" (`home.availability`), as on Home: the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions, the next release, the trend of the last 24 hours and the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
+  4. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`), as on Home;
+  5. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
+  6. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
 
-  No link to "My subscriptions" stands on the page.
-  The summary stands in its inline form in one compact row with the range and "Preview" of the chart (`home.netfree.chart.head`, wrapping where the width ends), whose controls keep their 44 px.
-  The chart stands in its compact form: no milestones "When free again – without further use", and the control "Data table" out of sight (`sr-only`) until it has the keyboard focus or the table is open.
-  So the page opens with six figures (C14): the figure of net free and five situations; the open total is the sentence beside the heading, as on the situation view, not a figure of the summary.
+  The page opens with five figures (C14): the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
+  The situations of the open tasks stand only on their sub-page, which "Situations" opens.
 
-  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the page names its two parts by headings of level 2 and shows the devices between the chart and the overview of the tasks.
-  The heading "Subscriptions: net free" (`home.netfree.heading`) stands above item 2.
-  After item 3 stands the part `home.devices`: the heading "Devices: net free" (`home.devices.heading`) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
+  While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the part `home.devices` stands last.
+  It holds the heading "Devices: net free" (`home.devices.heading`, level 2) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  The page reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range), and the counters of the situation view (`GET /v1/me/attention/summary`), and nothing more.
-  The components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
-  The numbers of the tasks are those of the tiles of the situation view (`useAcross`, `tileCount`).
-  "My subscriptions" keeps the full form of the chart: the milestones and the control "Data table" in sight.
-  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`), and no figure and no chart; a locked session signs in again.
-  The overview of the tasks stands in each of these states but the sign-in, with "–" for each number while the counters are not there.
+  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of 24 hours, `useSubscriptionsRead`), and nothing is computed in the browser.
+  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`); a locked session signs in again.
+  The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
-  `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
+  `/o/:org?new=1` leads to "New task" of the workgroup the composer of Home preselects, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
-  - the situations with their numbers on the start page itself (above), their one place, each linking its sub-page, whose way back "Home" leads to `/o/:org`;
+  - the situations with their numbers on their sub-page `/o/:org/situation?show=<tile>`, their one place, linked by "Situations", whose way back "Home" leads to `/o/:org`;
   - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation behind "More situations" of the start page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), beside each situation below "More situations" of the sub-page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -1615,7 +1606,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).
   Only a failed device interrupts; a device below the minimum runner version (KONZEPT E-89) interrupts no task, its successor waits with `device_outdated` (category `waiting_for_device`).
-- The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
+- The card "Agent" of the task page (§5.2b) and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
 
@@ -1724,7 +1715,7 @@ older links keep working.
 
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
-- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
+- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
 - below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
@@ -1939,8 +1930,12 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists).
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
-person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so.
+person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
+Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
+A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
+Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
+The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
 "More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
@@ -2100,7 +2095,7 @@ figure: the dashboard says "The figures per person could not be read."
 (`tasks.group.person.failed`) and forms no
 group of it; more than 200 people say that the figures name the 200 with the most open tasks.
 List and table group so;
-the board keeps its four status columns and does not group by person, like every other grouping, and reads no figures
+the board keeps its five task-state columns and does not group by person, like every other grouping, and reads no figures
 per person.
 A saved view keeps
 neither (no `view_group_by` value names it).
@@ -2169,9 +2164,11 @@ field above is hidden meanwhile.
 A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
-The board uses the same loaded, filtered rows as the list except for the situation filter: its four columns are the
-hub's `attention.overview` values waiting, working and no agent, plus closed for null; a missing attention record is
-not classified by the browser.
+The board uses the same loaded, filtered rows as the list except for the situation filter.
+Its five columns are the five task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
+A row without a `work_state`, or without an attention record, stands in no column: the browser derives no state.
+A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, no chosen task state and no "Finished today".
+Otherwise the columns name no number, never the number of the loaded rows (rule E-58).
 The stored situation choice and grouping remain unchanged while board mode suppresses
 them, and apply again after another mode is chosen.
 The board and list cards share the bounded `WindowedList`.
@@ -2319,34 +2316,30 @@ A failed read is
 - The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
   (`useLiveReload`); nothing is kept across loads.
 
-### 5.1e Task at a glance (head of the task page, `/o/:org/t/:task/pulls`, TASK-GLANCE)
+### 5.1e Task at a glance (`/o/:org/t/:task/pulls`, TASK-GLANCE)
 
-While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the head of the task page on every tab but "Claude Code" is the task at a glance (`ui/screens/task/glance/`).
-It answers without scrolling and without the chat, in this order:
+While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the task page shows the task at a glance on every tab but "Claude Code" (`ui/screens/task/glance/`), each part in its place of the DFX Work design (§12.3a; the prototype's task page, the owner's order of 2026-12-18):
 
-- **What the task is:** its organization, its workgroup as a link and its number, then its title, who started it (the signed author, as §5.2b names it) and when.
-- **Whether it needs a decision:** a waiting question or approval is the most prominent part of the page, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
-- **What it does now:** the one state word of the glance (working, waiting, done, failed) with an icon and since when, the state line of §4.0, and the last step as a link to its operation.
-- **Its figures:** the runtime, the cost so far (the total of its charges as a link to the tab Costs, a calm word while it is read or not available), the model and the subagents at work.
-- **Its pull requests:** how many, and the newest ten as cards; with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
+- **What the task is:** the design's head (§5.2b): the title, below it the task's number, its workgroup and the glance's pull requests as links to the tab "Pull requests" ("no pull request" when it has none), on the right the state ring and the task menu; who started it and when are the card "Activity".
+- **Whether it needs a decision:** a waiting question or approval stands right below the head, before the tabs, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
+- **What it does now:** the hub's state line of §4.0 in the card "Agent", the last step as a link to its operation in the card "Activity" of the tab "Details".
+- **Its figures:** the runtime and the cost so far (the total of its charges as a link to the tab Costs) in the card "Activity", the model in the card "Agent" (§5.2b), and the subagents at work beside the main session in the card "Agent".
+- **Its pull requests:** the tab "Pull requests" is the one table of the task's pull requests (§5.6, the prototype's single table, state as ring and word); while the task has some, "Where each change is" below the table leads to their cards on the full list `/o/:org/t/:task/pulls` (§12.3c C4).
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
 Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
-The head is the one place of the state word and the conflict state of the pull requests it lists (rule E-61, §12.3b): while it is shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
-The tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
-A row is matched to a card by the repository and the number of the task's link the reader opened, since a link's tag and body are sealed and the hub cannot name it (04-crypto.md §4.11, §4.11a).
-The model is a link to its one place, whose label is the model (§12.3b, as "Cost so far" is the total of the tab Costs): the model of the main session, linked to the head of the conversation (the tab Chat); before a main session, the model chosen for the task, or "The owner's default", linked to the tab "Details" (§5.2b).
-The task's agent, the analysis badge, its placement, the agent combination, the GitHub identity, the profile, the working modes and the task menu stay in the head.
+The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
+The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
 Every value is the hub's answer; the client derives no state of its own.
-The head reads the glance when the page opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
-A later read that fails keeps the last answer and says so with "Try again".
-Without a glance (the switch off, an older hub, a first read that failed) the head is the one of §2.4 and §5.
+The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
+A later read that fails keeps the last answer and says so below the head with "Try again".
+Without a glance (the switch off, an older hub, a first read that failed) the page is the one of §2.4 and §5: the head's sub-line names the pull requests the page holds.
 
 The full list `/o/:org/t/:task/pulls` (`GlancePullsScreen.tsx`) shows every pull request the hub answered as the same cards, newest first and at most 100, with "The newest 100 of n are shown" when the task has more.
 It is a sub-page in the shared shell of §12.3c: the way back to the task, a search over repository, number, title and branches, and the order newest or oldest first, each in the address.
-It reads the task first when a link opens it directly, and the glance as the head reads it.
+It reads the task first when a link opens it directly, and the glance as the task page reads it.
 While the hub has no glance it says that the overview is not available.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
@@ -2504,33 +2497,33 @@ the UI health report names it `task.details`.
 The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
-- **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
-  ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
-  page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
-  started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
-  `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
-  signed author, KOR-04) and when, the last change (the hub's `last_change_at`: the later of the last activity and the
-  last state change; "–" from an older hub), and the
-  total of the task's charges as a link
-  to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
-  left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
-  "Reload").
-  While the head of the page shows the task at a glance (§5.1e), the summary shows only the last change and the consumption.
-  The number, the title, the workgroup, the agent's state, who created the task and when are then in the head, and so is the total of the charges, as "Cost so far".
+- **Activity** (`task.details.summary`): created by (the signed author, KOR-04) and when, the last change (the hub's
+  `last_change_at`: the later of the last activity and the last state change; "–" from an older hub), the runtime of
+  the task (KOR-40), with the task at a glance (§5.1e) its last step as a link to its operation, and the total of the
+  task's charges as a link to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state
+  and after a reconnect; left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the
+  Costs tab's alert with "Reload").
+  The number, the title and the workgroup are the page's head, the agent's state is the card "Agent".
 - **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
-  has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
-  charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
-  measured - as a link to the tab Consumption
+  has consumed at one glance, as the design's figure - its tokens ("174,312 tokens") as a link to the tab Consumption,
+  below it quiet and monospace the CPU core time, the memory peak ("not measured" for what was never measured) and
+  the number of its sessions; the USD equivalent and the comparison value are the tab's
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
-  While the head shows the task at a glance, the line leaves out the runtime, which the head shows as "Runtime".
-- **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
-  description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
-  it read-only.
+- **Fields**: the ticket fields panel of E-41 as the card "About this task" of the design: the description ("No
+  description yet." while it has none), then the facts grid - Number, Workgroup, Person, GitHub organisation,
+  repository, Topic, Urgency and Ticket status - with "Edit" and the status as a select for writers – the same form and
+  requests (`TaskFields`); readers see the status as its word and no "Edit".
   On this tab the panel is not repeated below the page header.
+- **Task menu** (the head's three dots, writers only): "Edit fields" and "Add label" open the form of the card "About this
+  task" and the dialog "Labels" on this tab (`?open=fields`, `?open=labels`, which the tab forgets once it opened them),
+  "Link a pull request" opens the tab "Pull requests" with its form, and "Close task" while the hub offers it.
+- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
+  created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
+  per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
-  task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default" and a
-  line: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
+  task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
+  picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
   started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
   of the role, ADR-1012 §4; for a task pinned to another program the default model of that agent program), for the
   task's owner with its reason when no
@@ -2542,12 +2535,12 @@ The task list links here
   Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8").
   Only the task's owner
-  (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
+  (`task_row.owner_id`) chooses it, as a writer of the workgroup on an open task, in the select "Model" of §4.1 that
+  stands in the card "Agent", saved at once with
   `PUT /v1/tasks/{task}/model` (the default entry sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`).
-  The form says that
-  a change applies to the task's next session and that a session keeps the model it was started on until it ends
-  (ADR-791).
+  A change applies to the task's next session, a session keeps the model it was started on until it ends (ADR-791);
+  the card says no sentence about it.
   A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog.
   Everyone but the owner sees
@@ -2635,8 +2628,9 @@ The task list links here
   the same link) is not retried: the links are read again so the existing one shows (the link's own text); `409
   id_conflict` (the link ID is another link's) makes the next attempt a new link with a new ID; `413 quota_exceeded`
   with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
-- **Pull requests**: the link to the tab "Pull requests" (§5.6), the one place of the task's linked pull requests on
-  its page ([ADR-642](../adr/642-every-view-in-one-place.md); until then this tab listed them a second time).
+- **Pull requests**: the head's sub-line names them by number as links to the tab "Pull requests" (§5.6), the one place
+  of the task's linked pull requests on its page ([ADR-642](../adr/642-every-view-in-one-place.md)); this tab has no
+  way of its own to them.
 - **Monitor** (`TaskMonitor`, [ADR-940](../adr/940-monitor-mode.md) §8): the task's monitor from
   `GET /v1/tasks/{task}/monitor` - the state word with its reason ("paused by a person", "too many wake-ups within one
   hour", "daily cost cap reached", "the check failed", "the check ran out of time") and since when, the interval, the
@@ -2656,8 +2650,18 @@ The task list links here
   mode).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
-  organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
+  organisation, repository) as "–" (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+- From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
+- The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
+  the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
+  What a value means (a company account, a private organization, an analysis task's profile) is its tooltip, never a sentence below it.
+- The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
+  creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
+- The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
+- The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
+  the rest as one counted link "+n"), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
+  The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
 
@@ -2666,27 +2670,28 @@ The task list links here
 Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906 §11).
 Off, and for a hub from before
 the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
-against the files written on the base - and the page requests nothing of this section.
+against its reference files - and the page requests nothing of this section.
+The reference files were written on the base of WM-08 and re-recorded by the DFX Work design of §12.3a, first for its class attributes only.
+The design's task page (pull request #1608) re-recorded them again with the test's own world, by a temporary copy of the test that wrote them and was removed:
+its cards with their heads, the two columns of the tab and their order, and the head reduced to the title, its sub-line and the state with the parts of the agent moved into the card "Agent", changed the structure, while no request of work management was added.
+Its second round re-recorded them once more the same way: "About this task" with the description and the facts grid (the ticket status a select for writers, its word for readers), the card "Agent" with the selects "Model" and "Task handling", the task menu with "Edit fields", "Add label" and "Link a pull request", the tab "People", and the tab "Sessions" as a table.
+The test itself only reads them.
 The parts are in
 `web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
 `children.ts`, `parents.ts`, `offer.ts`); they are built from the shared parts of WM-06 (§12.3a) and the calm building
 blocks (§12.3c).
 
 - **Layout.**
-  The page is `max-w-6xl` on the tab "Details" (`max-w-3xl` on every other tab, as before).
-  On a wide
-  screen (from `lg`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
-  status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
-  (`task.children`), the custom fields and labels, the links, "Start agent" -, then the model, the monitor, the
-  handling, the way to the pull requests and the milestones.
-  On the right (`lg:col-start-3`): the status with the
-  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
-  detail column (`task.detail`) and the facts of the task (`task.details.summary` without the agent's state and the
-  creator, which the column and the status say).
-  On a phone one column in the order of reading: the status, the
-  content, the details; nothing scrolls sideways at 390 px.
-  Every other tab keeps the fields panel above it, with the
-  status button in place of the status choice.
+  The page takes the whole content column on every tab, the frame of the DFX Work design (§12.3a), and is the size container of its content.
+  From 1100 px of content the content stands on the left (`task.details.content`, two thirds): the card "About this task", the fields panel
+  (`TaskFields` with `content` and `facts`) - the description, then the task's fields as the facts grid of the design
+  (`task.detail`, `DetailColumn`: no card "Details" of its own; the ticket status is the status button
+  `task.details.status` after the urgency; the agent's state is the card "Agent"), then the children
+  (`task.children`), the custom fields, the links, "Start agent" -, then the card "Activity", the facts of the task (`task.details.summary` without the agent's state and the
+  creator, which the facts grid says).
+  On the right (at least 280 px): the card "Agent", the card "Labels" and the milestones (§5.2b).
+  On a phone one column; nothing scrolls sideways at 390 px.
+  The other tabs show their own content only (§5.2b); the status button stands on this tab.
 - **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
   The moves are the shared drag and drop of WM-06 (§12.3a, `web/src/ui/work/DragDrop.tsx`): the button is its
@@ -2707,10 +2712,11 @@ blocks (§12.3c).
   the button stays focusable with `aria-disabled` and opens nothing), then the store holds the hub's row.
   A refusal (`409 conflict` with `transition`, `condition` and its codes, `hierarchy`, `moving`; `400`, `403`, `404`,
   `413`; a failure of the network) is said in words beside the button with "Dismiss" (the `Refusal` of WM-06).
-- **The detail column** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
-  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the person with the
-  avatar, who created the task, the type, the urgency with its priority icon, the parent, the epic (an epic's colour),
-  the key, the topic, the GitHub organization and repository.
+- **The facts grid** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
+  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the key, the workgroup,
+  the person with the avatar, the GitHub organization and repository, the topic, the urgency with its priority icon,
+  the ticket status (the status button), the type, the parent, the epic (an epic's colour) and who created the task -
+  the prototype's facts (Number, Workgroup, Person, Repository, Topic, Urgency, Ticket status) first.
   Changes of the person, the urgency and the topic stay in
   the one ticket form ("Edit").
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
@@ -2801,101 +2807,71 @@ blocks (§12.3c).
 
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
 
-What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
-when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
-and with "Reload" (a failed read is an alert, also a re-read: the figures of an earlier read are not shown as current,
-owner rule 2026-12-10):
+What the task has consumed, read from `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect and with "Reload".
+A failed read is an alert, also a re-read: the figures of an earlier read are not shown as current (owner rule 2026-12-10).
+The tab is the design's card "What this task has consumed" (the prototype's `pages/task.js`), with "Reload" in its head, and below it the card of the machines.
 
-- **Summary** (`consumption.summary`): first the USD equivalent at market prices (`consumption.equivalent`, ADR-477
-  section 7) - the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per
-  resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each
-  with its amount, a quantity without a price named "without a price – not in the total", the VM time held, and what
-  the egress counts (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs,
-  dedicated Macs and work VMs without a counter are not measured); then AI
-  tokens (input, output, cache read, cache write; thinking) and requests; the comparison value with its bases
-  ("provider price", "list price", "subscription equivalent") named as a comparison value, not charged (the real
-  charges are on the tab "Costs" only, ADR-642); the runtime of the sessions, of the work VMs and of the dedicated
-  Macs (the last two from their sealed
-  `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until they are read, never 0 -,
-  `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean,
-  peak, GiB-hours), each "not measured" when it never was; the time of the last measurement.
-  The measured CPU and
-  memory are never shown in money (the equivalent prices the reservation).
-  Test runs and work VM jobs (ADR-477
-  section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the
-  tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from
-  the summed run time (a running test run or job grows), and "Reserved capacity" (`consumption.reserved`): a note
-  without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
-  GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
-  with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0.
-  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
-  name it; "dedicated Mac" only for a job of a Mac).
-  The tab
-  reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
-  the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
-  While it is open the tab shows its task and these events as a paged list (section 2.3), so
-  live test runs and jobs reach it and the event store keeps them before everything else; when the store drops some
-  all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
-  Each opening, "Reload"
-  and a resync read anew.
-  A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1",
-  "error: 2"), so any number reads right.
-- **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
-  what no model was reported for.
-- **Per session, work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order
-  newest first: a session by its creation, a work VM by its newest measurement, a test run and a job by its request,
-  the key breaking a tie): role (main session or subagent and its level), model, state, runtime, USD equivalent,
-  tokens, comparison value, CPU and memory per session, and the Claude subscriptions that served it
-  (`consumption.session.subscriptions`, ADR-103 §5): each named - an own record as "My subscriptions" names it (the
-  records are opened once, only when an own record served a session), a further one of another owner
-  "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID - with its tokens and the four counts, requests, its share of the session's tokens, its first and
-  last use and "(in use now)" for the current one;
-  "now on no subscription (<access>)" for a session on an API key, the platform or not started; the tokens no
-  subscription holds; "not reported by the hub" from an older hub; measured runtime, CPU and memory per work VM; per
-  test run and per job requested at, waiting, run time, result and reserved size (cores, memory; "dedicated Mac" for a
-  job of a Mac).
-  When the hub cut the list (1000 rows) a line says so; the summary covers all.
+- **Figures** (`consumption.summary`): the design's facts list, each label beside its value from a small screen and a hairline between the facts.
+  - The USD equivalent at market prices (`consumption.equivalent`, ADR-477 section 7): the total named "a comparison value at market prices, not money spent", the part of the AI tokens, per resource the reserved quantity (vCPU-hours, GiB-hours, GiB-months, Mac hours) and the network egress in GiB, each with its amount.
+    A quantity without a price is named "without a price – not in the total"; the VM time held and what the egress counts follow (the sessions' model requests and what their work VMs sent; other traffic of the workgroup VMs, dedicated Macs and work VMs without a counter are not measured).
+  - AI tokens (input, output, cache read, cache write; thinking) and requests.
+  - The comparison value with its bases ("provider price", "list price", "subscription equivalent"), named as a comparison value, not charged.
+  - The runtime of the sessions, of the work VMs and of the dedicated Macs.
+    The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
+  - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
+    The measured CPU and memory are never shown in money (the equivalent prices the reservation).
+  - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that the reserved vCPUs and memory of the USD equivalent are a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs.
+    The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
+    It reads "loading" or "could not be read" until the events are known, never 0.
+  - The time of the last measurement, as the kit's relative time with the exact time on demand.
+- **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
+- **Sessions** (`consumption.sessions`, in the same card, windowed list `task.sessions`, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime, capped at 480 px from `md` with every row reachable.
+  The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
+  The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
+  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
+  Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
+  A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
+  While the task row is not known yet, the sessions stand in a card of their own without the figures.
+- **Per work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+- When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per
-person; [ADR-642](../adr/642-every-view-in-one-place.md)).
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
+While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event store keeps them before everything else.
+When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
+Each opening, "Reload" and a resync read anew.
+A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
+
+The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per person; [ADR-642](../adr/642-every-view-in-one-place.md)).
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
 Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
-most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events
-(`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
-When a source has more pages than
-are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only
-the newest N sealed field events of this task were read …".
-The entries are a windowed list (list `task.history`,
-ADR-086).
+The tab is the design's card "History" with a capped card table (at most 480 px from `md`, the head of its columns sticky at its top, every row reachable): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
+On a phone the time and who stand on one line and the change below.
+Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
+When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
+The entries are a windowed list (list `task.history`, ADR-086).
 A refused audit read (for example `403`) is the reason with "Try again".
-Entries: created, captured or imported
-(`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and
-topic of a newer hub; an older task shows them as "not recorded"),
-status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the
-status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
-organisation and repository, every custom value (named by the topic's definitions) and the labels.
-Each entry names
-who (a person from the member directory – for an agent account the person behind it, marked "by agent" –, for an agent
-session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An
-agent", a device, the platform) and when; entries of the same moment keep the order of their sources, the initial
-values of a creation first.
-An event the browser holds no key for, or whose body does not fit the contract whole,
-shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it
-holds.
-A live change of the task reads the audit again without throwing away the reading that runs: each one answers,
-and the newest started one wins.
-The hub's own status changes
-(a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
-A link names the other task by its number; the other task
-of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and
-one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
+Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
+Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
+From the events come title, description, GitHub organisation and repository, every custom value (named by the topic's definitions) and the labels.
+Each entry names who and when.
+Who is a person from the member directory (for an agent account the person behind it, marked "by agent"), for an agent session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An agent", a device or the platform.
+Entries of the same moment keep the order of their sources, the initial values of a creation first.
+An event the browser holds no key for, or whose body does not fit the contract whole, shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it holds.
+A live change of the task reads the audit again without throwing away the reading that runs: each one answers, and the newest started one wins.
+The hub's own status changes (a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
+A link names the other task by its number.
+The other task of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
+- Order of the DFX Work design's conversation card (§12.3a, the owner's order of 2026-12-18): for writers the composer on top (readers see that they have read access), then the queue of waiting instructions, then the timeline with the newest item first; "Show earlier items" and "Load more" stand at its end.
+  The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
+- The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
+- The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
 - When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
   subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see
   that the owner was asked.
@@ -3034,24 +3010,30 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.3 Sessions tab
 
-Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) with state, device, model,
-usage; each node links to `/o/:org/s/:session`.
+A session's state reads in the words of the DFX Work design wherever a session is named (this tab, the session page, the agent tree of §4.0, the monitoring): Running for a working session, Waiting for an idle one, Finished for an ended one, each with its ring; the other states keep their words.
+
+Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) as the design's card
+table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
+(the relative time, the exact time on demand) and Status (ring and word), and the row menu with "Start tmux" (below) and
+"Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
+why the hub ended it, how many subagents it started, a subagent's identity and purpose.
+The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
 The tree is flattened depth first (the depth indents a row) into a
 windowed list `task.sessions` (100 rows at first, 50 per move, at most 200 rendered); one selector delivers the task's
 sessions and their usage, rows are memoized.
 The reachability of the sessions' devices is read once for the list
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row.
-Every row, and every node of the situation view's agent tree (§4.0), shows the role of
+Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
 The tab is the start tree of the task (rule
-E-61, ADR-715): every row also shows when the session started and how many subagents it started; above the tree a link
+E-61, ADR-715): every row also shows when the session started, its sheet how many subagents it started; above the tree a link
 "Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
-Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
-session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
-`TmuxButton`): a link `dfx-agent://open?task=<task>&session=<session>`, outside the row's link to the session detail.
+The row menu of every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as
+the main session, has "Start tmux" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
+`useTmux`): it follows the link `dfx-agent://open?task=<task>&session=<session>`.
 The handler that `agent-platform window install` registered on the person's Mac opens Terminal attached to that
 session's Claude Code; the hub decides read or write there.
 When the browser keeps the focus for two seconds after the
@@ -3101,8 +3083,11 @@ View type of the UI health report: `starts`.
 
 ### 5.4 Operations tab
 
-`GET /v1/tasks/{task}/operations`, newest first; detail drawer shows transitions, decrypted params and result, with
+`GET /v1/tasks/{task}/operations`, newest first, as the design's card table: Operation (its type), State (ring and
+word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
+facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
+The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
 The rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
 (50 each) are loaded by "Load more" when the window reaches the loaded end.
 One selector builds the views of the task's
@@ -3884,23 +3869,21 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: five figures – devices, online, active sessions, VMs (the hub's `summary`)
-  and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`), active sessions (`active_sessions`) and VMs (`vms`), at most five figures (C14), a figure an older hub does not send absent – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
-  the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars
-  of the hub's shares.
+  a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars of the hub's shares.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
+  The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
+  The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
-  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
-  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
+  A row of the full list names its VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped", and "No VMs" while none does.
+  No page adds the groups of a device up (rule E-58): the hub sends no total of VMs per device, so there is no column, order or figure of it.
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   The live values come first, in this order: the name, the state, the active work, and CPU, memory and disk use of the host as bars of the hub's shares (`cpu_share`, `mem_share` and `disk_share` of the newest device sample), each bar of a fixed width.
-  The number of VMs with its groups and the notice follow them.
+  The VMs in their groups and the notice follow them.
   After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
@@ -3916,7 +3899,8 @@ all still shown, in these places:
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
-  "Show all {n}" leads to the full list.
+  "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
+  The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
   What the hub cut stands above the rows.
   Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
@@ -3930,7 +3914,7 @@ all still shown, in these places:
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
+  "needs attention first", name, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
   A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
@@ -4127,7 +4111,7 @@ App with its App ID and key, the operator's account as before).
 The workgroup settings offer the workgroup's default (company accounts of its organization; admins and writers).
 The
 composer offers "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
-`POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it.
+`POST /v1/tasks`); the card "Agent" of the task page (§5.2b) shows the task's account and lets a writer change or clear it.
 The operations tab
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account").
 `409 peer_outdated`
@@ -4146,9 +4130,9 @@ The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
 private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
-The task header names the account that acts – the chosen one or, for "Automatic", the enabled
+The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-for a company account, that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per
@@ -4583,8 +4567,8 @@ the client shows nothing of this section and sends no `handling`.
   stays; without a chosen model the hub applies the organization's role model, a preference the session prefers (not a
   required model: the owner's access fallback still applies, and any device may run the task, ADR-1012 §4).
 - **The task.**
-  The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
-  main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
+  The task page (tab "Details", §5.2b) shows the handling in the card "Agent": a writer chooses it in the select "Task
+  handling", saved at once (`PUT /v1/tasks/{task}/handling`; a reader sees its label and value; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
   session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` with reason `profile` -
   a task pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - as "Only a
@@ -5116,13 +5100,13 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-  The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
+  The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px.
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 861, `lg` 1101 px (the widths of the DFX Work design: the phone layout up to 860 px, the icon rail from 861 px up to 1100 px inclusive, the full sidebar from 1101 px).
   Below `md`: a white bottom navigation with a
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
@@ -5320,12 +5304,80 @@ text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font.
 Both are self-hosted under OFL.
-Buttons and list rows use an 8 px radius; cards use 12 px.
+Buttons and list rows use an 8 px radius; text fields, selects and text areas use 10 px; cards use 12 px.
 The page background is `gray-50`, with white header and
 navigation surfaces.
-The header shows the DFX logo and the word "Agent".
+Signed in, the sidebar shows the DFX logo and the word "Agent" at its top (the logo alone on the icon rail); signed out, the header does.
 The desktop navigation follows the DFX
 Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+
+The rules of the DFX Work design for every page of the app (the parts with a look of their own below keep theirs):
+
+- **Spacing.**
+  Padding, margins and gaps take 8, 16, 24 or 32 px.
+  Inside one item - between a mark and its word, a label and its value, the lines of one row - they may also take 2 or 4 px.
+  A page has an inset of 16 px below `md`, 24 px from `md` and 32 px beside the full sidebar from `lg`, 16 px between its blocks below `md` and 24 px from `md`.
+- **Page width.**
+  Every page of a signed-in person's work takes the whole content column beside the navigation, with no maximum width and never as a narrow centred column, so its content starts at the same place on every page (owner decision of 2026-12-18).
+  The one page container is `PAGE` of `ui/calm/Page.tsx` (the element `Page`), with the inset and the gaps above.
+  Its head `PageHead` holds the 26 px bold heading at the left and the page's tools or primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block.
+  The exceptions are the ones named in the next lines: the entry flow, the offers page and the error pages.
+  The pages of the entry flow keep their narrow column with 24 px on every side (sign-in, connect, invite, recovery), and the public page of the offers keeps 16 px: they are no pages of a signed-in person's work.
+  The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
+  The task page and the session page take the page container as well; it is there also the size container of the page's content (`ui/screens/task/look.ts`), so the two columns of the tab "Details" switch at 1100 px of content.
+  The task page's tab bar spans the whole content column out of the page's inset: its line runs from edge to edge and its tabs start 16 px from the column's edge, so the task's tabs fit at 1470 px.
+  A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
+  An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
+- **Type.**
+  Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking.
+  A section heading is semibold or bold and keeps the size of its place.
+  The pages with their own inset above keep their own page heading: the entry flow, the offers page and the error pages have a 24 px heading, the task page its 20 px title.
+  A text field keeps 16 px on a touch screen, where a smaller field makes the browser zoom.
+  The monospace font is for IDs, times and counts only.
+  A time is drawn as the prototype's time: 12 px monospace in the tertiary text colour, its exact date and time as the tooltip (`TimeLabel`, `EventTime`).
+  A select is a field: the surface, the 16 px chevron 16 px from its right edge, 40 px of room for it (`src/index.css`).
+- **Status.**
+  A state in words is the calm block `StateLabel` (`ui/calm/StateLabel.tsx`): its word with a 16 px ring in front of it instead of a chip or a dot, the ring of its tone or the kind its caller names (`ui/calm/ring.tsx`: idle, waiting, working, passed, done, failed, cancelled).
+  The status mark of a task in the task lists stays the mark of the hub's situation (§5.1a).
+  These parts keep a look of their own for a state: the lozenge of work management (`StateLabel` with `fill`, below) and the state marks of the task at a glance (`ui/screens/task/glance/marks.tsx`).
+  So do the model-family badges of "Who started whom" (`ui/screens/starts/StartsScreen.tsx`), the capacity badge of a device (`ui/screens/devices/CapacityBadge.tsx`) and the role badges of people (`ui/profiles/RoleBadge.tsx`).
+- **Dialogs.**
+  Every dialog is the one sheet of `ui/responsive/Sheet.tsx`, as the prototype's dialog: up to 560 px wide it rises from the lower edge, as wide as the screen, at most 85 % of its height, rounded above and without a line below; wider it is the centred card, at most 560 px wide, radius 12 and a 1 px line without a shadow.
+  Its title stands in a head with a line below it, with an inset of 24 px (16 px below `md`).
+  Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
+  A dialog that only shows something is the same sheet with `dismiss`: its body, then the one button that closes it.
+  Its first field takes the focus when it opens (its first control when it has no field).
+- **Tables.**
+  A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
+  The card table is `ResponsiveTable` with column kinds (`title`, `status`, `time`, `num`, `extra`, `menu`) and `card`: radius 12 and a 1 px line, the head in 12 px secondary text with a 1 px line below it.
+  Below `md` a row is two lines: the title on the first, with the row menu at its top right, then the state, the time and the further cells.
+  A column of kind `extra` is left out on a phone and up to 1180 px, as in the prototype's card tables, and shown from 1181 px in every card table.
+  Below `md` the table has no head row, as the prototype's phone rows; its header buttons order the rows from `md`.
+  With `title`, `count` and `tools` the card has the head of `Card` above the table (the prototype's table inside its card).
+  `useTableSort` holds the order: a column of numbers starts descending, every other column ascending.
+- **Row menu.**
+  The action of a row is `RowMenu`: one 16 px three-dot button without a frame, 32 px from `md` and 44 px below, named "Actions for <name>", opening the menu of the row's actions with a destructive one last, in red.
+- **Segmented control.**
+  The switch between a few views or values (`ToggleGroup`, also `Segmented` of `ui/calm`) is as wide as its labels and never stretched: the buttons on a sunken track, the chosen one raised on the surface, 40 px high from `md` and 44 px below.
+- **Charts.**
+  A chart of one or two plain lines is `LineChart` of `ui/calm`: a 2 px line in the primary colour, a second one in the tertiary text colour, three hairline gridlines, no area, a 4 px dot on the last point only, the largest value and 0 at the left and the first, the middle and the last x label below in 11 px monospace, 220 px high and 180 px below `md`.
+- **IDs.**
+  An ID a page shows is `ShortId`: its first eight characters in the monospace, the whole ID in the tooltip, and a click copies the whole ID.
+- **Connection.**
+  The state of the live connection is a ring with its word in the account menu, under the person (`ui/shell/ConnectionBanner.tsx`), never a coloured strip across the page (§12.5).
+  The header keeps a polite live region that announces each change, and while the state is not Live the account button carries it as its description.
+- **Shell.**
+  Signed in, the sidebar (`ui/shell/Nav.tsx`) spans the whole height of the page and stays in view: 240 px from `lg`, the 72 px icon rail from `md`.
+  It holds the brand (the 22 px logo and "Agent" in 18 px bold), the entries as rows of 36 px with a 16 px icon (18 px on the rail) and the current entry on `blue-50`, the workgroups below their sentence-case group label (the default workgroup first, then by name), and at its foot the person with the initials, the own name and the organization, leading to `/settings`.
+  A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
+  The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
+  The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
+  Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
+  The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).
+- **Phone table rows.**
+  A row of the card table keeps 8 px above and below on a phone: the 12 px of the design's prototype is no value of the spacing rule above, which allows 2 or 4 px only inside one item.
+- **Summary figures.**
+  The figures of an overview (`ui/calm/Overview.tsx`) are tiles: as many in a row as fit at 180 px (140 px below `md`), equal heights, the label above and the number at the foot; on a phone the label and the number share one line.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it.
@@ -5333,10 +5385,9 @@ When reduced motion is requested, the loader is paused on its first frame.
 This start loader is not the
 VM or session start indicator prohibited by principle 5.
 
-**Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; only on a hub that has
-the feature `work_management` switched on, ADR-906 §11).
-Everything above is the **light theme**, and it is the one
-look of the client on a hub with the feature off.
+**Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; on every hub, whatever
+its feature `work_management` says: the look, the section "Appearance" and the stored choice).
+Everything above is the **light theme**.
 
 - **Tokens.**
   Every colour of an app page that differs between the themes is a semantic token with a light and a dark
@@ -5349,6 +5400,8 @@ look of the client on a hub with the feature off.
   (`text-gray-600` is `text-muted`, `bg-white` is `surface`, a border without a colour class is `border`), its light
   value is the value of that step above – read from the palette, so the light theme is the base look colour for
   colour – and only the dark value is new.
+  The dark values of the surfaces, texts and lines are the prototype's near-black neutral greys (page `#111214`,
+  surface `#1a1b1e`, raised `#232428`, line `#2c2d31`, text `#ececee`, secondary `#a1a1a8`, tertiary `#8e8e96`).
   `web/theme/tailwind.ts` writes the two sets as custom properties
   (`--theme-<name>`, an RGB triple, so the opacity forms keep working) and draws each class with its property; every
   token is also a colour of the namespace `theme` (`bg-theme-surface`, `fill-theme-mark-closed`), which new parts use.
@@ -5419,8 +5472,8 @@ look of the client on a hub with the feature off.
   set answers to, with `color-scheme` for the browser's own parts (form controls, scroll bars; a text field stands on
   `surface`) and the browser's `theme-color` (the token `surface`).
   Before the hub's configuration is read – the
-  start loader, the blocking error page, the unsupported-browser page – the client cannot know the switch and
-  applies nothing: these pages are light.
+  start loader, the blocking error page, the unsupported-browser page – the client applies nothing: these pages are
+  light.
   On a page that keeps its own look nothing is applied either (above).
   The header's logo has light letters in the dark theme.
   A chart draws on a
@@ -5429,9 +5482,10 @@ look of the client on a hub with the feature off.
 - **Contrast** (§12.3) holds in both themes: the token test computes WCAG AA for every pair of a text token and the
   surfaces it stands on (4.5:1) and for the focus ring, the strong lines and the drawn marks (3:1), in the light and
   in the dark set, and `web/e2e/theme.spec.ts` runs axe-core on the dark pages on the desktop and both phones.
-- **With the feature off** (and on a hub from before it) the client sets no `data-theme`, shows no section
-  "Appearance" and sends no `theme`: the page is the light theme whatever the device asks for and whatever is
-  stored.
+- **With the feature off** the theme is the same: the section "Appearance" is shown, a choice is sent as `theme` and
+  stored, and the look follows it; only a hub from before the theme names no choice, and the look then follows the
+  device.
+  `web/tests/ui/theme.test.tsx` fails if the theme is tied to the feature again.
 
 **The shared parts of work management** (work package WM-06, [ADR-906](../adr/906-work-management.md) §10, §2 and
 §12; only on a hub that has `work_management` switched on).
@@ -5576,6 +5630,7 @@ The former exception "another page may show the same information in its own cont
 withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
+A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").
@@ -5736,6 +5791,7 @@ devices – the live connection waits for a free place (n s left)** (the hub ref
 `429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
 again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
 `Retry-After`, else the backoff), **Offline** (`navigator.onLine` false).
+The state stands in the header as a ring with its words (live: passed, connecting: working, reconnecting and the wait for a free place: waiting, offline: failed), not as a strip across the page; a polite live region announces each change of the state, not the seconds of a countdown.
 Writes are not queued offline: send buttons show "Offline" and retries re-use
 the same IDs (idempotent, `03-api.md` §1).
 After reconnect the client pulls all cursors before showing "Live".

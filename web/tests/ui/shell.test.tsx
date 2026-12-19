@@ -242,15 +242,16 @@ describe('layout', () => {
     const harness = await renderApp('/settings');
     await screen.findByTestId('login.page');
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
+    // signed out there is no sidebar: one column with the header, its notices and the screen; the brand heads the header
     expect(screen.getByTestId('shell.layout')).toHaveClass(
-      'grid-rows-[4rem_auto_auto_minmax(0,1fr)]',
-      // from `md` the navigation is a column at the left: the icon rail, from `lg` the full sidebar (12.1)
-      'md:grid-cols-[4.5rem_minmax(0,1fr)]',
-      'md:grid-rows-[4rem_auto_minmax(0,1fr)]',
-      'lg:grid-cols-[15rem_minmax(0,1fr)]',
+      'grid-cols-[minmax(0,1fr)]',
+      'grid-rows-[4rem_auto_minmax(0,1fr)]',
     );
+    expect(screen.getByTestId('shell.layout')).not.toHaveClass('md:grid-cols-[4.5rem_minmax(0,1fr)]');
+    expect(screen.queryByTestId('shell.sidebar')).toBeNull();
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
     const brand = screen.getByTestId('shell.brand');
+    expect(brand.closest('header')).toBe(screen.getByTestId('shell.header'));
     expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
     expect(brand).toHaveTextContent('Agent');
     expect(screen.queryByTestId('shell.connection.live')).toBeNull();
@@ -449,6 +450,8 @@ describe('layout', () => {
     await screen.findByTestId('settings.page');
     const store = harness.app.store;
     act(() => setLiveState(store, { status: 'live', retryAt: null, attempt: 0, error: null }));
+    // the state stands in the account menu (the design's shell)
+    fireEvent.click(screen.getByTestId('shell.settings'));
     expect(screen.getByTestId('shell.connection.live')).toHaveTextContent('Live');
     act(() => setLiveState(store, { status: 'connecting', retryAt: null, attempt: 0, error: null }));
     expect(screen.getByTestId('shell.connection.connecting')).toBeInTheDocument();
@@ -528,48 +531,33 @@ describe('layout', () => {
     expect(Array.from(actions.children).map((child) => child.getAttribute('data-testid'))).toEqual([
       'header.first',
       'header.second',
-      'shell.settings',
+      'shell.account',
     ]);
-    expect(own.getByTestId('shell.brand')).toHaveClass('h-16');
-    expect(own.getByTestId('shell.brand')).toHaveClass(
-      'px-2',
-      '[&_.dfx-logo]:w-12',
-      'sm:px-4',
-      'sm:[&_.dfx-logo]:w-[70px]',
-    );
+    // the design's topbar: 64 px beside the sidebar from md, the surface with a line below and a 16 px inset; the
+    // brand heads the sidebar while signed in, never the header
     expect(own.getByTestId('shell.header')).toHaveClass(
-      'col-span-2',
       'row-start-1',
-      'grid',
+      'flex',
       'h-16',
-      'grid-cols-[8rem_minmax(0,1fr)]',
-      'sm:grid-cols-[10rem_minmax(0,1fr)]',
-      'lg:grid-cols-[15rem_minmax(0,1fr)]',
+      'col-start-1',
+      'md:col-start-2',
+      'border-b',
+      'bg-white',
+      'px-4',
     );
-    expect(own.getByTestId('shell.header')).not.toHaveClass('contents');
-    expect(own.getByTestId('shell.brand.text')).toHaveClass('font-bold', 'tracking-tight');
-    expect(own.getByTestId('shell.brand.text')).not.toHaveClass('hidden', 'sm:inline');
-    expect(own.getByTestId('shell.header.actions')).toHaveClass(
-      'col-span-2',
-      'h-16',
-      'justify-end',
-      'lg:col-span-1',
-      'lg:col-start-2',
-      'pl-32',
-      'sm:pl-40',
-    );
-    expect(actions).toHaveClass('h-16', 'gap-0', 'sm:gap-1');
+    expect(within(own.getByTestId('shell.header')).queryByTestId('shell.brand')).toBeNull();
+    const brands = own.getAllByTestId('shell.brand');
+    expect(brands[0]!.parentElement).toBe(own.getAllByTestId('shell.sidebar')[0]);
+    expect(own.getAllByTestId('shell.brand.text')[0]).toHaveClass('font-bold', 'tracking-tight', 'hidden', 'lg:inline');
+    expect(own.getByTestId('shell.header.actions')).toHaveClass('flex', 'h-16', 'flex-1', 'gap-2');
+    expect(own.getByTestId('shell.header.start')).toHaveClass('mr-auto');
+    expect(actions).toHaveClass('h-16', 'gap-2', 'justify-end');
     expect(actions).not.toHaveClass('flex-wrap');
-    expect(within(harness.view.container).getByTestId('shell.layout')).toHaveClass(
-      'grid-cols-[4rem_minmax(0,1fr)]',
-      'sm:grid-cols-[10rem_minmax(0,1fr)]',
-    );
     expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'md:col-start-2');
     expect(own.getByTestId('shell.settings')).toHaveAccessibleName('Account and settings');
-    expect(own.getByTestId('shell.settings')).toHaveClass('h-11', 'w-11');
-    expect(within(own.getByTestId('shell.settings')).getByTestId('shell.icon.account')).toHaveClass('h-6', 'w-6');
+    expect(own.getByTestId('shell.settings')).toHaveClass('h-11', 'w-11', 'text-gray-600');
+    expect(within(own.getByTestId('shell.settings')).getByTestId('shell.icon.account')).toHaveClass('h-5', 'w-5');
     expect(own.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('href', '/o/o1');
-    expect(own.getAllByTestId('shell.nav')[0]).toHaveClass('lg:col-start-1', 'lg:row-start-2');
     expect(own.getAllByTestId('shell.nav.home')[0]).toHaveAttribute('aria-current', 'page');
     expect(own.getAllByTestId('shell.nav.home')[0]).toHaveClass(
       'rounded',
@@ -606,15 +594,17 @@ describe('layout', () => {
     };
     const elsewhere = at('/o/o1');
     const account = elsewhere.getByTestId('shell.settings');
-    // an icon with its name for screen readers and as a tooltip, leading to the category "Account"
-    expect(account).toHaveAttribute('href', '/settings');
+    // an icon with its name for screen readers and as a tooltip, opening the account menu of the category "Account"
+    expect(account.tagName).toBe('BUTTON');
+    expect(account).toHaveAttribute('aria-haspopup', 'menu');
+    expect(account).toHaveAttribute('aria-expanded', 'false');
     expect(account).toHaveAccessibleName('Account and settings');
     expect(account).toHaveAttribute('title', 'Account and settings');
     expect(account).not.toHaveAttribute('aria-current');
     expect(account.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-    // the header holds the brand and the account entry only: the platform pages are in the main navigation
+    // the header holds no navigation link: the platform pages are in the main navigation
     const header = elsewhere.getByTestId('shell.header');
-    expect([...header.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/app', '/settings']);
+    expect([...header.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([]);
     elsewhere.view.unmount();
     const settings = at('/settings/connections');
     expect(settings.getByTestId('shell.settings')).toHaveAttribute('aria-current', 'page');

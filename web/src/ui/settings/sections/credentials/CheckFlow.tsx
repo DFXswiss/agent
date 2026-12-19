@@ -63,7 +63,7 @@ export function CheckFlow({
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={testId}>
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={testId}>
       {phase.kind === 'pick' && (
         <DevicePicker
           testId={testId}

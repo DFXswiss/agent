@@ -12,7 +12,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
-import { createI18n, formatClock, formatEventTime, localTimeZone } from '../../src/core/i18n';
+import { logTime } from '../../src/core/calm/time';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { putEvents } from '../../src/core/store/slices/events';
 import type { EventEntry } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
@@ -176,11 +177,12 @@ const items = (kind: string): HTMLElement[] =>
     .getAllByTestId('chat.item')
     .filter((item) => item.dataset.kind === kind);
 
-/** The text of `element` with the reader's times written as the reference's placeholders. */
+/** The text of `element` with the reader's times (the log time, never milliseconds) written as the reference's
+ *  placeholders. */
 function shown(element: HTMLElement, events: readonly EventEntry[]): string {
   let text = claudeText(element);
   for (const event of events) {
-    const time = formatEventTime(Date.parse(String(event.header!.ts)), {
+    const time = logTime(Date.parse(String(event.header!.ts)), {
       locale: 'en',
       timeZone: localTimeZone(),
       now: Date.now(),

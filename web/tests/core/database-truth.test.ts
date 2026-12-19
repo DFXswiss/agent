@@ -54,6 +54,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/support/area.ts:infos': 'a memo keyed by the immutable verified events object of a scope',
   'core/requests/bodies.ts:registered': 'the checks of the request kinds, registered at start; no hub data',
   'core/pulls/links.ts:newestReads': 'the number of the newest read per list of a store: only the newest read writes',
+  'core/github/identities.ts:loads': 'the numbers of the newest loads per store: no earlier load writes',
 };
 
 /** A module-level `Map`, `WeakMap`, `Set` or `WeakSet` that starts empty and may be written (the form of a cache),

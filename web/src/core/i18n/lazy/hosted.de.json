@@ -48,5 +48,11 @@
   "task.title": "Orchestrator",
   "task.prompt": "Du bist mein Orchestrator. Verschaffe dir einen Überblick über meine offenen Aufgaben und berichte mir kurz, was läuft, was wartet und was eine Entscheidung braucht.",
   "task.resume": "Ich habe die Seite Orchestrator geöffnet. Mach dort weiter, wo du aufgehört hast, und berichte mir kurz, was läuft, was wartet und was eine Entscheidung braucht.",
-  "label": "Mein gehosteter Orchestrator"
+  "label": "Mein gehosteter Orchestrator",
+  "list": "Orchestratoren",
+  "state.starting": "Startet",
+  "state.waiting": "Wartet",
+  "state.failed": "Fehlgeschlagen",
+  "state.running": "Läuft",
+  "terminal": "Claude Code"
 }

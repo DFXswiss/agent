@@ -106,7 +106,14 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
   const items = useMemo(() => versionItems(entry.versions), [entry.versions]);
   const paging = useMemo(() => historyPaging(app.tasks, location, entry.id, load), [app, location, entry.id, load]);
   return (
-    <Dialog title={t('whiteboard.history.title')} testId="whiteboard.history" onClose={onClose}>
+    // a read-only dialog: the one dialog pattern with its single closing button
+    <Dialog
+      title={t('whiteboard.history.title')}
+      testId="whiteboard.history"
+      onClose={onClose}
+      dismiss={t('whiteboard.history.close')}
+      dismissTestId="whiteboard.history.close"
+    >
       {load?.status === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="whiteboard.history.error">
           {error(load.code!).title}
@@ -137,14 +144,6 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
           onLoadMore={paging.loadMore}
         />
       </NameContext.Provider>
-      <button
-        type="button"
-        className="min-h-11 self-end rounded border border-gray-300 px-4"
-        onClick={onClose}
-        data-testid="whiteboard.history.close"
-      >
-        {t('whiteboard.history.close')}
-      </button>
     </Dialog>
   );
 }

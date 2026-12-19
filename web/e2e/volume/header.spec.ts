@@ -11,7 +11,9 @@ test('header:bell', async ({ volume }, info) => {
     id: 'header:bell',
     path: orgPath(volume.data),
     ready: (page) => page.getByTestId('bell.badge'),
-    primary: (page) => page.getByTestId('bell.link'),
+    // the bell from md; below md the bottom bar's Notifications takes its place (the design's header has no bell there)
+    primary: (page) =>
+      page.locator('[data-testid="bell.link"]:visible, [data-testid="shell.bottom.notifications"]:visible').first(),
   });
   const page = volume.page;
   // the credential toasts, the credit badge (only while billing is active) and the joined notice have no control of

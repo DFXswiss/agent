@@ -48,5 +48,10 @@
   "unconfirmed.dialog.body": "You confirm that you are a member of {name} on purpose. Its devices then receive your credentials again. If you do not know this organization, do not confirm it and leave it instead.",
   "unconfirmed.dialog.confirm": "Confirm {name}",
   "unconfirmed.dialog.failed": "The organization could not be confirmed: {reason}",
-  "unconfirmed.unnamed": "Loading the organization's name…"
+  "unconfirmed.unnamed": "Loading the organization's name…",
+  "col.agent": "Agent",
+  "col.state": "State",
+  "col.used": "Last used",
+  "col.created": "Connected",
+  "col.actions": "Actions"
 }

@@ -331,7 +331,7 @@ def test_the_raw_part_counts_a_work_vm_by_the_cores_of_its_guest(watch: Watch, r
 
 @pytest.mark.parametrize("rolled", [None, "lagging"])
 def test_a_raw_part_longer_than_an_hour_is_pending(watch: Watch, rolled: str | None) -> None:
-    """The rollup pass never ran, or it stalled 3 hours back, over a `5h` window (hub-call-inventory M32): the raw
+    """The rollup pass never ran, or it stalled 3 hours back, over a `5h` window (hub-call-inventory V34): the raw
     samples are read for the window's newest hour only (`RAW_SPAN`); the span between the bucket the pass reached and
     that hour counts nothing and is named as `pending` - per session and per person alike, through the hub too - and a
     work VM with samples only in that span is neither counted nor found."""

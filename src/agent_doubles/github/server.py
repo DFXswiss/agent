@@ -2101,7 +2101,9 @@ class _Handler(DoubleHandler):
             commit["status"] = None
             errors.append({"type": "FORBIDDEN", "path": [*path, "status"], "message": NOT_BY_INTEGRATION})
         else:
-            contexts = [{"state": item.state.upper()} for item in self._newest_statuses(repo, head)]
+            contexts = [
+                {"context": item.context, "state": item.state.upper()} for item in self._newest_statuses(repo, head)
+            ]
             commit["status"] = {"contexts": contexts} if contexts else None
         node = {
             "number": pull.number,

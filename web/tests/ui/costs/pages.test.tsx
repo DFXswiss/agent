@@ -111,16 +111,13 @@ describe("one person's page", () => {
     expect(screen.getByTestId('costs.computed.value')).toHaveTextContent('$2.00');
     // one person's totals carry no charges without a task
     expect(screen.queryByTestId('costs.without-task')).toBeNull();
-    // the split by type and the course closed until asked for (C6), each opened in the address
-    for (const detail of ['costs.types-detail', 'costs.course-detail'])
-      expect(screen.getByTestId(`${detail}.toggle`)).toHaveAttribute('aria-expanded', 'false');
+    // the course open in its card (the prototype's page of a person), the split by type closed until asked for (C6)
+    expect(screen.getByTestId('costs.course')).toBeVisible();
+    expect(screen.getByTestId('costs.types-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('costs.types')).toBeNull();
-    expect(screen.queryAllByTestId('monitoring.chart')).toEqual([]);
     fireEvent.click(screen.getByTestId('costs.types-detail.toggle'));
     expect(screen.getByTestId('costs.types')).toBeVisible();
     expect(within(screen.getByTestId('costs.types')).queryByRole('heading', { level: 2 })).toBeNull();
-    fireEvent.click(screen.getByTestId('costs.course-detail.toggle'));
-    expect(screen.getByTestId('costs.course')).toBeVisible();
     expect(targets()).toHaveLength(1);
     // the page names no rates (they are the overview's): the formula alone
     fireEvent.click(screen.getByTestId('costs.computed.info'));

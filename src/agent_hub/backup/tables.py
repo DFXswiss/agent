@@ -601,6 +601,9 @@ RULES: tuple[TableRule, ...] = (
     # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org, append-only (the
     # writer may only read and insert, migration `20261218175158_pr_flow_intent`), so the rebuild never locks them
     TableRule("core_pull_intent", ORG_ROWS, append_only=True),
+    # the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5): rows of the org,
+    # append-only as well (the writer may only read and insert, migration `20261218193540_core_pull_intent_run`)
+    TableRule("core_pull_intent_run", ORG_ROWS, append_only=True),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object
@@ -612,6 +615,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("prompt_withdrawal", TASK_ROWS),
     # the anonymous daily counters of the web clients (ADR-086 section 5), hub-wide and kept (rule E-66)
     TableRule("ui_health_daily", ALL_ROWS),
+    # ... and their slots, which concurrent reports add to (20261219013056_ui_health_slot), likewise
+    TableRule("ui_health_slot", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),

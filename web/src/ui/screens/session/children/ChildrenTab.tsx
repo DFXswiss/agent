@@ -21,7 +21,7 @@ export { originOf } from './Purpose';
 
 /** The list of a node's children: indented while `level` (levels below the tab's session) is below `INDENT_LEVELS`. */
 const childList = (level: number): string =>
-  level < INDENT_LEVELS ? 'ml-4 flex flex-col gap-2 border-l-2 border-gray-200 pl-3' : 'flex flex-col gap-2';
+  level < INDENT_LEVELS ? 'ml-4 flex flex-col gap-2 border-l-2 border-gray-200 pl-4' : 'flex flex-col gap-2';
 
 function Child({ org, node, level }: { readonly org: string; readonly node: SessionNode; readonly level: number }) {
   const { t } = useI18n();

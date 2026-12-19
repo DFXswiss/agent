@@ -19,95 +19,73 @@
 // name and handle of the task's main agent, with "Rename" for writers (`TaskAgent.tsx`, ADR-095).
 // An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6). Below identity and profile the
 // task's working modes as chips with "Switch off" and the notice line of the newest choice (`TaskModes.tsx`, ADR-098).
-// Below the header the ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start
-// agent" (`TaskFields.tsx`, E-41, ADR-107 section 7) – on every tab but "Details", which shows them itself (06-web.md
-// section 5.2b).
-// While the hub answers the task at a glance (`GET /v1/tasks/{task}/glance`, feature `task_glance`) the head is the
-// glance instead (`glance/TaskGlance.tsx`): where the task belongs, title and starter, what it waits for with its next
-// step, its state with the last step and its figures, and its pull requests with their stages; the parts of the head
-// above (agent, analysis badge, placement, combination, identity, profile, modes, menu) stay in it. Without a glance
-// (switch off, an older hub, the first read failed) the head is exactly as described above.
+// The ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start agent" (`TaskFields.tsx`,
+// E-41, ADR-107 section 7) are the tab "Details" (06-web.md section 5.2b); the other tabs show their own content only, as
+// the DFX Work design does.
+// The head is the design's head on every tab but "Claude Code" (the prototype's `pages/task.js`): the title, one quiet
+// sub-line (`TaskHeadLine.tsx`: number, workgroup, pull requests, "Analysis", "Renamed by session") and on its right
+// the state ring with its word and the task menu - nothing else. The task's agent with "Rename", its state line,
+// placement, combination, GitHub identity, profile and modes are the card "Agent" of the tab "Details"
+// (`TaskAgentParts.tsx`), its runtime a figure of the card "Activity".
+// While the hub answers the task at a glance (`GET /v1/tasks/{task}/glance`, feature `task_glance`) its parts stand in
+// their places (`glance/TaskGlance.tsx`): a decision it waits for right below the head, its pull requests in the
+// sub-line (their cards with the release stages on their full list, linked from the tab "Pull requests"), its last
+// step and subagents on the tab "Details".
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
-import { formatDuration } from '../../../core/monitoring/units';
 import { selectNewestTitle, selectRenamed } from '../../../core/operations/renamed';
-import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { type TaskAction, taskAction } from '../../../core/tasks/details';
+import { taskAction } from '../../../core/tasks/details';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
-import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
-import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
 import { FullScreen, useFillHeight } from '../../task-tabs/terminal/follow';
 import { THEME } from '../../task-tabs/terminal/theme';
 import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { TaskKey } from '../../work/TaskName';
-import { useWorkOn } from '../../work/hooks';
-import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
 import { TaskMoveNote } from './TaskMoveNote';
 import { UrgencyHoldLine } from './UrgencyHoldLine';
-import { TaskAgent } from './TaskAgent';
-import { GlanceListed, GlanceShown, glancePullKey } from './glance/context';
-import { SHOWN } from './glance/GlancePulls';
-import { TaskGlance } from './glance/TaskGlance';
+import { GlanceNow } from './glance/context';
+import { GlanceRefresh, GlanceWaiting } from './glance/TaskGlance';
 import { useGlance } from './glance/useGlance';
-import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
-import { TaskIdentity } from './TaskIdentity';
-import { TaskModes } from './TaskModes';
-import { TaskProfile } from './TaskProfile';
-import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import { Unlocking } from '../../unlock/Unlocking';
-import { sessionVm } from '../../../core/tasks/placement';
-import { useDeviceNames } from '../devices/labels';
-import { placementText } from '../../task-tabs/sessions/SessionsTab';
-import { TaskCombination } from '../../combination/TaskCombination';
 import { otherProgram } from '../../../core/tasks/combination';
 import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
-
-/** Where the task's main session runs (nothing before it has a device). */
-function TaskPlacement({ row }: { readonly row: TaskRow }) {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const name = useDeviceNames([row.org_id]);
-  const session = useStore(
-    (state) => (row.main_session_id === null ? null : (state.tasks.sessions[row.main_session_id]?.row ?? null)),
-    app.store,
-  );
-  if (session?.device_id == null) return null;
-  const vm = sessionVm(session);
-  return (
-    <span
-      className="text-sm text-gray-600"
-      data-testid="task.placement"
-      data-device={session.device_id}
-      data-vm={vm ?? ''}
-    >
-      {t('task.sessions.device', { device: placementText(name(session.device_id), vm) })}
-    </span>
-  );
-}
+import { BUTTON, PAGE } from './look';
+import { PAGE_TITLE } from '../../calm/Page';
+import { RowMenu } from '../../calm/RowMenu';
+import { TaskSubLine, WorkStateMark } from './TaskHeadLine';
 
 const TABS = taskTabs();
 
+/** The tab of the task page at `tab`, asking it to open one of its forms (`open`): the ways of the task menu. */
+const tabLink = (task: TaskRow, tab: string, open?: string): string =>
+  `/o/${encodeURIComponent(task.org_id)}/t/${encodeURIComponent(task.task_id)}?tab=${tab}${
+    open === undefined ? '' : `&open=${open}`
+  }`;
+
+/** The task menu of the head (for writers only, as the prototype's `taskMenuItems`): "Edit fields" and "Add label"
+ *  open their forms on the tab "Details", "Link a pull request" leads to the form of the tab "Pull requests", "Close
+ *  task" (while the hub offers it) is its destructive action with its confirmation. */
 function TaskMenu({ task }: { readonly task: TaskRow }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const navigate = useNavigate();
   const [confirm, setConfirm] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  if (!taskAction(task, 'close')) return null;
+  const closable = taskAction(task, 'close');
   const close = async () => {
     setCode(null);
     try {
@@ -118,36 +96,59 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
     }
   };
   return (
-    <div className="flex flex-col items-end gap-2" data-testid="task.menu">
+    <div className="flex min-w-0 flex-col items-start gap-2 md:items-end" data-testid="task.menu">
       {confirm ? (
-        <div className="flex flex-wrap items-center justify-end gap-2" role="group" aria-label={t('task.menu')}>
-          <span className="text-sm">{t('task.close.confirm')}</span>
+        <div className="flex flex-wrap items-center gap-2 md:justify-end" role="group" aria-label={t('task.menu')}>
+          <span className="text-sm text-gray-900">{t('task.close.confirm')}</span>
           <button
             type="button"
-            className="min-h-11 rounded bg-red-700 px-3 text-white"
+            className="inline-flex min-h-11 items-center rounded-lg bg-red-700 px-4 text-sm font-medium text-white"
             onClick={() => void close()}
             data-testid="task.close.confirm"
           >
             {t('task.close.yes')}
           </button>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-3"
-            onClick={() => setConfirm(false)}
-            data-testid="task.close.cancel"
-          >
+          <button type="button" className={BUTTON} onClick={() => setConfirm(false)} data-testid="task.close.cancel">
             {t('task.close.no')}
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          className="min-h-11 rounded border border-gray-300 px-3 text-sm"
-          onClick={() => setConfirm(true)}
-          data-testid="task.close"
-        >
-          {t('task.close')}
-        </button>
+        // the design's task menu: the three dots of a row, "Close task" its destructive action
+        <RowMenu
+          name={t('task.menu')}
+          items={[
+            {
+              id: 'edit',
+              label: t('task.menu.edit'),
+              onSelect: () => navigate(tabLink(task, 'details', 'fields')),
+              testId: 'task.menu.edit',
+            },
+            {
+              id: 'label',
+              label: t('task.menu.label'),
+              onSelect: () => navigate(tabLink(task, 'details', 'labels')),
+              testId: 'task.menu.label',
+            },
+            {
+              id: 'pull',
+              label: t('task.menu.pull'),
+              onSelect: () => navigate(tabLink(task, 'pulls')),
+              testId: 'task.menu.pull',
+            },
+            ...(closable
+              ? [
+                  {
+                    id: 'close',
+                    label: t('task.close'),
+                    danger: true,
+                    onSelect: () => setConfirm(true),
+                    testId: 'task.close',
+                  },
+                ]
+              : []),
+          ]}
+          testId="task.menu.actions"
+        />
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.close.error" data-code={code}>
@@ -207,7 +208,7 @@ function ProtocolPage({
     >
       {/* over the whole window no theme is applied to the document; in the frame the frame keeps its theme */}
       {full && <OwnLook />}
-      <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
+      <header className="flex min-w-0 items-center gap-4 border-b border-white/10 px-2 text-xs">
         <Link
           to={back ?? `/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
           className="flex min-h-11 shrink-0 items-center px-1 text-gray-300 hover:text-white"
@@ -256,25 +257,12 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
   useLiveReload(app.store, () => void loadTask(app.tasks, row.task_id).catch(() => null));
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
-  // the writer right from the verified log (zero trust) and the actions the hub allows by the task's state
+  // the writer right from the verified log (zero trust)
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
-  const may = (action: TaskAction) => writer && taskAction(row, action);
-  // the task's attention record for its one state in the head (absent: the main session and the row decide)
+  // the task's attention record (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   // the task at a glance, read again on the task's frames (`glance/useGlance.ts`); without it the head is as before
   const glance = useGlance(row, record);
-  // the pull requests the head lists while it is the glance: its first `SHOWN` cards, in the hub's order (null: none,
-  // every row of the tab keeps its words; a pull request beyond them keeps its words on the tab as well)
-  const glancePulls = glance.read.status === 'ready' ? glance.read.glance.pulls : null;
-  const listed = useMemo(
-    () =>
-      glancePulls === null
-        ? null
-        : new Set(glancePulls.slice(0, SHOWN).map((pull) => glancePullKey(pull.repo, pull.number))),
-    [glancePulls],
-  );
-  const now = useNow(false);
-  const work = useWorkOn();
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
   const other = otherProgram(row);
@@ -308,118 +296,84 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
       </ProtocolPage>
     );
   }
-  const renamedLine = renamed && (
-    <span className="text-xs text-gray-600" data-testid="task.renamed">
-      {t('operations.renamed')}
-    </span>
-  );
-  const agentLine = <TaskAgent row={row} writer={may('rename_agent')} />;
-  // where the task runs, what it is pinned to, its GitHub identity, profile and modes: the same parts in both heads
-  const rest = (
-    <>
-      <TaskPlacement row={row} />
-      <TaskCombination row={row} />
-      <div className="flex flex-wrap items-start gap-x-4">
-        <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
-        <TaskProfile row={row} writer={writer} />
+  // the glance while the hub answers it: its parts stand in their places on the tabs (`glance/context.ts`)
+  const now = glance.read.status === 'ready' ? glance.read.glance : null;
+  // the design's page head (the prototype's `pages/task.js`): the title with one quiet sub-line below it, the state in
+  // the design's words with its ring and the task menu for writers on its right - nothing else
+  const head = (
+    <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="flex min-w-0 flex-col gap-2">
+        <h1 className={`${PAGE_TITLE} text-gray-900`} data-testid="task.title">
+          {heading}
+        </h1>
+        <TaskSubLine
+          row={row}
+          workgroup={directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+          glance={now === null ? null : now.pulls}
+          renamed={renamed}
+        />
       </div>
-      <TaskModes row={row} writer={may('set_modes')} directory={directory} />
-    </>
+      <div className="flex min-w-0 flex-wrap items-start gap-4 md:justify-end">
+        <span className="inline-flex min-h-11 items-center">
+          <WorkStateMark task={row.task_id} />
+        </span>
+        {writer && <TaskMenu task={row} />}
+      </div>
+    </header>
   );
-  const menu = writer && <TaskMenu task={row} />;
-  const head =
-    glance.read.status === 'ready' ? (
-      // the task at a glance (`glance/TaskGlance.tsx`): it replaces the head below while the hub answers it
-      <TaskGlance
-        row={row}
-        glance={glance.read.glance}
-        attention={record ?? glance.read.glance.attention}
-        failed={glance.read.failed}
-        again={glance.again}
-        userId={userId}
-        writer={writer}
-        assign={state !== null && userId !== null && (state.isAdmin(userId) || (state.private && writer))}
-        directory={directory}
-        heading={heading}
-        under={
-          <>
-            {renamedLine}
-            {agentLine}
-            <AnalysisBadge row={row} testId="task.analysis" />
-          </>
-        }
-        menu={menu}
-        rest={<div className="flex flex-col gap-1">{rest}</div>}
-      />
-    ) : (
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold" data-testid="task.title">
-            {heading}
-          </h1>
-          {renamedLine}
-          {agentLine}
-          <span className="flex flex-wrap items-center gap-2">
-            {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
-            <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              <AgentStateLine attention={record} now={now} testId="task.agent" />
-            </span>
-            <AnalysisBadge row={row} testId="task.analysis" />
-          </span>
-          <TaskRuntime row={row} />
-          {rest}
-        </div>
-        {menu}
-      </header>
-    );
   return (
     <main
-      // work management on: the tab "Details" in two columns needs the width of a wide screen (WM-08)
-      className={`mx-auto flex w-full ${work && active.id === 'details' ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 p-4`}
+      // the design's page frame on every tab: the whole content column with the inset of every app page, the size
+      // container of the two columns of the tab "Details" (`look.ts`)
+      className={PAGE}
       data-testid="task.screen"
       data-glance={glance.read.status}
     >
       {head}
-      {/* the tab "Details" holds the fields panel itself: the page never shows it twice */}
-      {active.id !== 'details' && <TaskFields row={row} writer={writer} directory={directory} />}
+      {/* a decision the task waits for stands right below the head, before the tabs (`glance/TaskGlance.tsx`) */}
+      {now !== null && (
+        <GlanceWaiting
+          row={row}
+          glance={now}
+          attention={record ?? now.attention}
+          userId={userId}
+          writer={writer}
+          assign={state !== null && userId !== null && (state.isAdmin(userId) || (state.private && writer))}
+          directory={directory}
+        />
+      )}
+      {glance.read.status === 'ready' && <GlanceRefresh failed={glance.read.failed} again={glance.again} />}
       <ContextNotice sessionId={row.main_session_id} />
       <DeviceFailureNotice row={row} />
       <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
       <UrgencyHoldLine row={row} />
-      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" activeId={selected} />
-      {active.id === 'details' ? (
-        // the tab holds the task's metadata (number, state, fields of the hub): the line stands above it, as above a
-        // task list; the tab waits for the key itself where it reads sealed content (its pull requests)
-        <>
-          <Unlocking org={row.org_id} wg={row.wg_id} />
-          {/* with the glance in the head the tab leaves out what the head shows (`glance/context.ts`) */}
-          <GlanceShown.Provider value={glance.read.status === 'ready'}>
+      {/* the design's tab bar spans the whole content column, its line from edge to edge and its tabs 16 px from the
+          column's edge (out of the page's inset), so the task's tabs fit at 1470 px */}
+      <Tabs
+        tabs={tabs}
+        label={t('task.tabs.label')}
+        testId="task.tabs"
+        activeId={selected}
+        className="-mx-4 px-4 md:-mx-6 lg:-mx-8"
+      />
+      {/* the fields and the agent of the task are the tab "Details" (its cards "About this task", "Activity", "Agent"
+          and "Labels"): the other tabs show their own content only, as the design does */}
+      <GlanceNow.Provider value={now}>
+        {active.id === 'details' ? (
+          // the tab holds the task's metadata (number, state, fields of the hub); it waits for the key itself where it
+          // reads sealed content
+          <>
+            <Unlocking org={row.org_id} wg={row.wg_id} />
             <active.Component orgId={row.org_id} taskId={row.task_id} />
-          </GlanceShown.Provider>
-        </>
-      ) : (
-        <Unlocking org={row.org_id} wg={row.wg_id}>
-          {/* with the glance in the head the tab "Pull requests" leaves its state words to it (`glance/context.ts`) */}
-          <GlanceListed.Provider value={listed}>
+          </>
+        ) : (
+          <Unlocking org={row.org_id} wg={row.wg_id}>
             <active.Component orgId={row.org_id} taskId={row.task_id} />
-          </GlanceListed.Provider>
-        </Unlocking>
-      )}
+          </Unlocking>
+        )}
+      </GlanceNow.Provider>
     </main>
-  );
-}
-
-/** The runtime of the task the hub serves (KOR-40; from its creation to its close); its clock runs while it is open. */
-export function TaskRuntime({ row }: { readonly row: TaskRow }) {
-  const { t } = useI18n();
-  const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
-  const seconds = runtimeSeconds(row, now);
-  if (seconds === null) return null;
-  return (
-    <span className="text-xs text-gray-600" data-testid="task.runtime">
-      {t('task.runtime', { duration: formatDuration(seconds) })}
-    </span>
   );
 }
 

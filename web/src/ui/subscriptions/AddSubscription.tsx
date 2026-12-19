@@ -23,7 +23,7 @@ import {
 import { SubscriptionLogin } from './SubscriptionLogin';
 import '../../core/i18n/lazy/subscription-login';
 
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const emailOk = (email: string) => email.trim() === '' || (EMAIL_RE.test(email.trim()) && email.trim().length <= 254);
 
@@ -90,7 +90,7 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
   };
   if (started !== null) return <SubscriptionLogin input={started} onDone={onAdded} onClose={onClose} />;
   return (
-    <form className="flex flex-col gap-3 rounded border border-gray-300 p-4" onSubmit={submit} data-testid="subadd">
+    <form className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" onSubmit={submit} data-testid="subadd">
       <label htmlFor="subadd-name">{t('subscription-login.name')}</label>
       <input
         id="subadd-name"

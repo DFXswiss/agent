@@ -294,21 +294,21 @@ export function treeRowAttributes(row: TreeRow): RowAttributes {
   switch (row.kind) {
     case 'vm':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-blue-200 py-2 pl-3 ${indent} ${greyed(row.stale)}`,
+        className: `flex flex-col gap-2 border-l-2 border-blue-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.vm',
         'data-vm': row.item.vm_id,
         'data-stale': String(row.stale),
       };
     case 'session':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-gray-200 py-2 pl-3 ${indent} ${greyed(row.stale)}`,
+        className: `flex flex-col gap-2 border-l-2 border-gray-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.session',
         'data-session': row.item.session_id,
         'data-stale': String(row.stale),
       };
     case 'workvm':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-amber-200 py-2 pl-3 ${indent} ${greyed(row.stale)}`,
+        className: `flex flex-col gap-2 border-l-2 border-amber-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.workvm',
         'data-workvm': row.item.workvm_id,
         'data-session': row.item.session_id,

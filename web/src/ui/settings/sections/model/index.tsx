@@ -75,7 +75,7 @@ export function ModelSection() {
     }
   };
   return (
-    <form className="flex flex-col gap-3" onSubmit={(event) => void save(event)} data-testid="model.form">
+    <form className="flex flex-col gap-4" onSubmit={(event) => void save(event)} data-testid="model.form">
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1">{t('model.access.label')}</legend>
         {ACCESS_KINDS.map((access) => (
@@ -103,7 +103,7 @@ export function ModelSection() {
         <label htmlFor="model-id">{t('model.model.main')}</label>
         <select
           id="model-id"
-          className="min-h-11 self-start rounded border border-gray-400 px-3"
+          className="min-h-11 self-start rounded border border-gray-400 px-4"
           value={settings.modelId ?? DEFAULT}
           onChange={(event) =>
             setSettings({ ...settings, modelId: event.target.value === DEFAULT ? null : event.target.value })
@@ -125,7 +125,7 @@ export function ModelSection() {
         <label htmlFor="model-subagents">{t('model.model.subagents')}</label>
         <select
           id="model-subagents"
-          className="min-h-11 self-start rounded border border-gray-400 px-3"
+          className="min-h-11 self-start rounded border border-gray-400 px-4"
           value={subagents ?? DEFAULT}
           onChange={(event) =>
             setSettings(withSubagents(others, event.target.value === DEFAULT ? null : event.target.value))

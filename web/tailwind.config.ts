@@ -10,7 +10,9 @@ import { BASE_BLUE, BASE_GRAY } from './theme/tokens.ts';
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
-    screens: { sm: '640px', md: '768px', lg: '1024px' },
+    // the DFX Work widths: below `md` (860 px and less) the phone layout with the bottom navigation, from `md` the icon
+    // rail up to 1100 px, from `lg` (1101 px) the full sidebar, as the prototype's shell
+    screens: { sm: '640px', md: '861px', lg: '1101px' },
     extend: {
       ...themeColors(),
       colors: {

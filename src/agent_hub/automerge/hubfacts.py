@@ -85,6 +85,9 @@ PAGE = 100
 MAX_AGE_S = 600
 """Kept facts older than this are not decided on (module docstring, "Decided on"): GitHub's merge commit and the
 workflow runs, which the reader does not follow, may have changed since."""
+HUB_STATUS = checks.HUB_STATUS
+"""The commit status the hub's pull request orchestration writes with its explanation (`agent_hub.prflow.plan.CONTEXT`,
+ADR-1661 step 5): like the verdicts on A38 it is no check of the head, so neither `checks` nor `red_checks` reads it."""
 REBUILD_S = 300
 """A kept build older than this is read again (module docstring, "Due"; mostly answered `304`), well before
 `MAX_AGE_S`, so a link whose pull request does not change keeps fresh facts."""
@@ -320,6 +323,15 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(name for name in (_obj(label).get("name") for label in found) if isinstance(name, str))
 
 
+def _without_hub_status(
+    lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The lists without the hub's own status `HUB_STATUS`, which is no check of the head (its docstring)."""
+    if lists is None:
+        return None
+    return lists[0], [status for status in lists[1] if status.get("context") != HUB_STATUS]
+
+
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
@@ -330,8 +342,8 @@ async def _check_facts(
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
-    head_lists = await check_lists(read, repo, head)
-    merge_lists = ([], []) if other == head else await check_lists(read, repo, other)
+    head_lists = _without_hub_status(await check_lists(read, repo, head))
+    merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
     both = None
     if head_lists is not None and merge_lists is not None:
         both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])

@@ -17,7 +17,7 @@ export interface PrfRequiredProps {
 export function PrfRequired({ context, released = true, removed = true, onRetry }: PrfRequiredProps) {
   const { t } = useI18n();
   return (
-    <section role="alert" className="flex flex-col gap-3" data-testid="prf-required" data-context={context}>
+    <section role="alert" className="flex flex-col gap-4" data-testid="prf-required" data-context={context}>
       <h2 className="text-xl font-semibold">{t('passkeys.prf-required.title')}</h2>
       <p className="font-semibold">{t('passkeys.prf-required.body')}</p>
       {released ? (

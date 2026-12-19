@@ -81,6 +81,9 @@ push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues
 nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
 and the tools count the same tasks.
 
+The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
+`merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
+
 What the clients show of a record is computed here as well, once (move of 2026-12-04, contracts/changes/
 ATTENTION-STATE.md): the one state word of the task (`agent_state`, `AGENT_STATES`) with the kind of its "since" line
 (`SINCE_KINDS`), the next step a person may take (`next_action`, `NEXT_ACTIONS`; `waiting_action` for a task that waits
@@ -307,6 +310,17 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
     }
 )
 """The overview each situation lies in (a test proves it agrees with `OVERVIEW`)."""
+WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE = "merge", "waiting", "working", "noagent", "done"
+WORK_STATES = (WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE)
+"""The five task states of the web client's design DFX Work (06-web.md section 5.1a), in its order: `merge` (the
+situation `merge`: an idle task whose own pull request waits for its merge), `waiting` (every other record of the
+overview `waiting`: a person must answer, approve or decide), `working` (the overview `working`: an agent works or its
+start waits for a place), `noagent` (the overview `no_agent`: no agent works and nobody is asked, the task is not
+closed) and `done` (`done/closed`). Every record lies in exactly one of them (`work_state_of`)."""
+WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
+    {OVERVIEW_WAITING: WORK_WAITING, OVERVIEW_WORKING: WORK_WORKING, OVERVIEW_NO_AGENT: WORK_NO_AGENT}
+)
+"""The task state of each overview's records outside the situation `merge` (`work_state_of`)."""
 
 
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
@@ -414,7 +428,8 @@ def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID
 
 def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None) -> dict[str, Any]:
     """What the clients show of a record (module docstring), in the form of the `attention_row`: the state word and
-    its "since" kind, the overview and the situation of an open task, the next step and the person it waits for."""
+    its "since" kind, the overview and the situation of an open task, the task state of the design DFX Work, the next
+    step and the person it waits for."""
     state = agent_state(category, reason)
     person = waits_for(owner, reason, ref_id)
     return {
@@ -422,6 +437,7 @@ def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str 
         "since_kind": SINCE_KINDS[state],
         "overview": overview_of(category, reason),
         "situation": situation_of(category, reason),
+        "work_state": work_state_of(category, reason),
         "next_action": next_action(category, reason),
         "waits_for": None if person is None else str(person),
     }
@@ -467,6 +483,17 @@ def situation_of(category: str, reason: str) -> str | None:
         elif reason in reasons:
             return name
     return fallback
+
+
+def work_state_of(category: str, reason: str) -> str | None:
+    """The task state of the design DFX Work of a record (`WORK_STATES`), None for a category this release does not
+    know: `done` for `done/closed`, `merge` for the situation `merge`, else the state of its overview."""
+    if category == DONE and reason == CLOSED:
+        return WORK_DONE
+    if situation_of(category, reason) == SITUATION_MERGE:
+        return WORK_MERGE
+    overview = overview_of(category, reason)
+    return None if overview is None else WORK_OF_OVERVIEW[overview]
 
 
 @dataclass(frozen=True)

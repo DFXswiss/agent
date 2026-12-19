@@ -23,7 +23,8 @@ The checks alone are left to REST (`checks_state` answers None, `merge.checks_of
 reads them as before, with its own handling of a refusal) when the query cannot name their state exactly as REST
 does: an error at a part of the answer (a token without `checks` or `statuses` read), a head commit other than the
 pull request's head, more check suites or check runs than one page, more status contexts than REST's one page
-(`client.PER_PAGE`, as `merge.checks_of` asks), or a state word outside GitHub's documented ones.
+(`client.PER_PAGE`, as `merge.checks_of` asks), a state word outside GitHub's documented ones, or a status without
+its context (the hub's own `merge.HUB_STATUS` is left out by its context).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ QUERY = (
     f" checkSuites(first: {PAGE}) {{ pageInfo {{ hasNextPage }} nodes {{"
     f" checkRuns(first: {PAGE}, filterBy: {{checkType: LATEST}}) {{ pageInfo {{ hasNextPage }}"
     " nodes { status conclusion } } } }"
-    " status { contexts { state } } } } } } } }"
+    " status { contexts { context state } } } } } } } }"
 )
 STATES = {"OPEN": "open", "CLOSED": "closed", "MERGED": "closed"}
 MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False, "UNKNOWN": None}
@@ -144,10 +145,11 @@ def _statuses(commit: dict[str, Any]) -> list[dict[str, Any]] | None:
     listed = [] if status is None else status.get("contexts") if isinstance(status, dict) else None
     if not isinstance(listed, list) or len(listed) > PER_PAGE:
         return None
-    states = [item.get("state") if isinstance(item, dict) else None for item in listed]
-    if any(state not in STATUS_STATES for state in states):
+    items = [item if isinstance(item, dict) else {} for item in listed]
+    if any(item.get("state") not in STATUS_STATES or not isinstance(item.get("context"), str) for item in items):
         return None
-    return [{"state": str(state).lower()} for state in states]
+    # the context counts: the hub's own status `merge.HUB_STATUS` is no check of the head (`merge.checks_state`)
+    return [{"context": item["context"], "state": str(item["state"]).lower()} for item in items]
 
 
 def checks_state(node: dict[str, Any], head: str) -> str | None:

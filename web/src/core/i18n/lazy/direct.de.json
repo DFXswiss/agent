@@ -38,5 +38,6 @@
   "replying.cancel": "Antwort abbrechen",
   "composer.label": "Nachricht an {name}",
   "composer.placeholder": "Nachricht schreiben…",
-  "composer.sending": "Wird gesendet…"
+  "composer.sending": "Wird gesendet…",
+  "conversation.others": "Alle Unterhaltungen"
 }

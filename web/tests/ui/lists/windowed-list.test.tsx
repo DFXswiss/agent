@@ -307,6 +307,8 @@ describe('server paging', () => {
             </span>
           )),
     });
+    // a custom window is no list of rows: the list element carries no list semantics
+    expect(screen.getByTestId('list')).toHaveAttribute('role', 'presentation');
     const displayed = () => [...screen.getByTestId('list').querySelectorAll<HTMLElement>('[data-key]')];
     const before = new Set(displayed().map((row) => row.dataset.key!));
     fireEvent.click(screen.getByTestId('list.older'));
