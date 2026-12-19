@@ -228,10 +228,10 @@ def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
 
 
 def test_a_quota_wait_holds_the_prompt_only_while_the_wait_holds(desk: Desk) -> None:
-    """2026-12-19 (tasks #1718 and #2216): a session suspended for a model-quota wait or an urgency hold keeps the reason
-    `model_quota_exhausted` after the hub lifted the wait. While the order waits (`wait_until`) its prompt is held on
-    purpose (`session_held`); once the wait is lifted it is a paused session that has not taken it (`session_paused`),
-    never held for good."""
+    """2026-12-19 (tasks #1718 and #2216): a session suspended for a model-quota wait or an urgency hold keeps the
+    reason `model_quota_exhausted` after the hub lifted the wait. While the order waits (`wait_until`) its prompt is
+    held on purpose (`session_held`); once the wait is lifted it is a paused session that has not taken it
+    (`session_paused`), never held for good."""
     task, session = desk.started()
     desk.walk(session, "prompt_delivering", "working", "idle")
     until = desk.hub.clock() + timedelta(hours=1)

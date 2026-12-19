@@ -1081,23 +1081,24 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
 
 
 @pytest.mark.parametrize(
-    ("attention", "hold", "reason"),
+    ("case", "reason"),
     [
         # the wait holds: the attention record names it, or the task's open urgency hold names the session
-        ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None, "task_running"),
-        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None, "task_running"),
-        ({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}, "task_running"),
+        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
+        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
+        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_running"),
         # 2026-12-19 (tasks #1718 and #2216): the hub lifted the wait, the session stayed `suspended` with the reason
         # `model_quota_exhausted` and its prompts `waiting`; diagnose said `task_running`
-        ({"reason": "idle", "ref_kind": None, "ref_id": None}, None, "prompt_undelivered"),
-        (None, None, "prompt_undelivered"),
-        (None, {"session_id": _IDLE}, "prompt_undelivered"),
-        (None, "x", "prompt_undelivered"),
+        (({"reason": "idle", "ref_kind": None, "ref_id": None}, None), "prompt_undelivered"),
+        ((None, None), "prompt_undelivered"),
+        ((None, {"session_id": _IDLE}), "prompt_undelivered"),
+        ((None, "x"), "prompt_undelivered"),
     ],
 )
 def test_diagnose_a_prompt_to_a_session_whose_quota_wait_was_lifted(
-    tool: Tool, hub: HubFake, account: User, attention: dict[str, Any] | None, hold: Any, reason: str
+    tool: Tool, hub: HubFake, account: User, case: tuple[dict[str, Any] | None, Any], reason: str
 ) -> None:
+    attention, hold = case
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
     sessions = [{"session": {"session_id": _HELD, "state": "suspended", "state_reason": "model_quota_exhausted"}}]
     record = None if attention is None else {"task_id": task_id, **attention}

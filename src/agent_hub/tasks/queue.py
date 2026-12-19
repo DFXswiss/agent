@@ -19,9 +19,10 @@ session's undelivered prompt to a next attempt; the mark tells the person about 
 end of the period, `reason` - in this order - `device_offline` (the session's device is offline or there is none),
 `session_held` (the session holds its prompts on purpose: a model-quota wait while the hub's order waits, its
 `wait_until`, a credit or budget stop - the watchdog's `HOLDING_REASONS`; a session still `suspended` with the reason
-`model_quota_exhausted` after its wait was lifted holds nothing and is `session_paused`), `session_working` (another turn of the session still runs), `session_paused` (the session is paused
-or being resumed), `session_starting` (the session is still starting), `not_taken` (the session waits for input and its
-device has not delivered the prompt) or `session_ending` (the session is stopping; the next one takes the prompt).
+`model_quota_exhausted` after its wait was lifted holds nothing and is `session_paused`), `session_working` (another
+turn of the session still runs), `session_paused` (the session is paused or being resumed), `session_starting` (the
+session is still starting), `not_taken` (the session waits for input and its device has not delivered the prompt) or
+`session_ending` (the session is stopping; the next one takes the prompt).
 
 **Withdraw** (`POST /v1/tasks/{task}/prompts/{event}/withdraw`, `task:write`): only the prompt's author (a user's
 agent acts as its user) may take back a prompt of the queue. One transaction, serialised with the follow-ups of the
