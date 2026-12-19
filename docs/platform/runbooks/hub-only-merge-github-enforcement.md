@@ -58,9 +58,17 @@ There a merge asks for Contents write and Pull requests read (`github.merge`), a
 The hub's merge writer of #1682 asks the shared credential provider for a token of exactly one repository and one set per call: Contents and Pull requests write with Metadata read for a merge and the merge queue's enqueue and dequeue, Metadata and Pull requests read for its reads, never an installation-wide token.
 The other writers get their sets with the shared credential provider: Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
+### Production only
+
+The owner's rule of 2026-12-19: DEV and STG are development environments and have no real access to DFX repositories.
+No hub, runner, executor, VM or job of DEV or STG reads, syncs, fetches, clones, builds, checks, approves or writes a DFX repository, not even read-only.
+The App "DFX Agent" (6080269) and every other real DFX credential exist only in production; DEV and STG never receive one of its keys, a token minted from it, an installation of it or any other real DFX credential, and nothing is shared across environments.
+DEV and STG test against isolated synthetic fixtures only.
+So "the hub" below is always the production hub, and every step of this runbook is a step of production.
+
 ### One key per host
 
-From the hub on, every new key of the App is made for one host: only the hub holds and uses its key for the hub's path.
+From the hub on, every new key of the App is made for one production host: only the production hub holds and uses its key for the hub's path.
 The key of the company record and the CI controller's copy on its pool devices stay shared as ADR-871 section 1 describes until their own follow-up rotates the key and moves the copy.
 A GitHub App can hold several active private keys, each generated on the App's settings page and revoked there on its own, so a host gets a new key instead of a copy of another host's key.
 
