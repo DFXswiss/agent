@@ -228,7 +228,7 @@ describe('LoginScreen', () => {
   it('offers account recovery only after a failed sign-in, and hides it on the next attempt', async () => {
     const { auth, router } = await loginPage();
     // pending: the passkey dialog is open, nothing but the waiting button
-    let release!: () => void;
+    let release: (() => void) | null = null;
     const original = auth.get.bind(auth);
     vi.spyOn(auth, 'get').mockImplementationOnce(async (options) => {
       await new Promise<void>((resolve) => {
@@ -238,11 +238,13 @@ describe('LoginScreen', () => {
     });
     auth.refuse = 'NotAllowedError';
     fireEvent.click(screen.getByTestId('login.submit'));
-    await waitFor(() => expect(screen.getByTestId('login.submit')).toBeDisabled());
+    // the dialog is open once the ceremony reached the authenticator (after the hub's begin)
+    await waitFor(() => expect(release).not.toBeNull());
+    expect(screen.getByTestId('login.submit')).toBeDisabled();
     expect(screen.getByTestId('login.submit')).toHaveTextContent('Waiting for your passkey');
     expect(screen.queryByTestId('login.recover')).toBeNull();
     expect(screen.queryByTestId('shell.signin')).toBeNull();
-    release();
+    (release as unknown as () => void)();
     // failed: the error with the link "Recover your account", without the old lead-in
     expect(await screen.findByTestId('login.error')).toHaveTextContent('Sign-in was cancelled');
     const link = screen.getByRole('link', { name: 'Recover your account' });
