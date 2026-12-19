@@ -61,7 +61,12 @@ def put(
 
     The same state is answered from a read without a row lock: the lock made the repetition a write transaction with a
     durable commit of its own that changed nothing (ADR-1191 section 4). Only a change is locked and read again, so a
-    state another request set between the two reads stays as it is."""
+    state another request set between the two reads stays as it is.
+
+    An organization without a row has nothing to lock: its first freeze inserts the row only if no other request
+    inserted it meanwhile (`ON CONFLICT DO NOTHING`, which waits for that request's commit as the lock would). If one
+    did, the row is locked and read again like any other, so two first freezes at the same time write once and audit
+    once, and the later one is answered unchanged with the row the first one wrote (Review 2 of #1729)."""
     managers.require(connection, user, org, session=session)
     read = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"
     row = connection.execute(read, (org,)).fetchone()
@@ -69,15 +74,23 @@ def put(
         unchanged()
         return _view(row)
     row = connection.execute(f"{read} FOR UPDATE", (org,)).fetchone()
-    if _same(row, frozen_):
-        unchanged()  # set between the read and the lock
-        return _view(row)
-    written = connection.execute(
-        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen, set_by = EXCLUDED.set_by,"
-        f" set_at = EXCLUDED.set_at RETURNING {_COLUMNS}",
-        (org, frozen_, user, now),
-    ).fetchone()
+    written = None
+    if row is None:  # the first freeze of the organization, unless another one inserts its row now
+        written = connection.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
+            f" ON CONFLICT (org_id) DO NOTHING RETURNING {_COLUMNS}",
+            (org, frozen_, user, now),
+        ).fetchone()
+        if written is None:  # another first freeze committed its row: lock and read it
+            row = connection.execute(f"{read} FOR UPDATE", (org,)).fetchone()
+    if written is None:
+        if _same(row, frozen_):
+            unchanged()  # set between the read and the lock
+            return _view(row)
+        written = connection.execute(
+            f"UPDATE hub.merge_freeze SET frozen = %s, set_by = %s, set_at = %s WHERE org_id = %s RETURNING {_COLUMNS}",
+            (frozen_, user, now, org),
+        ).fetchone()
     append_audit(
         connection,
         AuditRow(
