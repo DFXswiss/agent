@@ -856,7 +856,7 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
-        # ADR-1660 section 4: a look at a request in the merge queue (20261218192545_merge_request_enqueued)
+        # ADR-1660 section 4: a look at a request in the merge queue (20261219012055_merge_request_enqueued)
         "merge_request",
         "personal_rules_use",
         # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
