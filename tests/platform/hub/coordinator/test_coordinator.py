@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -20,6 +22,7 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
+from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.contracts.harness import CONTRACTS
@@ -462,6 +465,41 @@ def test_a_repeated_delivery_is_answered_from_the_read_without_a_write(ops: Ops)
     added = ops.desk.rows("SELECT action, result FROM hub.audit ORDER BY seq OFFSET %s", audits)
     assert set(added) <= {("request.write", "ok")}, added
     assert _state(ops, task) == stored
+
+
+def test_a_report_that_raced_the_first_past_the_read_is_decided_under_the_lock(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two first reports of a job both read its `delivered_at` unset: the one that comes second waits for the first's
+    lock of the mode's row, finds the job delivered under it and changes nothing (`store.delivered` False), so the job
+    is delivered and audited once."""
+    monkeypatch.setattr(coordinator_notices, "LOCK_WAIT_MS", 10_000)  # the test ends the wait, not the bound
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    [(audits,)] = ops.desk.rows("SELECT count(*) FROM hub.audit")
+    answers: list[Any] = []
+    with ops.hub.pool.connection() as first, first.transaction():
+        device = UUID(str(ops.device.id))
+        assert store.delivered(first, UUID(task), UUID(job["id"]), UUID(session), now, device=device)
+        racing = threading.Thread(target=lambda: answers.append(_post(ops, job["id"], session)))
+        racing.start()
+        deadline = time.monotonic() + 10
+        with ops.hub.pool.connection() as probe:
+            probe.autocommit = True
+            while probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone() == (0,):
+                assert racing.is_alive()  # the report waits for the first's lock, it does not end before
+                assert time.monotonic() < deadline
+                time.sleep(0.001)
+    racing.join()
+    [answer] = answers
+    assert (answer.status_code, answer.json()) == (200, {"state": "delivered"}), answer.text
+    added = ops.desk.rows("SELECT action, result FROM hub.audit ORDER BY seq OFFSET %s", audits)
+    assert sorted(added) == [("request.write", "ok"), ("task.mode_driver", "ok")], added  # the first's audit alone
+    assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
 
 
 def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
