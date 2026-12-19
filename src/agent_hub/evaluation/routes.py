@@ -9,12 +9,14 @@ from __future__ import annotations
 from aiohttp import web
 
 from agent_hub.db.pool import transaction
+from agent_hub.http.context import Session  # noqa: F401
 
 
 async def _repo_id(cur, owner: str, name: str):
     """Resolve a repository full_name to its id."""
     await cur.execute(
-        "SELECT id, org_id FROM hub.core_repo WHERE lower(full_name) = lower(%s) AND unlisted_at IS NULL",
+        "SELECT id, org_id FROM hub.core_repo "
+        "WHERE lower(full_name) = lower(%s) AND unlisted_at IS NULL",
         (f"{owner}/{name}",),
     )
     row = await cur.fetchone()
@@ -25,9 +27,12 @@ async def _repo_id(cur, owner: str, name: str):
 
 async def get_decision(request: web.Request) -> web.Response:
     """GET /v1/pulls/{owner}/{repo}/{number}/decision"""
-    owner = request.match_info["owner"]; name = request.match_info["name"]
-    try: number = int(request.match_info["number"])
-    except ValueError: raise web.HTTPBadRequest(text="number must be an integer")
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
+    try:
+        number = int(request.match_info["number"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="number must be an integer")
 
     async with transaction() as cur:
         repo_id, _ = await _repo_id(cur, owner, name)
@@ -45,7 +50,8 @@ async def get_decision(request: web.Request) -> web.Response:
             (repo_id, number),
         )
         row = await cur.fetchone()
-    if row is None: raise web.HTTPNotFound(text="decision not found")
+    if row is None:
+        raise web.HTTPNotFound(text="decision not found")
     return web.json_response({
         "status": row["status"], "head_sha": row["head_sha"],
         "rule_version": row["rule_version"], "blockers": row["blockers"],
@@ -64,14 +70,13 @@ async def get_decision(request: web.Request) -> web.Response:
 
 
 async def get_pull_state(request: web.Request) -> web.Response:
-    """GET /v1/pulls/{owner}/{repo}/{number} — full PR state from Agent DB.
-
-    Serves all synced PR data that the CLI previously read from GitHub directly.
-    No GitHub access. Replaces a38_guard.default_request() for PR reads.
-    """
-    owner = request.match_info["owner"]; name = request.match_info["name"]
-    try: number = int(request.match_info["number"])
-    except ValueError: raise web.HTTPBadRequest(text="number must be an integer")
+    """GET /v1/pulls/{owner}/{repo}/{number} — full PR state from Agent DB."""
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
+    try:
+        number = int(request.match_info["number"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="number must be an integer")
 
     async with transaction() as cur:
         repo_id, _ = await _repo_id(cur, owner, name)
@@ -87,7 +92,8 @@ async def get_pull_state(request: web.Request) -> web.Response:
             (repo_id, number),
         )
         row = await cur.fetchone()
-    if row is None: raise web.HTTPNotFound(text="pull request not found in Agent DB")
+    if row is None:
+        raise web.HTTPNotFound(text="pull request not found in Agent DB")
     return web.json_response({
         "number": row["number"], "title": row["title"], "author": row["author"],
         "draft": row["draft"], "state": row["state"], "base": row["base"],
@@ -108,9 +114,12 @@ async def get_pull_state(request: web.Request) -> web.Response:
 
 async def get_pull_reviews(request: web.Request) -> web.Response:
     """GET /v1/pulls/{owner}/{repo}/{number}/reviews — reviews from Agent DB."""
-    owner = request.match_info["owner"]; name = request.match_info["name"]
-    try: number = int(request.match_info["number"])
-    except ValueError: raise web.HTTPBadRequest(text="number must be an integer")
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
+    try:
+        number = int(request.match_info["number"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="number must be an integer")
 
     async with transaction() as cur:
         repo_id, _ = await _repo_id(cur, owner, name)
@@ -135,7 +144,8 @@ async def get_pull_reviews(request: web.Request) -> web.Response:
 
 async def get_pull_checks(request: web.Request) -> web.Response:
     """GET /v1/pulls/{owner}/{repo}/commits/{sha}/checks — checks from Agent DB."""
-    owner = request.match_info["owner"]; name = request.match_info["name"]
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
     head_sha = request.match_info["sha"]
 
     async with transaction() as cur:
@@ -165,7 +175,8 @@ async def get_pull_checks(request: web.Request) -> web.Response:
 
 async def get_repo_evaluation(request: web.Request) -> web.Response:
     """GET /v1/pulls/{owner}/{repo}/evaluation"""
-    owner = request.match_info["owner"]; name = request.match_info["name"]
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
 
     async with transaction() as cur:
         repo_id, _ = await _repo_id(cur, owner, name)
@@ -176,7 +187,8 @@ async def get_repo_evaluation(request: web.Request) -> web.Response:
             (repo_id,),
         )
         row = await cur.fetchone()
-    if row is None: raise web.HTTPNotFound(text="repository evaluation not found")
+    if row is None:
+        raise web.HTTPNotFound(text="repository evaluation not found")
     return web.json_response({
         "last_pass_at": row["last_pass_at"].isoformat() if row["last_pass_at"] else None,
         "candidates": row["candidates"], "assessed": row["assessed"],
@@ -187,7 +199,8 @@ async def get_repo_evaluation(request: web.Request) -> web.Response:
 
 async def list_blocked_pulls(request: web.Request) -> web.Response:
     """GET /v1/pulls/{owner}/{repo}/blocked"""
-    owner = request.match_info["owner"]; name = request.match_info["name"]
+    owner = request.match_info["owner"]
+    name = request.match_info["name"]
 
     async with transaction() as cur:
         repo_id, _ = await _repo_id(cur, owner, name)

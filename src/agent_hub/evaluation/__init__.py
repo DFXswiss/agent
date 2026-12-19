@@ -155,8 +155,7 @@ async def evaluate_single(repo_id_uuid: Any, number: int) -> str:
 
     from psycopg.types.json import Jsonb
 
-    from agent_hub.crypto.ids import uuid7
-    from agent_hub.db.pool import transaction  
+    from agent_hub.db.pool import transaction
     now = datetime.now(tz=UTC)
     rule_version = "20261219205754_e93_agent_db_authority"
 
