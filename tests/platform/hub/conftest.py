@@ -183,14 +183,15 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
 _IO_DEADLINE = pytest.StashKey[float]()
-IO_TEARDOWN_SECONDS = 10.0
-"""What a timing test keeps of its hard limit for its teardown: the flush wait of its io figures ends before."""
+IO_TEARDOWN_SECONDS = io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10.0
+"""What the flush wait of a timing test's io figures leaves of its hard limit: the longest the wait runs past its end
+(one poll, `io_figures.SNAPSHOT_SECONDS`) and 10 s for the test's teardown."""
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
     """A test marked `timing` keeps when its hard limit (pytest-timeout, `hard_limit` of `tests/platform/conftest.py`)
-    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures ends then at the latest, so the limit's signal
+    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures starts no new reading after it, so the signal
     never fires inside `pytest_runtest_makereport`, where it would end the run without the test's report."""
     limit = hard_limit(item)
     if limit > 0 and item.get_closest_marker("timing") is not None:

@@ -62,8 +62,13 @@ WAIT_BUDGET_SECONDS = 90.0
 """The longest wait of all failed tests of one test process together, so a timing part with many failures keeps the
 9 minutes of its job (`.github/workflows/platform-runner.yml`); after it a failed call waits for nothing."""
 POLL_SECONDS = 0.5
-QUERY_TIMEOUT_MS = 5000
-"""How long one query of `snapshot` may take (`statement_timeout`); the connection has its own 5 s."""
+CONNECT_TIMEOUT_SECONDS = 3
+"""How long the connection of `snapshot` may take."""
+QUERY_TIMEOUT_MS = 2000
+"""How long one query of `snapshot` may take (`statement_timeout`)."""
+SNAPSHOT_SECONDS = CONNECT_TIMEOUT_SECONDS + 3 * QUERY_TIMEOUT_MS / 1000
+"""The longest one `snapshot` takes, its connection and its three queries, against a server that runs but does not
+answer; the wait of `_flushed` runs at most `POLL_SECONDS` and this past its end."""
 
 Snapshot = dict[str, dict[str, float]]
 
@@ -81,7 +86,9 @@ def snapshot() -> Snapshot | None:
         return None
     try:
         timeout = f"-c statement_timeout={QUERY_TIMEOUT_MS}"
-        with psycopg.connect(url, autocommit=True, connect_timeout=5, options=timeout) as connection:
+        with psycopg.connect(
+            url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_SECONDS, options=timeout
+        ) as connection:
             wal = connection.execute(_WAL).fetchone()
             io = connection.execute(_IO).fetchall()
             checkpoints = connection.execute(_CHECKPOINTS).fetchone()

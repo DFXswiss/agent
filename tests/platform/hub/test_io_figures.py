@@ -247,10 +247,14 @@ def test_the_protocol_keeps_the_hard_limit_of_a_timing_test_less_its_teardown(re
             found.add_marker(mark)
         return found
 
+    # the margin holds the longest the wait runs past its end - one sleep and one snapshot against a server that does
+    # not answer (connection 3 s, three queries of 2 s) - and 10 s of teardown
+    margin = loaded_conftest(request.config).IO_TEARDOWN_SECONDS
+    assert io_figures.SNAPSHOT_SECONDS == 3 + 3 * 2
+    assert margin == io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10 == 19.5
     began = time.monotonic()
     deadline = protocol_deadline(item(pytest.mark.timing, pytest.mark.timeout(60)))
     assert deadline is not None
-    assert began + 60 - 10 <= deadline <= time.monotonic() + 60 - 10
-    assert loaded_conftest(request.config).IO_TEARDOWN_SECONDS == 10.0
+    assert began + 60 - margin <= deadline <= time.monotonic() + 60 - margin
     assert protocol_deadline(item(pytest.mark.timing, pytest.mark.timeout(0))) is None  # no hard limit
     assert protocol_deadline(item(pytest.mark.timeout(60))) is None  # not a timing test
