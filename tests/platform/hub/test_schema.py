@@ -415,6 +415,56 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
     # 20261216091853_work_dates); append-only by grant
     "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
+    # automation rules, their runs, the offers to start an agent and the job's place in the audit chain (ADR-906
+    # section 8, migration 20261219174512_automation_rules): IDs, codes, numbers and times; rules and offers are
+    # archived or answered, runs only added (E-66)
+    "automation_rule": [
+        ("id", U),
+        ("org_id", U),
+        ("topic_id", U),
+        ("trigger", T),
+        ("trigger_field", T),
+        ("condition", J),
+        ("actions", J),
+        ("state", T),
+        ("version", INT),
+        ("saved_by", U),
+        ("saved_at", TS),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_by", U),
+        ("archived_at", TS),
+    ],
+    "automation_run": [
+        ("id", U),
+        ("rule_id", U),
+        ("rule_version", INT),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("trigger", T),
+        ("seq", BI),
+        ("event_key", T),
+        ("chain_id", U),
+        ("depth", SI),
+        ("outcome", T),
+        ("acted_as", U),
+        ("at", TS),
+    ],
+    "automation_offer": [
+        ("id", U),
+        ("rule_id", U),
+        ("run_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("offered_to", U),
+        ("created_at", TS),
+        ("state", T),
+        ("answered_by", U),
+        ("answered_at", TS),
+    ],
+    "automation_cursor": [("id", SI), ("seq", BI), ("at", TS)],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -3137,6 +3187,11 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_key": ("topic_id", "number"),
     # one row per task and due day the job reached (ADR-906 section 9, migration 20261216091853_work_dates)
     "task_due_day": ("task_id", "day"),
+    # automation (ADR-906 section 8, migration 20261219174512_automation_rules)
+    "automation_rule": ("id",),
+    "automation_run": ("id",),
+    "automation_offer": ("id",),
+    "automation_cursor": ("id",),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
     # stages S2b and S2a, migration 20261212090949_hold_subjects)
     "vault_send": ("operation_id", "subject_id"),
@@ -4235,7 +4290,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
+        elif table == "automation_cursor":
+            # the one row of the rules job's place in the audit chain, moved by an update (ADR-906 section 8)
+            assert granted == {"SELECT", "UPDATE"}, table
+        elif table in (
+            "github_delivery",
+            "task_mention",
+            "task_due_day",
+            "automation_run",
+            "core_pull_intent",
+            "core_pull_intent_run",
+        ):
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
@@ -4278,6 +4343,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "board_column",
             "board_column_status",
             "sprint",
+            "automation_rule",  # replaced, disabled or archived, never deleted (E-66, ADR-906 section 8)
+            "automation_offer",  # answered once, never deleted (E-66, ADR-906 section 8)
             "milestone",
             "milestone_pr",
             "milestone_task",

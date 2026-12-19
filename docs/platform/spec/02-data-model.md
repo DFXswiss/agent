@@ -1006,6 +1006,37 @@ overwritten value (§2.10).
 The backup exports `board`, its columns and `sprint` before `task` (a task's sprint refers to a sprint, a sprint to its
 board).
 
+#### 2.4.12 Automation rules, their runs and offers (WM-14, ADR-906 §8)
+
+Migration `20261219174512_automation_rules` (`-- requires: 20261216091853_work_dates`, `20261216091619_sprints`).
+IDs, codes, numbers and times only; the name and the description of a rule are the sealed event `rule.profile` of the
+organization.
+An organization, workgroup, task or user ID has no foreign key (as in §2.4.6): a foreign key to `task` would take the
+task's row `FOR KEY SHARE` before the job's own lock of it.
+Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `automation_rule` and `automation_offer`,
+`SELECT`, `INSERT` on `automation_run` and `SELECT`, `UPDATE` on `automation_cursor`; the history triggers
+`automation_rule_history` and `automation_offer_history` keep every overwritten row (§2.10).
+
+- Table: `automation_rule`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `topic_id` uuid NULL (NULL: the whole organization), `trigger` text NOT NULL CHECK `automation_rule_trigger` (the seven triggers), `trigger_field` text NULL CHECK `automation_rule_trigger_field`, `condition` jsonb NOT NULL CHECK an object, `actions` jsonb NOT NULL CHECK an array of 1 to 10,
+    `state` text NOT NULL CHECK `automation_rule_state` in (`enabled`,`disabled`,`archived`), `version` integer NOT NULL CHECK 1 to 1000000, `saved_by` uuid NOT NULL, `saved_at` timestamptz NOT NULL, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_by` uuid NULL, `archived_at` timestamptz NULL;
+    CHECK `automation_rule_field` (a field exactly for `field_changed`), CHECK `automation_rule_archived` (the archive mark exactly in the state `archived`); index `automation_rule_org` (`org_id`, `id` DESC), index `automation_rule_live` (`org_id`, `trigger`, `id`) WHERE `state` = `enabled`
+  - Notes: at most 200 rules not archived and 2000 in all per organization; `saved_by` is the person whose rights the rule acts with
+- Table: `automation_run`
+  - Columns: `id` uuid PK (UUIDv7 of the hub), `rule_id` uuid NOT NULL, `rule_version` integer NOT NULL, `org_id`, `wg_id`, `task_id` uuid NOT NULL, `trigger` text NOT NULL, `seq` bigint NOT NULL (the audit row of the event), `event_key` text NOT NULL CHECK `automation_run_event_key`, `chain_id` uuid NOT NULL, `depth` smallint NOT NULL CHECK 0 to 100,
+    `outcome` text NOT NULL CHECK `automation_run_outcome` (the nine outcomes), `acted_as` uuid NOT NULL (the saver at the run), `at` timestamptz NOT NULL;
+    unique index `automation_run_once` (`rule_id`, `task_id`, `event_key`), indexes `automation_run_task` (`task_id`, `id` DESC), `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC), `automation_run_recent` (`rule_id`, `at`), `automation_run_chain` (`chain_id`, `rule_id`, `task_id`)
+  - Notes: append-only; the unique index is the record of "once" of a run
+- Table: `automation_offer`
+  - Columns: `id` uuid PK, `rule_id`, `run_id`, `org_id`, `wg_id`, `task_id` uuid NOT NULL, `offered_to` uuid NULL, `created_at` timestamptz NOT NULL, `state` text NOT NULL CHECK `automation_offer_state` in (`open`,`taken`,`dismissed`), `answered_by` uuid NULL, `answered_at` timestamptz NULL;
+    CHECK `automation_offer_answer` (answered exactly when not open); index `automation_offer_task` (`task_id`, `id` DESC), unique index `automation_offer_open` (`task_id`) WHERE `state` = `open`
+  - Notes: at most one open offer per task
+- Table: `automation_cursor`
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0, `at` timestamptz NOT NULL
+  - Notes: one row, the place of the job `automation.rules` in the audit chain; the migration starts it at the newest audit row (one probe of the primary key of `audit`)
+
+The migration creates four empty tables and reads no existing row beyond the newest audit row.
+
 ### 2.5 Operations
 
 - Table: `operation`

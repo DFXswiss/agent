@@ -415,6 +415,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
         ),
         "task_due_day": ("entity", "one per task and UTC day its due day was reached (ADR-906 section 9)"),
+        # automation (ADR-906 section 8): rules are archived, runs and offers only added (E-66)
+        "automation_rule": ("entity", "one per rule of an organization, at most 2000 per organization (ADR-906)"),
+        "automation_run": ("record", "one per run of a rule on a task and event, append-only (ADR-906 section 8)"),
+        "automation_offer": ("entity", "one per offer to start an agent, at most one open per task (ADR-906)"),
+        "automation_cursor": ("entity", "one row: the place of the job automation.rules in the audit chain"),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",

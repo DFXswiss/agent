@@ -38,10 +38,11 @@ def spec(trigger: str, *actions: Json, field: str | None = None, topic: str | No
     return {"topic_id": topic, "trigger": kind, "condition": condition, "actions": list(actions), "enabled": True}
 
 
-def save(desk: Desk, body: Json, actor: Actor | None = None, rule: str | None = None) -> httpx.Response:
-    """`PUT /v1/orgs/{org}/rules/{rule}` as `actor` (default: the admin)."""
+def save(desk: Desk, body: Json, actor: Actor | None = None, rule: str | None = None, **options: Any) -> httpx.Response:
+    """`PUT /v1/orgs/{org}/rules/{rule}` as `actor` (default: the admin); `options` of the test client (the contract
+    check)."""
     by = actor or desk.scene.admin
-    return by.browser.put(f"/v1/orgs/{desk.org}/rules/{rule or new_id()}", json=body)
+    return by.browser.put(f"/v1/orgs/{desk.org}/rules/{rule or new_id()}", json=body, **options)
 
 
 def rule(desk: Desk, body: Json, actor: Actor | None = None) -> str:

@@ -334,6 +334,10 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the automation rules of the org, their runs and the offers to start an agent (ADR-906 section 8)
+    TableRule("automation_rule", ORG_ROWS),
+    TableRule("automation_run", ORG_ROWS, append_only=True),
+    TableRule("automation_offer", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).

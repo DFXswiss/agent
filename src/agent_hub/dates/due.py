@@ -18,7 +18,9 @@ only the rows this step inserted go on. For each of them:
 - one audit row `task.due` `{day, notified}` of the hub on the task (`notified`: the number of rows written, 0 or 1).
 
 The row of `hub.task_due_day` is the record of "once" and the event a rule of section 8 consumes (WM-14: the trigger
-"a due day reached" reads the rows in the order of `at`, then `task_id`). Two runs at once insert each task and day
+"a due day reached" reads it through its audit row `task.due` of the same transaction, in the order of the audit
+chain, `agent_hub.automation.engine`; `at` is this job's clock taken before the insert, so its order is not the order
+of the commits). Two runs at once insert each task and day
 once - the second waits for the first's commit on the key and then inserts nothing -, and a run that ends with a
 crash rolls its step back whole, so the next run does that step again: every task is told exactly once per due day.
 

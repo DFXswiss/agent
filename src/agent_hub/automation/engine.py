@@ -71,7 +71,7 @@ from agent_hub.notifications import work
 from agent_hub.notifications.rules import new_id
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, RULE_RUN, TaskRow, audit
+from agent_hub.sessions.taskstate import HUB, RULE_RUN, TaskRow, audit, lock_task
 from agent_hub.tasks import fields, query
 from agent_hub.watchers import store as watchers
 
@@ -430,8 +430,7 @@ def _offer(  # noqa: PLR0917 - the parts of one run
     """The offer to start an agent (ADR-906 section 8): recorded on the task and told to the person who may start -
     the assignee where that person may write the task, else its owner - unless an offer is open already. It starts
     nothing."""
-    current = _task(connection, task.row.id)
-    held = current or task
+    held = task
     offered = None
     for person in (held.assignee, held.row.owner_id):
         if person is not None and rights.wg_access(connection, held.row.wg_id, person) == rights.WRITE:
@@ -480,17 +479,20 @@ def _act(  # noqa: PLR0917 - the parts of one run
             effects=effects,
         )  # fmt: skip
         changed = written is not None
+    else:
+        # the task's row before a watch or an offer, as the fields route's write takes it (`LOCK_ORDER` step 3)
+        lock_task(connection, task.row.id)
+    locked = cast(_Task, _task(connection, task.row.id))
     for action in rule.actions:
         kind = action["kind"]
         if kind == catalog.WATCH:
             person = _who(action["who"], event)
             if person is not None:
-                locked = _task(connection, task.row.id)
-                changed |= watchers.add(connection, cast(_Task, locked).row, person, watchers.RULE, actor=HUB, now=now)
+                changed |= watchers.add(connection, locked.row, person, watchers.RULE, actor=HUB, now=now)
         elif kind == catalog.NOTIFY:
-            told += _notify(connection, switches, rule, run, task, action["to"], event, now)
+            told += _notify(connection, switches, rule, run, locked, action["to"], event, now)
         elif kind == catalog.OFFER:
-            offered, more = _offer(connection, switches, rule, run, task, now)
+            offered, more = _offer(connection, switches, rule, run, locked, now)
             changed |= offered
             told += more
     if told:

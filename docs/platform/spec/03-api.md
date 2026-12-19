@@ -2693,6 +2693,53 @@ holds for a task with points, which the same request may give.
 `sprint.profile` (org scope, a member's, `ref` the sprint ID) holds `{name, goal?}`: a name of 1-60 characters on one
 line and a goal of 1-1000 characters; the hub never reads it.
 
+#### 4.6.15 Automation rules (WM-14, ADR-906 §8)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`), the event kind `rule.profile` is refused like a kind the hub does not have, and the job
+`automation.rules` writes nothing.
+Reading needs org:member; saving and archiving a rule org:admin with write (ADR-906, open decision D-906-2).
+The routes of a task are for the members of its workgroup: a support person gets `404` on the reads and `403` on the
+answer (ADR-906 §12, invariant 16).
+The contracts are `contracts/changes/WM-14.md`.
+
+- Endpoint: `GET /v1/orgs/{org}/rule-catalog`
+  - Right: org:member
+  - Body / response: → `{catalog}`: the triggers, the fields of `field_changed`, the actions, the fields of an action `field`, the recipients of `notify`, the values of the condition `actor`, the most actions of a rule and the three rules the order names, ready to save (`templates`)
+- Endpoint: `GET /v1/orgs/{org}/rules`
+  - Right: org:member
+  - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
+  - Right: org:member
+  - Body / response: → `{rule}`: `automation_rule {rule_id, org_id, topic_id, trigger, condition, actions, state, version, saved_by, saved_at, created_by, created_at, archived_by, archived_at}`
+- Endpoint: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Right: org:admin (write)
+  - Body / response: `{topic_id, trigger, condition, actions, enabled}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
+    The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
+    The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+- Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Right: org:admin (write)
+  - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
+- Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Right: org:member
+  - Body / response: `?before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks the caller reads, newest first (`automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`); `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+- Endpoint: `GET /v1/tasks/{task}/rule-runs`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first
+- Endpoint: `GET /v1/tasks/{task}/offers`
+  - Right: task:read
+  - Body / response: `?before=&limit=` → `{offers:[automation_offer], next_before}`: the offers to start an agent on the task, newest first (default 20)
+- Endpoint: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Right: task:write
+  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered offer); the hub starts nothing
+
+A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
+`task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`, and a close of a rule has `by` `hub`.
+The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
+`rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
+one line and a description of 1-2000 characters; the hub never reads it.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -3024,6 +3071,16 @@ The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who ma
   - `ref`: `<by>:<started|completed>:<sprint>`
   - `detail`: `{by, state, sprint_id}`
   - Preference key: `sprint`
+- Kind: `task.agent_offer` (WM-14, §4.6.15)
+  - To: the person who may start an agent on the task a rule offered it for: its assignee where that person may write the task, else its owner
+  - `ref`: `<rule>:<offer>`
+  - `detail`: `{rule_id, offer_id}`
+  - Preference key: `offer`
+- Kind: `automation.notice` (WM-14, §4.6.15)
+  - To: whom a rule's action `notify` names - the assignee, the reporter, the watchers, the person of the trigger or one person - who reads the task
+  - `ref`: `<rule>:<run>`
+  - `detail`: `{rule_id, run_id}`
+  - Preference key: `rule`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.

@@ -2239,6 +2239,12 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/resolutions/{resolution}` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/archive` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/resolutions/{resolution}/unarchive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/rule-catalog` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/rules` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/rules/{rule}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/rules/{rule}` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/rules/{rule}/archive` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/session-starts` | browser | plain | violation [V12](#v12) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
 | PUT | `/v1/orgs/{org}/sprints/{sprint}` | browser | plain | violation [V31](#v31) |
@@ -2337,6 +2343,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/logs/{object}` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/offers` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/offers/{offer}/answer` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/rule-runs` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | violation [V25](#v25) |
 | POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M58](#m58) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
