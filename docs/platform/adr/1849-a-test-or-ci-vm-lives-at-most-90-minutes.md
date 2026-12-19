@@ -38,7 +38,8 @@ The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its
 
 - Activation: once every device of the environment runs a runner of this release (the runner version does not rise, so a device with an older runner would ignore the field), one line of the switch for the environment in `src/agent_hub/features.json`, released like any change.
   The switch ships off in DEV, STG, PRD and local.
-- Compatibility: an older hub names no field, so a new runner keeps its behaviour of before; the result's `lifetime` and the reason `lifetime` appear only while the bound applies.
+- Compatibility: an older hub names no field, so a new runner keeps its behaviour of before; the result's `lifetime` and the reason `lifetime` appear only while the bound applies, and only for a guest with the contract change `ADR-1849` (`src/agent_guest/contract_changes/ADR-1849.json`, `guest_features.RUN_LIFETIME`): an older guest gets the result without `lifetime` and the reason null.
+  The web app (`chat/testrun.ts`, `ci/checks.ts`) and the CLI (`agent_platform.testruns`) read the new values.
 - Rollback: the switch off; the runs that started with a bound keep it, the next ones have none.
 
 ## Limits

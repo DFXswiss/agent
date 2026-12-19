@@ -43,6 +43,7 @@
   "reason.archive_missing": "the head archive was missing",
   "reason.checks_unavailable": "checks are switched off on the device",
   "reason.other": "another reason",
+  "reason.lifetime": "the VM's lifetime of 90 minutes ended",
   "reason": "Reason: {reason}",
   "exit": "Exit code {code}",
   "none": "–",

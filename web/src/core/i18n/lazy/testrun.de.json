@@ -20,6 +20,7 @@
   "reason.vault_helper": "das Arbeits-Image der VM kann keine Tresor-Einträge ablegen",
   "reason.vault_refused": "ein Tresor-Eintrag wurde abgelehnt",
   "reason.device_failed": "Gerät ausgefallen oder Runner unter der Mindestversion",
+  "reason.lifetime": "die Lebensdauer der VM von 90 Minuten war um",
   "reason": "Grund: {reason}",
   "exit": "Exit-Code {code}",
   "duration": "{seconds} s",

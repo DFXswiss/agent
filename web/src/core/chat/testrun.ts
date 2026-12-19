@@ -17,6 +17,7 @@ import {
   COMMAND_MEASURES,
   type CommandMeasures,
   count,
+  flag,
   type LogRef,
   logRef,
   matches,
@@ -51,6 +52,7 @@ export const TEST_REASONS = [
   'cancelled',
   'vault_helper',
   'vault_refused',
+  'lifetime',
 ] as const;
 export type TestReason = (typeof TEST_REASONS)[number];
 
@@ -77,6 +79,17 @@ export interface TestRunResult {
   readonly reason: TestReason | null;
   /** The declared need, the size and the reason (optional, ADR-390). */
   readonly resources?: WorkvmResources;
+  /** The hard lifetime of the run's VM while the hub names one (optional, ADR-1849). */
+  readonly lifetime?: TestRunLifetime;
+}
+
+/** `test_run_lifetime` (ADR-1849): the bound from the VM's allocation, its deadline, whether it ended the run and
+ * whether the VM's deletion is confirmed. */
+export interface TestRunLifetime {
+  readonly limit_seconds: number;
+  readonly deadline_at: string;
+  readonly reached: boolean;
+  readonly cleanup: 'deleted' | 'pending';
 }
 
 /** `body_test_run`: the result fields plus the run's parameters and times; `command` is the program name only since
@@ -103,7 +116,16 @@ const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
   errors: nullable(count),
 };
 
-const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail'>, Check>> = {
+const LIFETIME_SHAPE: Readonly<Record<keyof TestRunLifetime, Check>> = {
+  limit_seconds: integer(180, 5400),
+  deadline_at: time,
+  reached: flag,
+  cleanup: oneOf('deleted', 'pending'),
+};
+
+const lifetime: Check = (value) => matches(value, LIFETIME_SHAPE);
+
+const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail' | 'lifetime'>, Check>> = {
   run_id: pattern(/^tr-[0-9a-f]{12}$/),
   state: oneOf(...TEST_STATES),
   exit_code: nullable(integer(0, 255)),
@@ -114,7 +136,7 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | '
   reason: nullable(oneOf(...TEST_REASONS)),
 };
 
-const OPTIONAL = { resources, tail: text(8192) };
+const OPTIONAL = { resources, tail: text(8192), lifetime };
 
 const PACKAGE_FIELDS = ['cpus', 'memory_mib', 'disk_gib'] as const;
 const RUN_OPTIONAL = {
@@ -128,7 +150,10 @@ const RUN_OPTIONAL = {
 
 const RUN_SHAPE: Readonly<
   Record<
-    Exclude<keyof TestRun, 'resources' | 'tail' | keyof CommandMeasures | 'size' | (typeof PACKAGE_FIELDS)[number]>,
+    Exclude<
+      keyof TestRun,
+      'resources' | 'tail' | 'lifetime' | keyof CommandMeasures | 'size' | (typeof PACKAGE_FIELDS)[number]
+    >,
     Check
   >
 > = {

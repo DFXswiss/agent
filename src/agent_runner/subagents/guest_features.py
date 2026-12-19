@@ -489,6 +489,9 @@ ADR-072 addendum 2026-12-12) and refuses an order without it (`contexts.checkpoi
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 
+RUN_LIFETIME = Change("ADR-1849")
+"""The guest change that knows `lifetime` in the result of `test.run` and its reason `lifetime` (ADR-1849)."""
+
 MAC_BOOKING = Change("ADR-1106")
 """The guest change that knows the scope `workgroup` of a dedicated Mac of a workgroup's booking (ADR-1106) in the
 result of `mac.request` and in `workvm_status` with `target: "mac"`."""

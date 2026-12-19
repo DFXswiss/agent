@@ -102,6 +102,7 @@ from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents.guest_features import RUN_LIFETIME, current_guest
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
@@ -480,7 +481,19 @@ class TestRuns:
                         outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active, life)))
-        return run.result
+        return await self._for_guest(session, run.result)
+
+    async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
+        """The result as the session's guest knows it: a guest before `RUN_LIFETIME` gets no `lifetime` and the reason
+        null for `lifetime` (its contracts know neither, ADR-1849); the row and the event keep both."""
+        if "lifetime" not in result and result.get("reason") != lifetime.REASON:
+            return result
+        if await current_guest(self.workvms.deps.db, session.vm_id, RUN_LIFETIME):
+            return result
+        older = {key: value for key, value in result.items() if key != "lifetime"}
+        if older.get("reason") == lifetime.REASON:
+            older["reason"] = None
+        return older
 
     async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
         """The vault items of the run (ADR-904 stage S1c), checked before any VM is used and asked from the hub without
