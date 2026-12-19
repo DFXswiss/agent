@@ -148,7 +148,7 @@ class Bench:
         headers: dict[str, str] | None = None,
         checked: bool = True,
     ) -> httpx.Response:
-        """A device request as `deploy_hub.hub_call` sends it (ADR-849 section 3.6); the `signed_*` options sign
+        """A device request as the device's hub client sends it (ADR-849 section 3.6); the `signed_*` options sign
         another path, target or body than the one sent."""
         when = time or second_time(self.hub.clock())
         once = nonce or secrets.token_hex(16)

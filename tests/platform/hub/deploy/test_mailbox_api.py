@@ -6,7 +6,7 @@ the hub); a member who reads the workgroup stores a signature and reads the entr
 idempotent repeats and conflicts, the hub's checks of an entry, every refusal of the device authentication (missing
 headers, forms, unknown and retired targets, clock skew, another target's key or path, another body, a replayed
 nonce), foreign workgroups, the rate limits, the audit without any text, and the exact requests of the shared vectors
-(`contracts/vectors/deploy-mailbox.json`), which are what the hub client of the receiving device's gate sends.
+(`contracts/vectors/deploy-mailbox.json`), which are what the device's hub client sends.
 """
 
 from __future__ import annotations
