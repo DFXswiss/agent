@@ -20,7 +20,7 @@ from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls import reader
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.dfx_app.support import FULL
+from tests.platform.hub.dfx_app.support import FULL, PRD
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the reader tests' fixtures
     NAME,
     ORG,
@@ -89,6 +89,7 @@ def test_the_reader_feeds_core_repo_and_core_pull_through_the_one_app(
         identity_file.load(),
         repos=SCOPE,
         tenant=ORG,
+        origin=PRD,
         transport=httpx.MockTransport(github.handle),
         clock=scene.now,
         api_url="https://api.github.test",

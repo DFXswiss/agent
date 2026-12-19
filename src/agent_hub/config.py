@@ -908,6 +908,7 @@ def load_config(
     if unknown:
         raise ConfigError(f"{unknown[0]} is not a hub setting")
     public = parse_public_url(_require(environ, PUBLIC_URL))
+    _production_only(environ, public.origin)
     try:
         database = parse_connection_string(_require(environ, DATABASE))
     except ConnectionStringError:
@@ -1007,6 +1008,14 @@ def _github_app(environ: Mapping[str, str]) -> AppCredentials | None:
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
     return credentials(environ)
+
+
+def _production_only(environ: Mapping[str, str], origin: str) -> None:
+    """Real DFX access only on the production hub, checked before any credential is parsed (ADR-1759 section 0,
+    `agent_hub.dfx_app.boundary`). Imported here: the package imports the names and `ConfigError` of this module."""
+    from agent_hub.dfx_app import boundary  # noqa: PLC0415
+
+    boundary.require(environ, origin)
 
 
 def _dfx_app(environ: Mapping[str, str]) -> DfxAppDelivery | None:

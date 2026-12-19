@@ -2,9 +2,11 @@
 
 `dfx_app.json` next to this module is the only place that names the App the hub acts as for DFX: its ID (6080269),
 slug (`dfx-agent`) and owner, the account its installation must belong to, the names of the approval check that only
-the approval role may write (`approval_names`, ADR-871), and every operation the hub may mint a token for with its
-role and its exact permissions. No setting of the environment names or widens any of it; the environment holds only
-the installation's ID and the hub's own key (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
+the approval role may write (`approval_names`, ADR-871), the one public origin of the production hub that alone may
+hold real DFX access (`production_origin`, ADR-1759 section 0: DEV, STG and every local hub never do), and every
+operation the hub may mint a token for with its role and its exact permissions. No setting of the environment names or
+widens any of it; the environment holds only the installation's ID and where the hub's own key comes from
+(`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 
 `load` refuses every form error and every breach of the least-privilege rules (`IdentityInvalid`):
 
@@ -15,7 +17,10 @@ the installation's ID and the hub's own key (`agent_hub.config`, `AGENT_HUB_DFX_
   (approval forgery, ADR-871);
 - a writer that writes more than `WRITER_WRITES` (contents, pull requests and, for a merge that changes workflows,
   workflows), and a writer operation that is not `protected` or a protected operation of another role: every ref
-  update of the hub is a protected merge that carries its own authorization (`provider.Authorization`).
+  update of the hub is a merge of the merge executor, which pins the head itself; a client of the provider carries its
+  own authorization (`provider.Authorization`), and the executor's writer, which takes a token of exactly its scope
+  instead (`tokens.HubTokens`, ADR-1759 section 4), sends the pinned head as GitHub's expected head SHA;
+- a `production_origin` that is not one `https://` origin without path.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ _NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:[._][a-z0-9]+)*")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,33}")
 _LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 _CHECK_RE = re.compile(r"[ -~]{1,100}")
+_ORIGIN_RE = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 
 
 class IdentityInvalid(ValueError):
@@ -73,10 +79,7 @@ class Identity:
     account: str
     approval_names: frozenset[str]
     operations: Mapping[str, Operation]
-
-    def of_role(self, role: str) -> frozenset[str]:
-        """The names of the operations of `role`."""
-        return frozenset(name for name, operation in self.operations.items() if operation.role == role)
+    production_origin: str = ""
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -143,7 +146,9 @@ def _operation(name: str, value: object) -> Operation:
 def parse(document: object) -> Identity:
     """Validate a decoded `dfx_app.json` (module docstring)."""
     top = _keys(
-        document, "the file", frozenset({"schema", "app", "installation_account", "approval_names", "operations"})
+        document,
+        "the file",
+        frozenset({"schema", "app", "installation_account", "production_origin", "approval_names", "operations"}),
     )
     if top["schema"] != SCHEMA:
         raise IdentityInvalid(f"schema must be {SCHEMA}")
@@ -163,6 +168,7 @@ def parse(document: object) -> Identity:
         account=_text(top["installation_account"], "installation_account", _LOGIN_RE),
         approval_names=frozenset(_text(name, "approval_names", _CHECK_RE) for name in names),
         operations=MappingProxyType({name: _operation(name, value) for name, value in sorted(operations.items())}),
+        production_origin=_text(top["production_origin"], "production_origin", _ORIGIN_RE),
     )
 
 

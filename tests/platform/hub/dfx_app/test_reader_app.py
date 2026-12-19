@@ -191,3 +191,62 @@ def test_the_adapter_shows_no_token(app: ReaderApp, github: GitHub) -> None:
     tokens = {call.authorization.removeprefix("Bearer ") for call in github.requests()}
     shown = repr(app) + repr(vars(app))
     assert not any(token in shown for token in tokens)
+
+
+def test_the_status_is_ok_with_its_period_while_the_guard_admits(app: ReaderApp) -> None:
+    assert app.status() == {"reader": "ok", "reconcile_seconds": 60}
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ((502, {"message": "Bad Gateway"}, {}), "unavailable"),
+        ((200, [1, 2], {}), "invalid_answer"),
+        ((200, {"errors": [{"type": "NOT_FOUND", "message": "no repository"}]}, {}), "not_found"),
+        ((200, {"errors": [{"type": "FORBIDDEN", "message": "no"}]}, {}), "forbidden"),
+        ((200, {"something": "else"}, {}), "invalid_answer"),
+    ],
+)
+def test_each_failed_query_is_the_readers_error(
+    app: ReaderApp, github: GitHub, answer: tuple[int, object, dict[str, str]], code: str
+) -> None:
+    github.answers[("POST", "/graphql")] = answer
+    with pytest.raises(GitHubAppError) as raised:
+        _run(app.graphql(QUERY, {"owner": "DFXswiss", "name": "agent"}))
+    assert raised.value.code == code
+
+
+def test_a_query_answer_without_rate_limit_is_taken_as_it_is(app: ReaderApp, github: GitHub) -> None:
+    github.answers[("POST", "/graphql")] = (200, {"data": {"repository": {"id": "R_9"}}}, {})
+    answer = _run(app.graphql(QUERY, {"owner": "DFXswiss", "name": "agent"}))
+    assert answer.data == {"repository": {"id": "R_9"}}  # type: ignore[attr-defined]
+    assert app.guard.remaining is None
+
+
+def test_each_failed_rest_read_is_the_readers_error(app: ReaderApp, github: GitHub) -> None:
+    with pytest.raises(ValueError, match="carries no query"):
+        _run(app.rest("/repos/DFXswiss/agent/pulls?state=open"))
+    github.answers[("GET", "/repos/DFXswiss/agent/pulls/9")] = (404, {"message": "Not Found"}, {})
+    with pytest.raises(GitHubAppError) as raised:
+        _run(app.rest("/repos/DFXswiss/agent/pulls/9"))
+    assert (raised.value.code, raised.value.message) == ("not_found", "Not Found")
+    github.answers[("GET", "/repos/DFXswiss/agent/pulls/10")] = (200, b"<html>not json</html>", {})
+    with pytest.raises(GitHubAppError) as raised:
+        _run(app.rest("/repos/DFXswiss/agent/pulls/10"))
+    assert raised.value.code == "invalid_answer"
+
+
+def test_the_kept_answers_drop_the_oldest_beyond_their_bound(
+    app: ReaderApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_hub.dfx_app import reader_app  # noqa: PLC0415
+
+    monkeypatch.setattr(reader_app, "ETAGS_MAX", 1)
+    for number in (1, 2):
+        github.answers[("GET", f"/repos/DFXswiss/agent/pulls/{number}")] = (
+            200,
+            {"n": number},
+            {"etag": f'W/"{number}"'},
+        )
+        _run(app.rest(f"/repos/DFXswiss/agent/pulls/{number}"))
+    assert [key[0] for key in app.etags] == ["/repos/DFXswiss/agent/pulls/2"]

@@ -22,8 +22,8 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.dfx_app import boundary, socket_key
 from agent_hub.dfx_app import identity as identity_file
-from agent_hub.dfx_app import socket_key
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppError, DfxAppProvider, RoleView
 from agent_hub.pulls import core_repos
 
@@ -61,10 +61,14 @@ def _reader_key(config: Any) -> rsa.RSAPrivateKey | None:
 
 def build(config: Any, *, fetch: Fetch = socket_key.fetch, **options: Any) -> DfxAppProvider | None:
     """The provider of `config` (module docstring), or None without the App's settings; `DfxAppError` with the
-    delivery's code when the socket does not hand over a valid key, or `key_reused`."""
+    delivery's code when the socket does not hand over a valid key, `key_reused`, or `environment_refused` before
+    any read on a hub that is not the production hub (ADR-1759 section 0)."""
     delivery = config.dfx_app
     if delivery is None or config.core_repos_org is None:
         return None
+    if not boundary.production(config.public.origin):
+        # real DFX access only on the production hub (ADR-1759 section 0): no socket is read anywhere else
+        raise DfxAppError("environment_refused")
     key = fetch(delivery.socket)
     reader = _reader_key(config)
     if reader is not None and reader.public_key().public_numbers() == key.public_key().public_numbers():
@@ -74,6 +78,7 @@ def build(config: Any, *, fetch: Fetch = socket_key.fetch, **options: Any) -> Df
         identity_file.load(),
         repos=scope(config),
         tenant=config.core_repos_org,
+        origin=config.public.origin,
         **options,
     )
 

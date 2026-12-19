@@ -22,6 +22,9 @@ from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 
 APP_ID = 6080269
+PRD = "https://agent.dfx.swiss"
+"""The production hub's origin: the only one a provider is built for (ADR-1759 section 0). The double behind it is
+inert; no test reaches GitHub."""
 INSTALLATION = 4242
 TENANT = "01a20964-2442-7c23-b94c-000000000001"
 OTHER_TENANT = "01a20964-2442-7c23-b94c-000000000002"
@@ -128,6 +131,8 @@ class GitHub:
             status, answer = self._token(body or {})
             return httpx.Response(status, json=answer)
         status, answer, headers = self.answers.get((request.method, path), (200, {}, {}))
+        if isinstance(answer, bytes):
+            return httpx.Response(status, content=answer, headers=headers)
         return httpx.Response(status, json=answer, headers=headers)
 
     def requests(self) -> list[Call]:
@@ -144,6 +149,7 @@ def provider(github: GitHub, key: rsa.RSAPrivateKey, *, repos: tuple[str, ...] =
         identity_file.load(),
         repos=repos,
         tenant=TENANT,
+        origin=PRD,
         transport=httpx.MockTransport(github.handler),
         clock=lambda: github.clock[0],
     )
