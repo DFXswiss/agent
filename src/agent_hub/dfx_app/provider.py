@@ -409,6 +409,25 @@ class DfxAppProvider:
     def _client(
         self, role: str, name: str, repo: str, *, tenant: str, authorization: Authorization | None
     ) -> ScopedClient:
+        operation, canonical = self._scope(role, name, repo, tenant)
+        if operation.protected:
+            if authorization is None:
+                raise DfxAppError("authorization_missing")
+            if authorization.repo.lower() != canonical.lower():
+                raise DfxAppError("authorization_mismatch")
+        key = self._grant(operation, canonical, tenant)
+        return ScopedClient(self, operation, canonical, key, authorization)
+
+    def writer_token(self, name: str, repo: str) -> tuple[str, TokenKey]:
+        """A token of the writer's operation `name` for one core repository, for the hub's own merge writer
+        (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7): only the role `writer`, only the DFX tenant, with
+        every check of `RoleView.client` but the client's own path rules, which the merge executor's writer keeps
+        itself (the pinned head as GitHub's expected head SHA, ADR-1660). Never offered to another role."""
+        operation, canonical = self._scope("writer", name, repo, self.tenant)
+        key = self._grant(operation, canonical, self.tenant)
+        return self._token(key, canonical, operation.permissions), key
+
+    def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
         if operation is None:
             raise DfxAppError("unknown_operation")
@@ -419,11 +438,9 @@ class DfxAppProvider:
         canonical = self.repos.get(repo.lower())
         if canonical is None:
             raise DfxAppError("repo_outside_scope")
-        if operation.protected:
-            if authorization is None:
-                raise DfxAppError("authorization_missing")
-            if authorization.repo.lower() != canonical.lower():
-                raise DfxAppError("authorization_mismatch")
+        return operation, canonical
+
+    def _grant(self, operation: Operation, canonical: str, tenant: str) -> TokenKey:
         verified = self._fresh()
         for permission, level in operation.permissions.items():
             if LEVELS.get(verified.permissions.get(permission, ""), 0) < LEVELS[level]:
@@ -437,7 +454,7 @@ class DfxAppProvider:
             tuple(sorted(operation.permissions.items())),
         )
         self._token(key, canonical, operation.permissions)
-        return ScopedClient(self, operation, canonical, key, authorization)
+        return key
 
     def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
         with self._lock:
@@ -486,6 +503,13 @@ class DfxAppProvider:
     def _drop(self, key: TokenKey) -> None:
         with self._lock:
             self._tokens.pop(key, None)
+
+    def drop_if(self, key: TokenKey, token: str) -> None:
+        """Forget the token of `key` GitHub refused (`401`), only while it is still the kept one."""
+        with self._lock:
+            kept = self._tokens.get(key)
+            if kept is not None and kept.value == token:
+                del self._tokens[key]
 
 
 def _expires(value: object) -> float | None:

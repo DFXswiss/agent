@@ -30,6 +30,15 @@
         "pull_requests": "write"
       }
     },
+    "merge.read": {
+      "role": "writer",
+      "graphql": true,
+      "protected": true,
+      "permissions": {
+        "metadata": "read",
+        "pull_requests": "read"
+      }
+    },
     "merge.workflows": {
       "role": "writer",
       "graphql": true,
