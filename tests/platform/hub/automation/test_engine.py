@@ -111,11 +111,14 @@ def test_rights_removed_between_save_and_run_act_on_nothing_and_judge_nothing(de
     task = capture(desk)
     judged: list[Any] = []
     original = engine._matches
-    try:
-        engine._matches = lambda *args: judged.append(args) or original(*args)  # type: ignore[assignment]
+
+    def matches(*args: Any) -> bool:
+        judged.append(args)
+        return original(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(engine, "_matches", matches)
         run(desk)
-    finally:
-        engine._matches = original  # type: ignore[assignment]
     assert runs(desk, task) == [(saved, "no_access", 0)]
     assert task_row(desk, task)["urgency"] == "normal"
     assert judged == []

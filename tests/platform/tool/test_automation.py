@@ -116,7 +116,7 @@ def test_save_from_options_seals_the_name_and_sends_codes_only(monkeypatch: pyte
 
 def test_save_from_a_template_of_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     _events(monkeypatch, [])
-    template = {"template": "pull_merged_task_done", "rule": dict(catalog.TEMPLATES[1]["rule"])}
+    template: dict[str, Any] = {"template": "pull_merged_task_done", "rule": catalog.TEMPLATES[1]["rule"]}
     hub = Hub(
         {
             "GET /v1/orgs/": {"catalog": {"templates": [template]}},

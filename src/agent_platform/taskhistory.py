@@ -144,8 +144,9 @@ class Join:
             "actor": self.name_of(person),
             "by_agent": kind in AGENT_ACTORS or isinstance(row.get("agent_id"), str),
         }
-        detail = row.get("detail")
-        rule = detail.get("rule_id") if isinstance(detail, dict) else None
+        given = row.get("detail")
+        detail: Mapping[str, Any] = given if isinstance(given, dict) else {}
+        rule = detail.get("rule_id")
         if isinstance(rule, str):
             # a change an automation rule made (ADR-906 section 8, WM-14): the hub is the actor, the rule and its run
             # name it; its name is the sealed `rule.profile` (`agent-platform automation show`)

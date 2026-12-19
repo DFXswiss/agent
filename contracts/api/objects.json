@@ -11752,10 +11752,16 @@
               ]
             },
             "value": {
-              "type": [
-                "string",
-                "integer",
-                "null"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
               ]
             }
           },

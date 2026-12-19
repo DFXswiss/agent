@@ -43,7 +43,7 @@ def _seed(desk: Desk, topic: str, saved: str, template: str) -> list[str]:
     the tasks, `OFFERS` offers; the IDs of some tasks."""
     scene, now = desk.scene, desk.hub.clock()
     with desk.hub.pool.connection() as connection:
-        database = connection.execute("SELECT current_database()").fetchone()[0]  # type: ignore[index]
+        database = connection.execute("SELECT current_database()").fetchone()[0]
     # as the superuser of the test server, which owns the tables, with the triggers off (as the volume scene copies its
     # rows, `tests/platform/hub/volume/scene.py`): each task gets the number and the rank its triggers would give it,
     # and the organization's counters move past them, so every later task is numbered and ranked after them

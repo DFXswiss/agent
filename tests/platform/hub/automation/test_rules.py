@@ -248,9 +248,10 @@ def test_switched_off_every_route_and_the_kind_are_unknown(desk: Desk) -> None:
         ("GET", "/v1/tasks/{task}/offers"),
         ("POST", "/v1/tasks/{task}/offers/{offer}/answer"),
     )
+    bodies: tuple[dict[str, Any] | None, ...] = (None, {})
     for method, template in routes:
         path = template.format(**values)
-        for body in (None, {}):
+        for body in bodies:
             found = scene.admin.browser.request(method, path, json=body, **OFF)
             never = scene.admin.browser.request(method, path.replace("/v1/", "/v1/nope-", 1), json=body, **OFF)
             assert (found.status_code, found.content) == (never.status_code, never.content), (method, path)
