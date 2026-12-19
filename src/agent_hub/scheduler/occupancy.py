@@ -17,7 +17,8 @@ transaction (`counts`):
 - every placed test run that runs on the device while its lease lives (`hub.run_placement` `running`, ADR-1776; an
   attempt nobody reports on any more counts no longer, like an open grant whose lease ran out): the hub places a run's
   VM by itself, so it counts on the device it runs on; before its start its ticket's open grant counts it there (the
-  `hub.work_start` rows above), which its source renews with every ask, also while it streams the workspace.
+  `hub.work_start` rows above), which its source renews for one attempt lease with every ask, also while it streams
+  the workspace.
 
 Work VMs and the CI VMs of a session start on the session's device (ADR-059 decision 11, a required affinity): they
 are part of their session's unit and never placed by the hub on their own, so they count through it.
