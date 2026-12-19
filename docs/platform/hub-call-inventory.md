@@ -26,10 +26,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 569 rows (route and method, the five WebSockets included, recounted by #1807 from the route table of this file after its merge of `develop` 31afe6b9, after the counts of #1745 had gone stale on `develop` 4b769d04, and three rows added by #1828), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 121 rows - 80 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 41 held (four of them, `GET /v1/device/pull`, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 123 rows - 80 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 43 held (four of them, `GET /v1/device/pull`, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
-- Not measured: 319 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M61](#m61), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` are not measured; the counts above include the three rows.
+- Not measured: 317 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M61](#m61), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Since #1673: `GET /v1/me` and `POST /v1/tasks/{task}/model-consent` hold as [M58](#m58), measured in the tests of [V25](#v25) (two rows more held and two fewer not measured than the counts above say); #1673 repairs V25 on a work VM, and V25 stays a violation until a run of CI measures it within the bound.
@@ -1787,6 +1787,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - With `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks; three statements before the page, as V47 names them): p95 15.6 ms, slowest 18.3 ms; 200 requests each, 0 of 600 over 100 ms.
 - Measured: by #1828 at its head a438345 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 
+### M62
+
+- Calls: the pages of the one entry "Pull Requests" (ADR-1516 section 5), `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}`, both `index.html` of the build from `SPA_ROUTES`.
+- 200 requests per path after 20 not counted, two runs: `/pulls/repos` 0.6 and 0.6 ms slowest, `/pulls/repos/{owner}/{name}` 0.5 and 0.5 ms; p99 0.5 ms, medians 0.3 ms; 0 of 800 over 100 ms.
+- Each request reads `index.html` of the build; no statement.
+- Measured: 2026-12-19 by #1828 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 2 cores.
+
 ### M60
 
 - Calls: the two routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19; no device route, KONZEPT E-88), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,400 over 100 ms.
@@ -2045,8 +2052,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls/obligations` | anon | plain | not measured |
 | GET | `/o/{org}/pulls/people` | anon | plain | not measured |
-| GET | `/o/{org}/pulls/repos` | anon | plain | not measured |
-| GET | `/o/{org}/pulls/repos/{owner}/{name}` | anon | plain | not measured |
+| GET | `/o/{org}/pulls/repos` | anon | plain | holds [M62](#m62) |
+| GET | `/o/{org}/pulls/repos/{owner}/{name}` | anon | plain | holds [M62](#m62) |
 | GET | `/o/{org}/repos` | anon | plain | open, section 5 |
 | GET | `/o/{org}/repos/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/repos/{former}` | anon | plain | not measured |
