@@ -99,12 +99,18 @@ class TokenSource(Protocol):
     """The hub's shared credential provider of the one GitHub App of DFX Agent (the owner's decision of 2026-12-19,
     task #2218): a short-lived installation token limited to exactly one repository (`owner/name`, lower case) and
     exactly the named repository permissions - never an installation-wide token or a token with other permissions,
-    also not as a fallback. `token` raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token
-    GitHub refused (`401`), so the next `token` exchanges a new one for the same scope."""
+    also not as a fallback, and only for the organization that asked (`org`, the request's `Pinned.org`): a token for
+    another organization than the one whose installation the provider holds is refused (ADR-1759 section 1). `token`
+    raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token GitHub refused (`401`), so the
+    next `token` exchanges a new one for the same scope. `ready` tells from memory alone - no socket, network or
+    database read - whether a token can be given now; the writer is available only while it is, so the executor
+    claims nothing before (ADR-1759 section 7)."""
 
-    def token(self, repo: str, permissions: Mapping[str, str]) -> str: ...
+    def ready(self) -> bool: ...
 
-    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None: ...
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str: ...
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None: ...
 
 
 class Unassessed:

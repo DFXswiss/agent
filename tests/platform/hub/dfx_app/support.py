@@ -22,6 +22,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 
 APP_ID = 6080269
@@ -166,17 +167,24 @@ class GitHub:
         return [call for call in self.calls if call.path.endswith("/access_tokens")]
 
 
+OURS = Binding(INSTALLATION, ACCOUNT_ID)
+"""The first organization's choice: the double's installation on its account."""
+THEIRS = Binding(OTHER_INSTALLATION, OTHER_ACCOUNT_ID)
+"""The second organization's choice (`other_org`)."""
+
+
 @dataclass
 class Bindings:
-    """The organizations that hold the App in a company record (`agent_hub.dfx_app.binding`), as a test sets them; the
-    database form is tested in `tests/platform/hub/github/test_dfx_app_binding.py`."""
+    """The organizations that hold the App in a company record and the installation each chose there
+    (`agent_hub.dfx_app.binding`), as a test sets them; the database form is tested in
+    `tests/platform/hub/github/test_dfx_app_binding.py`."""
 
-    bound: set[tuple[str, int]] = field(default_factory=lambda: {(TENANT, APP_ID)})
+    bound: dict[tuple[str, int], Binding] = field(default_factory=lambda: {(TENANT, APP_ID): OURS})
     asked: list[tuple[str, int]] = field(default_factory=list)
 
-    def __call__(self, org_id: str, app_id: int) -> bool:
+    def __call__(self, org_id: str, app_id: int) -> Binding | None:
         self.asked.append((org_id, app_id))
-        return (org_id, app_id) in self.bound
+        return self.bound.get((org_id, app_id))
 
 
 def other_org() -> GitHub:
@@ -196,7 +204,7 @@ def provider(
     key: rsa.RSAPrivateKey,
     *,
     tenant: str = TENANT,
-    binding: Callable[[str, int], bool] | None = None,
+    binding: Callable[[str, int], Binding | None] | None = None,
 ) -> DfxAppProvider:
     return DfxAppProvider(
         DfxAppCredentials(github.installation_id, key),

@@ -90,12 +90,12 @@ def test_a_client_whose_binding_went_stale_verifies_again_before_a_new_token(
 
 def test_the_writers_token_after_a_refusal_is_refused_too(made: DfxAppProvider, github: GitHub) -> None:
     hub_tokens = HubTokens(lambda: made)
-    hub_tokens.token("DFXswiss/agent", WRITE)
+    hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     github.app["slug"] = "other"
     with pytest.raises(DfxAppError):
         made.verify()
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/agent", WRITE)
+        hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "identity_mismatch"
 
 
@@ -265,20 +265,20 @@ def test_an_identity_file_over_64_kib_is_refused(tmp_path: Path) -> None:
 
 def test_drop_ignores_a_refused_scope_and_a_token_that_is_no_longer_kept(made: DfxAppProvider, github: GitHub) -> None:
     hub_tokens = HubTokens(lambda: made)
-    first = hub_tokens.token("DFXswiss/agent", WRITE)
-    hub_tokens.drop("someone-else/agent", WRITE, first)
+    first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
+    hub_tokens.drop("someone-else/agent", WRITE, first, org=TENANT)
     with pytest.raises(TokenUnavailable):
-        hub_tokens.drop("DFXswiss/agent", {"metadata": "read"}, first)
-    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "q" * 40)
-    assert hub_tokens.token("DFXswiss/agent", WRITE) == first
+        hub_tokens.drop("DFXswiss/agent", {"metadata": "read"}, first, org=TENANT)
+    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "q" * 40, org=TENANT)
+    assert hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT) == first
     assert len(github.mints()) == 1
 
 
 def test_drop_leaves_the_tokens_of_other_roles_alone(made: DfxAppProvider, github: GitHub) -> None:
     hub_tokens = HubTokens(lambda: made)
     made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
-    first = hub_tokens.token("DFXswiss/agent", WRITE)
-    hub_tokens.drop("DFXswiss/agent", WRITE, first)
+    first = hub_tokens.token("DFXswiss/agent", WRITE, org=TENANT)
+    hub_tokens.drop("DFXswiss/agent", WRITE, first, org=TENANT)
     assert {key.role for key in made.kept_keys()} == {"reader"}
 
 
@@ -296,7 +296,7 @@ def test_install_reads_nothing_and_builds_no_provider(key: rsa.RSAPrivateKey) ->
     assert isinstance(installed, HubTokens)
     assert shared.current() is None
     with pytest.raises(TokenUnavailable) as raised:
-        installed.token("DFXswiss/agent", WRITE)
+        installed.token("DFXswiss/agent", WRITE, org=TENANT)
     assert raised.value.code == "not_configured"
 
 

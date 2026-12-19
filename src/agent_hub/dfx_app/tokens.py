@@ -3,19 +3,24 @@
 The integration contract of the merge executor's writer (`agent_hub.merging.github_writer.AppWriter`, its
 `merging.policy.TokenSource`):
 
-- `HubTokens.token(repo, permissions) -> str`: a short-lived installation token of App 6080269 for exactly one
-  repository (`owner/name`, any case) of the configured installation's account, only one selected for that
-  installation, only while the organization the App acts for holds it (ADR-1759 section 1), and exactly `permissions`,
-  which must
-  equal the permissions of one operation of
+- `HubTokens.token(repo, permissions, *, org) -> str`: a short-lived installation token of App 6080269 for the
+  organization that asked (`org`, the merge request's organization, `merging.policy.Pinned.org`) - only when that is
+  the organization the App acts for (`cross_tenant` before any request otherwise) - for exactly one repository
+  (`owner/name`, any case) of the account of the installation that organization chose (ADR-1759 section 1), only one
+  selected for that installation, and exactly `permissions`, which must equal the permissions of one operation of
   the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`); any other set - a reader's, the
   approval check's, a coordination write's, a wider or a narrower one - is refused (`scope_refused`), never widened
   or narrowed, and no installation-wide token exists on this path.
-- `HubTokens.drop(repo, permissions, token)`: forget that token after GitHub's `401`, only while it is still the kept
-  one, so the next `token` exchanges a new one for the same scope.
+- `HubTokens.ready() -> bool`: whether the provider can give tokens now, read from memory only (the provider exists,
+  a verification passed and no refusal stands since); the writer's `available()` is exactly this, so the merge
+  executor claims, assesses and audits nothing before the provider is ready, after a refusal or a lost binding, and
+  takes up the queue again by itself once the background job `dfx_app.verify` verifies - no restart, no extra attempt.
+- `HubTokens.drop(repo, permissions, token, *, org)`: forget that token after GitHub's `401`, only while it is still
+  the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
-  `org_not_bound`, `identity_mismatch`, `installation_mismatch`, `installation_suspended`, `repo_outside_account`,
-  `repo_outside_scope`, `forbidden`, `not_granted`, `permission_missing`, `scope_refused`,
+  `cross_tenant`, `org_not_bound`, `installation_unbound`, `installation_ambiguous`, `identity_mismatch`,
+  `installation_mismatch`, `installation_suspended`, `repo_outside_account`, `repo_outside_scope`, `forbidden`,
+  `not_granted`, `permission_missing`, `scope_refused`,
   `throttled`, `rate_limited`, `unreachable`, ...), never a token or a key, so the writer turns it into its
   `WriterError("token_<code>")` and the executor records the request as unwritten.
 - The writer sends its requests with its own client, so the provider's rate guard holds and observes only the mints
@@ -70,22 +75,31 @@ class HubTokens:
             raise TokenUnavailable("scope_refused")
         return name
 
-    def token(self, repo: str, permissions: Mapping[str, str]) -> str:
+    def ready(self) -> bool:
+        """Whether a token can be given now, from memory only (no socket, network or database read): the process has a
+        provider - the job `dfx_app.verify` built it once the secrets socket handed over the key - and that provider is
+        verified and not refused (`DfxAppProvider.ready`). Before the key arrives, while its delivery fails and after a
+        refusal it is False; it turns True by itself when the background job builds and verifies the provider, with no
+        restart, because this source takes the process's provider at each call."""
+        provider = self._source()
+        return provider is not None and provider.ready()
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)
         provider = self._provider()
         try:
-            token, _key = provider.writer_token(name, repo)
+            token, _key = provider.writer_token(name, repo, tenant=org)
         except DfxAppError as error:
             raise TokenUnavailable(error.code) from None
         return token
 
-    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None:
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         name = self._operation(permissions)
         provider = self._source()
         if provider is None:
             return
         try:
-            operation, canonical = provider._scope(ROLE, name, repo, provider.tenant)
+            operation, canonical = provider._scope(ROLE, name, repo, org)
         except DfxAppError:
             return
         for key in provider.kept_keys():

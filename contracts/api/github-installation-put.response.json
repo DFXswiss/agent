@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/github-installation-put.response.json",
+  "title": "PUT /v1/github-identities/{id}/installation response",
+  "description": "The choice as the hub keeps it now: the record's App and the chosen installation and account (null when cleared).",
+  "type": "object",
+  "properties": {
+    "app_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "installation_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "app_id",
+    "installation_id",
+    "account_id"
+  ],
+  "additionalProperties": false
+}

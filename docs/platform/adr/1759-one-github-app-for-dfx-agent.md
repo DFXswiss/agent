@@ -10,8 +10,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
 - Summary: Every DFX GitHub operation of the production hub - the merge writer, the coordination writes of ADR-1661, the approval check and, after verified parity, the reader - acts as the one existing App "DFX Agent" (6080269) through one provider on that hub.
-  The provider acts for an organization only while that organization holds the App in its own company record, binds the hub's own key to that App and to the installation the production hub is configured with, and limits every token to one repository selected for that installation and to exactly the permissions of one operation.
-  Tying the installation itself to a decision of the organization is open (section 1).
+  The provider acts for an organization only while that organization holds the App in its own company record and has chosen there the installation and its GitHub account, binds the hub's own key to that App and to exactly that installation, and limits every token to one repository selected for it and to exactly the permissions of one operation.
+  The merge writer asks for the organization of the request, and another organization gets no token.
   Clients never see a token, and only the merge executor's writer takes a token of exactly its scope.
   No organization, account, repository list or host in the code decides access; DEV, STG and every local hub keep every feature but never read a real credential, no other App is created or required, nothing on GitHub changes, and no key is copied, exported or repurposed.
 
@@ -54,10 +54,11 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - The organization decides: the provider acts for the organization `AGENT_HUB_CORE_REPOS_ORG` (its ID) only while that organization holds the App in a company GitHub record (`agent_hub.dfx_app.binding.org_bound`).
   That record (ADR-681, `hub.github_app`) is stored by an active admin of the organization and never exists in a private organization.
   Without it the provider refuses (`org_not_bound`) and drops every kept token, and the removal of the record ends the binding at the next verification.
-- The installation is the one `AGENT_HUB_DFX_APP_INSTALLATION_ID` names, a setting of the production hub's operator; its account (an Organization) is pinned in memory by ID and login at the first verification of a process, and another account later in that process is refused (`installation_mismatch`).
-- Open: the installation is not yet tied to a decision of the organization.
-  The organization's company record holds its App's installations only sealed (ADR-681), and the public part the hub reads names the App alone, so after a restart the hub would accept an installation of the App on another account if the operator's setting named one.
-  The fix is a reviewed change of its own: the public part of the record names the installation (ID and account) the organization chose, and the provider compares it at every verification and stays fail-closed without it; the owner decides whether it comes before the first deployment.
+- The organization chooses its installation: an active admin of the organization names, on its company record that holds the App, the installation and the ID of the GitHub account it is on (`PUT /v1/github-identities/{id}/installation`, the columns `installation_id` and `account_id` of `hub.github_app`, migration `20261219114809_github_app_installation`, audit `github.installation`).
+  The choice is durable and belongs to the record's App: a version of the record with another App clears it, one without an App removes it, and only the organization's admin changes it.
+- The provider mints nothing for the organization unless that choice exists (`installation_unbound`), is one (`installation_ambiguous` for two records with different choices) and names exactly the installation the production hub is configured with (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, `installation_mismatch`) - all decided from the binding before any request to GitHub.
+  GitHub must then name that installation on exactly the chosen account by its ID (`installation_mismatch` otherwise; a renamed account keeps its ID and is still the chosen one).
+  So the operator's setting never chooses or switches the installation or its account, also not after a restart: a changed setting is refused until the organization's admin chooses that installation.
 - No setting of the environment widens an operation; the environment of the production hub holds only the organization's ID, the installation's ID (`AGENT_HUB_DFX_APP_INSTALLATION_ID`) and where the hub's own key comes from; #1770 replaces the key setting by the per-device secrets socket before any deployment.
 - `agent_hub.dfx_app.identity.load` refuses a file out of form and every breach of section 3.
 
@@ -66,7 +67,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - `agent_hub.dfx_app.provider.DfxAppProvider` is the only holder and user of the hub's key of the App; nothing on a device, in a session or in a work VM holds it.
 - The hub's start builds the provider when it puts `context.github_tokens` in place (`agent_hub.dfx_app.tokens.install`); building it sends nothing.
 - The job `dfx_app.verify` builds it when the start did not and verifies the identity every 300 seconds in the background.
-- The verification first reads the organization's binding (section 1, one indexed read in the background), then `GET /app` with the App JWT and requires exactly the App of the file, then `GET /app/installations/{id}` and requires that App's installation on an account of type Organization, the pinned one, not suspended.
+- The verification first reads the organization's binding (section 1, one indexed read in the background), then `GET /app` with the App JWT and requires exactly the App of the file, then `GET /app/installations/{id}` and requires that App's installation on exactly the account the organization chose (by its ID, of type Organization), not suspended.
 - Every token passes one check, also for a client made before: while a mismatch stands nothing is answered, and a verification older than 600 seconds is renewed before a new token is minted; a mismatch drops every kept token.
 - Each component of the hub takes the view of its own role only (`reader`, `writer`, `coordinator`, `approval`), so a writer never reaches the approval role's operations.
 - Without the settings there is no provider, and every user stays fail-closed with `not_configured`.
@@ -75,7 +76,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 
 - A token is minted per use with `repositories: [<one repository>]` and exactly the permissions of one operation; GitHub's answer must echo exactly those permissions, the selection `selected` and that repository.
 - The scope follows the decisions on GitHub's side and the hub's: only the provider's organization (`cross_tenant` for any other), only a repository of the installation's account (`repo_outside_account`), and only one the account's owners selected for the installation.
-  GitHub refuses the token of any other (`not_granted`), and the echo check refuses a token of another repository; which installation that is stays open (section 1).
+  GitHub refuses the token of any other (`not_granted`), and the echo check refuses a token of another repository; the installation is the one the organization chose (section 1).
 - No repository list of the hub narrows or widens the scope: `core_repos.json` and `hub.core_repo` are an inventory of what the hub reads and shows, never a grant.
 - The rights of a workgroup and of a person - who may order a merge (ADR-1433), which task acts on which pull request (ADR-1661) - are checked in the hub by the calling component before it asks; the provider is the last gate, for the organization, the installation, the repository and the operation.
 - A permission the installation does not grant at the operation's level is refused (`permission_missing`), never silently narrowed.
@@ -95,6 +96,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - A merge is the only ref update of the hub, decided by the merge executor of ADR-1660, whose assessment of ADR-1688 passed exactly its repository, pull request and pinned head.
 - A client of the provider sends a merge only with an `Authorization` of exactly that repository, pull request and head: `PUT /repos/{repo}/pulls/{number}/merge` only for that number and with `sha` that head, and the queue's `enqueuePullRequest` and `dequeuePullRequest` only for that pull request's node ID, the enqueue only with that head as `expectedHeadOid`.
 - The merge executor's writer of #1682 takes no client but a token of exactly one of the writer's three scopes (`agent_hub.dfx_app.tokens.HubTokens.token`, its `TokenSource`); every other scope is refused (`scope_refused`), and no other role is offered a token.
+- The writer asks for the organization of the request (`TokenSource.token(repo, permissions, org=...)`, the merge request's `org_id`, `merging.policy.Pinned.org`); a request of another organization than the one whose installation the provider holds gets no token (`cross_tenant`) before any request, so no token of one organization ever writes for another.
+  Which repositories a merge may target at all stays the merge path's own scope of #1783 (the organization's kept, listed and coordinated repositories); the provider adds no second list.
 - That writer binds each ref update itself: the merge carries the pinned head as `sha` and the enqueue as `expectedHeadOid`, so GitHub merges nothing but the assessed head, and its tests in #1682 pin that.
 - GitHub applies every ruleset of the base to the merge, `agent/approval` from App 6080269 included, as it does to a person's merge.
 
@@ -146,7 +149,8 @@ Each consumer moves in its own pull request, behind its existing switch, and kee
 
 - Inert tests (`tests/platform/hub/dfx_app/`, full branch coverage of `agent_hub.dfx_app`) cover:
   - real credentials left unread on DEV, STG, local, unknown and near-miss origins, for every setting alone, also a malformed one, without a request, while the hub starts with the same features as without them;
-  - the organization's binding on the real database (`tests/platform/hub/github/test_dfx_app_binding.py`): none, without the App, another App, a second organization, a private organization, a personal record and the record's removal;
+  - the organization's binding on the real database (`tests/platform/hub/github/test_dfx_app_binding.py`): none, without the App, without a chosen installation, the admin's choice, another App, a second organization, two records with different choices, a private organization, a personal record, a new App on the record, clearing, the record's removal, and every refusal of the route;
+  - a wrong, missing, removed or ambiguous choice and a restart with a switched setting refused before any request, and the writer path end to end: the intended repository, App 6080269's token of the chosen installation and no token for another organization;
   - the identity binding cold, warm and stale, with every mismatch and the pinned account, also for a client made before the refusal;
   - the same code for two organizations with different installations, selections and permissions, and every cross-organization refusal;
   - the scope, the exact least-privilege mint and token isolation per role, tenant, repository and permission set;
@@ -163,6 +167,7 @@ Each consumer moves in its own pull request, behind its existing switch, and kee
 - ADR-1660 section 7's separate merge App is superseded: no hub configures a separate merge App, and the merge writer of #1682 takes its tokens from `context.github_tokens`.
 - ADR-1137 section 2 keeps its separate App until the reader's move (#1765), and only on the production hub: DEV and STG hold no reader App either (section 0).
 - A DEV or STG hub that still carries `AGENT_HUB_GITHUB_APP_*` starts with every feature once this change is deployed there, names those settings once and leaves them unread; its reader shows `not_configured` until it gets isolated synthetic fixtures, and the operator removes the settings at the next change of that host.
-- Before the provider acts on the production hub, an admin of the organization stores App 6080269 in the organization's company record (ADR-681), if it is not there already; this is the organization's decision, not an operator's setting.
+- Before the provider acts on the production hub, an admin of the organization stores App 6080269 in the organization's company record (ADR-681), if it is not there already, and chooses its installation and account there (`PUT /v1/github-identities/{id}/installation`).
+  This is the organization's decision, not an operator's setting, and until it exists the provider stays fail-closed (`installation_unbound`).
 - The runbook [hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md) carries the owner's steps on GitHub; this ADR carries the hub's side.
 - Operator steps that remain: the key of the production hub and its delivery (section 8), the verification of its enrollment and delivery metadata, and the live evidence of section 9.

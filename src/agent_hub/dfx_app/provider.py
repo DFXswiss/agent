@@ -6,12 +6,13 @@ the merge writer, the coordination writes and the approval check - takes its tok
 
 - **Organization and identity binding** (`verify`): access is the organization's decision, never this code's (ADR-1759
   section 1). The provider acts for one organization (`tenant`, its ID from `AGENT_HUB_CORE_REPOS_ORG`) and only while
-  that organization holds the App in a company record (`binding`, `org_not_bound` otherwise). With the App JWT,
-  `GET /app` must name exactly the App of `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` the configured
-  installation of that App (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, the operator's setting), on an account of type
-  Organization, not suspended. The installation's account (its ID and login) is pinned in memory at the process's first
-  verification; another account later is a stale or swapped binding (`installation_mismatch`). Tying the installation
-  to a decision of the organization is open (ADR-1759 section 1). Its granted permissions are kept. A verification
+  that organization holds the App in a company record and has chosen there the installation and the GitHub account the
+  hub acts with (`binding`: `org_not_bound`, `installation_unbound`, `installation_ambiguous` otherwise). The
+  installation the hub is configured with (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, the operator's setting) must be exactly
+  the chosen one (`installation_mismatch`, before any request): the setting alone never chooses or switches the
+  installation or its account, also not after a restart. With the App JWT, `GET /app` must name exactly the App of
+  `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` that installation of that App, on exactly the chosen
+  account (by its ID) of type Organization, not suspended. Its granted permissions are kept. A verification
   older than `VERIFY_SECONDS` is stale and is renewed before the next token; any mismatch drops every kept token and
   refuses every operation until a verification passes again (`refusal`).
 - **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
@@ -63,6 +64,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import boundary
+from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.http import timing
 from agent_hub.pulls.github_app import (
@@ -268,7 +270,7 @@ class DfxAppProvider:
         *,
         tenant: str,
         origin: str,
-        binding: Callable[[str, int], bool],
+        binding: Callable[[str, int], Binding | None],
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
@@ -326,6 +328,16 @@ class DfxAppProvider:
         if self._refusal is not None:
             found["code"] = self._refusal
         return found
+
+    def ready(self) -> bool:
+        """Whether the provider can give tokens now, from memory only (no socket, network or database read): a
+        verification passed and no refusal stands since (`verify`). Before the first verification of a process, after
+        a refusal (a removed, missing or changed binding, another App or installation, a revoked key) it is False until
+        a verification of the background job `dfx_app.verify` passes again, so the merge executor claims nothing
+        meanwhile (`merging.github_writer.AppWriter.available`). A verification that has gone stale stays ready: the
+        next token verifies again first (`_fresh`) and refuses if the binding no longer holds."""
+        with self._lock:
+            return self._verified is not None and self._refusal is None
 
     def kept_keys(self) -> frozenset[TokenKey]:
         """The keys of the tokens kept now (for the tests of isolation; never the tokens)."""
@@ -408,8 +420,15 @@ class DfxAppProvider:
                 bound = self._binding(self.tenant, identity.app_id)
             except Exception:  # a failed read of the binding is no binding; nothing of it is named
                 raise DfxAppError("binding_unavailable") from None
-            if not bound:
+            if bound is None:
                 raise self._refuse("org_not_bound")
+            if bound.ambiguous:
+                raise self._refuse("installation_ambiguous")
+            if bound.installation_id is None or bound.account_id is None:
+                raise self._refuse("installation_unbound")
+            if bound.installation_id != self._app.installation_id:
+                # the operator's setting never chooses or switches the installation: the organization's choice does
+                raise self._refuse("installation_mismatch")
             status, app = self._app_get("/app")
             if status == 401:
                 raise self._refuse("unauthorized", status)
@@ -428,9 +447,9 @@ class DfxAppProvider:
                 found.get("id") != self._app.installation_id
                 or found.get("app_id") != identity.app_id
                 or account is None
+                or account.id != bound.account_id
                 or found.get("target_type") != "Organization"
                 or not isinstance(permissions, dict)
-                or (self._account is not None and account != self._account)
             ):
                 raise self._refuse("installation_mismatch", status)
             if found.get("suspended_at") is not None:
@@ -464,20 +483,25 @@ class DfxAppProvider:
                 raise DfxAppError("authorization_missing")
             if authorization.repo.lower() != repo.lower():
                 raise DfxAppError("authorization_mismatch")
+        if tenant != self.tenant:  # another organization is refused before any request
+            raise DfxAppError("cross_tenant")
         self._fresh()
         operation, canonical = self._scope(role, name, repo, tenant)
         key = self._grant(operation, canonical, tenant)
         return ScopedClient(self, operation, canonical, key, authorization)
 
-    def writer_token(self, name: str, repo: str) -> tuple[str, TokenKey]:
-        """A token of the writer's operation `name` for one repository of the configured installation, for the
-        hub's own merge writer (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7): only the role `writer`, only
-        the provider's organization, with every check of `RoleView.client` but the client's own path rules, which the
-        merge executor's writer keeps itself (the pinned head as GitHub's expected head SHA, ADR-1660). Never offered
-        to another role."""
+    def writer_token(self, name: str, repo: str, *, tenant: str) -> tuple[str, TokenKey]:
+        """A token of the writer's operation `name` for one repository of the organization's chosen installation, for
+        the hub's own merge writer (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7), for the organization
+        that asked (`tenant`, the merge request's organization): only the role `writer`, only the provider's
+        organization (`cross_tenant` before any request otherwise), with every check of `RoleView.client` but the
+        client's own path rules, which the merge executor's writer keeps itself (the pinned head as GitHub's expected
+        head SHA, ADR-1660). Never offered to another role."""
+        if tenant != self.tenant:
+            raise DfxAppError("cross_tenant")
         self._fresh()
-        operation, canonical = self._scope("writer", name, repo, self.tenant)
-        key = self._grant(operation, canonical, self.tenant)
+        operation, canonical = self._scope("writer", name, repo, tenant)
+        key = self._grant(operation, canonical, tenant)
         return self._token(key, canonical, operation.permissions), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:

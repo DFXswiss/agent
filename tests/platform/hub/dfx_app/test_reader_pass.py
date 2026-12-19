@@ -16,6 +16,7 @@ import psycopg
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls import reader
@@ -86,7 +87,7 @@ def test_the_reader_feeds_core_repo_and_core_pull_through_the_one_app(
     provider = DfxAppProvider(
         DfxAppCredentials(INSTALLATION, key),
         identity_file.load(),
-        binding=lambda org, app: (org, app) == (ORG, 6080269),  # the organization holds the App
+        binding=lambda org, app: Binding(INSTALLATION, 3003) if (org, app) == (ORG, 6080269) else None,
         tenant=ORG,
         origin=PRD,
         transport=httpx.MockTransport(github.handle),

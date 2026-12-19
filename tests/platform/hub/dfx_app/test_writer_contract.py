@@ -8,16 +8,32 @@ and never escapes as an unexpected exception. GitHub is the inert double of `sup
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_hub.dfx_app.provider import DfxAppProvider
+from agent_hub.dfx_app.binding import Binding
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
-from agent_hub.merging import policy
+from agent_hub.merging import executor, policy
 from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned
-from tests.platform.hub.dfx_app.support import HEAD, GitHub, provider
+from tests.platform.hub.dfx_app.support import (
+    APP_ID,
+    HEAD,
+    INSTALLATION,
+    OTHER_TENANT,
+    OURS,
+    TENANT,
+    Bindings,
+    Call,
+    GitHub,
+    jwt_claims,
+    provider,
+)
 
 MERGED = "c" * 40
 
@@ -37,8 +53,95 @@ def made(github: GitHub, key: rsa.RSAPrivateKey) -> DfxAppProvider:
     return provider(github, key)
 
 
-def _request(repo: str = "DFXswiss/agent") -> Pinned:
-    return Pinned("req-1", repo, 7, "develop", HEAD, "v1", 0)
+def _request(repo: str = "DFXswiss/agent", org: str = TENANT) -> Pinned:
+    return Pinned("req-1", repo, 7, "develop", HEAD, "v1", 0, org=org)
+
+
+class NoPool:
+    """A pool that fails the test on any use: the executor must not touch the database while the writer is not
+    available (no claim, no assessment, no audit row)."""
+
+    def connection(self) -> None:
+        raise AssertionError("the executor touched the database before the provider was ready")
+
+
+def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_background_job(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """The life of the writer's readiness on the real provider, read from memory only: not verified yet (cold
+    start), ready, a lost binding, recovery by the background verification - no restart, and the executor claims
+    nothing while not ready."""
+    bindings = Bindings()
+    made = provider(github, key, binding=bindings)
+    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    clock = lambda: datetime(2026, 12, 19, tzinfo=UTC)  # noqa: E731
+    # cold: settings present, no verification yet - not available, and the executor stops before the database
+    assert writer.available() is False
+    assert executor.run_pass(NoPool(), clock, writer=writer) == 0  # type: ignore[arg-type]
+    assert not github.calls  # readiness is read from memory: no request
+    # the background job verifies: ready
+    made.verify()
+    assert writer.available() is True
+    # the organization's binding is removed (or the key revoked): the next verification refuses, not available
+    bindings.bound.clear()
+    with pytest.raises(DfxAppError):
+        made.verify()
+    assert writer.available() is False
+    assert executor.run_pass(NoPool(), clock, writer=writer) == 0  # type: ignore[arg-type]
+    # the binding is back: the next pass of the background job makes it ready again, without a restart
+    bindings.bound[(TENANT, APP_ID)] = OURS
+    made.verify()
+    assert writer.available() is True
+
+
+@pytest.mark.parametrize(
+    ("bound", "code"),
+    [
+        ({}, "org_not_bound"),
+        ({(TENANT, APP_ID): Binding()}, "installation_unbound"),
+        ({(TENANT, APP_ID): Binding(ambiguous=True)}, "installation_ambiguous"),
+        ({(TENANT, APP_ID): Binding(INSTALLATION + 1, 1001)}, "installation_mismatch"),
+    ],
+)
+def test_a_missing_unverified_or_invalid_binding_never_makes_the_writer_available(
+    github: GitHub, key: rsa.RSAPrivateKey, bound: dict[tuple[str, int], Binding], code: str
+) -> None:
+    made = provider(github, key, binding=Bindings(bound=bound))
+    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    with pytest.raises(DfxAppError) as raised:
+        made.verify()
+    assert raised.value.code == code
+    assert writer.available() is False
+    assert not github.calls
+
+
+def test_the_pinned_write_goes_once_and_a_401_refreshes_the_token_once(made: DfxAppProvider, github: GitHub) -> None:
+    """GitHub refuses the first token of the merge (`401`): the writer drops exactly that token at the provider,
+    takes a new one and sends the same pinned write once more - two PUTs, one merged write, no third and no
+    fallback."""
+    made.verify()
+    path = "/repos/DFXswiss/agent/pulls/7/merge"
+    answers: list[tuple[int, dict[str, object], dict[str, str]]] = [
+        (401, {"message": "Bad credentials"}, {}),
+        (200, {"merged": True, "sha": MERGED}, {}),
+    ]
+    original = github.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT" and request.url.path == path:
+            status, body, headers = answers.pop(0)
+            github.calls.append(Call("PUT", path, json.loads(request.content), request.headers["authorization"]))
+            return httpx.Response(status, json=body, headers=headers)
+        return original(request)
+
+    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(handler))
+    written = writer.merge(_request(), "squash")
+    assert (written.outcome, written.merge_sha) == ("merged", MERGED)
+    puts = [call for call in github.calls if call.method == "PUT"]
+    assert [call.body for call in puts] == [{"sha": HEAD, "merge_method": "squash"}] * 2
+    assert puts[0].authorization != puts[1].authorization  # the refused token was dropped, a fresh one sent
+    assert len(github.mints()) == 2
+    assert answers == []
 
 
 def test_the_token_source_raises_the_contracts_own_refusal() -> None:
@@ -81,3 +184,62 @@ def test_a_repository_outside_the_scope_is_the_writers_error_too(made: DfxAppPro
         writer.merged_at(_request("someone-else/agent"))
     assert raised.value.code == "token_repo_outside_account"
     assert not github.requests()
+
+
+def test_the_merge_goes_to_the_intended_repository_with_the_apps_token_of_the_chosen_installation(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """The writer path end to end: the token is minted by App 6080269 (its JWT) for the installation the organization
+    chose, for exactly the request's repository and the merge's permissions, and that very token merges exactly the
+    pinned head of exactly that pull request."""
+    github.answers[("PUT", "/repos/DFXswiss/agent/pulls/7/merge")] = (200, {"merged": True, "sha": MERGED}, {})
+    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    written = writer.merge(_request(), "squash")
+    assert (written.outcome, written.merge_sha) == ("merged", MERGED)
+    (mint,) = github.mints()
+    assert mint.path == f"/app/installations/{INSTALLATION}/access_tokens"
+    assert jwt_claims(mint.authorization)["iss"] == str(APP_ID)
+    assert mint.body == {
+        "repositories": ["agent"],
+        "permissions": {"contents": "write", "metadata": "read", "pull_requests": "write"},
+    }
+    (put,) = github.requests()
+    assert (put.method, put.path, put.body) == (
+        "PUT",
+        "/repos/DFXswiss/agent/pulls/7/merge",
+        {"sha": HEAD, "merge_method": "squash"},
+    )
+    assert put.authorization.startswith("token ghs_")
+
+
+def test_a_request_of_another_organization_gets_no_token_and_sends_nothing(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    for call in (
+        lambda: writer.merged_at(_request(org=OTHER_TENANT)),
+        lambda: writer.merge(_request(org=OTHER_TENANT), "squash"),
+    ):
+        with pytest.raises(WriterError) as raised:
+            call()
+        assert raised.value.code == "token_cross_tenant"
+    assert not github.calls  # neither a verification nor a mint nor a write for the wrong organization
+
+
+@pytest.mark.parametrize(
+    ("bound", "code"),
+    [
+        ({}, "token_org_not_bound"),
+        ({(TENANT, APP_ID): Binding()}, "token_installation_unbound"),
+        ({(TENANT, APP_ID): Binding(INSTALLATION + 1, 1001)}, "token_installation_mismatch"),
+    ],
+)
+def test_without_the_organizations_binding_the_writer_writes_nothing(
+    github: GitHub, key: rsa.RSAPrivateKey, bound: dict[tuple[str, int], Binding], code: str
+) -> None:
+    bound_provider = provider(github, key, binding=Bindings(bound=bound))
+    writer = AppWriter(HubTokens(lambda: bound_provider), transport=httpx.MockTransport(github.handler))
+    with pytest.raises(WriterError) as raised:
+        writer.merge(_request(), "squash")
+    assert raised.value.code == code
+    assert not github.calls
