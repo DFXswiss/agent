@@ -1,14 +1,15 @@
 """Step 5 of ADR-1661: the hub carries out the GitHub writes its orchestration recorded (`prflow.live`).
 
-Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
-is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub (`plan.WRITES`:
-`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in the mode `live`
-within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after
-the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an
-outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve newer ones. An
-intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is
-on and the writer is available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from
-its next change. Each one at most once:
+Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on, the hub is PRD's
+(`LIVE_ENVIRONMENTS`; a hub of DEV, STG or a local one writes nothing on GitHub, whatever its switches say) and
+the hub's writer is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of the hub
+(`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in
+the mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of
+`LIVE_LIMIT` after the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT`
+intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
+newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
+`hub_pr_live` is on, the hub is PRD's and the writer is available (`jobs.sweep`), so a head planned before keeps its
+shadow record and is written from its next change. Each one at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
    holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the
@@ -69,6 +70,13 @@ from .facts import FactsAssessor
 from .plan import CONTEXT, WRITES, Assessment
 
 LOG = logging.getLogger("agent_hub.prflow")
+LIVE_ENVIRONMENTS = frozenset({"prd"})
+"""The environments whose hub may make the real GitHub writes of the orchestration: PRD only (the owner's rule of
+2026-12-19: DEV and STG have no real access to the DFX repositories, and the real `dfx-agent` App is PRD's alone). A
+hub of another environment writes nothing, whatever its switches say."""
+ORCHESTRATED_ENVIRONMENTS = frozenset({"prd", "local"})
+"""The environments whose hub runs the orchestration's jobs at all: PRD with the real repositories, and `local` (a hub
+outside the three, its tests among them) with synthetic fixtures only; never DEV or STG, whatever their switches say."""
 LIVE_INTERVAL_SECONDS = 30.0
 LIVE_LIMIT = 100
 LIVE_WINDOW = store.LIVE_WINDOW
@@ -404,10 +412,13 @@ def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """The job: one pass while both switches are on (module docstring), with the shadow job's assessor."""
+    """The job: one pass while both switches are on and the hub is PRD's (module docstring, `LIVE_ENVIRONMENTS`), with
+    the shadow job's assessor."""
     from .jobs import ASSESSOR  # noqa: PLC0415 - `jobs` imports this module for its job list
 
     switches = context.config.features
+    if switches.environment not in LIVE_ENVIRONMENTS:
+        return {}
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}
     return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0])

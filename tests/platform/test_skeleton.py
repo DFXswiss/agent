@@ -49,6 +49,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "db",
         "deploy",
         "device",
+        "dfx_app",
         "directmessages",
         "downloads",
         "events",

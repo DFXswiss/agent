@@ -180,7 +180,10 @@ identity (its prompt is an event signed by itself); the session reads with the r
   - Writers: admins (member: its own profile)
 - Scope: Workgroup
   - Key: `WK_e`
-  - Protects: prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings, platform reads, the names a support person needs (`support.info`)
+  - Protects: prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings (except the merge constraints below), platform reads, the names a support person needs (`support.info`)
+  - Kept in the clear at the hub: of the workgroup settings, the four merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and up to 100 protected-branch patterns of the newest settings event, in `hub.wg_merge_constraints`, published by a person with `wg:write` after each save.
+    Why: the owner ordered on [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-7 that the hub applies every workgroup's own constraints to its own merges and never weaker ones, and the hub cannot apply what it cannot read.
+    The ADR-1316 amendment of D-7 and the [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) amendment, both of 2026-12-19, decide it; every other setting stays sealed
   - Readers (entitlement): explicit read/write members, members on the default workgroup, every admin (read), assigned devices, the support roster while released (ADR-096)
   - Writers: explicit `write` members; assigned devices for device kinds; support persons under a `write` release for prompts and the workgroup whiteboard
 - Scope: Credentials
@@ -416,7 +419,8 @@ zero-knowledge canary scan, KM-36); its own operator settings aside, the credent
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
 A GitHub App of the hub that writes for coordination is decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which the owner took on 2026-12-18 for the merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7):
-the hub merges with the one existing App of DFX Agent through its shared credential provider (the owner's decision of 2026-12-19): tokens per repository and operation in memory only, no separate merge App and no key of its own.
+the hub merges with the one existing App of DFX Agent through its shared credential provider (the owner's decision of 2026-12-19): tokens per repository and operation in memory only, a key of that App made for the hub alone (KM-36), no separate merge App.
+Of a workgroup's sealed settings it keeps only the merge constraints in the clear (section 3, `hub.wg_merge_constraints`), by the owner's order on ADR-1316 D-7.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
 The read log of
@@ -649,7 +653,8 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
-    One further exception, decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)) as the owner took it on 2026-12-18: the key of the hub's merge App ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7) lies in the hub's service environment, its installation tokens in the hub's memory only; no other writing App.
+    One further exception, decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)) as the owner settled it on 2026-12-19: the hub writes with the one existing App of DFX Agent (6080269) through its shared credential provider ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
+    The key that provider uses is made for the hub alone and reaches it only through the per-device age/YubiKey process; its tokens, per repository and operation, live in the hub's memory only; no separate merge App and no other writing App.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1358,8 +1363,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-88](KONZEPT.md#e-88)
   - Bearing on the key model: Hub work runs only on the hub; runner devices run CI jobs, sessions and VMs ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
-    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-18, gives the hub a second GitHub App that merges ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
-    One new key, held by the hub alone; no new key holder.
+    The rule moves coordination off the devices; its decision D-1, taken by the owner on 2026-12-19, gives the production hub its own key of the one existing App "DFX Agent" instead of a second App ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md)).
+    One new key of that App, held by the production hub alone and delivered through its per-device secrets socket; DEV, STG and local hubs hold no real DFX key; no new key holder.
   - Status: none
   - Section: –
 - Concept: [E-89](KONZEPT.md#e-89)
@@ -1376,6 +1381,13 @@ bearing on keys).
 - Concept: [E-91](KONZEPT.md#e-91)
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-92](KONZEPT.md#e-92)
+  - Bearing on the key model: Every VM is self-contained and the hub places each one independently of the others ([ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule on placement, not on keys.
+    No credential is copied to the hub, to another device or into a VM to make a placement possible; generic platform operations keep their per-task and per-job releases, and DFX's own credentials stay with DFX's per-device process (age files for the device's YubiKey behind its secrets socket).
+    The hub keeps no copy of code, also not encrypted ([E-67](KONZEPT.md#e-67)).
     No new key, no new key holder.
   - Status: none
   - Section: –

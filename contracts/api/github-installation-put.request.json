@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/github-installation-put.request.json",
+  "title": "PUT /v1/github-identities/{id}/installation request",
+  "description": "The organization's choice of the installation of the GitHub App its company record holds and the ID of the GitHub account that installation is on (03-api.md section 4.8, ADR-1759 section 1); both null clears the choice, one without the other is 400 request_invalid. Org admins only (403 forbidden); a personal record, a private organization or a record without an App is 403 identity_forbidden; a record the caller cannot see is 404 not_found. The hub checks the choice against GitHub in the background, never in the request.",
+  "type": "object",
+  "properties": {
+    "installation_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "account_id": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "installation_id",
+    "account_id"
+  ],
+  "additionalProperties": false
+}

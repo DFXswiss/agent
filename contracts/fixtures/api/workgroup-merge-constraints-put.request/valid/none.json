@@ -1,0 +1,12 @@
+{
+  "scope_seq": 0,
+  "event_id": null,
+  "merge_criteria": {
+    "passed_verdicts": 0,
+    "verdict_profile": "review",
+    "checks_green": false,
+    "github_approvals": 0
+  },
+  "separate_duties": false,
+  "protected_branches": []
+}
