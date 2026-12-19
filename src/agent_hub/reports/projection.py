@@ -523,8 +523,8 @@ def _store_cursor(connection: Connection, seq: int, now: datetime, reached: date
 
 
 def step(connection: Connection, now: datetime) -> bool:
-    """One step of the job (module docstring) in a transaction of its own; whether it moved the cursor and has more to
-    read. False when another process holds `REPORT_LOCK` or the cursor stands at the head."""
+    """One step of the job (module docstring) in a transaction of its own; whether it moved the cursor. False when
+    another process holds `REPORT_LOCK` or the cursor stands at the head (then it records that it stood there)."""
     with connection.transaction():
         locked = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (REPORT_LOCK,)).fetchone()
         if locked != (True,):
@@ -540,7 +540,7 @@ def step(connection: Connection, now: datetime) -> bool:
             through = rows[-1].seq
         apply(connection, rows)
         _store_cursor(connection, through, now, now if through >= head else reached)
-        return through < head
+        return True
 
 
 def project_pass(
