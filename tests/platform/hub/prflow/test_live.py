@@ -597,16 +597,17 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     monkeypatch.setattr(live, "WRITER", [writer])
     assessor = Assessing()
     monkeypatch.setattr(jobs, "ASSESSOR", [assessor])
-    both = features.Switches("prd", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
+    both = features.Switches("prd", on)
     for switches in (
-        features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION})),
-        features.Switches("dev", frozenset({features.HUB_PR_LIVE})),
+        features.Switches("prd", frozenset({features.HUB_PR_ORCHESTRATION})),
+        features.Switches("prd", frozenset({features.HUB_PR_LIVE})),
+        # the owner's rule of 2026-12-19: no real GitHub write outside PRD, whatever the switches say
+        features.Switches("dev", on),
+        features.Switches("stg", on),
+        features.Switches("local", on),
     ):
         context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=switches))
-        assert live.sweep(context) == {}
-    for environment in ("dev", "stg", "local"):  # ADR-1778: outside `prd` nothing is written, whatever the switches
-        contained = features.Switches(environment, both.on)
-        context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=contained))
         assert live.sweep(context) == {}
     assert (assessor.asked, writer.writes) == (0, [])
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
