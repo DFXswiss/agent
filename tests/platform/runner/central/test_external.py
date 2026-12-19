@@ -797,6 +797,10 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN env -iScargo build\n",
         f"FROM rust{PIN}\nRUN env -S/usr/local/cargo/bin/cargo\\\\_build\n",
         f"FROM rust{PIN}\nRUN su -c/usr/local/cargo/bin/cargo\\ build\n",
+        # Review 1 of #1798 at 72ce9ee1: env -S turns `\_` into a blank
+        f"FROM rust{PIN}\nRUN env -S cargo\\\\_build\n",
+        f"FROM rust{PIN}\nRUN env -S cargo\\\\_b\n",
+        f"FROM rust{PIN}\nRUN env --split-string cargo\\\\_install\\\\_x\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -953,12 +957,51 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "cp --target-directory=/usr/local/cargo/bin target/release/x",
         "cargo fetch --target-dir=/x/cargo-target",
         "cargo fetch --manifest-path=crates/cargo-x/Cargo.toml",
+        # Review 1 of #1798, pass 4: commands that name cargo, quoted or in a path, without a build
+        'rm -rf "$HOME/.cargo"',
+        'export PATH="$HOME/.cargo/bin:$PATH"',
+        '. "$HOME/.cargo/env"',
+        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . \"$HOME/.cargo/env\"",
+        "echo cargo",
+        "apt-get install -y cargo",
+        'rm -rf "/usr/local/cargo/registry"',
+        'chown -R "$USER" /usr/local/cargo',
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
     with pytest.raises(Refused, match=external.CARGO_UNLOCKED):  # the program cargo by its path still is one
         external.check_dockerfile(f"FROM rust{PIN}\nRUN /usr/local/cargo/bin/cargo build\n".encode())
+
+
+GLUED_PREFIXES = ("", "env -S", "env -vS", "env --split-string=", "env --split-string ", "su -c", "env -S ", "su -c ")
+GLUED_PROGRAMS = ("cargo", "/usr/local/cargo/bin/cargo")
+GLUED_SEPARATORS = (
+    "\\_", "\\t", "\\n", "\\v", "\\ ", "'", '"', "$", "${IFS}", "`", "*", "?", "[", "]", "{", "}", "(", ")", "!", "<",
+    ">", " ",
+)  # fmt: skip
+GLUED_SUBCOMMANDS = ("build", "b", "install")
+
+
+def test_every_glued_or_escaped_spelling_of_a_cargo_build_is_refused() -> None:
+    """Review 1 of #1798 at 72ce9ee1, closing the family instead of one spelling: cargo - by its name or path, alone, as
+    the glued argument of an option (`-S`, `-vS`, `--split-string=`, `-c`) or after it - followed by any character a
+    shell or a wrapper may turn into a blank or expand (backslash escapes, quotes, `$`, a backtick, globs, brackets,
+    redirections) or a blank, and then `build`, `b` or `install`, is refused in every combination."""
+    passed = []
+    for prefix in GLUED_PREFIXES:
+        for program in GLUED_PROGRAMS:
+            for separator in GLUED_SEPARATORS:
+                for subcommand in GLUED_SUBCOMMANDS:
+                    command = f"{prefix}{program}{separator}{subcommand}"
+                    try:
+                        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+                    except Refused:
+                        continue
+                    passed.append(command)
+    combinations = len(GLUED_PREFIXES) * len(GLUED_PROGRAMS) * len(GLUED_SEPARATORS) * len(GLUED_SUBCOMMANDS)
+    assert combinations == 1056
+    assert passed == []
 
 
 @pytest.mark.parametrize(

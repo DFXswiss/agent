@@ -109,6 +109,10 @@ a blank belongs to the word: `cargo/` names a directory, `/build`, `--out=build`
 a `cargo` after `=` or `-S`, which a program may run (`env --split-string=cargo build`, `env -Scargo build`: Review 1
 of #1798)."""
 OPTION_CARGO_RE = re.compile(r"cargo(?![\w./=:,+@%^~-])")
+CARGO_GLUED_RE = re.compile(r"(?<![\w.:,+@%^~-])cargo(?=[\\'\"$`])")
+"""`cargo` with a backslash, quote, `$` or backtick glued after it (`cargo_build`): a shell or a wrapper such as
+`env -S` may turn what follows into a blank and a subcommand (`env -S cargo\\_build`), so it counts as a cargo build,
+which such a command never proves literally (Review 1 of #1798 at 72ce9ee1, fail closed)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
 COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
@@ -527,6 +531,8 @@ def cargo_build(command: str) -> bool:
     lock literally (fail closed); `--output=/tmp/cargo.tgz` or `--target-dir=/x/cargo-target` name no cargo (pass 3)."""
     found = CARGO_RE.search(command)
     if found is not None and CARGO_BUILD_RE.search(command, found.end()) is not None:
+        return True
+    if CARGO_GLUED_RE.search(command) is not None:
         return True
     return any(word.startswith("-") and OPTION_CARGO_RE.search(word) is not None for word in command.split())
 
