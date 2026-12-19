@@ -1,38 +1,38 @@
-// The badge of the tasks that wait for a decision of the user (06-web.md section 4.0): the number of them
-// (`needs_decision_mine` of the counters); nothing while it is zero or unknown. Shown in the sidebar, on the icon of the
-// icon rail and in the phone's bottom bar, on the navigation entry Home (`AttentionBadge`). While the hub has the start
-// page of net free on (`start_net_free`, ADR-1189) the start page lists no task, so the same badge stands on the entry
-// "Tasks" instead (`TasksAttentionBadge`), whose landing page lists these tasks under the situation "Waiting for me"
-// (`?situation=mine`, the same counter); never on both.
-import { badgeText } from '../../../core/attention/view';
+// The red counts of the navigation (06-web.md section 4.0, the prototype's `.count.attn`). On the entry Home
+// (`AttentionBadge`), in both states of the switch `start_net_free`: the hub's number of the reader's tasks that wait for
+// them - the same list and number as Home's card "Waiting for you" (`WAITING_KEY`: "My tasks" in the states "Waiting"
+// and "Waiting for merge"), which Home shows in both states, so the badge and the card never disagree. That number is
+// read with the counters of the task list, which the first load does not carry (the initial JS budget,
+// `web/build/budget.ts`): `WaitingBadge.tsx` is loaded lazily and shows nothing until then, as the badge does before the
+// hub's number arrives. While the hub has the start page of net free on (ADR-1189), the entry "Tasks" also carries the
+// number of the tasks waiting for a decision of the user (`TasksAttentionBadge`, `needs_decision_mine` of the counters),
+// whose landing page lists them under the situation "Waiting for me" (`?situation=mine`). Nothing while a number is
+// zero or unknown; shown in the sidebar, on the icon of the icon rail and in the phone's bottom bar.
+import { lazy, Suspense } from 'react';
 import { startNetFreeOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { useSummary } from './hooks';
 import { useI18n } from '../../i18n';
+import { RedCount } from './RedCount';
+
+const WaitingCount = lazy(() => import('./WaitingBadge'));
 
 function DecisionCount({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const summary = useSummary(org);
   const count = summary === null ? 0 : summary.needs_decision_mine;
-  if (count === 0) return null;
-  return (
-    <span
-      className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-xs text-white"
-      data-testid="shell.badge.attention"
-      data-count={count}
-    >
-      <span aria-hidden="true">{badgeText(count)}</span>
-      <span className="sr-only">{t('attention.badge', { count })}</span>
-    </span>
-  );
+  return <RedCount count={count} phrase={t('attention.badge', { count })} />;
 }
 
-/** The badge of the entry Home: while the start page of net free is off. */
+/** The badge of the entry Home: the number of Home's card "Waiting for you", whatever the switch `start_net_free`
+ *  says - Home shows that card in both states. */
 export function AttentionBadge({ org }: { readonly org: string }) {
-  const { app } = useAppEnv();
-  const moved = useStore(startNetFreeOn, app.store);
-  return moved ? null : <DecisionCount org={org} />;
+  return (
+    <Suspense fallback={null}>
+      <WaitingCount org={org} />
+    </Suspense>
+  );
 }
 
 /** The badge of the entry "Tasks": while the start page of net free is on. */

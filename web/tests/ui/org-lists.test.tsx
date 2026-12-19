@@ -16,7 +16,6 @@ import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
-import { CHIP_LIMIT } from '../../src/ui/screens/members/Chips';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/MembersScreen';
 import { InviteList } from '../../src/ui/screens/members/OpenInvites';
@@ -84,40 +83,100 @@ describe('organization lists at volume', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('renders at most the window of 600 members, with bounded chips', () => {
+  it('renders at most the window of 600 members in the card table', () => {
     const onOpen = vi.fn();
     show(<MemberList rows={ids('u').map(member)} admin directory={directory} onOpen={onOpen} />);
-    expect(shown('members.list')).toEqual({ rows: 2 * PAGE, total: String(COUNT), shown: String(2 * PAGE) });
-    expect(screen.getByTestId('members.list.older')).toHaveTextContent(`${COUNT - 2 * PAGE} more members – show`);
-    // heavy rows: the first window is already the largest (`MEMBER_MAX_ROWS`, below the table's `MAX_ROWS`), so one
-    // move shows a page more at the older end and drops the newest page – the cap holds without creating all 600 heavy
-    // rows (walking to the oldest end is the shared window's behaviour, proven by the lists below)
+    const items = () => screen.getAllByTestId('members.item');
+    // heavy rows: the members' window is two pages (`MEMBER_MAX_ROWS`, below the table's `MAX_ROWS`), within the page
+    // budget of elements (KOR-35)
     expect(MEMBER_MAX_ROWS).toBe(2 * PAGE);
     expect(MEMBER_MAX_ROWS).toBeLessThan(MAX_ROWS);
-    fireEvent.click(screen.getByTestId('members.list.older'));
-    expect(shown('members.list')).toEqual({
-      rows: MEMBER_MAX_ROWS,
-      total: String(COUNT),
-      shown: String(MEMBER_MAX_ROWS),
-    });
-    const inWindow = screen.getAllByTestId('members.item').map((row) => row.dataset.member);
-    expect([inWindow[0], inWindow.at(-1)]).toEqual([ids('u')[PAGE], ids('u')[PAGE + MEMBER_MAX_ROWS - 1]]);
+    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
     expect(screen.getByTestId('members.list').querySelectorAll('*').length).toBeLessThan(ELEMENT_BUDGET);
-    expect(screen.getByTestId('members.list.older')).toHaveTextContent(
-      `${COUNT - PAGE - MEMBER_MAX_ROWS} more members – show`,
+    expect(screen.getByTestId('members.list.below')).toHaveTextContent(
+      `${COUNT - MEMBER_MAX_ROWS} more members – show`,
     );
-    expect(screen.getByTestId('members.list.newer')).toHaveTextContent(`${PAGE} members above – show`);
-    fireEvent.click(screen.getByTestId('members.list.newest'));
-    const first = screen.getAllByTestId('members.item')[0]!;
+    expect(screen.queryByTestId('members.list.above')).toBeNull();
+    for (let i = 0; i < 20 && screen.queryByTestId('members.list.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('members.list.below'));
+    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
+    expect(items().at(-1)).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
+    expect(screen.getByTestId('members.list.above')).toHaveTextContent(
+      `${COUNT - MEMBER_MAX_ROWS} members above – show`,
+    );
+    for (let i = 0; i < 20 && screen.queryByTestId('members.list.above') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('members.list.above'));
+    const first = items()[0]!;
     expect(first).toHaveAttribute('data-member', 'u0000');
-    // 20 workgroups: the first CHIP_LIMIT, the rest behind "12 more – show"
-    const chips = within(first).getByTestId('members.item.access');
-    expect(chips.querySelectorAll('[data-wg]')).toHaveLength(CHIP_LIMIT);
-    fireEvent.click(within(first).getByTestId('members.item.access.more'));
-    expect(chips.querySelectorAll('[data-wg]')).toHaveLength(wgs.length);
-    expect(within(first).queryByTestId('members.item.access.more')).toBeNull();
-    fireEvent.click(within(first).getAllByTestId('members.item.ungrant').at(-1)!);
+    // the sort arrow of the name orders the rows; a second click turns the order round
+    const sort = screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'name')!;
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    expect(items()[0]).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
+    fireEvent.click(sort);
+    // 20 workgroups: one quiet line; every explicit access but the default one can be removed from the row menu
+    expect(within(first).getByTestId('members.item.access')).toHaveTextContent('Group 19 Read');
+    fireEvent.click(within(items()[0]!).getByTestId('members.item.menu.more'));
+    expect(within(items()[0]!).getAllByTestId('members.item.ungrant')).toHaveLength(wgs.length - 1);
+    fireEvent.click(within(items()[0]!).getAllByTestId('members.item.ungrant').at(-1)!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
+  });
+
+  it("shows the hub's waiting tasks per member as it counts them, nothing added up", () => {
+    const rows = ids('u', 2).map(member);
+    const states = (waiting: number, merge: number) => ({ merge, waiting, working: 0, noagent: 0, done: 0 });
+    const people = {
+      order: ['u0001'],
+      counts: new Map([['u0001', { open: 5, active: 1, byWorkState: states(2, 1) }]]),
+      complete: true,
+      workStates: true as const,
+    };
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    // `by_work_state.waiting` alone (the merge state is not added); open and running are the hub's `open` and `active`
+    expect(screen.getAllByTestId('members.item.waiting').map((cell) => cell.textContent)).toEqual([
+      '0 waiting',
+      '2 waiting',
+    ]);
+    expect(screen.getAllByTestId('members.item.open').map((cell) => cell.textContent)).toEqual(['0 open', '5 open']);
+    expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
+      '0 running',
+      '1 running',
+    ]);
+    // the prototype's order and words: Open tasks, Waiting, Running agents
+    const heads = screen.getAllByTestId('members.list.sort');
+    const named = (column: string) => heads.find((button) => button.dataset.column === column)!;
+    expect(heads.map((button) => button.dataset.column).slice(2, 5)).toEqual(['open', 'waiting', 'running']);
+    expect(named('open')).toHaveTextContent('Open tasks');
+    expect(named('waiting')).toHaveTextContent('Waiting');
+    expect(named('running')).toHaveTextContent('Running agents');
+  });
+
+  it("shows the hub's open tasks and running agents per member, sortable, a member without tasks with 0", () => {
+    const rows = ids('u', 3).map(member);
+    const people = {
+      order: ['u0001', 'u0002'],
+      counts: new Map([
+        ['u0001', { open: 4, active: 1 }],
+        ['u0002', { open: 7, active: 3 }],
+      ]),
+      complete: true,
+    };
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    const open = () => screen.getAllByTestId('members.item.open').map((cell) => cell.textContent);
+    expect(open()).toEqual(['0 open', '4 open', '7 open']);
+    expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
+      '0 running',
+      '1 running',
+      '3 running',
+    ]);
+    // a hub without the task states per person counts no waiting tasks: no column "Waiting"
+    expect(screen.queryByTestId('members.item.waiting')).toBeNull();
+    // a column of numbers orders the largest first
+    fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
+    expect(open()).toEqual(['7 open', '4 open', '0 open']);
+    // without admin rights the menu holds only "Copy ID"
+    fireEvent.click(within(screen.getAllByTestId('members.item')[0]!).getByTestId('members.item.menu.more'));
+    expect(within(screen.getByTestId('members.item.menu.menu')).getAllByRole('menuitem')).toHaveLength(1);
   });
 
   it('renders at most the window of 600 workgroups', () => {
@@ -130,10 +189,13 @@ describe('organization lists at volume', () => {
       devices: [],
     }));
     show(<WorkgroupList org="o" rows={rows} admin writable={() => false} version={0} onOpen={() => undefined} />);
-    expect(shown('workgroups.list').rows).toBe(2 * PAGE);
-    showAll('workgroups.list');
-    expect(shown('workgroups.list').rows).toBe(MAX_ROWS);
-    expect(screen.getByTestId('workgroups.list.newest')).toHaveTextContent('Back to the top');
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
+    for (let i = 0; i < 20 && screen.queryByTestId('workgroups.list.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('workgroups.list.below'));
+    expect(screen.getAllByTestId('workgroups.item')).toHaveLength(MAX_ROWS);
+    expect(screen.getByTestId('workgroups.list.above')).toHaveTextContent(
+      `${COUNT - MAX_ROWS} workgroups above – show`,
+    );
     // only rendered rows read their default device (never one read per workgroup of the org)
     expect(placementReads.count).toBeGreaterThan(0);
     expect(new Set(screen.getAllByTestId('workgroups.item').map((row) => row.dataset.wg)).size).toBe(MAX_ROWS);
@@ -160,8 +222,9 @@ describe('organization lists at volume', () => {
     showAll('devices.list');
     expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;
-    expect(within(first).getByTestId('devices.item.wgs').querySelectorAll('[data-wg]')).toHaveLength(CHIP_LIMIT);
-    expect(within(first).getByTestId('devices.item.wgs.more')).toHaveTextContent('12 more – show');
+    // the workgroups are one quiet line
+    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 0, Group 1');
+    expect(within(first).getByTestId('devices.item.wgs')).toHaveTextContent('Group 19');
   });
 
   it('windows 600 open invitations and asks the loader for the next page', () => {
@@ -181,11 +244,13 @@ describe('organization lists at volume', () => {
     const view = show(
       <InviteList prefix="devices.invites" rows={rows} busy={false} onRevoke={onRevoke} paging={paging} />,
     );
-    expect(shown('devices.invites.rows').rows).toBe(2 * PAGE);
-    showAll('devices.invites.rows');
-    expect(shown('devices.invites.rows').rows).toBe(MAX_ROWS);
+    const invites = () => screen.getAllByTestId('devices.invites.item');
+    expect(invites()).toHaveLength(MAX_ROWS);
+    for (let i = 0; i < 20 && screen.queryByTestId('devices.invites.rows.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('devices.invites.rows.below'));
+    expect(invites()).toHaveLength(MAX_ROWS);
     // the window reached the loaded end (the oldest rows dropped at the other end): "Load more" for the next page
-    expect(screen.getByTestId('devices.invites.rows.newer')).toBeInTheDocument();
+    expect(screen.getByTestId('devices.invites.rows.above')).toBeInTheDocument();
     expect(screen.getByTestId('devices.invites.rows.load-more')).toBeInTheDocument();
     view.unmount();
     show(
@@ -193,7 +258,8 @@ describe('organization lists at volume', () => {
     );
     fireEvent.click(screen.getByTestId('members.invites.rows.load-more'));
     expect(loadMore).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByTestId('members.invites.revoke')[0]!);
+    fireEvent.click(screen.getAllByTestId('members.invites.menu.more')[0]!);
+    fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(onRevoke).toHaveBeenCalledWith('i0000');
   });
 
@@ -211,9 +277,16 @@ describe('organization lists at volume', () => {
     }));
     const loadMore = vi.fn();
     const view = show(<PlatformInviteRows rows={rows} busy={false} onRevoke={() => undefined} />);
-    expect(shown('platform-invites.rows').rows).toBe(2 * PAGE);
-    showAll('platform-invites.rows');
-    expect(shown('platform-invites.rows').rows).toBe(MAX_ROWS);
+    const invites = () => screen.getAllByTestId('platform-invites.item');
+    expect(invites()).toHaveLength(MAX_ROWS);
+    // the card table marks its window as the shared list `platform-invites` (the volume checks read it)
+    const table = screen.getByTestId('platform-invites.table');
+    expect(table).toHaveAttribute('data-list', 'platform-invites');
+    expect(table.querySelector('[data-shown]')).toHaveAttribute('data-shown', String(MAX_ROWS));
+    for (let i = 0; i < 20 && screen.queryByTestId('platform-invites.rows.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('platform-invites.rows.below'));
+    expect(invites()).toHaveLength(MAX_ROWS);
+    expect(invites().at(-1)).toHaveAttribute('data-invite', rows.at(-1)!.invite_id);
     view.unmount();
     show(
       <PlatformInviteRows

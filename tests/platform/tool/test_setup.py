@@ -68,24 +68,21 @@ def test_settings_set(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_settings_set_theme(tool: Tool, hub: HubFake, account: User) -> None:
     """`settings set --theme` (ADR-906 section 10, work package WM-04): the theme of the web client is written with
-    the stored settings, kept by a later call without the option, and the hub is asked for the switch first."""
+    the stored settings and kept by a later call without the option; the tool asks the hub for no switch."""
     seen = len(hub.requests)
     code, document = tool.run("settings", "set", "--theme", "dark")
     assert (code, document["settings"]) == (
         0,
         {"model_access": "auto", "model_id": None, "locale": "en", "theme": "dark"},
     )
-    asked = [(request.method, request.path) for request in hub.requests[seen:]]
-    assert asked.index(("GET", "/v1/config")) < asked.index(("PUT", "/v1/me/settings"))
+    assert ("GET", "/v1/config") not in [(request.method, request.path) for request in hub.requests[seen:]]
     # another option keeps the theme: the body names none, and the hub keeps the stored one
-    seen = len(hub.requests)
     assert tool.run("settings", "set", "--locale", "de")[1]["settings"] == {
         "model_access": "auto",
         "model_id": None,
         "locale": "de",
         "theme": "dark",
     }
-    assert ("GET", "/v1/config") not in [(request.method, request.path) for request in hub.requests[seen:]]
     assert tool.run("settings", "set", "--theme", "system")[1]["settings"]["theme"] == "system"
     assert tool.run("settings", "set", "--theme", "sepia")[1]["error"] == "invalid_argument"
 
@@ -94,35 +91,23 @@ def test_settings_set_theme(tool: Tool, hub: HubFake, account: User) -> None:
 def test_settings_set_theme_on_a_hub_without_work_management(
     tool: Tool, hub: HubFake, account: User, features: Any
 ) -> None:
-    """While the hub has work management off (or is from before the switch) the option ends with the sentence of
-    `agent_platform.work` before anything is written; the other options work as before."""
+    """Owner decision of 2026-12-18: the theme is no part of work management's switch - while the hub has the feature
+    off (or publishes no switch) `--theme` writes the theme like any other option, and the double stores it as the hub
+    does (`agent_hub.me.routes.put_settings`)."""
     hub.features = features
-    seen = len(hub.requests)
     code, document = tool.run("settings", "set", "--theme", "dark", "--locale", "de")
-    assert code != 0
-    assert (document["error"], document["reason"]) == ("hub_refused", "work_management_off")
-    assert ("PUT", "/v1/me/settings") not in [(request.method, request.path) for request in hub.requests[seen:]]
-    assert account.settings == {"model_access": "auto", "model_id": None, "locale": "en"}
-    assert tool.run("settings", "set", "--locale", "de")[1]["settings"] == {
-        "model_access": "auto",
-        "model_id": None,
-        "locale": "de",
-    }
-
-
-def test_the_hub_double_refuses_a_theme_while_work_management_is_off(tool: Tool, hub: HubFake, account: User) -> None:
-    """The double answers `theme` as the hub does (`agent_hub.me.routes.put_settings`): `400 request_invalid` with the
-    pointer while the feature is off."""
-    hub.features = {"work_management": False}
-    body = {"model_access": "auto", "model_id": None, "locale": "en", "theme": "dark"}
+    assert (code, document["settings"]) == (
+        0,
+        {"model_access": "auto", "model_id": None, "locale": "de", "theme": "dark"},
+    )
+    assert account.settings == {"model_access": "auto", "model_id": None, "locale": "de", "theme": "dark"}
+    # the double takes the field in a plain call as well
     found = Account.open(Home.from_env(tool.env))
     try:
-        with pytest.raises(PlatformError) as error:
-            found.call("PUT", "/v1/me/settings", body)
+        body = {"model_access": "auto", "model_id": None, "locale": "en", "theme": "light"}
+        assert found.call("PUT", "/v1/me/settings", body)["theme"] == "light"
     finally:
         found.close()
-    assert (error.value.fields.get("hub_error"), error.value.detail) == ("request_invalid", {"pointers": ["/theme"]})
-    assert account.settings == {"model_access": "auto", "model_id": None, "locale": "en"}
 
 
 def test_set_api_key(tool: Tool, hub: HubFake, account: User) -> None:

@@ -214,7 +214,7 @@ export function CaptureForm({
       {completed}
       <form
         id={id}
-        className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4"
+        className="flex flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4"
         aria-labelledby={`${wgId}-heading`}
         // the fields' own check says why a value does not fit (the browser's would block silently)
         noValidate
@@ -274,7 +274,7 @@ export function CaptureForm({
           </p>
         )}
         {fields.length > 0 && (
-          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="tickets.capture.custom">
+          <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-2" data-testid="tickets.capture.custom">
             <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
             {fields.map((def) => (
               <div key={def.id} className="flex flex-col gap-1" data-testid="tickets.capture.field" data-field={def.id}>

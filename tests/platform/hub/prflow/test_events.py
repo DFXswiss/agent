@@ -127,7 +127,7 @@ def test_order_does_not_change_the_final_view() -> None:
         current = view()
         for item in order:
             current = fold(current, item).view
-        finals.add(replace(current, seen=(), version=0, touched=None, previous_head=None))
+        finals.add(replace(current, seen=(), version=0, touched=None, previous_head=None, left=()))
     expected = view(head_sha=THIRD, draft=False, labels=("ci",), base="main", at=NOW + timedelta(seconds=3))
     assert finals == {expected}
 
@@ -197,6 +197,44 @@ def test_an_unknown_arrival_makes_the_view_arrival_unknown() -> None:
     assert reconcile(None, view(read_at=ARRIVED)).view.arrived_at == ARRIVED
     newer = reconcile(unknown, view(at=SECOND + timedelta(seconds=5), read_at=ARRIVED + timedelta(seconds=9)))
     assert newer.view.arrived_at == ARRIVED + timedelta(seconds=9)
+
+
+def test_a_newer_event_heals_an_unknown_arrival() -> None:
+    """An event of a later second takes its own receipt; one of the view's second keeps the later known one."""
+    unknown = view(arrived_at=None)
+    healed = fold(unknown, event(at=SECOND, draft=False, received_at=ARRIVED))
+    assert (healed.outcome, healed.view.arrived_at) == ("applied", ARRIVED)
+    earlier = fold(view(arrived_at=ARRIVED), event(at=SECOND, draft=False, received_at=NOW))
+    assert earlier.view.arrived_at == NOW, "a later second's receipt replaces the view's arrival"
+    same_second = fold(healed.view, event(at=SECOND, draft=False, received_at=NOW))
+    assert same_second.view.arrived_at == ARRIVED
+    still_unknown = fold(unknown, event(at=NOW, draft=False, received_at=ARRIVED))
+    assert (still_unknown.outcome, still_unknown.view.arrived_at) == ("tied", None)
+    decided = reconcile(healed.view, view(at=SECOND, draft=True, read_at=ARRIVED + timedelta(seconds=1)))
+    assert (decided.outcome, decided.view.draft) == ("recovered", True)
+
+
+def test_an_early_equal_second_snapshot_takes_only_the_conflict() -> None:
+    """Read before the newest arrival: an agreeing snapshot is `in_sync` with its conflict, a differing one ties."""
+    current = fold(view(arrived_at=NOW), event(at=SECOND, draft=False, received_at=ARRIVED)).view
+    early = ARRIVED - timedelta(seconds=1)
+    agreeing = reconcile(current, view(at=SECOND, draft=False, read_at=early, conflict=True))
+    assert (agreeing.outcome, agreeing.view.conflict, agreeing.view.tied) == ("in_sync", True, False)
+    assert replace(agreeing.view, conflict=False) == current
+    differing = reconcile(current, view(at=SECOND, draft=True, read_at=early, conflict=True))
+    assert (differing.outcome, differing.view.draft, differing.view.conflict) == ("tied", False, False)
+
+
+def test_left_counts_every_head_the_view_left() -> None:
+    moved = fold(view(), event(at=SECOND, head_sha=NEXT)).view
+    back = fold(moved, event(at=SECOND + timedelta(seconds=1), head_sha=HEAD)).view
+    assert back.left == (HEAD, NEXT)
+    same = fold(back, event(at=SECOND + timedelta(seconds=2), head_sha=HEAD, draft=False)).view
+    assert same.left == (HEAD, NEXT)
+    repaired = reconcile(same, view(head_sha=THIRD, at=SECOND + timedelta(seconds=9)))
+    assert (repaired.outcome, repaired.view.left) == ("recovered", (HEAD, NEXT, HEAD))
+    long = view(left=tuple(f"{index:040x}" for index in range(events.LEFT_LIMIT)))
+    assert len(fold(long, event(at=SECOND, head_sha=NEXT)).view.left) == events.LEFT_LIMIT
 
 
 def test_labels_are_compared_as_a_set() -> None:

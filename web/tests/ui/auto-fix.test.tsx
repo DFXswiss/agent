@@ -80,6 +80,18 @@ function details(row: HTMLElement = screen.getByTestId('pulls.item')): HTMLEleme
   return within(row).getByTestId('pulls.details.panel');
 }
 
+/** Opens the dialog of every listed row of a list (the design): the auto-merge and auto-fix lines stand there. */
+function openAll(): void {
+  for (const toggle of screen.queryAllByTestId('pulls.details.toggle')) {
+    const item = toggle.closest('[data-testid="pulls.item"]');
+    if (item !== null && item.querySelector('[role="dialog"]') === null) fireEvent.click(toggle);
+  }
+}
+const opened = () => {
+  openAll();
+  return screen;
+};
+
 describe('the conflict auto-fix of a linked pull request', () => {
   it('shows the hub’s state on one line, and a writer switches it off and on in the details', async () => {
     const t = await taskWorld();
@@ -93,44 +105,43 @@ describe('the conflict auto-fix of a linked pull request', () => {
     };
     hub(t, { 'org/app#7': fired });
     await tab(t, [row]);
-    const line = await screen.findByTestId('pulls.auto-fix');
+    const line = await waitFor(() => opened().getByTestId('pulls.auto-fix'));
     expect(line).toHaveTextContent('Conflict auto-fix: instruction handed to the session');
-    expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'busy');
-    expect(screen.getByTestId('pulls.auto-fix.last')).toHaveTextContent('last sent');
+    expect(opened().getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'busy');
+    expect(opened().getByTestId('pulls.auto-fix.last')).toHaveTextContent('last sent');
     // the exact time on demand, never the hub's text
-    expect(screen.getByTestId('pulls.auto-fix.last')).not.toHaveTextContent('2026-12-14T10:02');
-    // the switch is not on the row's lines: only in its details
-    expect(screen.queryByTestId('pulls.auto-fix.switch')).toBeNull();
+    expect(opened().getByTestId('pulls.auto-fix.last')).not.toHaveTextContent('2026-12-14T10:02');
+    // the line and the switch stand in the row's dialog (the design: the row keeps its cells)
     const panel = details();
-    expect(within(panel).queryByTestId('pulls.auto-fix.blocked')).toBeNull();
-    const toggle = within(panel).getByTestId('pulls.auto-fix.switch');
+    expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.blocked')).toBeNull();
+    const toggle = within((openAll(), panel)).getByTestId('pulls.auto-fix.switch');
     expect(toggle).toHaveAttribute('role', 'switch');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(toggle).toHaveTextContent('Switch conflict auto-fix off');
     const route = `PUT /v1/orgs/${t.org}/pulls/Org/App/7/auto-fix`;
     t.client.on(route, (body) => ({ ...fired, setting: (body as { setting: string }).setting, effective: false }));
     fireEvent.click(toggle);
-    await waitFor(() => expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: off'));
+    await waitFor(() => expect(opened().getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: off'));
     expect(t.client.of(route)[0]!.body).toEqual({ setting: 'off' });
-    expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'neutral');
-    expect(screen.getByTestId('pulls.auto-fix.switch')).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByTestId('pulls.auto-fix.switch')).toHaveTextContent('Switch conflict auto-fix on');
+    expect(opened().getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'neutral');
+    expect(opened().getByTestId('pulls.auto-fix.switch')).toHaveAttribute('aria-checked', 'false');
+    expect(opened().getByTestId('pulls.auto-fix.switch')).toHaveTextContent('Switch conflict auto-fix on');
     // the hub's answer, not the click, decides the line: on but not in effect
     t.client.on(route, () => ({ ...FIX, effective: false }));
-    fireEvent.click(screen.getByTestId('pulls.auto-fix.switch'));
+    fireEvent.click(opened().getByTestId('pulls.auto-fix.switch'));
     await waitFor(() =>
-      expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent('on, not in effect for this pull request now'),
+      expect(opened().getByTestId('pulls.auto-fix')).toHaveTextContent('on, not in effect for this pull request now'),
     );
     expect(t.client.of(route)[1]!.body).toEqual({ setting: 'on' });
     // a refusal is shown in words and the line stays the hub's last answer
     t.client.on(route, () => {
       throw new HubError('forbidden', 403);
     });
-    fireEvent.click(screen.getByTestId('pulls.auto-fix.switch'));
-    const failed = await screen.findByTestId('pulls.auto-fix.failed');
+    fireEvent.click(opened().getByTestId('pulls.auto-fix.switch'));
+    const failed = await waitFor(() => opened().getByTestId('pulls.auto-fix.failed'));
     expect(failed).toHaveAttribute('data-code', 'forbidden');
     expect(failed.textContent).not.toContain('forbidden');
-    expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-state', 'not-effective');
+    expect(opened().getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-state', 'not-effective');
     // the rows' auto-fix was read once, with the load
     expect(t.client.of(READ(t))).toHaveLength(1);
   });
@@ -158,7 +169,7 @@ describe('the conflict auto-fix of a linked pull request', () => {
       },
     });
     await tab(t, [https, http, none, noTask, taken]);
-    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(5));
+    await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(5));
     const calls = t.client.of(READ(t));
     expect(calls).toHaveLength(1);
     expect([...asked(calls[0]!.target)].sort()).toEqual(
@@ -166,38 +177,46 @@ describe('the conflict auto-fix of a linked pull request', () => {
     );
     const row = (pull: string) => screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === pull)!;
     // calm row: the blocked state on one line, no explanation on the lines
-    expect(within(row('Org/App#7')).getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked');
-    expect(within(row('Org/App#7')).getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'bad');
-    expect(screen.queryByTestId('pulls.auto-fix.blocked')).toBeNull();
+    expect(within((openAll(), row('Org/App#7'))).getByTestId('pulls.auto-fix')).toHaveTextContent(
+      'Conflict auto-fix: blocked',
+    );
+    expect(within((openAll(), row('Org/App#7'))).getByTestId('pulls.auto-fix.state')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    );
     const blocked = within(details(row('Org/App#7'))).getByTestId('pulls.auto-fix.blocked');
     expect(blocked).toHaveAttribute('data-reason', 'fork_unwritable');
-    expect(within(blocked).getByTestId('pulls.auto-fix.reason')).toHaveTextContent(
+    expect(within((openAll(), blocked)).getByTestId('pulls.auto-fix.reason')).toHaveTextContent(
       'cannot write the branch in the fork',
     );
-    expect(within(blocked).getByTestId('pulls.auto-fix.step')).toHaveTextContent("Install the platform's GitHub App");
-    const install = within(blocked).getByTestId('pulls.auto-fix.step.link');
+    expect(within((openAll(), blocked)).getByTestId('pulls.auto-fix.step')).toHaveTextContent(
+      "Install the platform's GitHub App",
+    );
+    const install = within((openAll(), blocked)).getByTestId('pulls.auto-fix.step.link');
     expect(install).toHaveAttribute('href', INSTALL);
     expect(install).toHaveAttribute('target', '_blank');
     expect(install).toHaveAttribute('rel', 'noopener noreferrer');
     expect(install).toHaveTextContent("Install the platform's GitHub App on the fork's owner");
-    expect(within(row('Org/App#7')).queryByTestId('pulls.auto-fix.last')).toBeNull();
+    expect(within((openAll(), row('Org/App#7'))).queryByTestId('pulls.auto-fix.last')).toBeNull();
     // a step link that is not https is no link, and a blocked state without the hub's step still names its step
     for (const pull of ['Org/Http#2', 'Org/None#3']) {
       const panel = details(row(pull));
-      expect(within(panel).getByTestId('pulls.auto-fix.step')).toHaveTextContent("Install the platform's GitHub App");
-      expect(within(panel).queryByTestId('pulls.auto-fix.step.link')).toBeNull();
+      expect(within((openAll(), panel)).getByTestId('pulls.auto-fix.step')).toHaveTextContent(
+        "Install the platform's GitHub App",
+      );
+      expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.step.link')).toBeNull();
     }
     // another reason has its own step
     expect(within(details(row('Org/Task#4'))).getByTestId('pulls.auto-fix.step')).toHaveTextContent(
       'Link the pull request to an open task',
     );
     const took = row('Org/Taken#5');
-    expect(within(took).getByTestId('pulls.auto-fix')).toHaveTextContent(
+    expect(within((openAll(), took)).getByTestId('pulls.auto-fix')).toHaveTextContent(
       'Conflict auto-fix: the session took the instruction',
     );
-    expect(within(took).getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'good');
-    expect(within(took).getByTestId('pulls.auto-fix.last')).toBeVisible();
-    expect(within(details(took)).queryByTestId('pulls.auto-fix.blocked')).toBeNull();
+    expect(within((openAll(), took)).getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'good');
+    expect(within((openAll(), took)).getByTestId('pulls.auto-fix.last')).toBeVisible();
+    expect(within((openAll(), details(took))).queryByTestId('pulls.auto-fix.blocked')).toBeNull();
   });
 
   it('reads and shows nothing while the hub has the feature off, and reads the list anew when it is switched on', async () => {
@@ -207,21 +226,21 @@ describe('the conflict auto-fix of a linked pull request', () => {
     hub(t, { 'org/app#7': BLOCKED });
     await tab(t, [row, plain]);
     expect(t.client.of(READ(t))).toHaveLength(0);
-    expect(screen.queryByTestId('pulls.auto-fix')).toBeNull();
+    expect(opened().queryByTestId('pulls.auto-fix')).toBeNull();
     const [first, second] = screen.getAllByTestId('pulls.item');
-    expect(within(details(first)).queryByTestId('pulls.auto-fix.details')).toBeNull();
+    expect(within((openAll(), details(first))).queryByTestId('pulls.auto-fix.details')).toBeNull();
     feature(t, true);
     await waitFor(() =>
-      expect(within(first!).getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked'),
+      expect(within((openAll(), first!)).getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked'),
     );
     expect(t.client.of(READ(t))).toHaveLength(1);
-    expect(within(first!).getByTestId('pulls.auto-fix.details')).toBeVisible();
+    expect(within((openAll(), first!)).getByTestId('pulls.auto-fix.details')).toBeVisible();
     // a pull request the hub does not hold shows nothing of auto-fix and offers no switch
-    expect(within(second!).queryByTestId('pulls.auto-fix')).toBeNull();
-    expect(within(details(second)).queryByTestId('pulls.auto-fix.details')).toBeNull();
+    expect(within((openAll(), second!)).queryByTestId('pulls.auto-fix')).toBeNull();
+    expect(within((openAll(), details(second))).queryByTestId('pulls.auto-fix.details')).toBeNull();
     feature(t, false);
-    await waitFor(() => expect(screen.queryByTestId('pulls.auto-fix')).toBeNull());
-    expect(screen.queryByTestId('pulls.auto-fix.details')).toBeNull();
+    await waitFor(() => expect(opened().queryByTestId('pulls.auto-fix')).toBeNull());
+    expect(opened().queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
   it('reads the next page’s pull requests with "Load more", and shows nothing for a link without its address', async () => {
@@ -238,13 +257,13 @@ describe('the conflict auto-fix of a linked pull request', () => {
         : { items: [first, { ...legacy, sealed: null }], next_cursor: 'page-2' },
     );
     mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
-    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(1));
+    await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(1));
     // the link whose body is missing names no pull request: it is not asked for and shows nothing
     expect(asked(t.client.of(READ(t))[0]!.target)).toEqual(['Org/App#7']);
     const legacyRow = screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === '')!;
-    expect(within(legacyRow).queryByTestId('pulls.auto-fix')).toBeNull();
+    expect(within((openAll(), legacyRow)).queryByTestId('pulls.auto-fix')).toBeNull();
     fireEvent.click(screen.getByTestId('pulls.more'));
-    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(2));
+    await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(2));
     const calls = t.client.of(READ(t));
     expect(calls).toHaveLength(2);
     expect(asked(calls[1]!.target)).toEqual(['Org/Next#9']);
@@ -259,8 +278,8 @@ describe('the conflict auto-fix of a linked pull request', () => {
     });
     await tab(t, [row]);
     await waitFor(() => expect(t.client.of(READ(t))).toHaveLength(1));
-    expect(screen.queryByTestId('pulls.auto-fix')).toBeNull();
-    expect(within(details()).queryByTestId('pulls.auto-fix.details')).toBeNull();
+    expect(opened().queryByTestId('pulls.auto-fix')).toBeNull();
+    expect(within((openAll(), details())).queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
   it('offers no switch for an ended link, which still shows its line', async () => {
@@ -270,11 +289,11 @@ describe('the conflict auto-fix of a linked pull request', () => {
     hub(t, { 'org/app#7': { ...FIX, effective: false } });
     await tab(t, [ended]);
     const row = screen.getByTestId('pulls.item');
-    expect(await within(row).findByTestId('pulls.auto-fix')).toBeVisible();
+    expect(await waitFor(() => within((openAll(), row)).getByTestId('pulls.auto-fix'))).toBeVisible();
     const panel = details(row);
-    expect(within(panel).queryByTestId('pulls.auto-fix.switch')).toBeNull();
+    expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.switch')).toBeNull();
     // nothing to say in the details: neither blocked nor switchable
-    expect(within(panel).queryByTestId('pulls.auto-fix.details')).toBeNull();
+    expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
   it('offers no switch for a reader, who still sees the step', async () => {
@@ -293,10 +312,10 @@ describe('the conflict auto-fix of a linked pull request', () => {
     const reader = screen.getByTestId('pulls.item');
     // the pull request is opened and the hub answered for it (a writer would get the switch), the reader sees the step
     expect(within(reader).getByTestId('pulls.name')).toHaveTextContent('Org/App#7');
-    await within(reader).findByTestId('pulls.auto-fix');
+    await waitFor(() => within((openAll(), reader)).getByTestId('pulls.auto-fix'));
     const panel = details(reader);
-    expect(within(panel).getByTestId('pulls.auto-fix.step.link')).toHaveAttribute('href', INSTALL);
-    expect(within(panel).queryByTestId('pulls.auto-fix.switch')).toBeNull();
+    expect(within((openAll(), panel)).getByTestId('pulls.auto-fix.step.link')).toHaveAttribute('href', INSTALL);
+    expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.switch')).toBeNull();
   });
 
   it('has a text for every reason, step and state in both languages', () => {

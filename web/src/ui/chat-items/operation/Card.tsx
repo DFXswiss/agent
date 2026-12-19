@@ -28,6 +28,8 @@ import {
 } from '../../../core/operations/view';
 import { useStore } from '../../hooks/useStore';
 import { OpenLog } from '../../logs/LogView';
+import type { RingKind } from '../../calm/ring';
+import { StateLabel } from '../../calm/StateLabel';
 import { useSummaryText } from '../test.run';
 import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
@@ -75,14 +77,16 @@ export const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'mac.release',
 ]);
 
-export const STATE_BADGE: Readonly<Record<string, string>> = {
-  succeeded: 'bg-green-100 text-green-900',
-  executing: 'bg-blue-100 text-blue-900',
-  failed: 'bg-red-100 text-red-900',
-  rejected: 'bg-red-100 text-red-900',
-  denied: 'bg-red-100 text-red-900',
-  expired: 'bg-gray-200 text-gray-800',
-  duplicate: 'bg-gray-200 text-gray-800',
+/** The ring of an operation's state (the design's ring and word); a state that waits (received, accepted) has the idle
+ *  ring. */
+export const STATE_RING: Readonly<Record<string, RingKind>> = {
+  succeeded: 'done',
+  executing: 'work',
+  failed: 'bad',
+  rejected: 'bad',
+  denied: 'bad',
+  expired: 'cancel',
+  duplicate: 'cancel',
 };
 
 /** The label of an operation type (the raw type for types this client does not know). */
@@ -94,13 +98,12 @@ export function useTypeLabel(): (type: string) => string {
 export function StateBadge({ state }: { readonly state: string }) {
   const { t } = useI18n();
   return (
-    <span
-      className={`rounded px-2 text-xs ${STATE_BADGE[state] ?? 'bg-amber-100 text-amber-900'}`}
-      data-testid="operation.state"
-      data-state={state}
-    >
-      {t(`operations.state.${state}`)}
-    </span>
+    <StateLabel
+      label={t(`operations.state.${state}`)}
+      ring={STATE_RING[state] ?? 'idle'}
+      code={state}
+      testId="operation.state"
+    />
   );
 }
 
@@ -421,10 +424,11 @@ export function OperationCard({
   const { t } = useI18n();
   const view = useOperationView(wg, task, operation);
   return (
-    <div className="flex flex-col gap-1 rounded border border-gray-200 p-3">
+    // a line of the timeline (the type with the state ring, then its facts), no box (the DFX Work design)
+    <div className="flex flex-col gap-1 text-sm">
       <CardBody view={view} org={org} wg={wg} task={task} run={false} />
       <Link
-        className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
+        className="inline-flex min-h-11 items-center self-start text-xs font-medium text-blue-800 hover:underline md:min-h-8"
         to={operationLink(org, task, operation)}
         data-testid="operation.open"
       >

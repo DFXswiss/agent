@@ -706,7 +706,7 @@ export function MoveMenu({
                     <button
                       type="button"
                       role="menuitem"
-                      className={`flex min-h-11 w-full items-center px-3 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none${needs.length > 0 ? ' aria-disabled:text-theme-text-muted aria-disabled:hover:bg-transparent' : ''}`}
+                      className={`flex min-h-11 w-full items-center px-4 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none${needs.length > 0 ? ' aria-disabled:text-theme-text-muted aria-disabled:hover:bg-transparent' : ''}`}
                       aria-disabled={needs.length > 0 || undefined}
                       onClick={() => choose(target)}
                       data-testid={`${testId}.item`}
@@ -738,7 +738,7 @@ export function PendingMark({ testId = 'work.dnd.pending' }: { readonly testId?:
   const { t } = useI18n();
   return (
     <span
-      className="inline-flex items-center gap-1 rounded border border-dashed border-theme-accent-border-strong px-1.5 text-xs font-medium text-theme-accent-text"
+      className="inline-flex items-center gap-1 rounded border border-dashed border-theme-accent-border-strong px-2 text-xs font-medium text-theme-accent-text"
       data-testid={testId}
     >
       <span
@@ -811,7 +811,7 @@ export function RefusalBox({
   return (
     <div
       ref={box}
-      className="flex flex-wrap items-center gap-2 rounded border border-theme-danger-border bg-theme-danger-surface px-3 py-2 text-sm text-theme-danger-text"
+      className="flex flex-wrap items-center gap-2 rounded border border-theme-danger-border bg-theme-danger-surface px-4 py-2 text-sm text-theme-danger-text"
       data-testid={testId}
       data-reason={reason}
       data-item={item}

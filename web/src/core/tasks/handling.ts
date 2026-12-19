@@ -39,6 +39,7 @@ import {
   writerState,
 } from './tickets';
 import { deriveTitle } from './title';
+import { STATE_COLUMN } from './workStates';
 
 /** The feature switch of the hub (`GET /v1/config` `features.task_handling`) and its checks, kept with the other
  *  switches (`core/work/features.ts`: a route and a navigation entry read them without this module). */
@@ -71,10 +72,12 @@ export const handlingFilter = (value: string): ColumnFilter => ({
  * `view_column` (a view with it would be refused); its filter is no field or range filter, so a view never keeps it.
  */
 export function viewColumns(config: TableConfig): Pick<TableConfig, 'columns' | 'widths' | 'titles'> {
+  // nor the column of the task state (`STATE_COLUMN` of `./workStates`, the page's own): its width is the page's too
+  const pageOnly = (column: string) => column === HANDLING_COLUMN || column === STATE_COLUMN;
   const kept = <T>(record: Readonly<Record<string, T>>): Record<string, T> =>
-    Object.fromEntries(Object.entries(record).filter(([column]) => column !== HANDLING_COLUMN));
+    Object.fromEntries(Object.entries(record).filter(([column]) => !pageOnly(column)));
   return {
-    columns: config.columns.filter((column) => column !== HANDLING_COLUMN),
+    columns: config.columns.filter((column) => !pageOnly(column)),
     widths: kept(config.widths),
     titles: kept(config.titles),
   };

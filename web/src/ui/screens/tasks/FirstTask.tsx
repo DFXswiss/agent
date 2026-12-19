@@ -1,5 +1,5 @@
 // The empty state of the tasks while the user has none (06-web.md section 5.1a): one piece for the landing page of the
-// tasks (`TasksLandingScreen`) and the full list (`OverviewScreen`), so both say the same. While the hub has the start
+// tasks (`OverviewScreen`) and Home, so both say the same. While the hub has the start
 // page of net free off it says how to create a task on the start page and links there. While it is on (ADR-1189), whose
 // start page has no composer, it leads with "Create a task in <workgroup>" to "New task" of the workgroup the start
 // page's composer preselected (`newTaskTarget`), and offers nothing to create for a user who may write no workgroup.

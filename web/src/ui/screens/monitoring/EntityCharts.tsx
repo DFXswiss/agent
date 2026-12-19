@@ -113,10 +113,10 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
     };
   }, [app, requests]);
   return (
-    <div className="flex flex-col gap-3" data-testid="monitoring.charts" data-range={range.id}>
+    <div className="flex flex-col gap-4" data-testid="monitoring.charts" data-range={range.id}>
       <RangeSwitch ranges={RANGES} value={range} onChange={setRangeId} testId="monitoring.range" />
       <RangeSource spec={requests[0]!.spec} requests={requests[0]!.requests} />
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {requests.map((chart) => (
           <ChartOf key={chart.spec.id} kind={props.kind} spec={chart.spec} requests={chart.requests} />
         ))}

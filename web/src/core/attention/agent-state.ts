@@ -3,7 +3,7 @@
 // "since" line (`since_kind`); the client shows them in its own words (`attention.state.*`, `attention.since.*`) and
 // derives neither. The same word stands on the cards of the start page, in the head of a task and in its tab "Details"
 // (06-web.md sections 4.0, 5.2b); the rows of the task lists show the hub's situation word with its status mark instead
-// (06-web.md section 5.1a, `StatusMark.tsx`).
+// (06-web.md section 5.1a).
 //
 // Next to the state word the card shows the reason in plain words (`reason-text.ts`) only where it says more than the
 // word (`agentDetail`): "Frage an dich" needs no "The agent has a question" beside it, "Failed" needs the cause.

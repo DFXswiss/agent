@@ -98,7 +98,7 @@ function FileEntry({
     <span className="flex flex-col items-end">
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+        className="min-h-11 rounded border border-gray-300 px-4 text-sm"
         aria-label={t('attach.chat.download', { name: attached.name })}
         onClick={() => void save()}
         data-testid="chat.attachment.file"

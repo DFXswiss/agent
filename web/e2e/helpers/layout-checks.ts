@@ -10,6 +10,15 @@ export const NARROW = { width: 360, height: 640 } as const;
 
 export const MIN_TARGET = 44;
 
+/**
+ * The width from which the DFX Work design sizes its controls itself (Tailwind's `md`; 06-web.md section 12.3a: the
+ * sidebar's rows 36 px, a row menu 32 px, the segmented control 40 px); below it every touch target keeps 44 × 44 px.
+ */
+export const MD = 768;
+
+/** Whether the page's viewport is below `MD`, where the touch targets of `MIN_TARGET` apply. */
+export const touchViewport = (page: Page): boolean => page.viewportSize()!.width < MD;
+
 /** Interactive elements that are touch targets. */
 const TARGETS =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [role="button"], [role="tab"], ' +
@@ -57,6 +66,20 @@ export async function smallTargets(page: Page): Promise<string[]> {
         if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
         const own = element.getBoundingClientRect();
         if (own.width <= 1 || own.height <= 1) continue;
+        // a link that covers its row (`ROW_HIT` of `ui/calm/ResponsiveTable.tsx`: an absolute `::after` with inset 0)
+        // is a target of its row's size, the box its `::after` fills
+        const after = getComputedStyle(element, '::after');
+        if (
+          after.content !== 'none' &&
+          after.position === 'absolute' &&
+          [after.top, after.right, after.bottom, after.left].every((side) => side === '0px')
+        ) {
+          // the `::after` fills the nearest positioned ancestor (its containing block)
+          let block = element.parentElement;
+          while (block !== null && getComputedStyle(block).position === 'static') block = block.parentElement;
+          const row = (block ?? document.documentElement).getBoundingClientRect();
+          if (row.width + 0.5 >= min && row.height + 0.5 >= min) continue;
+        }
         // an input counts together with its labels (a click on a label activates it)
         const boxes = [
           own,
@@ -102,9 +125,14 @@ export async function settled(page: Page): Promise<void> {
   );
 }
 
-/** Every check of section 12 on the page as it is now: at its own viewport, then at 360 × 640 (restored after). */
+/**
+ * Every check of section 12 on the page as it is now: at its own viewport, then at 360 × 640 (restored after). The
+ * touch targets are checked at the own viewport only below `MD`; from `MD` the design's sizes apply and the targets
+ * are checked at 360 × 640.
+ */
 export async function layoutProblems(page: Page): Promise<string[]> {
-  const problems = [...(await axeViolations(page)), ...(await smallTargets(page)).map((target) => `target ${target}`)];
+  const problems = [...(await axeViolations(page))];
+  if (touchViewport(page)) problems.push(...(await smallTargets(page)).map((target) => `target ${target}`));
   const own = page.viewportSize()!;
   if (own.width !== NARROW.width || own.height !== NARROW.height) {
     await page.setViewportSize(NARROW);

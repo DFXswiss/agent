@@ -14,6 +14,16 @@ import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
 import { BILLING, totals } from '../core/billing/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
+
+/** The billing section reads again when the page becomes visible again (it has no "Reload" of its own). */
+const rereadBilling = () =>
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
 
 const BOB = '0190f000-0000-7000-8000-0000000000b0';
 const CAROL = '0190f000-0000-7000-8000-0000000000c0';
@@ -199,14 +209,11 @@ describe('withdrawn prompts in the timeline', () => {
       ]),
     );
     await waitFor(() =>
-      expect(screen.getAllByTestId('chat.prompt').map((item) => item.getAttribute('data-withdrawal'))).toEqual([
-        'withdrawn',
-        'withdrawing',
-        'too_late',
-        null,
-      ]),
+      expect(
+        oldestFirst(screen.getAllByTestId('chat.prompt')).map((item) => item.getAttribute('data-withdrawal')),
+      ).toEqual(['withdrawn', 'withdrawing', 'too_late', null]),
     );
-    expect(screen.getAllByTestId('chat.prompt.withdrawal').map((item) => item.textContent)).toEqual([
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.withdrawal')).map((item) => item.textContent)).toEqual([
       'Withdrawn',
       'Being withdrawn',
       'Could not be withdrawn: it had already reached the AI',
@@ -239,7 +246,7 @@ describe('triggered by', () => {
       ...(triggered !== undefined && { triggered_by: triggered }),
     }) as OperationRow;
 
-  it('names the person on operation cards and in the detail drawer', async () => {
+  it("names the person in each operation's Details dialog of the tab Operations", async () => {
     const { t } = await page('?tab=operations');
     act(() =>
       putOperations(t.store, [
@@ -250,13 +257,23 @@ describe('triggered by', () => {
         op(t, 'op-5', undefined),
       ]),
     );
-    const cards = await screen.findAllByTestId('operation.card');
-    const named = Object.fromEntries(
-      cards.map((card) => [
-        card.getAttribute('data-operation'),
-        within(card).queryByTestId('operation.triggered-by')?.textContent ?? null,
-      ]),
-    );
+    // the operation's card is its dialog ("Details" of the row menu)
+    await screen.findAllByTestId('operations.item');
+    const said = async (operation: string): Promise<HTMLElement | null> => {
+      const item = screen.getAllByTestId('operations.item').find((node) => node.dataset.operation === operation)!;
+      fireEvent.click(within(item).getByTestId('operations.menu.more'));
+      fireEvent.click(within(item).getByTestId('operations.open'));
+      const card = within(await screen.findByTestId('operations.detail')).getByTestId('operation.card');
+      return within(card).queryByTestId('operation.triggered-by');
+    };
+    const named: Record<string, string | null> = {};
+    for (const operation of ['op-1', 'op-2', 'op-3', 'op-4', 'op-5']) {
+      const line = await said(operation);
+      named[operation] = line?.textContent ?? null;
+      if (operation === 'op-2') expect(line).toHaveAttribute('data-user', BOB);
+      fireEvent.click(screen.getByTestId('operations.detail.close'));
+      await waitFor(() => expect(screen.queryByTestId('operations.detail')).toBeNull());
+    }
     expect(named).toEqual({
       'op-1': 'Triggered by you',
       'op-2': 'Triggered by Bob',
@@ -264,8 +281,6 @@ describe('triggered by', () => {
       'op-4': null,
       'op-5': null,
     });
-    const bob = cards.find((card) => card.getAttribute('data-operation') === 'op-2')!;
-    expect(within(bob).getByTestId('operation.triggered-by')).toHaveAttribute('data-user', BOB);
   });
 
   it('names the person on session rows', async () => {
@@ -280,9 +295,12 @@ describe('triggered by', () => {
       );
     });
     const nodes = await screen.findAllByTestId('sessions.node');
-    expect(within(nodes[0]!).getAllByTestId('session.triggered-by')[0]).toHaveTextContent('Triggered by Bob');
-    expect(within(nodes[0]!).getAllByTestId('session.triggered-by')[0]).toHaveAttribute('data-user', BOB);
-    expect(within(nodes[1]!).queryByTestId('session.triggered-by')).toBeNull();
+    // in the sheet of the row's menu ("Details")
+    const sheet = sessionSheet(nodes[0]!);
+    expect(within(sheet).getByTestId('session.triggered-by')).toHaveTextContent('Triggered by Bob');
+    expect(within(sheet).getByTestId('session.triggered-by')).toHaveAttribute('data-user', BOB);
+    closeSessionSheet();
+    expect(within(sessionSheet(nodes[1]!)).queryByTestId('session.triggered-by')).toBeNull();
   });
 });
 
@@ -302,19 +320,25 @@ describe('consumption per person', () => {
       putEvents(t.store, t.org, [profile(t, BOB, 'Bob')]);
     });
     mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
-    const list = await screen.findByTestId('billing.people');
-    const items = within(list).getAllByTestId('billing.people.item');
+    // the people are one choice of the card "Usage by" (the DFX Work design): a card table, one row per person with
+    // the model, the runtime and the hub's total
+    fireEvent.click(await screen.findByTestId('billing.usage.by.person'));
+    const list = screen.getByTestId('billing.people');
+    const items = within(list).getAllByTestId('billing.people.row');
     expect(items.map((item) => item.getAttribute('data-user'))).toEqual([t.me.id, BOB, '']);
-    expect(items[0]).toHaveTextContent('You: $0.45 (model $0.45, runtime $0.0030)');
-    expect(items[1]).toHaveTextContent('Bob: $0.45 (model $0.45, runtime $0.00)');
-    expect(items[2]).toHaveTextContent('Not attributed: $0.0030');
+    expect(items[0]).toHaveTextContent(/^You\$0\.45\$0\.0030\$0\.45$/);
+    expect(items[1]).toHaveTextContent(/^Bob\$0\.45\$0\.00\$0\.45$/);
+    expect(items[2]).toHaveTextContent(/^Not attributed\$0\.00\$0\.0030\$0\.0030$/);
     answer = { ...BILLING, people: [] };
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
     expect(await screen.findByTestId('billing.people.empty')).toHaveTextContent('No usage yet.');
     answer = BILLING;
-    fireEvent.click(screen.getByTestId('billing.reload'));
+    rereadBilling();
+    // an older hub sends no people: the choice is gone and the card falls back to the days
     await waitFor(() => expect(screen.queryByTestId('billing.people.empty')).toBeNull());
     expect(screen.queryByTestId('billing.people')).toBeNull();
+    expect(screen.queryByTestId('billing.usage.by.person')).toBeNull();
+    expect(screen.getByTestId('billing.usage.days')).toBeInTheDocument();
     expect(screen.getByTestId('billing.balance')).toBeInTheDocument();
   });
 

@@ -1,4 +1,5 @@
-// The one overview of the tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`): over
+// The one overview of the situations of the tasks, at the top of their sub-page `/o/:org/situation` (06-web.md section
+// 4.0, `core/attention/tiles.ts`; Home shows the five task states instead, `OrgCard.tsx`): over
 // every organization of the user and every workgroup they read, one set of tiles with one way of counting – one per
 // situation of the open tasks (HOT-53), their sum "open", and beside them "Finished today". As a calm page (ADR-796
 // C14) the summary shows the six situations that need a person as figures (the building block `Overview` of
@@ -18,7 +19,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
+import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
@@ -27,7 +28,6 @@ import { workManagementOn } from '../../../core/work/features';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
-import { Overview as CalmOverview } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
@@ -68,6 +68,8 @@ function GroupSwitch({ by, onChange }: { readonly by: GroupBy; readonly onChange
 export const SUMMARY_TILES: readonly Tile[] = ['answer', 'person', 'merge', 'decision', 'stuck', 'result'];
 /** The other situations and "Finished today": behind the quiet control "More situations", none is removed. */
 export const MORE_TILES: readonly Tile[] = TILES.filter((name) => !SUMMARY_TILES.includes(name));
+/** Every situation and "Finished today" behind "More situations" of Home, the ones that need a person first. */
+const ALL_TILES: readonly Tile[] = [...SUMMARY_TILES, ...MORE_TILES];
 
 interface TileProps {
   readonly name: Tile;
@@ -82,8 +84,9 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
   return (
     <button
       type="button"
-      className={`-my-1 inline-flex min-h-11 min-w-11 items-center rounded px-2 text-left underline decoration-gray-400 underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ${
-        pressed ? 'bg-blue-50 text-blue-800 decoration-blue-700' : ''
+      // the whole tile is the switch (the design's tile, `ui/calm/Overview.tsx`): the button's hit area covers the tile
+      className={`inline-flex min-h-11 min-w-11 items-center rounded text-left after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0 ${
+        pressed ? 'text-blue-800' : ''
       }`}
       aria-pressed={pressed}
       aria-label={`${t(`attention.overview.${name}`)}: ${count === null ? '–' : formatNumber(count, locale)}`}
@@ -156,7 +159,7 @@ export function MoreTiles({
   return (
     <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
       {tiles.map((name) => (
-        <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3">
+        <li key={name} className="relative flex min-w-0 flex-wrap items-center gap-x-4">
           <span className="text-xl font-semibold tabular-nums">{value(name)}</span>
           <span className="font-medium">{t(`attention.overview.${name}`)}</span>
           <TileHint name={name} />
@@ -178,13 +181,15 @@ export interface OverviewProps {
   readonly requests?: number;
   /** Further links of the head (the page's link to the user's AI subscriptions). */
   readonly links?: ReactNode;
+  /** The situations stand open (their own sub-page, where they are the switch of its list). */
+  readonly open?: boolean;
 }
 
 /**
  * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
  * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
- * orgs – at most once a second (`refreshAcross`). The overview reads them, and while the start page of net free is on
- * (ADR-1189) its overview of the tasks (`NetFreeTasks`) and the sub-page of a situation do.
+ * orgs – at most once a second (`refreshAcross`). The overview on the sub-page of the situations reads them, and the
+ * organization card of Home its number of open tasks (`OrgCard.tsx`).
  */
 export function useAcross(): AttentionAcross | null {
   const { app } = useAppEnv();
@@ -245,75 +250,56 @@ export function ElsewhereList({
   );
 }
 
-export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
+/**
+ * The situations of the open tasks at the top of their sub-page (`HomeSituationScreen`; Home shows the five task states
+ * of the organization card instead, `OrgCard.tsx`, and links this page once): one quiet line with the switch "By
+ * situation | By person", every situation with the hub's number in "More situations" (each number the switch of the
+ * list below; open there, `open`), the link to the task dashboard, the link to the open tasks by responsible person
+ * while the hub has work management on and the page's further links, then the other organizations of the shown one.
+ */
+export function Overview({ org, show, onShow, by, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const across = useAcross();
   const people = useStore(workManagementOn, app.store);
   const counts = across?.total ?? null;
   const pressed = (name: Tile) => by === 'situation' && show === name;
   const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
   const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
+  // "More situations" stands open while a situation other than the first one is shown
+  const opened = open || (by === 'situation' && show !== FIRST_TILE);
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="home-overview-title" data-testid="overview">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-col">
-          <h1 id="home-overview-title" className="text-xl font-semibold">
-            {t('attention.overview.label')}
-          </h1>
-          <p className="text-sm text-gray-700" data-testid="overview.total" data-count={counts?.open_total ?? ''}>
-            {counts === null
-              ? t('attention.overview.scope')
-              : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
-          </p>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-start gap-x-4">
-          {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
-          <Link
-            className="flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={`/o/${encodeURIComponent(org)}/tasks`}
-            data-testid="home.dashboard"
-          >
-            {t('home.dashboard')}
-          </Link>
-          {/* the same dashboard grouped by responsible person with only the open tasks (06-web.md section 5.1a) */}
-          {people && (
-            <Link
-              className="flex min-h-11 items-center text-sm text-blue-800 underline"
-              to={`/o/${encodeURIComponent(org)}/tasks/all?group=${PERSON}`}
-              data-testid="home.dashboard.people"
-            >
-              {t('home.dashboard.people')}
-            </Link>
-          )}
-          {links}
-        </div>
-      </div>
-      {/* the summary (ADR-796 C14): the six situations that need a person, each number the switch of its list; the
-          other situations and "Finished today" behind one quiet control, open while one of them is shown */}
-      <div data-testid="overview.counts">
-        <CalmOverview
-          testId="overview.open"
-          figures={SUMMARY_TILES.map((name) => ({
-            id: name,
-            label: t(`attention.overview.${name}`),
-            // what the situation means stands below the heading of its list once it is chosen (`HomeScreen`), not
-            // six times in the summary
-            value: <TileCount {...tile(name)} />,
-          }))}
-        />
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+    <section className="flex min-w-0 flex-col gap-2" aria-label={t('attention.overview.label')} data-testid="overview">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="overview.counts">
         <GroupSwitch by={by} onChange={onBy} />
         <Disclosure
-          key={String(MORE_TILES.some(pressed))}
+          key={String(opened)}
           inline
           summary={t('attention.overview.more')}
-          defaultOpen={MORE_TILES.some(pressed)}
+          defaultOpen={opened}
           testId="overview.more"
         >
-          <MoreTiles value={(name) => <TileCount {...tile(name)} />} />
+          <MoreTiles tiles={ALL_TILES} value={(name) => <TileCount {...tile(name)} />} />
         </Disclosure>
+        {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
+        <Link
+          className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+          to={`/o/${encodeURIComponent(org)}/tasks`}
+          data-testid="home.dashboard"
+        >
+          {t('home.all-tasks')}
+        </Link>
+        {/* the same dashboard grouped by responsible person with only the open tasks (06-web.md section 5.1a) */}
+        {people && (
+          <Link
+            className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+            to={`/o/${encodeURIComponent(org)}/tasks/all?group=${PERSON}`}
+            data-testid="home.dashboard.people"
+          >
+            {t('home.dashboard.people')}
+          </Link>
+        )}
+        {links}
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows
           the people of this org) named for the open tasks */}
@@ -322,7 +308,9 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
         across={across}
         count={(summary) => (by === 'person' ? summary.open_total : summary[TILE_FIELD[show]])}
         to={(other) =>
-          by === 'person' ? `/o/${encodeURIComponent(other)}` : `/o/${encodeURIComponent(other)}?show=${show}`
+          by === 'person'
+            ? `/o/${encodeURIComponent(other)}/people`
+            : `/o/${encodeURIComponent(other)}/situation?show=${show}`
         }
       />
     </section>

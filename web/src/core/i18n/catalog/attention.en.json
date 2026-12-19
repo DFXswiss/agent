@@ -136,6 +136,7 @@
   "suggestions": "Suggestions",
   "all-tasks": "All tasks of {wg}",
   "badge": "{count} waiting for your decision",
+  "badge.waiting": "{count} waiting for you",
   "overview.waiting": "Needs a decision",
   "overview.no_agent": "No agent",
   "reason.assigned.name": "Waiting for {name}",

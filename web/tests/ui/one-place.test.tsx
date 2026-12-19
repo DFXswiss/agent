@@ -60,10 +60,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
   SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
-  PeopleView: 'src/ui/screens/home/HomeScreen.tsx',
-  // the numbers of the situations while the start page of net free is on (ADR-1189 section 9): on that page only; the
-  // landing page of the tasks renders no second form of them (`LINKS` keeps it from linking their sub-pages)
-  NetFreeTasks: 'src/ui/screens/home/NetFreeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -133,7 +129,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AgentDefaultSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
   // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
-  TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
+  TaskCombination: 'src/ui/screens/task/TaskAgentParts.tsx',
   // ADR-1027: the model access records of the family google, plus the kept older rows of the family openai (listed and
   // removable only), only on the page "Model access"
   ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
@@ -150,15 +146,16 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the period) on its assumptions page only; the overview has one line with the link there
   Tiers: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
   PeriodAssumptions: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
-  // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
-  // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
-  // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
-  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); the head is
-  // the one place of the state word and the conflict state of the pull requests it lists - while it is shown, their rows
-  // on the tab leave both out (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the
-  // actions (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
-  TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
-  GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
+  // TASK-GLANCE: the task at a glance, each part in its place of the DFX Work design: the decision it waits for right
+  // below the head of the task page (`GlanceWaiting`); its pull requests as cards (`PullCard`) on the sub-page of the
+  // tab "Pull requests" (`/o/:org/t/:task/pulls`, which the tab's table links as the way to the cards), the hub's facts of the core pull requests that no other
+  // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
+  // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
+  // place of the state word and the conflict state of the pull requests they list - their rows leave both out
+  // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
+  // and the responsible person
+  GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
+  PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -172,23 +169,26 @@ const ROWS: Readonly<Record<string, string>> = {
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
     modules: [
+      'src/ui/screens/home/HomeCards.tsx',
+      'src/ui/screens/home/OrgCard.tsx',
       'src/ui/screens/tasks/OverviewScreen.tsx',
       'src/ui/screens/tasks/TaskListScreen.tsx',
-      'src/ui/screens/tasks/TasksLandingScreen.tsx',
     ],
     reason:
       'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
       'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
-      'beginning of the list, not a second form of it)',
+      'beginning of the list, not a second form of it); on Home the tasks of the task state whose tile is pressed ' +
+      '(the organization card of the DFX Work design: the same list under the hub filter `work_state`, "Finished today" under ' +
+      '`done_today`), the reader\'s tasks that wait (the card "Waiting for you": the same list under the hub filters ' +
+      '`mine` and `overview=waiting`) and the ' +
+      'reader\'s own tasks (the card "My tasks": the same list under the hub filter `mine`)',
   },
   AttentionGroup: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/tasks/OverviewScreen.tsx',
-      'src/ui/screens/tasks/TasksLandingScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
     reason:
-      'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
+      'Home lists open tasks by situation (HOT-53); "All tasks" ' +
+      'offers the situation ' +
+      'filter and, in board mode, the ' +
       "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
       'first ten entries of the list its sub-page shows in full (ADR-796)',
   },
@@ -199,10 +199,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   Board: {
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
     reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
-  },
-  PeopleUsage: {
-    modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/task-tabs/charges/ChargesTab.tsx'],
-    reason: 'the consumption per person of the organization and of one task – different data',
   },
   Timeline: {
     modules: [
@@ -223,10 +219,25 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/composer/Composer.tsx', 'src/ui/task-tabs/chat/ChatComposer.tsx'],
     reason: 'the files a composer is about to send – a part of each composer',
   },
+  // the line chart of the DFX Work design: the days of the billing page and the course of the cost monitoring
+  LineChart: {
+    modules: ['src/ui/settings/sections/billing/index.tsx', 'src/ui/screens/costs/parts.tsx'],
+    reason: 'the line chart building block of the design (it shows the series it is given)',
+  },
+  // the accessible table of a chart's exact values: of every uPlot chart and of the course of the cost monitoring
+  DataTable: {
+    modules: ['src/ui/charts/Chart.tsx', 'src/ui/screens/costs/parts.tsx'],
+    reason: 'the exact values of the buckets of the chart it stands below (it shows the series it is given)',
+  },
+  // the course of the cost monitoring (ADR-1010) in its card, open on the overview and on a person's page
+  CourseCard: {
+    modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],
+    reason:
+      "the course of the overview's figures and the course of one person's figures (the hub's answer of each page), " +
+      'one component; never both on one page',
+  },
   Chart: {
     modules: [
-      // the course of the cost monitoring (ADR-1010)
-      'src/ui/screens/costs/parts.tsx',
       // the course of the AI value overview (ADR-1164)
       'src/ui/screens/costs/value/parts.tsx',
       // the free device capacity over time of the monitoring page (08-monitoring.md section 6.3)
@@ -258,48 +269,43 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       "by the owner's order of 2026-12-15, open on the start page below the devices' course of net free (ADR-1291): " +
       'one component with the same read of `GET /v1/monitoring/runner-hours` and the same range switch',
   },
-  NetFreeChart: {
-    modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+  // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
+  OrgCard: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
     reason:
-      'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
-      'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
-      'start page shows nothing else of the subscriptions (in the compact form, without the milestones)',
+      'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
+      'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
+      'both at once',
+  },
+  // the card table of the DFX Work design (`screens/tasks/TaskCardTable.tsx`)
+  TaskCardTable: {
+    modules: ['src/ui/screens/home/AttentionGroup.tsx', 'src/ui/screens/tasks/TaskTable.tsx'],
+    reason:
+      'the rows of a list of tasks as the design shows them: the task lists and the attention lists of Home ("Waiting ' +
+      'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/Overview.tsx',
-      'src/ui/screens/home/people/PeopleScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
     reason:
-      "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
-      'page, and on the sub-page of the situation while the start page of net free shows the numbers of the ' +
-      'situations without the other organizations (ADR-1189) - one ' +
-      'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
-      'view by person, on the sub-page of every person while the start page of net free is on',
+      "the other organizations with tasks of a situation and the hub's number of each, beside the tiles of the " +
+      'situations on their sub-page; likewise the other organizations with open tasks on the sub-page of every ' +
+      'person - one component, the same counters, never both on one page',
   },
   // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
   Actions: {
     modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
     reason:
       'the one form that answers what a task waits for (the answer field, "Approve" / "Decline", connect, assign, ' +
-      'continue): on an entry of the situation view of the start page, and in the head of the task page where the ' +
+      'continue): on an entry of the situation view of the start page, and right below the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
-  },
-  // TASK-GLANCE: one pull request of the task at a glance (`screens/task/glance/GlancePulls.tsx`)
-  PullCard: {
-    modules: ['src/ui/screens/task/glance/GlancePulls.tsx', 'src/ui/screens/task/glance/GlancePullsScreen.tsx'],
-    reason:
-      'the head of the task page shows the first ten pull requests of the task at a glance, its sub-page ' +
-      '`/o/:org/t/:task/pulls` all of them (ADR-796: the overview is the beginning of the list, not a second form ' +
-      'of it)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
   ResponsiveTable: { modules: [], reason: 'the bounded table of a landing page that never scrolls sideways (ADR-796)' },
   ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
+  Card: { modules: [], reason: 'the frame of a block of a page with its title and tools (it shows no data itself)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
@@ -398,6 +404,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'who works on an entry of the situation view now; the tab "Sessions" is the list where a session is chosen, ' +
       'with its figures',
   },
+  // the whole session tree of a task has one implementation (`TaskSessionTree`), shown on the task's tab "Sessions"
+  // and, collapsed until "Show all", in the card "Sessions" of the session page (the DFX Work design)
+  TaskSessionTree: {
+    modules: ['src/ui/screens/session/SessionGraph.tsx', 'src/ui/task-tabs/sessions/SessionsTab.tsx'],
+    reason:
+      'the tree of the sessions of one task, its one implementation: the body of the tab "Sessions", and on the ' +
+      'session page the card "Sessions" expanded, with the page\'s session marked',
+  },
   CardBody: {
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
@@ -451,7 +465,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   Question: {
     modules: ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
     reason:
-      'the question of the agent above its answer form (`Actions`), and alone for a reader of the task in the head ' +
+      'the question of the agent above its answer form (`Actions`), and alone for a reader of the task below the head ' +
       'of the task page, who may not answer - the same component and the same record, never both on one page',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
@@ -476,6 +490,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
     // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
+    // "AI subscriptions" in the head of the card "Model availability" of the start page (the prototype's Home)
+    'src/ui/screens/home/ModelAvailability.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -484,6 +500,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
     // "My subscriptions" (ADR-818 section 8)
     'src/ui/screens/session/SessionAccess.tsx',
+    // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
+    'src/ui/shell/AccountMenu.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -516,12 +534,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/settings/connections': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/settings/sections/credentials/CredentialList.tsx',
-    // the way back of the full list of the agent vault (ADR-904 S1e)
-    'src/ui/settings/sections/vault/VaultView.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
-  '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the account menu of the header (the DFX Work design's shell) names the devices of the active organization; the
+  // monitoring page, which shows no device (ADR-760), links there from its head
+  '/o/:org/devices': [
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/screens/monitoring/MonitoringScreen.tsx',
+    'src/ui/shell/AccountMenu.tsx',
+  ],
   // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows, and the way back of
   // its full table
   '/o/:org/open-pulls': [
@@ -545,18 +567,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
-  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
-  // the model of a task in the head with the task at a glance: a link to its one place, the head of the conversation
-  // (06-web.md section 12.3b, a link whose label is the one figure of the place it leads to, TASK-GLANCE)
-  '?tab=chat': ['src/ui/screens/task/glance/TaskGlance.tsx'],
-  // the task's tab "Details": the rows of the task lists, and the head with the glance for the model chosen for a task
-  // without a main session (TASK-GLANCE)
+  // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
+  // the task page's head (the DFX Work design)
+  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
+    'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
-    'src/ui/screens/task/glance/TaskGlance.tsx',
   ],
-  // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
+  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details"
   '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
@@ -578,28 +598,27 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
-  // the tasks of one tile of an organization's start page (`?show=`, the one place of that list; with the start page
-  // of net free on, the start page leads such an address to its situation sub-page): the other organizations of the
-  // overview and the paused tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
-  '/o/:org?show=': ['src/ui/screens/home/Overview.tsx', 'src/ui/subscriptions/UrgencyHolds.tsx'],
-  // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
-  // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
-  // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
-  // of its overview of the tasks (`NetFreeTasks`, ADR-1189 section 9) – the one place of these numbers, so the landing
-  // page of the tasks links no situation (rule E-61)
+  // an address of the situation view of before (`?show=`): Home leads it to the sub-page of that situation; the paused
+  // tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
+  '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
+  // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
+  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/NetFreeTasks.tsx',
+    'src/ui/screens/home/Overview.tsx',
   ],
-  // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
-  // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
-  // page's redirect of `?by=person`, and the other organizations of its sub-page (`PeopleScreen.tsx`)
+  // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of the situations' overview (`Overview.tsx`) and
+  // of its own sub-page (`PeopleScreen.tsx`), and, while the start page of net free is on (ADR-1189), the link "By
+  // person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/Overview.tsx',
     'src/ui/screens/home/people/PeopleScreen.tsx',
-    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
 };
 
@@ -639,6 +658,8 @@ const SUB_PAGES: Readonly<
     landing: '/subscriptions/manage',
     module: 'src/ui/subscriptions/SubscriptionManager.tsx',
   },
+  // the full list of a collection of the agent vault (`?collection=`), below the address of the category's pages; it
+  // shares its address with the vault's page, the tab "Vault"
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
@@ -721,6 +742,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/tasks',
     // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)
     module: 'src/ui/screens/tasks/OverviewScreen.tsx',
+    own:
+      'the one Tasks page of the DFX Work design at both addresses: the head, the filter card, "More filters and ' +
+      'counts", the list with its preview, the table and the board (a full list of its own, `Page` with `fullList`)',
   },
   '/o/:org/w/:wg/all': {
     landing: '/o/:org/w/:wg',

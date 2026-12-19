@@ -26,7 +26,10 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
-  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the second program's login
+  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the owner's own
+  subscription that the usage endpoint refused (`unavailable`: a setup token above all) is no reading of it, but the
+  windows read before it no longer count, so the sessions that wait on it are decided again. A reading of the second
+  program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
   (`agent_hub.usage.binding.family_ignored`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
@@ -212,13 +215,20 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     it - for a reading of a further program's own login (`family`) under that family's own key
     (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
     such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
-    leaves no decision."""
-    if body.unavailable or binding.family_ignored(body.family):
+    leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
+    limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
+    family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
+    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it."""
+    if binding.family_ignored(body.family):
         return
     if body.family is not None:
         key = limits.own_key(body.owner_id, body.family)
     else:
         key = body.subscription_id or limits.own_key(body.owner_id)
+    if body.unavailable:
+        if body.subscription_id is None:
+            _again(item, access.READING, limits.sessions_on(item.connection, [key], waiting=True))
+        return
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 

@@ -80,6 +80,7 @@ test('an admin creates an invitation shown once and revokes it @R-1.4 @R-1.11', 
   await page.getByTestId('members.invite.cancel').click();
   await invite(page, ada.org, 'admin');
   await expect(page.getByTestId('members.invites.item')).toHaveCount(1);
+  await page.getByTestId('members.invites.menu.more').click();
   await page.getByTestId('members.invites.revoke').click();
   await expect(page.getByTestId('members.invites.empty')).toBeVisible();
   const log = await (await PageUser.open(page, ada.recoveryCode)).log(ada.org);
@@ -129,30 +130,35 @@ test('a member joins; the admin changes the role, grants with history and remove
   // the admin's screen follows the log and the profile live
   const row = member(page, 'Bob Member');
   await expect(row.getByTestId('members.item.role')).toHaveText('Member');
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.role-change').click();
   await page.getByTestId('members.role.confirm').click();
   await expect(row.getByTestId('members.item.role')).toHaveText('Admin');
   // as an admin, bob reads every workgroup (ADR-058)
-  await expect(row.getByTestId('members.item.access')).toContainText('Researchreads as admin');
+  await expect(row.getByTestId('members.item.access')).toContainText('Research reads as admin');
   // demoting the admin it made: one honest sentence; the rotation of what bob read only as admin is built silently
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.role-change').click();
   await expect(page.getByTestId('members.role.demote')).toContainText('already read');
   await page.getByTestId('members.role.confirm').click();
   await expect(row.getByTestId('members.item.role')).toHaveText('Member');
   expect((await adaUser.log(ada.org)).state.epoch(WG, wg)).toBe(2);
   // grant with history
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.grant').click();
   await page.getByTestId('members.grant.access').selectOption('write');
   await page.getByTestId('members.grant.history').check();
   await page.getByTestId('members.grant.confirm').click();
   await expect(row.getByTestId('members.item.access')).toContainText('Research');
-  // ungrant through the access chip: the workgroup is rotated
+  // ungrant through the row menu: the workgroup is rotated
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.ungrant').click();
   await page.getByTestId('members.ungrant.confirm').click();
   await expect(page.getByTestId('members.ungrant')).toHaveCount(0);
   await expect(row.getByTestId('members.item.access')).not.toContainText('Research');
   expect((await adaUser.log(ada.org)).state.epoch(WG, wg)).toBe(3);
   // remove: the dialog explains, then shows "Saving …" (the append is held back briefly to watch it)
+  await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.remove').click();
   await expect(page.getByTestId('members.remove')).toContainText('already read');
   let release: () => void = () => undefined;

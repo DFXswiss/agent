@@ -206,7 +206,7 @@ export function ConnectScreen() {
 
   return (
     <main className="mx-auto flex max-w-md flex-col gap-4 p-6" data-testid="connect.page">
-      <h1 className="text-2xl font-semibold">{t('connect.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('connect.title')}</h1>
       {status.step === 'loading' && <p data-testid="connect.loading">{t('connect.loading')}</p>}
       {status.step === 'invalid' && (
         <div role="alert" className="flex flex-col gap-2" data-testid="connect.invalid">
@@ -222,8 +222,8 @@ export function ConnectScreen() {
         </div>
       )}
       {link !== null && pairing !== null && status.step !== 'error' && (
-        <section className="flex flex-col gap-3" data-testid="connect.request">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <section className="flex flex-col gap-4" data-testid="connect.request">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
             <dt className="text-gray-700">{t('connect.agent')}</dt>
             <dd className="break-words font-medium" data-testid="connect.name">
               {link.name}
@@ -243,7 +243,7 @@ export function ConnectScreen() {
           {pairing.remote ? (
             <RemoteWarning host={link.host} testId="connect.remote-warning" />
           ) : (
-            <p role="note" className="rounded border border-amber-600 bg-amber-50 p-3" data-testid="connect.warning">
+            <p role="note" className="rounded-lg border border-amber-600 bg-amber-50 p-4" data-testid="connect.warning">
               {t('connect.warning')}
             </p>
           )}

@@ -1,6 +1,7 @@
-// U-WEB-consumption-day (KOR-35, 06-web.md section 5.2c): the rows of the tab "Consumption" show their times with the
-// date unless it is today, so they are built with a time that changes only when the local date does - a tick of the
-// tab's clock within the day keeps every row, a new day shows the dates anew.
+// U-WEB-consumption-day (KOR-35, 06-web.md section 5.2c): the test-run and job rows of the tab "Consumption" show their
+// times with the date unless it is today, so they are built with a time that changes only when the local date does - a
+// tick of the tab's clock within the day keeps those rows, a new day shows the dates anew. The session rows say
+// relative words and take every tick (consumption-subscriptions.test.tsx).
 import { renderHook } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { eventDay, localTimeZone } from '../../src/core/i18n';

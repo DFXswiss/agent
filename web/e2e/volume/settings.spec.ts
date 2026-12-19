@@ -11,14 +11,15 @@ import { measureHere, openView } from './views.ts';
 /** Every section of `src/ui/settings/sections/` and the control that shows it loaded. */
 const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   account: (page) => page.getByTestId('settings.account.copy'),
-  passkeys: (page) => page.getByTestId('passkeys.add.this-device'),
+  passkeys: (page) => page.getByTestId('passkeys.add.open'),
+  recovery: (page) => page.getByTestId('recovery.section'),
+  activity: (page) => page.getByTestId('agents.activity'),
   billing: (page) => page.getByTestId('settings.billing'),
   agents: (page) => page.locator('[data-testid="settings.agents"]:not(:has([data-testid="agents.loading"]))'),
   credentials: (page) => page.getByTestId('credentials.section'),
   github: (page) => page.getByTestId('github.state'),
   language: (page) => page.getByTestId('settings.language.select'),
-  // the theme of work management (WM-04, behind the feature `work_management`, on in the test hub,
-  // scripts/hub_test_server.py)
+  // the theme (WM-04), on every hub whatever its feature `work_management` says
   appearance: (page) => page.getByTestId('settings.appearance.theme'),
   mailboxes: (page) => page.getByTestId('mailboxes.add'),
   model: (page) => page.getByTestId('model.save'),
@@ -46,7 +47,7 @@ const PAGES: readonly {
     route: '/settings',
     path: () => '/settings',
     primary: (page) => page.getByTestId('settings.sign-out'),
-    sections: ['account', 'passkeys', 'agents'],
+    sections: ['account', 'passkeys', 'recovery', 'agents', 'activity'],
   },
   {
     route: '/settings/preferences',
@@ -58,7 +59,14 @@ const PAGES: readonly {
     route: '/settings/connections',
     path: () => '/settings/connections',
     primary: (page) => page.getByTestId('github.state'),
-    sections: ['github', 'mailboxes', 'telegram', 'vault'],
+    sections: ['github', 'mailboxes', 'telegram'],
+  },
+  {
+    // the vault's page (the tab "Vault"); the full list of a collection shares the route (`vault.spec.ts`)
+    route: '/settings/connections/vault',
+    path: () => '/settings/connections/vault',
+    primary: (page) => page.getByTestId('vault.overview.show-all'),
+    sections: ['vault'],
   },
   {
     route: '/subscriptions/manage',
@@ -107,6 +115,8 @@ export const COVERS = [
   'route:/o/:org/billing',
   'route:/o/:org/settings/task-handling',
   'settings:account',
+  'settings:activity',
+  'settings:recovery',
   'settings:agents',
   'settings:appearance',
   'settings:billing',
@@ -145,7 +155,7 @@ for (const view of PAGES) {
         id: `settings:${id}`,
         ready: () => section,
         primary: () => SECTIONS[id]!(page),
-        ...(id === 'agents' && { also: ['list:settings.agents.activity'] }),
+        ...(id === 'activity' && { also: ['list:settings.agents.activity'] }),
       });
     }
   });

@@ -25,6 +25,7 @@ from agent_hub.push import sender
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import summary
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -557,7 +558,7 @@ def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) ->
 
         racing = threading.Thread(target=check)
         racing.start()
-        racing.join(timeout=1.0)
+        until_waiting(keys.hub.pool, what="the periodic check")  # not a fixed sleep (`lock_waits`)
         assert racing.is_alive()  # it waits for the lock of the organization
     racing.join(timeout=10.0)
     assert not racing.is_alive()

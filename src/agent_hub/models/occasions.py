@@ -22,9 +22,17 @@ module names the sessions of each occasion:
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks of its
-  family's key alone (`limits.own_key` with the family), never the first program's, and a session pinned to that
-  family that kept its order through the block gets the same row `renewed`;
+  runner continues it on the renewed record). Its `exhausted` marks ended already in the transaction of the record's
+  write (`new_version`), so its waiting sessions are decided again after the answer and run on the new login. A
+  stored own subscription of the second program ends the blocks of its family's key alone (`limits.own_key` with the
+  family), never the first program's, and a session pinned to that family that kept its order through the block gets
+  the same row `renewed`;
+- `new_version(...)` - in the transaction of the write of an owner's own subscription (both credential routes): the
+  `exhausted` marks of its key end (`limits.renewed_marks`) unless the route can tell the new version is a login of
+  the same account (`same_account`: a device's renewal of the stored login, or an upload naming the account the
+  current version was named with, `agent_hub.subscriptions.accounts.same`). In the write, not in
+  `credential_sessions`: the end of a mark is part of the write's fact, so it never waits for the decision after the
+  answer (`agent_hub.models.pending`) nor depends on whether that decision succeeds;
 - `serving(...)` - new readings of some accesses reached the hub: the live sessions without an access that such an
   access may serve (`unserved`) and whose order would change. An order without an access is no placement and names
   no access key, so neither a limit nor a reading of an access leads to its session by that key;
@@ -65,6 +73,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.config import HubConfig
+from agent_hub.credentials import records
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -82,7 +91,8 @@ PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
 PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
-"""The second program's own subscription by its family: a stored one ends the blocks of its key (`limits.renewed`)."""
+"""The second program's own subscription by its family: a stored one ends the blocks (`limits.renewed`) and the marks
+(`limits.renewed_marks`) of its key."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -138,6 +148,34 @@ def owner_sessions(connection: Connection, owner: UUID) -> list[UUID]:
 def task_sessions(connection: Connection, task_id: UUID) -> list[UUID]:
     """The task's live sessions with an order (`task`, module docstring), by ID."""
     return _sessions(connection, _OF_TASK, task_id)
+
+
+_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+"""The stored version, read after the owner's principal is locked (`new_version`): the judgement of a late `429` reads
+the record's write time under a share lock of that row (`limits._RENEWED`), so it either commits before the marks end
+(and its mark ends with them) or waits and reads the new write time - also on a first store or one after a removal,
+when no record row exists to lock."""
+
+
+def new_version(
+    connection: Connection, owner: UUID, kind: str, now: datetime, *, expected_version: int, same_account: bool
+) -> None:
+    """A new version of the owner's own record of `kind` is about to be written in this transaction (module
+    docstring): for an own subscription of either program that is not a login of the same account, the `exhausted`
+    marks of its key end (`limits.renewed_marks`); nothing for any other kind. Only while the stored version (0 without
+    a record) is the write's `expected_version`: a repeat of the bytes stored already is an idempotent retry that
+    writes no version (`agent_hub.credentials.records.put_record`), and any other version is refused. Called before
+    the write appends its audit rows; a write refused later rolls the end back. An outbox push takes the lock of the
+    audit chain and the same rows in either order (`agent_hub.outbox.process`, rule 2), so the credential routes run a
+    write PostgreSQL aborts as a deadlock victim once more, as the outbox route does
+    (`agent_hub.credentials.routes._in_transaction`)."""
+    if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
+        return
+    records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
+    row = connection.execute(_STORED_VERSION, (owner, kind)).fetchone()
+    if (0 if row is None else int(row[0])) != expected_version:
+        return
+    limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))
 
 
 def _renewed(

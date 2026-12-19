@@ -83,7 +83,9 @@ def test_a_device_is_refused_for_a_run_that_is_not_its_own(scene: Scene) -> None
 
 def test_two_devices_bringing_the_first_event_of_one_run_at_once_bind_it_once(scene: Scene) -> None:
     """The binding is checked again under the run's lock: the second call waits for the first, sees its event and is
-    refused, although both passed the first check before either had stored anything."""
+    refused, although both passed the first check before either had stored anything. The first commits as soon as the
+    second waits for its lock, read from `pg_locks`, so the wait stays far below the statement budget (a fixed sleep
+    made it a hub statement of 500 ms, `tests/platform/hub/statement_budget.py`)."""
     task, session = scene.start_session()
     _link(scene, task, session)
     run = new_id()
@@ -94,10 +96,12 @@ def test_two_devices_bringing_the_first_event_of_one_run_at_once_bind_it_once(sc
     )
     entered = threading.Event()
     outcome: dict[str, str] = {}
+    pid: list[int] = []
 
     def late() -> None:
         try:
             with hub.pool.connection() as connection, connection.transaction():
+                pid.append(connection.info.backend_pid)
                 entered.set()
                 append_events(connection, [second], scene.other_device.id, now=hub.clock(), root_key=root(scene))
         except HubError as error:
@@ -108,7 +112,11 @@ def test_two_devices_bringing_the_first_event_of_one_run_at_once_bind_it_once(sc
         thread = threading.Thread(target=late)
         thread.start()
         assert entered.wait(10)
-        time.sleep(0.5)  # the second call passed its first check and waits for the scope and the run
+        deadline = time.monotonic() + 10
+        with hub.pool.connection() as probe:  # the second call passed its first check and waits for the scope
+            while probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", pid).fetchone() is None:
+                assert time.monotonic() < deadline, "the second call never waited for the first one's lock"
+                time.sleep(0.002)
         assert thread.is_alive()
     thread.join(10)
     assert outcome == {"code": "author_not_writer"}

@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { loadAgents } from '../../../../core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../../core/agents/revoke';
-import { formatEventTime } from '../../../../core/i18n';
+import { exactTime, relativeTime } from '../../../../core/calm/time';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { activeOrchestrators, type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import { useNow } from '../../../countdown/useNow';
@@ -26,20 +26,30 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DIALOG_BUTTON, DialogActions } from '../../../responsive/Sheet';
+import { type Column, ResponsiveTable } from '../../../calm/ResponsiveTable';
+import { RowMenu } from '../../../calm/RowMenu';
+import { StateLabel } from '../../../calm/StateLabel';
+import type { Tone } from '../../../calm/tone';
+import { PART, PART_HEAD, PART_TITLE } from '../../../screens/task/look';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
-import { SecurityActivity } from './SecurityActivity';
 import { Unconfirmed } from './Unconfirmed';
 import '../../../../core/i18n/lazy/agents';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-4';
-const DANGER = 'min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-60';
+const DANGER = 'min-h-11 rounded-lg bg-red-700 px-4 text-sm font-semibold text-white disabled:opacity-60';
+/** "Disconnect all agents" in the head of the part: a quiet action (as the design's card tools) in red. */
+const QUIET_DANGER =
+  'ml-auto inline-flex min-h-11 items-center justify-center rounded-lg px-2 text-xs font-medium text-red-800 hover:bg-gray-100 md:min-h-8';
 
-function useTime(): (at: string) => string {
+/** A time of the table relative to now (the design's lists); `exact` the local date and time for its title. */
+function useTime(): ((at: string) => string) & { readonly exact: (at: string) => string } {
   const { locale } = useI18n();
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return (at) => formatEventTime(Date.parse(at), { locale, timeZone, now });
+  return Object.assign((at: string) => relativeTime(Date.parse(at), { locale, timeZone, now }), {
+    exact: (at: string) => exactTime(Date.parse(at), { locale, timeZone }),
+  });
 }
 
 /** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
@@ -48,68 +58,149 @@ const kindOf = (entry: AgentEntry): 'local' | 'platform' => (entry.sessionId ===
 /** The text of each kind (the key of `local` is `kind.computer`: a key ending in `.local` reads as a host name). */
 const KIND_TEXT = { local: 'agents.kind.computer', platform: 'agents.kind.platform' } as const;
 
-/** An agent; `onDisconnect` for a live one (an orchestrator), null for one of the history, which has nothing left to
- *  disconnect. */
-function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly onDisconnect: (() => void) | null }) {
+/** The ring of an agent's state: active is running, a confirmed one waits for the agent, the rest is over. */
+const STATE_TONE: Readonly<Record<AgentEntry['state'], Tone>> = {
+  active: 'good',
+  confirmed: 'warn',
+  expired: 'neutral',
+  revoked: 'neutral',
+};
+
+/** The agents as the card table of the DFX Work design: the agent with where it runs, its state as ring and word, last
+ *  used and connected; `onDisconnect` gives a live one (an orchestrator) the row's menu with "Disconnect", the history
+ *  has nothing left to disconnect. */
+function AgentTable(props: {
+  readonly entries: readonly AgentEntry[];
+  readonly label: string;
+  readonly testId: string;
+  readonly onDisconnect: ((entry: AgentEntry) => void) | null;
+}) {
+  const { entries, onDisconnect } = props;
   const { t } = useI18n();
   const time = useTime();
-  const kind = kindOf(entry);
+  const nameOf = (entry: AgentEntry) => (entry.label === null ? t('agents.unknown') : entry.label.name);
+  const columns: Column<AgentEntry>[] = [
+    {
+      id: 'agent',
+      header: t('agents.col.agent'),
+      kind: 'title',
+      cell: (entry) => (
+        <span className="flex min-w-0 flex-col">
+          <span className="break-words" data-testid="agents.item.name">
+            {nameOf(entry)}
+          </span>
+          <span className="text-xs font-normal text-gray-500" data-testid="agents.item.kind">
+            {t(KIND_TEXT[kindOf(entry)])}
+          </span>
+          {entry.label !== null && (
+            <span className="break-words text-xs font-normal text-gray-500" data-testid="agents.item.host">
+              {t('agents.host', { host: entry.label.host })}
+            </span>
+          )}
+          {entry.remote && (
+            <span className="text-xs font-semibold text-red-800" data-testid="agents.item.remote">
+              {t('agents.remote')}
+            </span>
+          )}
+          {entry.sessionId !== null && (
+            <span
+              className="text-xs font-normal text-gray-500"
+              data-testid="agents.item.session"
+              data-session={entry.sessionId}
+            >
+              {t('agents.runs.session')}
+            </span>
+          )}
+          {!entry.remote && entry.sessionId === null && entry.ownIdentity && (
+            <span className="text-xs font-normal text-gray-500" data-testid="agents.item.runs">
+              {t('agents.runs.ownComputer')}
+            </span>
+          )}
+          {entry.heldIdentity && (
+            <span className="text-xs font-normal text-gray-500" data-testid="agents.item.held">
+              {t('agents.held')}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: 'state',
+      header: t('agents.col.state'),
+      kind: 'status',
+      cell: (entry) => (
+        <StateLabel
+          label={t(`agents.state.${entry.state}`)}
+          tone={STATE_TONE[entry.state]}
+          code={entry.state}
+          testId="agents.item.state"
+        />
+      ),
+    },
+    {
+      id: 'used',
+      header: t('agents.col.used'),
+      kind: 'time',
+      cell: (entry) => (
+        <span
+          title={entry.lastUsedAt === null ? undefined : t('agents.last-used', { time: time.exact(entry.lastUsedAt) })}
+          data-testid="agents.item.last-used"
+        >
+          {entry.lastUsedAt === null ? t('agents.never-used') : time(entry.lastUsedAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'created',
+      header: t('agents.col.created'),
+      kind: 'time',
+      cell: (entry) => (
+        <span title={t('agents.created', { time: time.exact(entry.createdAt) })} data-testid="agents.item.created">
+          {time(entry.createdAt)}
+        </span>
+      ),
+    },
+  ];
+  if (onDisconnect !== null) {
+    columns.push({
+      id: 'menu',
+      header: t('agents.col.actions'),
+      kind: 'menu',
+      cell: (entry) => (
+        <RowMenu
+          name={nameOf(entry)}
+          testId="agents.item.menu"
+          items={[
+            {
+              id: 'disconnect',
+              label: t('agents.disconnect'),
+              danger: true,
+              testId: 'agents.item.disconnect',
+              onSelect: () => onDisconnect(entry),
+            },
+          ]}
+        />
+      ),
+    });
+  }
   return (
-    <li
-      className="flex flex-wrap items-center gap-3 py-2"
-      data-testid="agents.item"
-      data-agent={entry.agentId}
-      data-state={entry.state}
-      data-kind={kind}
-    >
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="break-words font-medium" data-testid="agents.item.name">
-          {entry.label === null ? t('agents.unknown') : entry.label.name}
-        </span>
-        <span className="text-sm text-gray-700" data-testid="agents.item.kind">
-          {t(KIND_TEXT[kind])}
-        </span>
-        {entry.label !== null && (
-          <span className="break-words" data-testid="agents.item.host">
-            {t('agents.host', { host: entry.label.host })}
-          </span>
-        )}
-        {entry.remote && (
-          <span className="text-sm font-semibold text-red-800" data-testid="agents.item.remote">
-            {t('agents.remote')}
-          </span>
-        )}
-        {entry.sessionId !== null && (
-          <span className="text-sm text-gray-700" data-testid="agents.item.session" data-session={entry.sessionId}>
-            {t('agents.runs.session')}
-          </span>
-        )}
-        {!entry.remote && entry.sessionId === null && entry.ownIdentity && (
-          <span className="text-sm text-gray-700" data-testid="agents.item.runs">
-            {t('agents.runs.ownComputer')}
-          </span>
-        )}
-        {entry.heldIdentity && (
-          <span className="text-sm text-gray-700" data-testid="agents.item.held">
-            {t('agents.held')}
-          </span>
-        )}
-        <span className="text-sm text-gray-600" data-testid="agents.item.created">
-          {t('agents.created', { time: time(entry.createdAt) })}
-        </span>
-        <span className="text-sm text-gray-600" data-testid="agents.item.last-used">
-          {entry.lastUsedAt === null ? t('agents.never-used') : t('agents.last-used', { time: time(entry.lastUsedAt) })}
-        </span>
-        <span className="text-sm" data-testid="agents.item.state">
-          {t(`agents.state.${entry.state}`)}
-        </span>
-      </div>
-      {onDisconnect !== null && (
-        <button type="button" className={BUTTON} onClick={onDisconnect} data-testid="agents.item.disconnect">
-          {t('agents.disconnect')}
-        </button>
-      )}
-    </li>
+    // the card table spans the card's width as the design's tables in a card do
+    <div className="-mx-4 min-w-0">
+      <ResponsiveTable
+        label={props.label}
+        columns={columns}
+        rows={entries}
+        limit={entries.length}
+        getKey={(entry) => entry.agentId}
+        rowAttributes={(entry) => ({
+          'data-testid': 'agents.item',
+          'data-agent': entry.agentId,
+          'data-state': entry.state,
+          'data-kind': kindOf(entry),
+        })}
+        testId={props.testId}
+      />
+    </div>
   );
 }
 
@@ -160,9 +251,9 @@ export function AgentsSection() {
       ? entries.some((entry) => LIVE_STATES.includes(entry.state) && entry.heldIdentity)
       : target?.heldIdentity === true;
   return (
-    <div className="flex flex-col gap-3" data-testid="agents.section">
+    <div className="flex flex-col gap-4" data-testid="agents.section">
       {(hint === 'connected' || hint === 'failed') && (
-        <p role="status" className="rounded border border-gray-300 p-3" data-testid={`agents.hint.${hint}`}>
+        <p role="status" className="text-sm text-gray-700" data-testid={`agents.hint.${hint}`}>
           {t(`agents.hint.${hint}`)}
         </p>
       )}
@@ -180,36 +271,45 @@ export function AgentsSection() {
       )}
       {agents.entries !== null && entries.length === 0 && <p data-testid="agents.empty">{t('agents.empty')}</p>}
       {entries.length > 0 && (
-        <section className="flex flex-col gap-1" data-testid="agents.main">
-          <h3 className="font-semibold">{t('agents.main.title')}</h3>
-          <p className="text-sm text-gray-700">{t('agents.main.about')}</p>
+        <section className={PART} data-testid="agents.main">
+          <div className={PART_HEAD}>
+            <h3 className={PART_TITLE}>{t('agents.main.title')}</h3>
+            {anyLive && (
+              <button
+                type="button"
+                className={QUIET_DANGER}
+                onClick={() => setTarget('all')}
+                data-testid="agents.disconnect-all"
+              >
+                {t('agents.disconnect-all')}
+              </button>
+            )}
+          </div>
           {orchestrators.length === 0 ? (
-            <p data-testid="agents.main.none">{t('agents.main.none')}</p>
+            <p className="text-sm text-gray-700" data-testid="agents.main.none">
+              {t('agents.main.none')}
+            </p>
           ) : (
-            <ul className="flex flex-col divide-y divide-gray-200" data-testid="agents.list">
-              {orchestrators.map((entry) => (
-                <Item key={entry.agentId} entry={entry} onDisconnect={() => setTarget(entry)} />
-              ))}
-            </ul>
+            <AgentTable
+              entries={orchestrators}
+              label={t('agents.main.title')}
+              testId="agents.list"
+              onDisconnect={setTarget}
+            />
           )}
         </section>
       )}
       {history.length > 0 && (
-        <section className="flex flex-col gap-1" data-testid="agents.history">
-          <h3 className="font-semibold">{t('agents.history.title')}</h3>
-          <ul className="flex flex-col divide-y divide-gray-200">
-            {history.map((entry) => (
-              <Item key={entry.agentId} entry={entry} onDisconnect={null} />
-            ))}
-          </ul>
+        <section className={PART} data-testid="agents.history">
+          <h3 className={PART_TITLE}>{t('agents.history.title')}</h3>
+          <AgentTable
+            entries={history}
+            label={t('agents.history.title')}
+            testId="agents.history.table"
+            onDisconnect={null}
+          />
         </section>
       )}
-      {anyLive && (
-        <button type="button" className={DANGER} onClick={() => setTarget('all')} data-testid="agents.disconnect-all">
-          {t('agents.disconnect-all')}
-        </button>
-      )}
-      <SecurityActivity />
       {target !== null && (
         <Dialog
           title={target === 'all' ? t('agents.dialog.all-title') : t('agents.dialog.title', { name })}
@@ -235,7 +335,16 @@ export function AgentsSection() {
               {t('agents.dialog.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <DialogActions>
+            <button
+              type="button"
+              className={DIALOG_BUTTON}
+              onClick={close}
+              disabled={busy}
+              data-testid="agents.dialog.cancel"
+            >
+              {t('agents.dialog.cancel')}
+            </button>
             <button
               type="button"
               className={DANGER}
@@ -245,16 +354,15 @@ export function AgentsSection() {
             >
               {target === 'all' ? t('agents.disconnect-all') : t('agents.disconnect')}
             </button>
-            <button type="button" className={BUTTON} onClick={close} disabled={busy} data-testid="agents.dialog.cancel">
-              {t('agents.dialog.cancel')}
-            </button>
-          </div>
+          </DialogActions>
         </Dialog>
       )}
     </div>
   );
 }
 
+// no number beside the card's title: the connected orchestrators are a filter of the listed agents by their state,
+// and the hub sends no such figure (rule E-58)
 export const section: SettingsSection = {
   id: 'agents',
   page: 'account',

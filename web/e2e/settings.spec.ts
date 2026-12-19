@@ -11,7 +11,8 @@ test('the language is saved for the account', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
-  await expect(page.getByTestId('settings.page')).toContainText('Account and security');
+  await page.getByTestId('shell.account.profile').click();
+  await expect(page.getByTestId('settings.page')).toContainText('Account');
   await page.getByTestId('shell.subnav.settings-preferences').click();
   await expect(page.getByTestId('settings.page')).toContainText('Preferences');
   await page.getByTestId('settings.language.select').selectOption('de');
@@ -73,6 +74,7 @@ test('a refused save is reported', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('shell.subnav.settings-preferences').click();
   await page.route('**/v1/me/settings', (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await page.getByTestId('settings.language.select').selectOption('de');
@@ -99,6 +101,7 @@ test('sign-out ends the session at the hub and clears the browser', async ({ pag
     );
   expect(await sessions()).toBe(1);
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   const ended = page.waitForResponse((response) => response.url().endsWith('/v1/session/end'));
   await page.getByTestId('settings.sign-out').click();
   expect((await ended).status()).toBe(200);

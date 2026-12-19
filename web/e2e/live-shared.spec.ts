@@ -32,7 +32,10 @@ async function write(page: Page, text: string): Promise<void> {
 }
 
 async function expectLive(pages: readonly Page[]): Promise<void> {
-  for (const tab of pages) await expect(tab.getByTestId('shell.connection.live')).toBeVisible({ timeout: 30_000 });
+  // the state stands in the account menu; the header's live region says it with the menu closed
+  for (const tab of pages) {
+    await expect(tab.getByTestId('shell.connection.announce')).toHaveText('Connection is live', { timeout: 30_000 });
+  }
 }
 
 test('twelve tabs share one live stream, hand it over and wait together after 429', async ({
@@ -95,7 +98,7 @@ test('twelve tabs share one live stream, hand it over and wait together after 42
   await next.close();
   const rest = left.filter((tab) => tab !== next);
   for (const tab of rest) {
-    await expect(tab.getByTestId('shell.connection.limited')).toContainText('Too many open windows or devices');
+    await expect(tab.getByTestId('shell.connection.announce')).toContainText('Too many open windows or devices');
   }
   expect(refused).toBe(1);
   await expectLive(rest);

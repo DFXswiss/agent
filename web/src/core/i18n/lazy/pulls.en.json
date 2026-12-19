@@ -1,6 +1,16 @@
 {
-  "title": "Pull requests of {wg}",
-  "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first.",
+  "heading": "Pull requests",
+  "all.open": "All pull requests",
+  "filters": "Filters",
+  "filter.all": "All",
+  "filter.sort": "Sort",
+  "col.pull": "Pull request",
+  "col.state": "State",
+  "col.checks": "Checks",
+  "col.task": "Task",
+  "col.author": "Author",
+  "col.updated": "Updated",
+  "col.actions": "Actions",
   "summary.open": "Open",
   "summary.conflict": "With a conflict",
   "summary.untold": "Not told or not read",
@@ -51,6 +61,7 @@
   "person.task": "As the task",
   "person.saved": "Saved",
   "details": "Details",
+  "details.of": "Details of {name}",
   "actions": "Actions for {name}",
   "levels": "Workgroups",
   "wg.unnamed": "Unnamed workgroup",
@@ -157,6 +168,7 @@
   "involved.older": "This hub does not record yet who worked on a pull request.",
   "involved.truncated": "The hub sent only part of the list: more tasks or sessions worked on this pull request.",
   "involved.lookup": "Who worked on a pull request?",
+  "involved.lookup.submit": "Look up",
   "link.title": "Link a pull request",
   "link.label": "Pull-request address",
   "link.placeholder": "https://github.com/owner/repo/pull/1",
@@ -338,5 +350,6 @@
   "hub.no_row_not_configured": "The hub holds no pull request of this number: it has no GitHub App to read with.",
   "reader.throttled": "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
   "reader.throttled_until": "GitHub's budget of the hub's reader is used up until {time}: this is the hub's last read.",
-  "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read."
+  "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read.",
+  "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first."
 }
