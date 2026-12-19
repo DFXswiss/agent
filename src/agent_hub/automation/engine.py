@@ -149,7 +149,7 @@ def _cause(detail: Mapping[str, Any]) -> UUID | None:
     return UUID(found) if isinstance(found, str) else None
 
 
-def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:
+def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:  # noqa: PLR0911 - one per audit action
     """The events of one audit row (module docstring; the triggers of `agent_hub.automation.catalog`)."""
     action, detail, task = row["action"], row["detail"] or {}, row["task_id"]
     if task is None or row["org_id"] is None or row["result"] != "ok":
@@ -162,7 +162,10 @@ def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:
         return _fields_events(connection, row, detail, base)
     if action == "task.close":
         at = format_time(row["at"])
-        return [Event(trigger=catalog.STATUS_CHANGED, key=f"status:{at}", **base), *_children(connection, task, at, base)]
+        return [
+            Event(trigger=catalog.STATUS_CHANGED, key=f"status:{at}", **base),
+            *_children(connection, task, at, base),
+        ]
     if action == "session.pr_linked":
         return [Event(trigger=catalog.PULL_OPENED, key=own, **base)]
     if action == "pr.outcome" and detail.get("outcome") == "merged":

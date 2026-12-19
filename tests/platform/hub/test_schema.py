@@ -4290,9 +4290,6 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table == "automation_cursor":
-            # the one row of the rules job's place in the audit chain, moved by an update (ADR-906 section 8)
-            assert granted == {"SELECT", "UPDATE"}, table
         elif table in (
             "github_delivery",
             "task_mention",
@@ -4345,6 +4342,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "sprint",
             "automation_rule",  # replaced, disabled or archived, never deleted (E-66, ADR-906 section 8)
             "automation_offer",  # answered once, never deleted (E-66, ADR-906 section 8)
+            "automation_cursor",  # the rules job's place in the audit chain, only moved forward (ADR-906 section 8)
             "milestone",
             "milestone_pr",
             "milestone_task",

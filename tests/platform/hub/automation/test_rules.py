@@ -31,7 +31,12 @@ def test_an_admin_saves_every_member_reads_and_a_save_counts_its_version(desk: D
     body = spec("pull_merged", DONE)
     rule_id = new_id()
     first = ok(save(desk, body, rule=rule_id))["rule"]
-    assert (first["version"], first["state"], first["saved_by"], first["topic_id"]) == (1, "enabled", scene.admin.id, None)
+    assert (first["version"], first["state"], first["saved_by"], first["topic_id"]) == (
+        1,
+        "enabled",
+        scene.admin.id,
+        None,
+    )
     # the same body again changes nothing, another one counts the version
     assert ok(save(desk, body, rule=rule_id))["rule"]["version"] == 1
     second = ok(save(desk, {**body, "enabled": False}, rule=rule_id))["rule"]
@@ -45,8 +50,12 @@ def test_an_admin_saves_every_member_reads_and_a_save_counts_its_version(desk: D
     assert (archived["state"], archived["archived_by"]) == ("archived", scene.admin.id)
     assert _refusal(save(desk, body, rule=rule_id)) == (409, "conflict", {"reason": "state"})
     assert ok(scene.reader.browser.get(f"/v1/orgs/{desk.org}/rules"))["rules"] == []
-    assert ok(scene.reader.browser.get(f"/v1/orgs/{desk.org}/rules", params={"archived": "true"}))["rules"] == [archived]
-    audited = desk.rows("SELECT action FROM hub.audit WHERE target_id = %s AND action LIKE 'rule.%%' ORDER BY seq", rule_id)
+    assert ok(scene.reader.browser.get(f"/v1/orgs/{desk.org}/rules", params={"archived": "true"}))["rules"] == [
+        archived
+    ]
+    audited = desk.rows(
+        "SELECT action FROM hub.audit WHERE target_id = %s AND action LIKE 'rule.%%' ORDER BY seq", rule_id
+    )
     assert [row[0] for row in audited] == ["rule.put", "rule.put", "rule.archive"]
 
 
@@ -76,14 +85,24 @@ def test_the_catalog_answers_the_three_ready_rules_and_each_saves(desk: Desk) ->
         (spec("task_created", {"kind": "assign", "to": "everybody"}), "/actions/0/to"),
         (spec("task_created", DONE, actor="somebody"), "/condition/actor"),
         # a rule has no reader
-        (spec("task_created", DONE, where={"field": "assignee", "op": "=", "value": {"fn": "currentUser"}}), "/condition/where"),
-        (spec("task_created", DONE, where={"field": "updated", "op": ">", "value": {"fn": "startOfDay"}}), "/condition/where"),
+        (
+            spec("task_created", DONE, where={"field": "assignee", "op": "=", "value": {"fn": "currentUser"}}),
+            "/condition/where",
+        ),
+        (
+            spec("task_created", DONE, where={"field": "updated", "op": ">", "value": {"fn": "startOfDay"}}),
+            "/condition/where",
+        ),
         # a rule names no task, in no form (invariant 4)
         (spec("task_created", DONE, where={"field": "task", "op": "=", "value": {"number": 1}}), "/condition/where"),
         (spec("task_created", DONE, where={"field": "parent", "op": "=", "value": new_id()}), "/condition/where"),
         (spec("task_created", DONE, where={"field": "number", "op": ">", "value": 3}), "/condition/where"),
         (
-            spec("task_created", DONE, where={"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [new_id()]}}),
+            spec(
+                "task_created",
+                DONE,
+                where={"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [new_id()]}},
+            ),
             "/condition/where",
         ),
         (spec("task_created", DONE, where={"field": "nope", "op": "=", "value": 1}), "/condition/where/field"),
@@ -161,7 +180,9 @@ def test_runs_tell_nothing_of_tasks_a_reader_cannot_read(desk: Desk, hidden: int
 def test_a_support_person_reads_no_run_and_no_offer(desk: Desk) -> None:
     scene = desk.scene
     task = capture(desk)
-    desk.execute("UPDATE hub.wg_access SET revoked_seq = 999 WHERE wg_id = %s AND user_id = %s", desk.wg, scene.reader.id)
+    desk.execute(
+        "UPDATE hub.wg_access SET revoked_seq = 999 WHERE wg_id = %s AND user_id = %s", desk.wg, scene.reader.id
+    )
     for path in (f"/v1/tasks/{task}/rule-runs", f"/v1/tasks/{task}/offers"):
         assert scene.reader.browser.get(path).status_code == 404
 

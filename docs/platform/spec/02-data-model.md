@@ -1013,8 +1013,8 @@ IDs, codes, numbers and times only; the name and the description of a rule are t
 organization.
 An organization, workgroup, task or user ID has no foreign key (as in §2.4.6): a foreign key to `task` would take the
 task's row `FOR KEY SHARE` before the job's own lock of it.
-Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `automation_rule` and `automation_offer`,
-`SELECT`, `INSERT` on `automation_run` and `SELECT`, `UPDATE` on `automation_cursor`; the history triggers
+Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `automation_rule` and `automation_offer`
+and `automation_cursor`, `SELECT`, `INSERT` on `automation_run`; the history triggers
 `automation_rule_history` and `automation_offer_history` keep every overwritten row (§2.10).
 
 - Table: `automation_rule`

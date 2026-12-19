@@ -319,10 +319,6 @@ def _before(before: UUID | None) -> tuple[str, dict[str, Any]]:
     return " AND id < %(before)s", {"before": before}
 
 
-_READS = READABLE.replace("%s", "%(org)s", 1).replace("%s", "%(user)s", 1)
-"""The workgroups of the organization the caller reads, as a sub-select with named parameters."""
-
-
 def rule_runs(
     connection: Connection, user: UUID, org: UUID, rule: UUID, *, before: UUID | None, limit: int
 ) -> dict[str, Any]:
@@ -332,15 +328,22 @@ def rule_runs(
     if find(connection, org, rule) is None:
         raise HubError("not_found")
     page, values = _before(before)
-    # one probe of the index `automation_run_rule` per workgroup the caller reads, each at most a page: the work is the
-    # caller's workgroups times a page, never the runs of the rule the caller cannot read (ADR-1191)
-    rows = connection.execute(
-        f"SELECT r.* FROM ({_READS}) w CROSS JOIN LATERAL (SELECT {_RUN} FROM hub.automation_run"
-        f" WHERE rule_id = %(rule)s AND wg_id = w.wg_id{page} ORDER BY id DESC LIMIT %(limit)s) r"
-        " ORDER BY r.id DESC LIMIT %(limit)s",
-        {"rule": rule, "org": org, "user": user, "limit": limit + 1, **values},
-    ).fetchall()
-    runs, after = _page(rows, limit, run_json)
+    # one probe of the index `automation_run_rule` per workgroup the caller reads, each at most a page, with the
+    # workgroup's ID as a value the planner sees (never prepared): with a workgroup as a parameter of a join the
+    # planner took the primary key backwards and filtered, which read every run of the rule for a workgroup that has
+    # none (307 000 buffers, 50 ms at 500 000 runs). The work is the caller's workgroups times a page, never the runs
+    # of the rule the caller cannot read (ADR-1191)
+    readable = [row[0] for row in connection.execute(READABLE + " ORDER BY a.wg_id", (org, user)).fetchall()]
+    rows: list[Any] = []
+    for wg in readable:
+        rows += connection.execute(
+            f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
+            " ORDER BY id DESC LIMIT %(limit)s",
+            {"rule": rule, "wg": wg, "limit": limit + 1, **values},
+            prepare=False,
+        ).fetchall()
+    rows.sort(key=lambda row: row[0], reverse=True)
+    runs, after = _page(rows[: limit + 1], limit, run_json)
     return {"runs": runs, "next_before": after}
 
 

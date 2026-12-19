@@ -148,9 +148,7 @@ def _trigger(raw: object) -> tuple[str, str | None]:
 def _names_task(leaf: query.Leaf) -> bool:
     """A clause that names a task: over a field of kind `task`, or over a field whose values are tasks other than for
     a missing value."""
-    return leaf.field.kind == query.TASK or (
-        leaf.name in TASK_VALUED and leaf.op not in (query.EMPTY, query.NOT_EMPTY)
-    )
+    return leaf.field.kind == query.TASK or (leaf.name in TASK_VALUED and leaf.op not in (query.EMPTY, query.NOT_EMPTY))
 
 
 def _calls_task(call: query.Call) -> bool:

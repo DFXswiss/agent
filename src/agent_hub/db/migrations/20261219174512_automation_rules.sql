@@ -125,4 +125,4 @@ REVOKE ALL ON hub.automation_cursor FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.automation_rule TO {writer};
 GRANT SELECT, INSERT ON hub.automation_run TO {writer};
 GRANT SELECT, INSERT, UPDATE ON hub.automation_offer TO {writer};
-GRANT SELECT, UPDATE ON hub.automation_cursor TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.automation_cursor TO {writer};

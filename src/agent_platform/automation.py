@@ -47,7 +47,15 @@ KIND = "rule.profile"
 NAME_RE = re.compile("[^\r\n]{1,100}")
 DESCRIPTION_MAX = 2000
 PAGES_MAX = 50
-TRIGGERS = ("task_created", "status_changed", "field_changed", "children_done", "pull_opened", "pull_merged", "due_reached")
+TRIGGERS = (
+    "task_created",
+    "status_changed",
+    "field_changed",
+    "children_done",
+    "pull_opened",
+    "pull_merged",
+    "due_reached",
+)
 """The triggers of a rule (`agent_hub.automation.catalog.TRIGGERS`; a test compares them)."""
 
 
@@ -195,7 +203,7 @@ def _profile(account: Account, org: str, rule: str, name: str | None, descriptio
     post_event(account, seal(account, org, (ORG, org), KIND, body, ref=rule))
 
 
-def rule_save(  # noqa: PLR0913 - the options of the command
+def rule_save(
     account: Account,
     org: str,
     *,
@@ -215,7 +223,9 @@ def rule_save(  # noqa: PLR0913 - the options of the command
     if rule is None and name is None:
         raise invalid("rule_name_required")
     ref = uuid_argument(rule) if rule is not None else uuid7()
-    body = _spec(account, org, template=template, trigger=trigger, field=field, where=where, actor=actor, actions=actions)
+    body = _spec(
+        account, org, template=template, trigger=trigger, field=field, where=where, actor=actor, actions=actions
+    )
     body["topic_id"] = None if topic is None else uuid_argument(topic)
     body["enabled"] = not disabled
     found = _object(account.call("PUT", _path(org, "rules", segment(ref)), body).get("rule"))
@@ -275,7 +285,7 @@ def _command(tree: Tree, group: Any, name: str, run: Any, text: str, **options: 
     return tree.command(group, name, Account.reading(work.command(run)), text, **options)
 
 
-def register(tree: Tree) -> None:  # noqa: PLR0915 - one block per command
+def register(tree: Tree) -> None:
     group = tree.group("automation", "the automation rules of an organization (work management)")
     sub = _command(
         tree,

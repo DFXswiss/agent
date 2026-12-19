@@ -141,7 +141,10 @@ def test_save_from_a_template_of_the_hub(monkeypatch: pytest.MonkeyPatch) -> Non
         ({"name": "X", "trigger": "task_created", "actions": ["{"]}, "json_invalid"),
         ({"name": "X", "trigger": "task_created", "actions": ["[" * 100000]}, "json_invalid"),
         ({"name": "x\ny", "trigger": "task_created", "actions": ['{"kind": "offer"}']}, "rule_name"),
-        ({"name": "X", "description": "", "trigger": "task_created", "actions": ['{"kind": "offer"}']}, "rule_description"),
+        (
+            {"name": "X", "description": "", "trigger": "task_created", "actions": ['{"kind": "offer"}']},
+            "rule_description",
+        ),
     ],
 )
 def test_arguments_out_of_form(monkeypatch: pytest.MonkeyPatch, options: dict[str, Any], reason: str) -> None:
@@ -186,7 +189,8 @@ def test_lists_follow_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub({"GET /v1/orgs/": lambda _body: next(pages)})
     found = automation.rule_list(hub, ORG, topic=TOPIC, archived=True)  # type: ignore[arg-type]
     assert [item["rule_id"] for item in found["rules"]] == [RULE, OTHER]
-    assert f"topic={TOPIC}" in hub.calls[0][1] and "archived=true" in hub.calls[0][1]
+    assert f"topic={TOPIC}" in hub.calls[0][1]
+    assert "archived=true" in hub.calls[0][1]
     assert f"before={RULE}" in hub.calls[1][1]
     runs = iter([{"runs": [{"run_id": "a"}], "next_before": "a"}, {"runs": [{"run_id": "b"}], "next_before": None}])
     hub = Hub({"GET /v1/": lambda _body: next(runs)})
