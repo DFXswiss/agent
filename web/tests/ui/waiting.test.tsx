@@ -17,6 +17,9 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 const OP1 = '0193002d-0000-7000-8000-000000000051';
 const OP2 = '0193002d-0000-7000-8000-000000000052';
 const OTHER_SESSION = '0190f000-0000-7000-8000-0000000000a9';
@@ -220,10 +223,9 @@ describe('waiting card', () => {
     // a second item of another addressee is a card of its own, addressed to me: my connection settles it
     put(t, entry(t, 'session.status', waiting({ operation_id: OP2, for_user: t.me.id }), { ts: ago(1000) }));
     await waitFor(() => expect(screen.getAllByTestId('waiting.card')).toHaveLength(2));
-    expect(screen.getAllByTestId('waiting.card').map((found) => found.getAttribute('data-status'))).toEqual([
-      'open',
-      'done',
-    ]);
+    expect(
+      oldestFirst(screen.getAllByTestId('waiting.card')).map((found) => found.getAttribute('data-status')),
+    ).toEqual(['open', 'done']);
   });
 
   it('asks me in a task of someone else when the card is addressed to me', async () => {
@@ -321,7 +323,7 @@ describe('waiting card', () => {
       );
       // another owner: a card of its own, so both steps stay visible
       await waitFor(() => expect(screen.getAllByTestId('waiting.step')).toHaveLength(2));
-      const token = screen.getAllByTestId('waiting.card')[1]!;
+      const token = oldestFirst(screen.getAllByTestId('waiting.card'))[1]!;
       expect(within(token).getByTestId('waiting.step')).toHaveAttribute('data-action', 'new_token');
       expect(within(token).getByTestId('waiting.step.link')).toHaveTextContent('Create a token for third-org');
       expect(within(token).getByTestId('github.token')).toBeVisible();

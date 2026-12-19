@@ -12,7 +12,7 @@ pass the budget (`hub.statement`). The reports of the measured day add to the ro
 
 On develop e326b1f2 the reports at once took 169.3 to 215.4 ms in CI (run 50420114762, part 13/20; 16 of 80 over 100
 ms): each report waited for the row locks of every report before it until that one's commit had flushed. A work VM
-reproduces it when its database's disk delays each write by 5 ms (inventory entry M50)."""
+reproduces it when its database's disk delays each write by 5 ms (inventory entry V35)."""
 
 from __future__ import annotations
 

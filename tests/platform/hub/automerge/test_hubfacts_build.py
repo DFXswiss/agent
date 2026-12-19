@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import declared, hubfacts
+from agent_hub.prflow import plan as prflow_plan
 from agent_hub.pulls.github_app import GitHubAppError
 
 REPO = "o/r"
@@ -240,6 +241,21 @@ def test_the_facts_of_a_finished_head(rules: Rules) -> None:
         True,
         (MERGE, [{"name": "lint", "status": "completed", "conclusion": "success", "suite": None, "id": 11}], []),
     )
+
+
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, state: str) -> None:
+    """ADR-1661 step 5: the status `agent/hub` the orchestration writes never counts against the head it explains."""
+    assert hubfacts.HUB_STATUS == prflow_plan.CONTEXT
+    read = world()
+    own = {"context": hubfacts.HUB_STATUS, "state": state}
+    for sha in (HEAD, MERGE):
+        listed = read.answers[f"/repos/{REPO}/commits/{sha}/status"]
+        read.answers[f"/repos/{REPO}/commits/{sha}/status"] = {
+            "statuses": [*listed["statuses"], own],
+            "total_count": listed["total_count"] + 1,
+        }
+    assert build(read).facts == EXPECTED
 
 
 def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:

@@ -56,7 +56,7 @@ function Item({ org, id, state, userId, directory, now, plain = false }: Attenti
   if (task === undefined)
     return (
       <div
-        className={`text-sm text-gray-600 ${plain ? '' : 'border-b border-gray-100 px-2 py-3'}`}
+        className={`text-sm text-gray-600 ${plain ? '' : 'border-b border-gray-100 px-2 py-4'}`}
         data-testid="attention.item"
         data-task={id}
         data-loading="true"
@@ -124,7 +124,7 @@ function Item({ org, id, state, userId, directory, now, plain = false }: Attenti
       <div className="flex flex-wrap gap-2 px-2 pb-2">
         <button
           type="button"
-          className="min-h-11 rounded px-3 text-blue-800 underline"
+          className="min-h-11 rounded px-4 text-blue-800 underline"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           data-testid="attention.item.toggle"

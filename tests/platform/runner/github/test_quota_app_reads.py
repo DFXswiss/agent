@@ -264,7 +264,7 @@ def commit_node(**changes: Any) -> dict[str, Any]:
             "pageInfo": page,
             "nodes": [{"checkRuns": {"pageInfo": page, "nodes": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]}}],
         },
-        "status": {"contexts": [{"state": "SUCCESS"}]},
+        "status": {"contexts": [{"context": "ci/lint", "state": "SUCCESS"}]},
     }
     found.update(changes)
     return found
@@ -333,8 +333,15 @@ def test_a_pull_request_outside_the_form_is_not_taken(changes: dict[str, Any]) -
 
 def test_the_state_of_the_checks_as_rest_judges_it() -> None:
     assert pullquery.checks_state(pull_node(), A) == "success"
-    failed = commit_node(status={"contexts": [{"state": "SUCCESS"}, {"state": "ERROR"}]})
+    failed = commit_node(
+        status={"contexts": [{"context": "a", "state": "SUCCESS"}, {"context": "b", "state": "ERROR"}]}
+    )
     assert pullquery.checks_state(pull_node(commits={"nodes": [{"commit": failed}]}), A) == "failure"
+    # the hub's own explanation of the head is no check of it (ADR-1661 step 5), as REST's reading leaves it out
+    hub = commit_node(
+        status={"contexts": [{"context": "a", "state": "SUCCESS"}, {"context": "agent/hub", "state": "FAILURE"}]}
+    )
+    assert pullquery.checks_state(pull_node(commits={"nodes": [{"commit": hub}]}), A) == "success"
     waiting = commit_node(
         checkSuites={
             "pageInfo": {"hasNextPage": False},
@@ -364,8 +371,9 @@ def _runs(nodes: object, more: bool = False) -> dict[str, Any]:
         commit_node(checkSuites=_runs([{"status": "DONE"}])),
         commit_node(checkSuites=_runs([{"status": "COMPLETED", "conclusion": "MAYBE"}])),
         commit_node(checkSuites={"pageInfo": {"hasNextPage": False}, "nodes": ["odd"]}),
-        commit_node(status={"contexts": [{"state": "EXPECTED"}]}),
-        commit_node(status={"contexts": [{"state": "SUCCESS"}] * (PER_PAGE + 1)}),
+        commit_node(status={"contexts": [{"context": "a", "state": "EXPECTED"}]}),
+        commit_node(status={"contexts": [{"state": "SUCCESS"}]}),  # no context
+        commit_node(status={"contexts": [{"context": "a", "state": "SUCCESS"}] * (PER_PAGE + 1)}),
         commit_node(status={"contexts": None}),
         commit_node(status={"contexts": ["odd"]}),
     ],

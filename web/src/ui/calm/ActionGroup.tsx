@@ -14,6 +14,8 @@ export interface Action {
   readonly label: string;
   readonly onSelect: () => void;
   readonly disabled?: boolean;
+  /** What the action does, as the entry's `title` (its description for a screen reader too). */
+  readonly title?: string;
   /** The test id of the action's button (default `<testId>.primary` or `<testId>.item`): a page that moved its
    *  buttons into the group keeps the hooks they had. */
   readonly testId?: string;
@@ -29,11 +31,22 @@ export interface ActionGroupProps {
   readonly label?: string;
   /** Prefix of the test ids: `<testId>.primary`, `.more`, `.menu`, `.item`, `.destructive`. */
   readonly testId?: string;
+  /** `row`: the menu button of a table row (`RowMenu`): three dots without a frame, 32 px from `md`, 44 px below. */
+  readonly look?: 'bordered' | 'row';
 }
 
+/** An entry of the menu (the design's menu, 06-web.md section 12.3a): 44 px high, radius 8, a quiet tint on hover. */
 const ITEM =
-  'min-h-11 w-full px-3 text-left text-sm hover:bg-gray-50 focus-visible:bg-gray-100 focus-visible:outline-none ' +
-  'disabled:text-gray-500';
+  'min-h-11 w-full rounded px-4 text-left text-sm font-medium hover:bg-gray-100 focus-visible:bg-gray-100 ' +
+  'focus-visible:outline-none disabled:text-gray-500';
+const MORE: Readonly<Record<'bordered' | 'row', string>> = {
+  bordered:
+    'inline-flex h-11 w-11 items-center justify-center rounded border border-gray-300 bg-white text-gray-700 ' +
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700',
+  row:
+    'inline-flex h-11 w-11 items-center justify-center rounded text-gray-600 hover:bg-gray-100 md:h-8 md:w-8 ' +
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700',
+};
 const KEYS: Readonly<Record<string, (index: number, count: number) => number>> = {
   ArrowDown: (index, count) => (index + 1) % count,
   ArrowUp: (index, count) => (index - 1 + count) % count,
@@ -45,7 +58,7 @@ const NONE: readonly Action[] = [];
 const USABLE = 'button:not([disabled])';
 
 export function ActionGroup(props: ActionGroupProps) {
-  const { primary, more = NONE, destructive = NONE, testId = 'calm.actions' } = props;
+  const { primary, more = NONE, destructive = NONE, testId = 'calm.actions', look = 'bordered' } = props;
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -80,6 +93,7 @@ export function ActionGroup(props: ActionGroupProps) {
       tabIndex={-1}
       disabled={action.disabled === true}
       className={danger ? `${ITEM} text-red-800` : `${ITEM} text-gray-900`}
+      {...(action.title !== undefined && { title: action.title })}
       onClick={() => {
         close();
         action.onSelect();
@@ -125,7 +139,7 @@ export function ActionGroup(props: ActionGroupProps) {
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={menuId}
-          className="inline-flex h-11 w-11 items-center justify-center rounded border border-gray-300 bg-white text-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+          className={MORE[look]}
           onClick={() => setOpen(!open)}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowDown') return;
@@ -133,12 +147,21 @@ export function ActionGroup(props: ActionGroupProps) {
             setOpen(true);
           }}
           data-testid={`${testId}.more`}
+          data-look={look}
         >
-          <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true" focusable="false">
-            <circle cx="4" cy="10" r="1.6" fill="currentColor" />
-            <circle cx="10" cy="10" r="1.6" fill="currentColor" />
-            <circle cx="16" cy="10" r="1.6" fill="currentColor" />
-          </svg>
+          {look === 'row' ? (
+            <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" focusable="false">
+              <circle cx="8" cy="3.25" r="1.15" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+              <circle cx="8" cy="12.75" r="1.15" fill="currentColor" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true" focusable="false">
+              <circle cx="4" cy="10" r="1.6" fill="currentColor" />
+              <circle cx="10" cy="10" r="1.6" fill="currentColor" />
+              <circle cx="16" cy="10" r="1.6" fill="currentColor" />
+            </svg>
+          )}
         </button>
       )}
       {open && (
@@ -147,7 +170,8 @@ export function ActionGroup(props: ActionGroupProps) {
           id={menuId}
           role="menu"
           aria-label={props.label ?? t('calm.actions.more')}
-          className="absolute right-0 top-full z-20 mt-1 flex w-max min-w-48 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+          // the design's menu: radius 12, a 1 px line and no shadow, an inset of 8 px around its entries
+          className="absolute right-0 top-full z-20 mt-2 flex w-max min-w-[220px] max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-gray-200 bg-white p-2"
           onKeyDown={onKey}
           // a browser that does not focus a clicked button must not take the click for the focus leaving the menu
           onMouseDown={(event) => event.preventDefault()}
@@ -157,7 +181,7 @@ export function ActionGroup(props: ActionGroupProps) {
           {destructive.length > 0 && (
             <div
               role="group"
-              className={more.length > 0 ? 'mt-1 flex flex-col border-t border-gray-200 pt-1' : 'flex flex-col'}
+              className={more.length > 0 ? 'mt-2 flex flex-col border-t border-gray-200 pt-2' : 'flex flex-col'}
               data-testid={`${testId}.destructive`}
             >
               {destructive.map((action) => entry(action, true))}

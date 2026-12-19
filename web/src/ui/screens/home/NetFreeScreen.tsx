@@ -1,68 +1,49 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189; route `/o/:org` while the hub has `start_net_free` on,
-// `routes.tsx`), a calm landing page (rule E-70, ADR-796) with what "My subscriptions" opens with about the workspace's
-// net free share (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite. Netto frei
-// im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg") and the overview of the tasks
-// without a single task (owner, 2026-12-15, ADR-1189 sections 9 and 10):
+// `routes.tsx`), a calm landing page (rule E-70, ADR-796) in the form of the prototype's Home (owner, 2026-12-17: the
+// prototype supersedes the notes of 2026-12-14 and 2026-12-15):
 //
-// - the heading "Home" for screen readers only (`sr-only`): the page shows no heading of its own;
-// - one compact row (`home.netfree.chart.head`, wrapping where the width ends): the figure "Net free (DFX Workspace)",
-//   the hub's headline in the percentage of the locale (`useFreeFigure`), beside the range and the preview;
-// - below it "Net free over time", the course with the preview's sentences and the legend (`NetFreeChart` in its
-//   compact form): the general variant (no switch "Fable"), no milestones "When free again" and the control "Data
-//   table" out of sight until it has the keyboard focus - both stay on "My subscriptions" as they are;
-// - while the hub has `start_device_capacity` on (ADR-1291), the headings "Subscriptions: net free" above the figure
-//   and "Devices: net free" below the chart, with the devices' "Net free over time" and the hourly charts of the used
-//   device capacity (`StartDeviceCapacity`, in the lazily loaded chunk of the screens like this page; its chart code
-//   loads on first use as on the monitoring page);
-// - the figure and the chart of the subscriptions, and the devices' part, are collapsible monitoring sections with
-//   their locks (`calm/Disclosure.tsx`): open by default as decided, the figure and the headings in sight while closed,
-//   the subscriptions' section opened again by itself on a warning in red of their figures (`countsNeedAttention`);
-// - the overview of the tasks (`NetFreeTasks`): the hub's numbers of the situations, each a link to its sub-page.
+// - the design's head "Home" with "Capture task" and "New task with agent";
+// - the organization card with the five task states as its tiles (`OrgCard.tsx`), the page's one summary (C14: five
+//   figures);
+// - "Model availability", the compact workspace figure and its trend (`ModelAvailability.tsx`, the prototype's
+//   `PROTO.modelAvailability(true)`; the full chart with its ranges and preview is the one of "My subscriptions");
+// - "Waiting for you" and "My tasks" (`HomeCards.tsx`);
+// - one quiet line with "Situations", the way to the hub's situations of the open tasks at their sub-page
+//   (`/o/:org/situation`, `HomeSituationScreen`); they are not shown here a second time (rule E-61);
+// - below, while the hub has `start_device_capacity` on (ADR-1291), the devices' part (`StartDeviceCapacity`:
+//   "Devices: net free" with its charts).
 //
-// The figure and the chart come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`:
-// the user's own and the shared subscriptions the hub lists for them, `GET /v1/me/subscriptions` and
-// `/v1/me/subscriptions/summary`), the overview of the tasks from the counters of the situation view of before
-// (`GET /v1/me/attention/summary`); no further read, no figure of its own. Like "My subscriptions" the page says
-// "Loading the subscriptions…" until the list and its figures are there, a failed read with its reason and "Reload", a
-// user without a subscription the empty text of that page, and a locked session signs in again; the overview of the
-// tasks stands in each case. An address of the situation view of before (`?show=…`, `?by=person`) opens the sub-page
-// of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
-import { useState } from 'react';
-import { Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { orgSection } from '../../../core/calm/collapse';
+// The figures of "Model availability" come from the reads "My subscriptions" makes, with the same rights
+// (`useSubscriptionsRead`: `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`, the course of 24 hours); a
+// locked session signs in again. An address of the situation view of before (`?show=…`, `?by=person`) opens the
+// sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { startDevicesOn } from '../../../core/monitoring/start-switch';
-import { countsNeedAttention, overviewCounts } from '../../../core/subscriptions/overview-view';
-import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
-import { Disclosure } from '../../calm/Disclosure';
-import { Overview } from '../../calm/Overview';
-import { useChartCode } from '../../charts/Chart';
-import { newTaskTarget } from '../../../core/tasks/send';
-import { useOrgView } from '../tasks/hooks';
-import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
-import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
-import { useTexts } from '../../subscriptions/texts';
+import { newTaskTarget, writableWorkgroups } from '../../../core/tasks/send';
+import { PAGE, PageHead } from '../../calm/Page';
+import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
+import { useTexts } from '../../subscriptions/texts';
 import { StartDeviceCapacity } from '../monitoring/StartDeviceCapacity';
-import { NetFreeTasks } from './NetFreeTasks';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
+import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
+import { OrgCard } from './OrgCard';
+import '../../../core/i18n/lazy/tickets';
 
 export function HomeNetFreeScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useTexts();
   const { app } = useAppEnv();
-  // the device capacity below the subscriptions, each part under its heading (ADR-1291)
+  // the device capacity below the prototype's cards (ADR-1291)
   const devices = useStore(startDevicesOn, app.store);
   const [search] = useSearchParams();
-  // the range of the chart: the summary is read with its window (ADR-091 section 3c)
-  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
-  // the preview (ADR-091 section 3d): on by default, kept beside the range as on "My subscriptions"
-  const [foresee, setForesee] = useState(true);
-  const state = useSubscriptionsRead(rangeId, false);
-  const free = useFreeFigure();
+  const state = useAvailabilityRead();
   // the organization and the user, for the workgroup of "New task" (`?new=1`)
   const view = useOrgView(org);
-  // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
-  useChartCode();
+  const directory = useDirectory(org, view.state !== null);
+  const now = useNow(true, 30_000);
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
   // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target); "By person" first, as
   // on the page of before, whose switch keeps `?show=` in the address beside `?by=person` (`HomeScreen`)
@@ -76,60 +57,51 @@ export function HomeNetFreeScreen() {
   const target = search.get('new') === '1' ? newTaskTarget(org, view.state, view.userId) : null;
   if (target !== null) return <Navigate to={target.to} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
-  const { page } = state;
-  const counts = page === null ? null : overviewCounts(page.entries, page.variant, page.asking);
-  const figure =
-    counts === null ? null : <Overview inline figures={[free(counts.workspace)]} testId="home.netfree.overview" />;
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
-      {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
-      <h1 className="sr-only">{t('home.nav')}</h1>
-      {devices && (page === null || page.entries.size === 0) && (
-        <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">
-          {t('subscriptions.start.heading')}
-        </h2>
+    <main className={PAGE} data-testid="home.netfree">
+      {/* the design's head (the prototype's Home): the page's name, then the organization with its task states */}
+      <PageHead
+        title={t('home.nav')}
+        tools={
+          view.state !== null &&
+          view.userId !== null &&
+          writableWorkgroups(view.state, view.userId).length > 0 && (
+            <>
+              <Link
+                className={HEAD_BUTTON}
+                to={`/o/${encodeURIComponent(org)}/tasks?capture=1`}
+                data-testid="home.capture"
+              >
+                {t('tickets.capture.open')}
+              </Link>
+              {/* "New task" of the workgroup the start page's composer preselected (`?new=1`, above) */}
+              <Link className={HEAD_PRIMARY} to={`/o/${encodeURIComponent(org)}?new=1`} data-testid="home.new.toggle">
+                {t('home.new-agent')}
+              </Link>
+            </>
+          )
+        }
+        testId="home.head"
+      />
+      {view.state !== null && view.userId !== null && (
+        <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
       )}
-      <SubscriptionsLoadState {...state.load} />
-      {page !== null && page.entries.size === 0 && (
-        <p className="text-gray-700" data-testid="home.netfree.empty">
-          {t('subscriptions.empty')}
-        </p>
+      <ModelAvailability state={state} />
+      {view.state !== null && view.userId !== null && (
+        <HomeCards org={org} state={view.state} userId={view.userId} directory={directory} now={now} />
       )}
-      {page !== null && page.entries.size > 0 && (
-        // the course as a collapsible monitoring section with its lock: the figure stays in sight, the chart is open
-        // and opens again by itself on a warning of the subscriptions after it was closed (`calm/Disclosure.tsx`)
-        <Disclosure
-          summary={
-            <span data-testid={devices ? 'home.netfree.heading' : undefined}>{t('subscriptions.start.heading')}</span>
-          }
-          name={t('subscriptions.start.heading')}
-          heading={2}
-          attention={countsNeedAttention(counts!)}
-          lockId={orgSection(org, 'home.subscriptions')}
-          // open while calm as well: the start page shows its chart at once (ADR-1189 section 1)
-          defaultOpen
-          // the figure in the row of the chart's controls while open (owner, 2026-12-15), below the heading while closed
-          lead={(open) => (open ? null : figure)}
-          testId="home.netfree.section"
+      {/* "Situations": the one way to the hub's situations of the open tasks, at their sub-page; they are not shown
+          here a second time (the five task states are the page's summary, rule E-61) */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="home.links">
+        <Link
+          className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+          to={`/o/${encodeURIComponent(org)}/situation`}
+          data-testid="home.situations"
         >
-          <NetFreeChart
-            lead={figure}
-            variant={page.variant}
-            ready={state.read.range === rangeId}
-            status={state.read.summary?.course ?? null}
-            rangeId={rangeId}
-            onRange={setRangeId}
-            foresee={foresee}
-            onForesee={setForesee}
-            now={state.now}
-            fable={false}
-            testId="home.netfree.chart"
-            compact
-          />
-        </Disclosure>
-      )}
+          {t('home.situations')}
+        </Link>
+      </div>
       {devices && <StartDeviceCapacity org={org} />}
-      <NetFreeTasks org={org} />
     </main>
   );
 }

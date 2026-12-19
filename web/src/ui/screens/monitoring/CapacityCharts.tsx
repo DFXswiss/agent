@@ -167,7 +167,7 @@ export function RunnerUsage({ org }: { readonly org: string }) {
         ];
   const query = range.id === DEFAULT_CAPACITY_RANGE ? '' : `?${RUNNERS_RANGE_KEY}=${range.id}`;
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="monitoring.runners" data-range={range.id}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid="monitoring.runners" data-range={range.id}>
       <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
       <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
       <ReadState read={read} {...RUNNERS_READ} testId="monitoring.runners" />
@@ -206,6 +206,7 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
     <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity-charts">
       <Disclosure
         summary={t('monitoring.capacity.title')}
+        heading={2}
         urlKey="capacity"
         attention={attention}
         lockId={orgSection(org, 'monitoring.capacity')}
@@ -215,6 +216,7 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
       </Disclosure>
       <Disclosure
         summary={t('monitoring.runners.title')}
+        heading={2}
         urlKey="runners"
         lockId={orgSection(org, 'monitoring.runners')}
         testId="monitoring.runners.disclosure"

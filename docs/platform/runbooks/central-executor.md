@@ -269,6 +269,7 @@ The image builds of branch heads for DEV and STG are to be scheduled by the hub,
 This section holds the records: the two central secrets and the build rules (ADR-538 section 4c point 1); the hub's loop, the executor's steps, the build VM and the archives (section 4c points 2 to 5) are section 10.
 The CI controller on a pool device builds nothing and refuses build rules and registry tokens (`build_rule_central`, [ci-controller.md, "Build rule"](ci-controller.md#build-rule-the-container-images-of-dev-and-stg)).
 The operator writes two kinds of central secret with `agent-hub platform secret`, each signed by the platform root and sealed to every valid central executor, and the build rules with `agent-hub platform build-rule`, each signed by the platform root and stored in clear at the hub; one command per record.
+The two central secrets serve the branch rules only: an external image rule (step 6) takes its credentials only from the secrets socket of the executor's own device (section 9a), never from a central secret.
 A token or a key is read only from standard input (`--file -`) or from a file, never from an argument, so it is in no shell history or process list.
 Run the commands where the root key lies (`--key-file`); `<hub>` is the hub's address.
 
@@ -336,9 +337,80 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
 - Way back: the same command with `--label <label> --remove` and no other option: a new version with `removed`, which ends the rule; the channel tag stays on the last image pushed.
 
+**6. An external image rule** (amendment of #1632).
+It builds a third party's source from a recipe directory of the rule's repository: a `Dockerfile` and a `build.conf` with the lines `REPO=<git URL>`, `TAG=<tag>`, `COMMIT=<40 hex>`, `REVISION=<n>` and `IMAGE=<namespace>/<image>` (read as text, never sourced).
+`build.conf` may hold blank lines and `#` comments of any UTF-8 text; each value is `KEY=VALUE` without quotes or blank space, and `IMAGE` names the repository without tag or digest.
+The build passes `--build-arg CARGO_BUILD_JOBS=<cores of the build VM>`, which a recipe that declares `ARG CARGO_BUILD_JOBS` uses and every other recipe ignores.
+
+Example, the rule `breez-lnurl`: the operator's recipe repository, branch `develop`, path `infrastructure/images/breez-lnurl`, whose `build.conf` at ccac3706 holds `REPO=https://github.com/breez/spark-sdk.git`, `TAG=0.28.3`, `COMMIT=a273276885f94cdc52366b9c85993648cd1d7445`, `REVISION=1`, `IMAGE=dfxswiss/breez-lnurl`.
+Its revision tag is `0.28.3-a2732768-r1`; an older `build.conf` of the same image elsewhere in that repository keeps its local image name on purpose and is no recipe of a rule.
+
+```sh
+agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --kind external \
+  --task <fixed task id> --repo <owner>/<name> --branch <branch> --path <recipe directory> \
+  --source <git URL> [--source <git URL> ...] --app <app slug> --registry registry-1.docker.io \
+  --image <namespace>/<image> --app-id <app id> --token-host auth.docker.io --cpus <cores> \
+  [--fail-on critical] [--registry-token-name REGISTRY_TOKEN] [--registry-username-name REGISTRY_USERNAME] \
+  [--signing-key-name IMAGE_SIGNING_KEY] [--app-key-name BUILD_APP_KEY] [--timeout-seconds <s>] [--max-bytes <bytes>]
+```
+
+- The rule's `credentials` name the secrets socket of the executor's device as the only source and the names of the four values there (defaults in brackets); `--app` and `--registry` name the App's slug and the registry host, not a central secret.
+- The hub needs no record for the rule: it starts the build's `judge` on an executor that announces `central.builds.socket` (section 9a), and while none does the build waits with the reason `no_socket_executor`.
+
+- `--tag` is refused: the image's tags are the immutable revision tags `<TAG>-<sha8 of COMMIT>-r<REVISION>`, written once and never again with another digest, never `latest`.
+- A new image of the recipe needs a new `REVISION` (or a new `TAG` and `COMMIT`) in `build.conf`: a head whose revision tag exists already is `unchanged` and builds nothing.
+- The command and the hub refuse as in step 5, and `build_rule_invalid` also for a `--path` with `..`, a `--source` that is no `https` URL without credential, port or query, more than 16 sources, a `--fail-on` other than `low`, `medium`, `high` or `critical` (default `critical`), and `--tag`.
+- `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
+- The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned`, `cargo_unlocked` (a cargo build without `--locked`).
+  `from_unpinned` is an image of a `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` or the frontend that is neither pinned by digest nor an earlier stage.
+  The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
+  It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`.
+- Every step first reads the socket (section 9a) and refuses before anything else without its answer: `credential_socket_unavailable`, `credential_socket_invalid`, `credential_missing`.
+- It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (the user is not a numeric uid other than 0, such as `USER 10001:10001`; a name is refused),
+  `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
+  It also refuses with `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
+- Check: the command prints `build-rule <label> version <n>: stored`; after a build, `agent-hub platform central-builds --key-file <root key file> --hub <hub>` prints `<label> <image>@sha256:<digest> tag <revision tag> head <recipe head> at <time>` - the reference a consumer pins (also in the audit row `central_build.state` of the row `published`).
+- Way back: `--label <label> --remove` as in step 5; the revision tags and their signatures stay at the registry, and every consumer stays on the digest it pins.
+- Promotion to another environment is the consumer's change of the pinned digest to exactly that digest; nothing is built again per environment.
+- A consumer verifies an image by the digest that `published` names, with the signing key's public key only and no transparency log, because the executor writes no log entry (`agent_runner.ci.signing`).
+  The command is `cosign verify --key image-signing.pub --insecure-ignore-tlog=true docker.io/<namespace>/<image>@sha256:<digest>` (cosign 2.x, verified with 2.6.1); cosign 3.x deprecates `--insecure-ignore-tlog` in favour of `--rekor-threshold=0`.
+  It checks the signature under the tag `sha256-<digest hex>.sig` of the same repository and that the signed payload names exactly that digest; a consumer pins the digest, never the tag.
+  `image-signing.pub` is the P-256 public key in PEM form, `SubjectPublicKeyInfo` (`-----BEGIN PUBLIC KEY-----`), as `openssl pkey -pubout` writes it (section 9a step 3); it is no secret.
+
 **Check of the whole.**
 `agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each `secret` command.
 After a new central executor is named (section 4), run each `secret` command again: it seals the newest value for it as well; the build rules need nothing, the hub keeps them.
+
+## 9a. The credentials of the external image rules: the executor device's secrets socket
+
+Under the operator's credentials policy the four values of an external image rule - the registry token, its account, the image signing key and the private key of the builds' GitHub App - exist once, encrypted for exactly one recipient: the attested YubiKey of the central executor's own device.
+They use DFX's established per-device mechanism of the operator's per-device secrets repository (its `secrets/README.md`).
+One age file per value; a launchd LaunchDaemon on the Mac decrypts them per connection with the YubiKey and serves `NAME=value` lines on a Unix socket (`bin/serve.sh`), plaintext only in memory (the secrets-socket runbook of a device there).
+No value goes to the hub (not even sealed), to the Vault or to a GitHub secret, and the executor never falls back to a central secret.
+
+**The gap (2026-12-18).**
+The central executor runs on the hub host (D-538-2), a Lima VM on a Mac Studio (section 1).
+That device has no entry `secrets/devices/<device>` in the operator's per-device secrets repository (no attested YubiKey recipient: no `device.conf`, `recipient.txt` or attestation), no age ciphertexts of the four values, and no secrets socket or LaunchDaemon, and the executor's `BUILD_CREDENTIALS_SOCKET` is unset.
+So every step of an external rule is refused (`credential_socket_unavailable`) and nothing is built or published until an admin carries out the steps below; the branch rules are unaffected.
+
+**Steps of an admin** (in the operator's per-device secrets repository, each by a pull request there, as its runbooks do for the devices enrolled already):
+
+1. The device's attested age recipient: a YubiKey at the Mac of the hub host, a P-256 key generated in a retired PIV slot (normally 82) with `age-plugin-yubikey --type tag`, PIN policy ONCE, touch policy NEVER (step 2 of the secrets-socket runbook of an enrolled device there).
+   Then, by one pull request, `secrets/devices/<device>/device.conf` (device, YubiKey model, serial, firmware, `AGE_SLOT`, `AGE_TYPE=tag`, the policies), `recipient.txt` (exactly one `age1tag1…`), `attestation/slot.pem` and `attestation/f9.pem`, checked by the layout test.
+2. The registry token and its account, each by `add-secret` for that device into one stack (for example `secrets/<device>/image-builds/`), from a pipe, never as an argument.
+   `<command that prints the token> | secrets/bin/add-secret <device> image-builds REGISTRY_TOKEN`, and the same for `REGISTRY_USERNAME`; the token is a new one, issued at the registry for this executor only, with read and write on exactly the images of the external rules.
+3. The image signing key: generated on the Mac of the hub host, piped as the base64 of its PEM text into `add-secret`, and only its public key kept for the consumers, with no file of the private key left behind:
+   `k=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)` then `printf '%s\n' "$k" | openssl pkey -pubout >image-signing.pub`, `printf '%s\n' "$k" | base64 | tr -d '\n' | secrets/bin/add-secret <device> image-builds IMAGE_SIGNING_KEY`, `unset k`.
+4. The builds App's private key (section 9 step 2's App, Contents and Metadata read only): a new key generated in the App's settings for this executor, piped as `base64 <downloaded file> | tr -d '\n' | secrets/bin/add-secret <device> image-builds BUILD_APP_KEY`, the downloaded file deleted afterwards.
+5. The socket: a LaunchDaemon like `local.secrets-<stack>.<device>` that serves the stack `image-builds` per connection with `serve.sh` (its tools pinned by `tools.lock`, its PIN guard), forwarded into the hub host's Lima VM (`portForwards` with `reverse: true`) as one socket owned by the runner's user, mode 0600, in a directory that only that user or root may write.
+6. The executor's setting: `BUILD_CREDENTIALS_SOCKET=<that socket's absolute path>` in the runner configuration of the hub host, then a restart of the runner.
+
+- Check (read-only, names only): in the hub host's VM, as the runner's user, `python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("<path>"); d=b"".join(iter(lambda: s.recv(65536), b"")); print(sorted(l.split(b"=",1)[0].decode() for l in d.splitlines()))'` prints the four names (and no value); `stat -c '%a %U' <path>` prints `600 <runner user>`.
+- Check: the executor announces the scheduling signal `central.builds.socket` (`SELECT features FROM hub.device WHERE id = '<executor id>'` names it next to `central.builds`; the runner checks the socket at every connection and heartbeat).
+- Check: a waiting build of an external rule leaves the reason `no_socket_executor` and goes to `judge` (`SELECT state, reason FROM hub.central_build WHERE label = '<label>' ORDER BY n DESC LIMIT 1`), and `judge` reports no `credential_socket_unavailable`.
+- Way back: the setting removed and the runner restarted; every step of an external rule is refused again, nothing else changes.
+- A value is replaced with `add-secret --replace` and needs no restart: the socket decrypts at each connection.
+- A lost or broken YubiKey, as that repository's `secrets/README.md` prescribes for one recipient per device: a new key, new values issued at the registry, at GitHub and a new signing key, the old ones revoked.
 
 ## 10. Image builds: the loop at the hub (P4, Q3, part B)
 
@@ -352,12 +424,30 @@ The spools are apart: the central executor keeps the fetched heads and received 
 The executor reports the address of its archive channel, its setting `ARCHIVE_URL`, in the outbox item `central_channel`.
 The seams read the records of section 9: the hub's loop reads only the rules stored in `hub.build_rule`, each signed by the root, and each executor's newest reported channel address (`agent_hub.centralbuilds.seams`); the executor verifies every rule against the platform root and the content check, and opens its `registry_token` and `github_app` records (`agent_runner.central.buildseams`).
 So the hub reads the branch heads of the rules the root signed (check 2), and orders a step only of an executor that announces `central.builds` and reported its channel.
-Not built yet: only the archive channel's transport (the executor's TLS front of D-538-6, ADR-538 section 4b point 3), task #1589 on agent.dfx.swiss.
-Until it is, `agent_runner.central.buildseams.channel_ready` is false and the device's `fetch_head` and `upload_image` carry nothing, so no executor announces `central.builds`, no device announces `ci.central_build`, and the hub orders no step and places no build, whatever the rules say.
+Built as well (pull request #1632): the archive channel's transport for the image builds (D-538-6, `agent_runner.central.archive`): the executor serves it on `ARCHIVE_LISTEN` with its own TLS front, the certificate and key of `ARCHIVE_TLS`.
+It gives the head archive only to the device of the build's current placement and takes the image archive only from it, by its own desired state; every request is signed by the device's key, every answer by the executor's, and the archives are sealed in parts of at most 1 MiB in order.
+A runner device with a CI area announces `ci.central_build`.
+It fails closed until provisioned: without `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` whose material loads, `agent_runner.central.buildseams.channel_ready` is false, so the executor announces no `central.builds` and the hub orders no step and places no build, whatever the rules say.
+Not built: the archives of handed-over sessions (section 4b of ADR-538), which take the same transport later.
 
-The executor's setting (once the archive channel's transport, task #1589 on agent.dfx.swiss, is built, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+**The archive channel** (on the central executor only, before its `CENTRAL_BUILDS`):
+
+1. A DNS name for the executor's channel (for example `archive.<executor host>`) and a TLS certificate for it from the operator's usual CA (for example Let's Encrypt with DNS validation), as `cert.pem` (the full chain) and `key.pem` in a directory readable only by the runner's account (`chmod 0700`, the files `0600`).
+2. The runner configuration of the executor: `ARCHIVE_URL=https://<that name>:<port>`, `ARCHIVE_LISTEN=0.0.0.0:<port>`, `ARCHIVE_TLS=<that directory>`, then a restart of the runner.
+3. The port reachable from the runner devices of the platform (the firewall of the executor's host), and from nothing else where the network allows it.
+4. A renewed certificate is put into the same directory; the runner reads it at its next start.
+
+- Check: the runner log shows `runner.central archive_listening port=<port>` once `CENTRAL_BUILDS` is set too, and `curl -s https://<that name>:<port>/archive/v1/builds/x/ci_head` from a runner device answers `{"error": "request_invalid"}` over a certificate that verifies.
+- Check: the hub holds the executor's channel (`SELECT url FROM hub.central_channel WHERE executor_id = '<executor id>' ORDER BY id DESC LIMIT 1`).
+- Way back: the three settings removed and the runner restarted; the executor serves nothing and announces no `central.builds`.
+
+The executor's setting (on the central executor only, after the archive channel): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
 Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
 Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
+
+Release order of pull request #1632: the hub first (hub migration `20261218133619_central_build_external`: the columns `digest` and `tag` and their index), then the runner devices (they announce `ci.central_build` and run the external build command), then the central executor.
+Its way back: a release without it; the hub's columns stay NULL and unread, and nothing is built while no executor announces `central.builds`.
+The central secrets are those of develop: records stored before this release keep working, and nothing has to be stored again.
 
 Checks after the hub release, each read-only:
 

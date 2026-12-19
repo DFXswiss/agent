@@ -2,7 +2,7 @@
 
 Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, one pass plans at most `SWEEP_LIMIT` pull
 requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
-(`store.record`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
+(`store.record_new`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
 longer than one decision (ADR-1191 section 3). A pass:
 
 1. reads the pull request as the reader keeps it (`store.read_pull`) and revalidates it there: a repository that is no
@@ -20,6 +20,14 @@ longer than one decision (ADR-1191 section 3). A pass:
 The job writes nothing on GitHub, tells no device and starts no session: a recorded intent is a record, never an act.
 A pull request whose decision fails is logged with its repository row and number, its transaction rolled back, and the
 pass goes on with the next one. Off, the job reads and writes nothing.
+
+While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the merge requests a decision has just
+recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
+`handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
+
+While the switch `hub_pr_live` is on and the hub holds its writer (`live.WRITER`, step 5 of ADR-1661), the intents are
+recorded in the mode `live`, and the job `prflow.live` carries out their GitHub writes; otherwise in the mode `shadow`,
+which nothing carries out.
 """
 
 from __future__ import annotations
@@ -30,12 +38,13 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import HUB_PR_ORCHESTRATION
+from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import plan, routes, store
-from .assessors import Assessor, Unassessed
+from . import handoff, live, plan, routes, store
+from .assessors import Assessor
+from .facts import FactsAssessor
 
 LOG = logging.getLogger("agent_hub.prflow")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -45,8 +54,9 @@ WRITE_BUDGET = 1000
 way it will live, so the comparison sees the deferrals a live pass would make."""
 _after: list[tuple[UUID, int]] = [store.FIRST]
 """The last pull request of the pass before; a position of this process only, never a fact."""
-ASSESSOR: list[Assessor] = [Unassessed()]
-"""The assessor of the passes: `Unassessed` until the decision engine of ADR-1658 is wired in (ADR-1661 step 3)."""
+ASSESSOR: list[Assessor] = [FactsAssessor()]
+"""The assessor of the passes (ADR-1661 step 3): the hub's own facts of the head, decided as auto-merge decides
+(`facts.FactsAssessor`)."""
 
 
 def chains(entries: Any = None) -> Mapping[str, routes.Chain]:
@@ -79,8 +89,12 @@ def decide(
     known: Mapping[str, routes.Chain],
     budget: int,
     assessor: Assessor,
+    handed: list[str] | None = None,
+    mode: str = store.SHADOW,
 ) -> tuple[str, int, int]:
-    """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded and the writes planned."""
+    """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
+    planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
+    to the merge queue (`handoff.hand_over`) and their outcomes are appended to it."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -97,11 +111,13 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
-    done = store.read_done(connection, pull)
+    done = store.read_done(connection, pull, now)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
-    added = store.record(connection, pull, planned.intents, now)
+    added = store.record_new(connection, pull, planned.intents, now, mode)
+    if handed is not None:
+        handed.extend(handoff.hand_over(connection, pull, added, now))
     writes = sum(1 for intent in planned.intents if intent.kind in plan.WRITES)
-    return outcome, added, writes
+    return outcome, len(added), writes
 
 
 def sweep(context: Any) -> dict[str, int]:
@@ -116,21 +132,36 @@ def sweep(context: Any) -> dict[str, int]:
     _after[0] = opened[-1] if len(opened) == SWEEP_LIMIT else store.FIRST
     counted: dict[str, int] = {}
     budget = WRITE_BUDGET
+    handing = context.config.features.enabled(HUB_PR_MERGE_HANDOFF)
+    writing = context.config.features.enabled(HUB_PR_LIVE) and live.WRITER[0].available()
+    mode = store.LIVE if writing else store.SHADOW
     for repo_id, number in [*opened, *ended]:
+        handed: list[str] | None = [] if handing else None
         try:
             with transaction(context.pool) as connection:
                 outcome, added, writes = decide(
-                    connection, repo_id, number, now=now, known=known, budget=budget, assessor=ASSESSOR[0]
+                    connection,
+                    repo_id,
+                    number,
+                    now=now,
+                    known=known,
+                    budget=budget,
+                    assessor=ASSESSOR[0],
+                    handed=handed,
+                    mode=mode,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)
-            outcome, added, writes = "failed", 0, 0
+            outcome, added, writes, handed = "failed", 0, 0, None
         budget = max(0, budget - writes)
         counted[outcome] = counted.get(outcome, 0) + 1
         counted["recorded"] = counted.get("recorded", 0) + added
+        for result in handed or ():
+            counted[f"handoff:{result}"] = counted.get(f"handoff:{result}", 0) + 1
     if counted.get("recorded") or counted.get("failed"):
         LOG.info("prflow.shadow %s", " ".join(f"{kind}={count}" for kind, count in sorted(counted.items())))
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep),)
+JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS)
+"""The shadow job of step 2 and the live job of step 5 (`live`); the hub discovers jobs only here."""

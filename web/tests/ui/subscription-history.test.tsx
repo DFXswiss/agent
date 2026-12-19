@@ -210,9 +210,10 @@ describe('the course of "net free"', () => {
     // below the figures, above the closed list of the page, in the open section of the charts
     const figures = screen.getByTestId('subscriptions.overview.figures');
     expect(figures.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const closed = screen.getByTestId('subscriptions.rows');
-    expect(section_.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(closed).toHaveAttribute('data-open', 'false');
+    const card = screen.getByTestId('subscriptions.list.card');
+    expect(section_.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the card table "Subscriptions" below, open as the prototype's
+    expect(card).toBeVisible();
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the range of 24 hours (the hub's stored course of it) and a preview of 24 hours
@@ -310,7 +311,7 @@ describe('the course of "net free"', () => {
     expect(rows[0]).toHaveTextContent(/· preview100%$/);
     expect(rows[2]).toHaveTextContent(/· now54%$/);
     // now: the figure the list shows, both the hub's
-    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54%$/);
+    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54% free$/);
     // the milestones are folded behind their line (owner, 2026-12-11, ADR-796 section 8); a click opens them
     const milestones = within(section_).getByTestId('subscriptions.preview.milestones');
     expect(milestones).toHaveAttribute('data-open', 'false');
@@ -580,7 +581,7 @@ describe('the course of "net free"', () => {
     expect(lastQuery(t).get('range')).toBe('1h');
     // the course of the new range is not there yet: loading; the list keeps its figures
     expect(within(section_).getByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
-    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54%$/);
+    expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54% free$/);
     await act(async () => release());
     expect(await within(section_).findByTestId('uplot')).toBeVisible();
     // the arrow keys: to 5 hours, back past 1 hour to 90 days

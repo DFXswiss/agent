@@ -97,7 +97,7 @@ function MemoryPanel({ id }: { readonly id: string }) {
           </p>
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+            className="min-h-11 rounded border border-gray-300 px-4 text-sm"
             onClick={() => void loadJob(app.tasks, id)}
             data-testid="job.memory.retry"
           >

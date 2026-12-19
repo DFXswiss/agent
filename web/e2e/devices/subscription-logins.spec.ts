@@ -121,7 +121,9 @@ test('two subscriptions log in side by side with progress, a check for humans an
   // both are listed once on the overview – its figure counts them – and on its full list, each in its category: the
   // categories count them
   await page.getByTestId('shell.subnav.subscriptions').click();
-  await expect(page.getByTestId('subscriptions.overview.figure.all')).toContainText('2');
+  // the list's card names no number of its rows (rule E-58): its figure counts them
+  await expect(page.getByTestId('subscriptions.list.row')).toHaveCount(2);
+  await expect(page.getByTestId('subscriptions.list.card.count')).toHaveCount(0);
   await page.getByTestId('subscriptions.details').click();
   await expect
     .poll(async () =>

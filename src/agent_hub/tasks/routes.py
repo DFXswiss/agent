@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import OVERVIEW, SITUATIONS
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
@@ -446,13 +446,17 @@ async def list_tasks(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
+    done_today: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
 ) -> dict[str, Any]:
     """`query` (while `work_management` is on): the hub part of a query, one more filter of the list beside the
     simple ones; its `order` replaces `order`, which a request then must not name. `tz`: the reader's time zone for
-    the days of the query (`_asked`)."""
+    the days of the query (`_asked`). `done_today` ("Finished today", contracts/changes/DFX-WORK-STATES.md): a time
+    zone (`UTC` or a region's zone, as `tz`) - only the tasks closed at or after the start of the reader's day in it,
+    the tasks `done_today` of the counters counts for the same zone (`_done_today`)."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     # `rank` is a value of the route only while `work_management` is on (ADR-906 section 3); off, it is refused like
@@ -466,15 +470,27 @@ async def list_tasks(
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_list, mine=_mine(mine))
+    now = context.clock()
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     options = {
         "state": state,
         "before": before,
         "limit": count,
         "order": order or "created",
-        "now": context.clock(),
-        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
+        "now": now,
+        "ticket": dataclasses.replace(ticket, closed_since=_done_today(done_today, now)),
     }
     return await asyncio.to_thread(work, context, user, path_id(wg), asked, **options)
+
+
+def _done_today(zone: str | None, now: datetime) -> datetime | None:
+    """The list's `done_today`: the start of the reader's day in the zone it names (`days.start_of`, the instant from
+    which the counters' `done_today` counts for the same zone; `400 request_invalid` at `/done_today` for a name the
+    hub does not take), None without. It is no parameter of `work_management`: the counters' `done_today` is not
+    either, and with the feature off they count the UTC day - so a client names `UTC` then."""
+    return None if zone is None else days.start_of(days.DAY, now, days.zone_of(zone, "/done_today"))
 
 
 def _ticket_filter(
@@ -485,9 +501,10 @@ def _ticket_filter(
     *,
     overview: str | None,
     situation: str | None = None,
+    work_state: str | None = None,
 ) -> read.TicketFilter:
-    """The ticket filters of a query and the overview or situation of the open tasks (`400 request_invalid` with the
-    pointer for a value outside its form)."""
+    """The ticket filters of a query, the overview or situation of the open tasks and the task state of the design
+    DFX Work (`400 request_invalid` with the pointer for a value outside its form)."""
     if status is not None:
         fields.check_code(status, fields.STATUSES, "/status")
     if urgency is not None:
@@ -496,6 +513,8 @@ def _ticket_filter(
         fields.check_code(overview, tuple(OVERVIEW), "/overview")
     if situation is not None:
         fields.check_code(situation, tuple(SITUATIONS), "/situation")
+    if work_state is not None:
+        fields.check_code(work_state, WORK_STATES, "/work_state")
     return read.TicketFilter(
         status=status,
         urgency=urgency,
@@ -503,14 +522,19 @@ def _ticket_filter(
         topic=_filter_id(topic, "/topic"),
         overview=overview,
         situation=situation,
+        work_state=work_state,
     )
 
 
 def _asked_counts(context: HubContext, user: UUID, asked: Asked | None, readable: list[UUID]) -> dict[str, Any]:
-    """The options of `read.count_tasks` for what a counter request asks with the query language (none without)."""
+    """The options of `read.count_tasks` for what a counter request asks with the query language (none without), and
+    `today`, the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`), from which
+    `done_today` counts the closed tasks."""
+    now = context.clock()
+    today = days.start_of(days.DAY, now, UTC if asked is None else asked.zone)
     if asked is None:
-        return {}
-    return {"where": asked.where(user, context.clock(), lambda: readable), "group": asked.group}
+        return {"today": today}
+    return {"where": asked.where(user, now, lambda: readable), "group": asked.group, "today": today}
 
 
 def _counts(
@@ -560,6 +584,7 @@ async def task_counts(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
@@ -573,7 +598,9 @@ async def task_counts(
     (`agent_hub.tasks.people`)."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
@@ -661,6 +688,7 @@ async def task_counts_across(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
@@ -675,7 +703,9 @@ async def task_counts_across(
     chosen = _chosen(wg, excluded)
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
     by_person = _people(people)

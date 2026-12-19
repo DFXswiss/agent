@@ -49,14 +49,13 @@ export function Mailbox({ stored, onSaved }: { readonly stored: boolean; readonl
   return (
     <div className="flex flex-col gap-2" data-testid="mailbox">
       <h3 className="font-semibold">{t('credentials.mailbox.title')}</h3>
-      <p className="text-sm text-gray-600">{t('credentials.mailbox.intro')}</p>
       <form className="grid gap-2 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
         {FIELDS.map((field) => (
           <label key={field} className="flex flex-col gap-1">
             {t(`credentials.mailbox.${field}`)}
             <input
               type={field === 'imap_password' ? 'password' : field === 'imap_port' ? 'number' : 'text'}
-              className="min-h-11 rounded border border-gray-400 px-3"
+              className="min-h-11 rounded border border-gray-400 px-4"
               autoComplete="off"
               value={values[field]}
               onChange={(event) => setValues({ ...values, [field]: event.target.value })}

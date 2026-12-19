@@ -161,7 +161,7 @@ export function GroupControl({
       </select>
       <button
         type="button"
-        className={`min-h-11 rounded border border-gray-300 px-3 text-sm ${
+        className={`min-h-11 rounded border border-gray-300 px-4 text-sm ${
           value.by === 'topic' ? 'bg-blue-700 text-white' : 'bg-white'
         }`}
         aria-pressed={value.by === 'topic'}

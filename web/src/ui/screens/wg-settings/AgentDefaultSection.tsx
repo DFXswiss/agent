@@ -23,8 +23,11 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/combination';
+import { PRIMARY } from '../members/ActionDialog';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 
-const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
+const BUTTON = `${PRIMARY} self-start`;
 const NO_MODEL = '';
 
 type Status =
@@ -81,11 +84,7 @@ function Editor({
     }
   };
   return (
-    <form
-      className="flex flex-col gap-2"
-      onSubmit={(event) => void save(event)}
-      data-testid="wg-settings.agent-default.form"
-    >
+    <form className={CARD_FORM} onSubmit={(event) => void save(event)} data-testid="wg-settings.agent-default.form">
       <AgentChoice
         setup={setup}
         value={triple}
@@ -104,7 +103,7 @@ function Editor({
       </label>
       <select
         id={`${id}-model`}
-        className="min-h-11 rounded border border-gray-400 px-3"
+        className={FORM_FIELD}
         value={model}
         disabled={status.kind === 'saving'}
         onChange={(event) => {
@@ -178,11 +177,18 @@ function Section({ org, wg, admin }: SectionProps) {
         ? { ...read.setup, default: stored.value, currentAccess: false }
         : read.setup;
   return (
-    <section className="flex flex-col gap-2" data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className="font-medium">
-        {t('combination.wg.title')}
-      </h2>
-      <p className="text-sm text-gray-700">{t('combination.wg.intro')}</p>
+    <section className={CARD_SECTION} data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
+      <InfoRow
+        info={
+          <Info topic={t('combination.wg.title')} testId="wg-settings.agent-default.info">
+            {t('combination.wg.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('combination.wg.title')}
+        </h2>
+      </InfoRow>
       {read.status === 'loading' && (
         <p data-testid="wg-settings.agent-default.loading">{t('combination.wg.loading')}</p>
       )}

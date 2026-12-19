@@ -13,12 +13,15 @@ import type { StoreState } from '../store/store';
 import { filterParams, type Overview, OVERVIEWS, rowStatus } from './filters';
 import type { TasksContext } from './pull';
 import { STATUSES, type TaskStatus, URGENCIES, type Urgency } from './tickets';
+import { readWorkStateCounts, type WorkStateCounts } from './workStates';
 
 export interface TaskCounts {
   readonly byStatus: Readonly<Record<TaskStatus, number>>;
   readonly byUrgency: Readonly<Record<Urgency, number>>;
   readonly byOverview: Readonly<Record<Overview, number>>;
   readonly total: number;
+  /** The five task states of the design DFX Work and "Finished today" (DFX-WORK-STATES); absent from an older hub. */
+  readonly workStates?: WorkStateCounts;
 }
 
 export const NO_COUNTS: TaskCounts = {
@@ -85,6 +88,8 @@ export function countsTarget(
   const across = orgs.length > 1 || wgs.length > 1;
   if (wgs.length === 0 && orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
+  // "Finished today" is a filter of the list alone (DFX-WORK-STATES): the counters name it as `done_today` themselves
+  params.delete('done_today');
   for (const wg of wgs) params.append('wg', wg);
   const target = across ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
@@ -106,8 +111,13 @@ export async function loadCounts(
   const byUrgency = countsOf(body.by_urgency, URGENCIES);
   // the situations of the open tasks, the start page's tiles (HOT-53)
   const byOverview = countsOf(body.by_situation, OVERVIEWS);
-  if (byStatus === null || byUrgency === null || byOverview === null) throw new HubError('unavailable', 200);
-  return { byStatus, byUrgency, byOverview, total: body.total } as TaskCounts;
+  // the five task states of DFX Work, counted by the hub (DFX-WORK-STATES); none from an older hub
+  const workStates = readWorkStateCounts(body);
+  if (byStatus === null || byUrgency === null || byOverview === null || workStates === undefined) {
+    throw new HubError('unavailable', 200);
+  }
+  const counts = { byStatus, byUrgency, byOverview, total: body.total } as TaskCounts;
+  return workStates === null ? counts : { ...counts, workStates };
 }
 
 /**

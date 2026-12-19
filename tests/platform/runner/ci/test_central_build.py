@@ -11,10 +11,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner.central import buildrun, buildseams
+from agent_runner.central import archive, buildrun, buildseams, role
+from agent_runner.central import builds as central_builds
 from agent_runner.ci import central_build
 from agent_runner.credentials import cache
+from agent_runner.model import gateways
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubTransportError
 
@@ -54,14 +58,62 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[Mapping[str, Any]]:
     return rows
 
 
-def test_the_seams_of_the_device_wait_for_the_archive_channel(tmp_path: Path) -> None:
-    """The build itself is built (`test_area.py`, central image builds); the channel comes with task #1589."""
-    for call in (
-        buildseams.fetch_head(None, ORDER, tmp_path / "h"),
-        buildseams.upload_image(None, ORDER, tmp_path / "i"),
+def _device(monkeypatch: pytest.MonkeyPatch, executors: dict[str, Any]) -> Any:
+
+    service = SimpleNamespace(env=SimpleNamespace(desired={"central": {}}))
+    monkeypatch.setattr(gateways, "running_service", lambda context: service)
+    monkeypatch.setattr(role, "executors", lambda context, desired: executors)
+    keys = SimpleNamespace(signing_key=Ed25519PrivateKey.generate, kem_key=X25519PrivateKey.generate)
+    return SimpleNamespace(identity=SimpleNamespace(device=SimpleNamespace(device_id=DEVICE), keys=keys))
+
+
+EXECUTOR = "01a27e33-0000-7000-8000-0000000000e1"
+DEVICE = "01a27e33-0000-7000-8000-0000000000c1"
+CHANNEL_ORDER = {**ORDER, "executor": EXECUTOR, "channel": "https://archive.example:8443"}
+
+
+def test_the_device_takes_the_executor_only_from_its_own_verified_log(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    certified = role.Executor(EXECUTOR, b"k" * 32, b"s" * 32, 3)
+    context = _device(monkeypatch, {EXECUTOR: certified})
+    found = buildseams.peer(context, CHANNEL_ORDER)
+    assert (found.device, found.executor, found.url) == (DEVICE, EXECUTOR, "https://archive.example:8443")
+    assert (found.executor_keys.kem, found.executor_keys.sig) == (b"k" * 32, b"s" * 32)
+    for order in (
+        {**CHANNEL_ORDER, "channel": "http://archive.example"},
+        {**CHANNEL_ORDER, "channel": None},
+        {**CHANNEL_ORDER, "executor": DEVICE},
     ):
-        with pytest.raises(buildseams.Missing):
-            asyncio.run(call)
+        with pytest.raises(central_builds.Refused, match=buildseams.EXECUTOR_UNKNOWN):
+            buildseams.peer(context, order)
+    with pytest.raises(central_builds.Refused, match=buildseams.EXECUTOR_UNKNOWN):
+        buildseams.peer(_device(monkeypatch, {}), CHANNEL_ORDER)
+
+
+def test_the_seams_of_the_device_carry_the_archives_over_the_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    calls: list[tuple[Any, ...]] = []
+    peer = object()
+    monkeypatch.setattr(buildseams, "peer", lambda context, order: peer)
+
+    async def fetch(client: Any, found: Any, build_id: str, placement: int, target: Path) -> int:
+        calls.append(("fetch", found, build_id, placement, target, client.follow_redirects))
+        return 1
+
+    async def upload(client: Any, found: Any, build_id: str, placement: int, path: Path) -> int:
+        calls.append(("upload", found, build_id, placement, path))
+        return 1
+
+    monkeypatch.setattr(archive, "fetch_head", fetch)
+    monkeypatch.setattr(archive, "upload_image", upload)
+    asyncio.run(buildseams.fetch_head(None, CHANNEL_ORDER, tmp_path / "h"))
+    asyncio.run(buildseams.upload_image(None, CHANNEL_ORDER, tmp_path / "i"))
+    assert calls == [
+        ("fetch", peer, BUILD_ID, 2, tmp_path / "h", False),
+        ("upload", peer, BUILD_ID, 2, tmp_path / "i"),
+    ]
 
 
 def test_the_area_of_a_central_build_writes_no_audit_row_of_its_own() -> None:
@@ -194,7 +246,7 @@ def test_a_build_the_hub_no_longer_orders_ends_its_job_row_withdrawn(
 
 
 async def _missing(*args: Any) -> Any:
-    raise buildseams.Missing("archive_channel")
+    raise RuntimeError("archive_channel")
 
 
 def test_a_report_the_hub_did_not_take(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -218,7 +270,7 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
     async def upload(context: Any, order: Mapping[str, Any], path: Path) -> None:
         uploads.append(path == archive and path.exists())  # a failed upload keeps the archive for the next one
         if len(uploads) == 1:
-            raise buildseams.Missing("archive_channel")  # the first one fails
+            raise RuntimeError("archive_channel")  # the first one fails
 
     monkeypatch.setattr(central_build, "carry", carry)
     monkeypatch.setattr(buildseams, "upload_image", upload)

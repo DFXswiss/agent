@@ -12,11 +12,11 @@ const ENVIRONMENTS = ['ubuntu', 'mac', 'scale'] as const;
 function Environments() {
   const { t } = useI18n();
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="offers-environments" data-testid="offers.environments">
+    <section className="flex flex-col gap-4" aria-labelledby="offers-environments" data-testid="offers.environments">
       <h2 id="offers-environments" className="text-xl font-semibold">
         {t('offers.environments.title')}
       </h2>
-      <ul className="grid gap-3 md:grid-cols-3">
+      <ul className="grid gap-4 md:grid-cols-3">
         {ENVIRONMENTS.map((id) => (
           <li
             key={id}
@@ -37,7 +37,7 @@ export function OffersScreen() {
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4" data-testid="offers.screen">
       <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold">{t('offers.title')}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t('offers.title')}</h1>
         <p className="text-gray-700">{t('offers.lead')}</p>
       </div>
       <Environments />

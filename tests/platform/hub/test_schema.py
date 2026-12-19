@@ -1307,6 +1307,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("detail", J),
         ("recorded_at", TS),
     ],
+    # the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193540_core_pull_intent_run)
+    "core_pull_intent_run": [
+        ("id", U),
+        ("org_id", U),
+        ("key", T),
+        ("outcome", T),
+        ("ran_at", TS),
+    ],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -2841,6 +2849,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sha256", T),
         ("at", TS),
         ("n", BI),
+        ("digest", T),  # 20261218133619_central_build_external
+        ("tag", T),
     ],
     "central_build_read": [
         ("id", BI),
@@ -3646,6 +3656,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
         ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
         ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
+        # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
+        ("core_pull_intent_run", "(org_id, key, outcome)"),
+        ("core_pull_intent_run", "(org_id, key) WHERE (outcome <> 'claimed'::text)"),
+        ("core_pull_intent", "(recorded_at, org_id, key)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -4164,7 +4178,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent"):
+        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a

@@ -6,9 +6,11 @@
 // `task.meta` with the full set – over the task's own current sealed fields, read first (`editMeta`: a field left as
 // the form showed it when it opened keeps its current value; nothing is written while they are unknown or locked). A
 // task without a main session (a captured task) offers "Start agent": its first prompt, preset with the title, a blank
-// line and the description, editable. Below the fields the custom fields and labels
-// (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
-import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
+// line and the description, editable. Below the fields the custom fields (`TaskCustomFields.tsx`) and the links
+// (`TaskLinks.tsx`) of ADR-455. The panel is the card "About this task" of the tab "Details" (the DFX Work design), its
+// one place on the task page; the task's labels are the card "Labels" beside it (`TaskLabels.tsx`).
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type { Store } from '../../../core/store/store';
 import { checkMove } from '../../../core/tasks/fields';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
@@ -36,22 +38,25 @@ import { taskAction } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
+import { Card } from '../../calm/Card';
 import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
 import { KeyedText, useKeyScope } from '../../work/KeyText';
 import { useWorkOn } from '../../work/hooks';
 import { StatusButton } from './work/StatusButton';
 import { valueError } from '../tasks/fieldkit';
-import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
+import { topicLabel, useTopics } from '../tasks/tickets';
+import { FACT_GRID } from './work/DetailColumn';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
 import { TaskCustomFields } from './TaskCustomFields';
 import { TaskLinks } from './TaskLinks';
 import '../../../core/i18n/lazy/tickets';
+import { BUTTON, CARD_BODY, FACT_LABEL, FACT_VALUE, PRIMARY, QUIET } from './look';
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
- * remounted: it stands below the page header on most tabs and inside the tab "Details" (06-web.md section 5.2b), so a
- * switch between them must not drop what a writer typed. Per store generation: after a sign-out nothing is found.
+ * remounted: it stands on the tab "Details" (06-web.md section 5.2b), so a switch to another tab and back must not
+ * drop what a writer typed. Per store generation: after a sign-out nothing is found.
  */
 const drafts = new Map<string, unknown>();
 
@@ -70,15 +75,23 @@ export function useDraft<T>(store: Store, key: string): [T | null, (next: T | nu
   return [value, set];
 }
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
-const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
-
 /** One field of the panel: its label and value. */
-function Field({ label, value, testId }: { readonly label: string; readonly value: string; readonly testId: string }) {
+function Field({
+  label,
+  value,
+  testId,
+  mono = false,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly testId: string;
+  /** An ID or a count: the monospace of the design. */
+  readonly mono?: boolean;
+}) {
   return (
-    <div className="flex flex-col">
-      <dt className="text-xs text-gray-600">{label}</dt>
-      <dd className="break-words" data-testid={testId}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <dt className={FACT_LABEL}>{label}</dt>
+      <dd className={mono ? `font-mono ${FACT_VALUE}` : FACT_VALUE} data-testid={testId}>
         {value}
       </dd>
     </div>
@@ -90,6 +103,7 @@ export function TaskFields({
   writer,
   directory,
   content,
+  facts,
 }: {
   readonly row: TaskRow;
   readonly writer: boolean;
@@ -100,6 +114,8 @@ export function TaskFields({
    * the task - follows the description. Absent: the panel as before.
    */
   readonly content?: ReactNode;
+  /** The facts grid of the tab in two columns (`work/DetailColumn.tsx`), in place of the base facts. */
+  readonly facts?: ReactNode;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -173,154 +189,202 @@ export function TaskFields({
       urgency: taskUrgency(row),
     });
   };
+  // "Edit fields" of the task menu (`TaskScreen.tsx`): the tab's address asks to open the form once (`?open=fields`)
+  const [params, setParams] = useSearchParams();
+  const asked = writer && params.get('open') === 'fields';
+  useEffect(() => {
+    if (!asked) return;
+    if (editing === null) open();
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete('open');
+        return next;
+      },
+      { replace: true },
+    );
+    // only the request of the address opens the form
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   return (
-    <section
-      className="flex flex-col gap-3 rounded border border-gray-200 p-3"
-      aria-labelledby={`${statusId}-heading`}
-      data-testid="task.fields"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`${statusId}-heading`} className="font-semibold">
-          {t('tickets.panel.heading')}
-        </h2>
-        {writer && editing === null && (
-          <button type="button" className={BUTTON} onClick={open} disabled={busy} data-testid="task.fields.edit">
+    <Card
+      title={t('task.details.heading')}
+      titleId={`${statusId}-heading`}
+      headBelow={16}
+      testId="task.fields"
+      tools={
+        writer && editing === null ? (
+          <button type="button" className={QUIET} onClick={open} disabled={busy} data-testid="task.fields.edit">
             {t('tickets.panel.edit')}
           </button>
-        )}
-      </div>
-      {columns ? null : work ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm">{t('tickets.field.status')}</span>
-          <StatusButton row={row} writer={writer} />
-          <UrgencyBadge row={row} testId="task.fields.urgency" />
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={statusId} className="text-sm">
-            {t('tickets.field.status')}
-          </label>
-          <select
-            id={statusId}
-            className="min-h-11 rounded border border-gray-300 px-2"
-            value={status}
-            disabled={!writer || busy}
-            onChange={(event) => changeStatus(event.target.value as TaskStatus)}
-            data-testid="task.fields.status"
-          >
-            {STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {t(`tickets.status.${value}`)}
-              </option>
-            ))}
-          </select>
-          <UrgencyBadge row={row} testId="task.fields.urgency" />
-        </div>
-      )}
-      {code?.kind === 'status' && (
-        <p className="text-sm text-red-800" role="alert" data-testid="task.fields.status.error" data-code={code.code}>
-          {t('tickets.panel.status.failed', { reason: error(code.code).title })}
-        </p>
-      )}
-      {editing === null ? (
-        <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          {!columns && (
-            <>
-              <Field
-                label={t('tickets.field.person')}
-                value={assignee === null ? t('tickets.person.none') : personName(t, directory, assignee)}
-                testId="task.fields.person"
-              />
-              <Field
-                label={t('tickets.field.topic')}
-                value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
-                testId="task.fields.topic"
-              />
-              <Field
-                label={t('tickets.field.github-org')}
-                value={meta.github_org || none}
-                testId="task.fields.github-org"
-              />
-              <Field
-                label={t('tickets.field.github-repo')}
-                value={meta.github_repo || none}
-                testId="task.fields.github-repo"
-              />
-            </>
-          )}
-          <div className="flex flex-col sm:col-span-2">
-            <dt className="text-xs text-gray-600">{t('tickets.field.description')}</dt>
-            <dd className="whitespace-pre-wrap break-words" data-testid="task.fields.description">
-              {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
+        ) : undefined
+      }
+    >
+      <div className={CARD_BODY}>
+        {editing === null ? (
+          // the card "About this task" of the design: the description, then the facts grid (four facts side by side in
+          // the wide left column) - Number, Workgroup, Person, the repository, Topic, Urgency and the ticket status
+          <>
+            {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
+            <p
+              className={`whitespace-pre-wrap text-sm [overflow-wrap:anywhere] ${
+                meta.description === '' ? 'text-gray-500' : 'text-gray-900'
+              }`}
+              aria-label={t('tickets.field.description')}
+              data-testid="task.fields.description"
+            >
               {meta.description === '' ? (
-                none
+                t('task.details.description.none')
               ) : keys === null ? (
                 meta.description
               ) : (
                 <KeyedText text={meta.description} scope={keys} />
               )}
-            </dd>
-          </div>
-        </dl>
-      ) : (
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save(editing);
-          }}
-          data-testid="task.fields.form"
-        >
-          <TicketForm
-            org={row.org_id}
-            wgs={[row.wg_id]}
-            values={editing}
-            onChange={setEditing}
-            disabled={busy}
-            prefix="task.fields.form"
-          />
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              className={PRIMARY}
-              disabled={busy || editing.title.trim() === ''}
-              data-testid="task.fields.save"
-            >
-              {t('tickets.panel.save')}
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
+            </p>
+            {columns ? (
+              facts
+            ) : (
+              <dl className={FACT_GRID} data-testid="task.fields.facts">
+                {row.number !== undefined && (
+                  <Field label={t('task.details.number')} value={`#${row.number}`} testId="task.fields.number" mono />
+                )}
+                <Field
+                  label={t('task.details.workgroup')}
+                  value={directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+                  testId="task.fields.workgroup"
+                />
+                <Field
+                  label={t('tickets.field.person')}
+                  value={assignee === null ? t('tickets.person.none') : personName(t, directory, assignee)}
+                  testId="task.fields.person"
+                />
+                <Field
+                  label={t('tickets.field.github-org')}
+                  value={meta.github_org || none}
+                  testId="task.fields.github-org"
+                />
+                <Field
+                  label={t('tickets.field.github-repo')}
+                  value={meta.github_repo || none}
+                  testId="task.fields.github-repo"
+                />
+                <Field
+                  label={t('tickets.field.topic')}
+                  value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
+                  testId="task.fields.topic"
+                />
+                <Field
+                  label={t('tickets.field.urgency')}
+                  value={t(`tickets.urgency.${taskUrgency(row)}`)}
+                  testId="task.fields.urgency"
+                />
+                <div className="flex min-w-0 flex-col gap-2">
+                  <dt className={FACT_LABEL}>
+                    {writer && !work ? (
+                      <label htmlFor={statusId}>{t('tickets.field.status')}</label>
+                    ) : (
+                      t('tickets.field.status')
+                    )}
+                  </dt>
+                  <dd className={FACT_VALUE}>
+                    {work ? (
+                      <StatusButton row={row} writer={writer} />
+                    ) : writer ? (
+                      // a writer changes the status in place; a reader reads its word
+                      <select
+                        id={statusId}
+                        className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 md:min-h-8"
+                        value={status}
+                        disabled={busy}
+                        onChange={(event) => changeStatus(event.target.value as TaskStatus)}
+                        data-testid="task.fields.status"
+                      >
+                        {STATUSES.map((value) => (
+                          <option key={value} value={value}>
+                            {t(`tickets.status.${value}`)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span data-testid="task.fields.status.word" data-status={status}>
+                        {t(`tickets.status.${status}`)}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            )}
+            {code?.kind === 'status' && (
+              <p
+                className="text-sm text-red-800"
+                role="alert"
+                data-testid="task.fields.status.error"
+                data-code={code.code}
+              >
+                {t('tickets.panel.status.failed', { reason: error(code.code).title })}
+              </p>
+            )}
+          </>
+        ) : (
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save(editing);
+            }}
+            data-testid="task.fields.form"
+          >
+            <TicketForm
+              org={row.org_id}
+              wgs={[row.wg_id]}
+              values={editing}
+              onChange={setEditing}
               disabled={busy}
-              onClick={() => {
-                close();
-                setCode(null);
-              }}
-              data-testid="task.fields.cancel"
-            >
-              {t('tickets.panel.cancel')}
-            </button>
-          </div>
-        </form>
-      )}
-      {code?.kind === 'edit' && (
-        <p className="text-sm text-red-800" role="alert" data-testid="task.fields.error" data-code={code.code}>
-          {valueError(t, (failed) => error(failed).title, code.code, {
-            invalid: 'tickets.capture.invalid',
-            failed: 'tickets.panel.failed',
-          })}
-        </p>
-      )}
-      {/* the tab in two columns: the children of the task follow its description (WM-08) */}
-      {content}
-      {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
-      <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
-      <TaskLinks key={row.task_id} row={row} writer={writer} />
-      {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
-      {taskAction(row, 'start_agent') && (
-        <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
-      )}
-    </section>
+              prefix="task.fields.form"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                className={PRIMARY}
+                disabled={busy || editing.title.trim() === ''}
+                data-testid="task.fields.save"
+              >
+                {t('tickets.panel.save')}
+              </button>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => {
+                  close();
+                  setCode(null);
+                }}
+                data-testid="task.fields.cancel"
+              >
+                {t('tickets.panel.cancel')}
+              </button>
+            </div>
+          </form>
+        )}
+        {code?.kind === 'edit' && (
+          <p className="text-sm text-red-800" role="alert" data-testid="task.fields.error" data-code={code.code}>
+            {valueError(t, (failed) => error(failed).title, code.code, {
+              invalid: 'tickets.capture.invalid',
+              failed: 'tickets.panel.failed',
+            })}
+          </p>
+        )}
+        {/* the tab in two columns: the children of the task follow its description (WM-08) */}
+        {content}
+        {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
+        <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
+        <TaskLinks key={row.task_id} row={row} writer={writer} />
+        {/* the hub's `start_agent` (an open task without a main session; contracts/changes/TASK-SESSION-FACTS.md) */}
+        {taskAction(row, 'start_agent') && (
+          <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -355,7 +419,7 @@ export function StartAgent({
     }
   };
   return (
-    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3" data-testid="task.start">
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.start">
       <p className="text-sm text-gray-700">{t('tickets.start.none')}</p>
       {writer && text === null && (
         <button
@@ -381,7 +445,7 @@ export function StartAgent({
           </label>
           <textarea
             id={id}
-            className="min-h-28 w-full rounded border border-gray-300 p-2"
+            className="min-h-28 w-full rounded-[10px] border border-gray-300 bg-white p-4 text-sm text-gray-900"
             value={text}
             maxLength={PROMPT_MAX}
             disabled={busy}

@@ -247,7 +247,7 @@ const named = (org: string, name: string): EventEntry => ({
   body: { name },
 });
 
-describe('the line of "My subscriptions"', () => {
+describe('the facts of the card "Model availability" of "My subscriptions"', () => {
   it('shows the count per organization the hub gives, each a link to its paused tasks, and the thresholds', async () => {
     const t = await taskWorld();
     switched(t, true);
@@ -262,10 +262,11 @@ describe('the line of "My subscriptions"', () => {
     );
     mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
     const line = screen.getByTestId('subscriptions.urgency');
+    // two facts of the card "Model availability", no paragraph
+    expect(line.tagName).toBe('DL');
     expect(line).toHaveTextContent(
-      'Tasks paused by their urgency now, in the workgroups you read: Acme: 2 · Organization: 1 – A task pauses while ' +
-        "its organization's free " +
-        'subscription quota is below 10% (urgency low), 6% (normal) or 3% (high); urgent tasks never pause.',
+      'Paused by urgencyAcme: 2 · Organization: 1Pause thresholdsBelow 10% free (urgency low), 6% (normal) or 3% ' +
+        '(high); urgent tasks never pause',
     );
     const links = screen.getAllByTestId('subscriptions.urgency.org');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
@@ -360,10 +361,8 @@ describe('the line of "My subscriptions"', () => {
       'de',
     );
     expect(screen.getByTestId('subscriptions.urgency')).toHaveTextContent(
-      'Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: keine – Eine Aufgabe ' +
-        'pausiert, solange das freie ' +
-        'Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; ' +
-        'dringende Aufgaben pausieren nie.',
+      'Wegen Dringlichkeit pausiertkeinePausenschwellenUnter 10 % frei (Dringlichkeit niedrig), 6 % (normal) oder ' +
+        '3 % (hoch); dringende Aufgaben pausieren nie',
     );
     expect(screen.queryByTestId('subscriptions.urgency.org')).toBeNull();
   });
@@ -386,7 +385,9 @@ describe('the line of "My subscriptions"', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
     t.client.on(SUMMARY, () => ({ ...answer(now, variant(now, [])), urgency_holds: servedHolds() }));
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(
+      /^Paused by urgencyOrganization: 2Pause thresholds/,
+    );
   });
 
   it('takes the holds of the other variant read when the shown read names none (SUB-VARIANT)', async () => {
@@ -401,7 +402,9 @@ describe('the line of "My subscriptions"', () => {
       return target.includes('variant=fable') ? { ...body, urgency_holds: servedHolds() } : body;
     });
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(
+      /^Paused by urgencyOrganization: 2Pause thresholds/,
+    );
     expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=general'))).toBe(true);
   });
 });

@@ -25,6 +25,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from psycopg.types.json import Jsonb
 
@@ -35,6 +36,7 @@ from agent_hub.config import load_config
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, body_json, canonical, format_time, parse_time
 from agent_hub.db.migrate import OWNER_VARIABLE
+from tests.platform.hub import statement_budget
 from tests.platform.hub.backup.support import Estate
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import new_id
@@ -81,7 +83,8 @@ def child(database: HubDatabase, *args: str, extra: Mapping[str, str] | None = N
 
 
 def peak_bytes(stderr: bytes) -> int:
-    """The peak resident memory the child reported, in bytes."""
+    """The peak resident memory the child reported, in bytes; every slow statement of the child fails the test."""
+    statement_budget.fail_on_slow_statements(stderr)
     found = [line for line in stderr.decode().splitlines() if line.startswith("peak ")]
     assert len(found) == 1, stderr
     return int(found[0].split()[1])
@@ -255,14 +258,24 @@ def run_peak(process: subprocess.Popen[bytes]) -> tuple[str, int]:
     return stdout.decode(), peak_bytes(stderr)
 
 
+@pytest.fixture
+def grown(estate: Estate) -> Estate:
+    """The estate grown by context checkpoints and signed events: test data written straight into the tables, outside
+    any request and job of the hub and before the measured export and restore, so its bulk statements are fixture
+    setup - reported with the test, never hidden (`tests/platform/hub/statement_budget.py`)."""
+    with statement_budget.fixture_setup("grown"):
+        add_context(estate, CONTEXT_CHUNKS, CONTEXT_CT)
+        add_events(estate, SIGNED_EVENTS)
+    return estate
+
+
 def test_export_and_restore_of_a_grown_org_stay_within_a_fixed_memory_limit(
-    estate: Estate, migrated_db: HubDatabase, target: HubDatabase, tmp_path: Path
+    grown: Estate, migrated_db: HubDatabase, target: HubDatabase, tmp_path: Path
 ) -> None:
     """HOT-36: the org of the estate grown by context checkpoints (2 MiB chunks, several times the limit) and signed
     events is exported to files and restored from them into an empty hub, each as its own process; neither holds an
     org, a file or a table."""
-    add_context(estate, CONTEXT_CHUNKS, CONTEXT_CT)
-    add_events(estate, SIGNED_EVENTS)
+    estate = grown
     files = [tmp_path / "org.jsonl", tmp_path / "other.jsonl"]
     peaks = []
     for org, path in zip((estate.org, estate.other_org), files, strict=True):

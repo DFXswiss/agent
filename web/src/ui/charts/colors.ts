@@ -16,7 +16,20 @@ export interface ChartColors {
   /** The labels of the axes, and their grid and ticks. */
   readonly axis: string;
   readonly grid: string;
+  /** The line style of the DFX Work design (06-web.md section 12.3a, "Charts", as `calm/LineChart`): the first line in
+   *  the primary colour, the second in the tertiary text colour, the axis text in the tertiary text colour and the
+   *  three gridlines as hairlines in the colour of a line. */
+  readonly line: readonly [string, string];
+  readonly label: string;
+  readonly hairline: string;
 }
+
+/** The theme tokens of the line style, with their light values (`theme/tokens.ts`: blue-600, gray-500, gray-200). */
+export const LINE_TOKENS = {
+  primary: { name: 'accent-border-strong', light: '#1e6ef7' },
+  tertiary: { name: 'text-subtle', light: '#5f6b7a' },
+  hairline: { name: 'border', light: '#dde5f0' },
+} as const satisfies Record<string, SeriesToken>;
 
 /** The chart colours of the light theme; `axis` and `grid` are uPlot's own defaults. */
 export const LIGHT: ChartColors = {
@@ -26,11 +39,15 @@ export const LIGHT: ChartColors = {
   now: NOW_STROKE,
   axis: '#000',
   grid: 'rgba(0,0,0,0.07)',
+  line: [LINE_TOKENS.primary.light, LINE_TOKENS.tertiary.light],
+  label: LINE_TOKENS.tertiary.light,
+  hairline: LINE_TOKENS.hairline.light,
 };
 
 /** The chart colours of `style` (the computed style of the document's root). */
 export function chartColors(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>): ChartColors {
   const read = (name: string, light: string): string => style.getPropertyValue(`--theme-chart-${name}`).trim() || light;
+  const tertiary = tokenColor(style, LINE_TOKENS.tertiary);
   return {
     series: LIGHT.series.map((light, index) => read(`series-${index + 1}`, light)),
     previewFill: read('preview-fill', LIGHT.previewFill),
@@ -38,7 +55,17 @@ export function chartColors(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>
     now: read('now', LIGHT.now),
     axis: read('axis', LIGHT.axis),
     grid: read('grid', LIGHT.grid),
+    line: [tokenColor(style, LINE_TOKENS.primary), tertiary],
+    label: tertiary,
+    hairline: tokenColor(style, LINE_TOKENS.hairline),
   };
+}
+
+/** The colour of the line at `index` of a chart of `count` lines: one or two lines take the design's line style
+ *  (`ChartColors.line`); a chart of more lines, a bar chart or a chart with its own palette keeps its series colours,
+ *  so every one of them stays told apart. */
+export function lineColor(colors: ChartColors, index: number, count: number, styled: boolean): string {
+  return styled && count <= 2 ? colors.line[index]! : seriesColor(colors, index);
 }
 
 /** The colour of a theme token in `style`: a palette token is written as an RGB triple (`185 28 28`), a raw one as

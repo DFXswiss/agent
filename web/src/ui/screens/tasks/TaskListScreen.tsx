@@ -10,7 +10,9 @@
 //   active ones as chips, the one "Reset" – and the windowed list with "Load more". Its filters and order stand in the
 //   query of its address, the search text in the fragment.
 //
-// Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization). A workgroup
+// Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization), its rows the
+// card table of the DFX Work design (`TaskCardTable`: title, state, last activity; each title the link to its task). A
+// workgroup
 // the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
 import { type ReactNode, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -52,6 +54,7 @@ import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
+import { PAGE } from '../../calm/Page';
 
 /** The ticket filters "More filters" holds with their own controls: every one but the status, which is a filter of
  *  the bar. */
@@ -121,7 +124,7 @@ export function TaskListScreen() {
       <>
         {/* one control that opens the composer and "Capture task" (`?new=1` names it in the address) */}
         <Disclosure summary={t('tasks.new')} urlKey="new" testId="tasks.new">
-          <div className="flex min-w-0 flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-4">
             {/* the suggestion chips stood on the start page only; while the start page of net free is on (ADR-1189),
                 which has no composer, they stand here */}
             <Composer org={org} wg={wg} suggestions={netFree} />
@@ -144,9 +147,9 @@ export function TaskListScreen() {
     );
   }
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="tasks.screen">
+    <main className={PAGE} data-testid="tasks.screen">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
-        <h1 className="text-xl font-semibold" data-testid="tasks.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="tasks.title">
           {t('tasks.wg.title', { name })}
         </h1>
         <nav className="flex flex-wrap items-center gap-x-4" aria-label={t('tasks.wg.links')}>
@@ -169,6 +172,11 @@ export function TaskListScreen() {
           org={org}
           wgs={[wg]}
           state={null}
+          // the card table of the DFX Work design, as the Tasks page (title, state, last activity: one workgroup)
+          layout="list"
+          // a row shows its task in the preview, as on the Tasks page: its facts (the ticket fields, "No PR") stand
+          // there, not in the row
+          preview
           limit={OVERVIEW_LIMIT}
           empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
         />
@@ -252,6 +260,8 @@ function AllTasks({ org, wg, name }: { readonly org: string; readonly wg: string
             search={search}
             githubOrg={tickets.githubOrg}
             githubRepo={tickets.githubRepo}
+            layout="list"
+            preview
             empty={
               filtered ? (
                 <p className="text-gray-700">{t('tasks.overview.no-match')}</p>

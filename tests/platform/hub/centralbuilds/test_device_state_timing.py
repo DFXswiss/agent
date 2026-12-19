@@ -39,9 +39,9 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 
 BASE = os.environ.get("E87_BASE") == "1"
-RULES = int(os.environ.get("E87_RULES", "20"))
-"""Production builds a handful of rules, each with at most one running build; 20 is four times that (`E87_RULES`
-measures more)."""
+RULES = int(os.environ.get("E87_RULES", "200"))
+"""Production builds a handful of rules, each with at most one running build; 200 is the volume of V18 of the hub call
+inventory, as `test_routes_timing` and `test_loop_timing` seed it (`E87_RULES` measures another number)."""
 BUILDS, ROWS = 50, 6
 AUDIT_ROWS = 1_000_000
 RUNS = 50

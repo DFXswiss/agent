@@ -113,6 +113,10 @@ No decision here changes an architecture rule, so there is no ADR.
     is cut, then the last files, then the title (review M3).
     Titles/bodies are cut to the contract lengths, entries outside the contract are left out; each sets
     `truncated`.
+    **Superseded 2026-12-18 (PR 1681):** this item remains the history.
+    The full answers of `get_pull_request` and `get_issue` now stay within 48 KiB, what a session reads in one answer; the body is cut first and continued with
+    `body_offset`, the last comment is cut instead of left out (on a page of one of `get_issue` continued with
+    `comment_offset`), and a guest without the change gets the former order (`docs/platform/spec/05-runner.md`).
 21. `list_repositories` leaves out repository entries that do not fit the result contract (logged with a count) and
     lists each repository once (case-insensitive), sorted.
 22. Pagination uses `per_page=100` and follows `Link: rel="next"` using only its path and query on the configured API

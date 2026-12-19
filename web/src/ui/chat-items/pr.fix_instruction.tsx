@@ -16,7 +16,7 @@ function Line({ item }: ChatItemProps) {
   if (instruction === null) return <Invalid />;
   return (
     <p
-      className="flex flex-wrap items-center gap-x-2 rounded border border-gray-200 p-3 text-sm"
+      className="flex flex-wrap items-center gap-x-2 rounded-lg border border-gray-200 p-4 text-sm"
       data-testid="chat.fix-instruction"
       data-order={instruction.order_id}
     >
