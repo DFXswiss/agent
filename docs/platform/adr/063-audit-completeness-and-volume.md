@@ -166,6 +166,27 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   in the log; neither holds up the rows after it, and nothing is marked for good.
   The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
   its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
+- Amendment of 2026-12-19 (task 01a28eb0, ADR-1191 sections 2, 3 and 6): the read log never waits for the audit lock
+  in a statement, and holds it only for short bounded appends.
+  It replaces the sentences of the amendment of 2026-12-18 by which the sweep's `audit.repeat` rows, the final flush
+  of a stop and a sweep with more waiting windows than `MAX_KEYS` wait for the lock.
+  The sweep appended its `audit.repeat` rows one by one in one transaction that waited for the lock in
+  `pg_advisory_xact_lock` and then held it for every row; with the lock held 250 ms by another writer that statement
+  waited 250.6 ms, a sweep took 527.9 ms, and a `PUT` that writes to the chain beside the sweep waited up to 205.3 ms.
+  Now every pass over the waiting rows and every batch of repeat rows takes the lock only with
+  `pg_try_advisory_xact_lock`; a batch appends at most `readwait.BATCH` repeat rows in one insert, in the order the
+  windows ended.
+  A regular sweep that finds the lock held ends at once, and the rows it did not append wait in their order for the
+  next sweep.
+  The final flush of a stop, a sweep with more waiting windows than `MAX_KEYS` and a sweep with more ended windows
+  than `MAX_KEYS` go on until they got the lock, trying again after short pauses (2 ms doubled up to 50 ms) in new
+  transactions, so a writer of the chain that asks for the lock meanwhile gets it before them.
+  What holds as before: every row in the chain is appended under the lock, gapless and hash-linked; every repeat
+  count is written once (a failed batch keeps its rows, a committed one is not written again); a stop writes the same
+  repeats as before and names the same ones as lost (`unplaced`).
+  Measured at the hub (`tests/platform/hub/pulls/routes/test_read_log_audit_lock_timing.py`, a chain of 2 million
+  rows): no statement of the read log over 11 ms with the lock held 250 ms, and every `PUT` beside the sweep within
+  15 ms.
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

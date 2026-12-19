@@ -386,7 +386,8 @@ def test_concurrent_reads_and_sweeps_under_contention_keep_every_count(hub_pool:
     again: at the end every read is in the chain once, as a first row or in the count of a repeat row, with no
     duplicate and no loss."""
     keys = [make_row(resource=resource) for resource in ("me", "me.devices", "me.agents")]
-    log = ReadLog(hub_pool, window=0.05)
+    # a window of one second on a clock 20 times as fast: windows end during the run, between the sweeps
+    log = ReadLog(hub_pool, window=1.0, monotonic=lambda: time.monotonic() * 20)
     done = threading.Event()
     reads_per_thread = 40
 

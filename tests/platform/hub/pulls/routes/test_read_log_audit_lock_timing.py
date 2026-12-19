@@ -253,16 +253,23 @@ def _phase_two(
     return statements, hub_figures, clients, rounds[0], lines
 
 
-@pytest.mark.timing
-def test_the_read_log_never_holds_up_a_writer_of_the_audit_chain(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def seeded(desk: Desk, migrated_db: HubDatabase) -> Desk:
+    """The volume of the module docstring, seeded before the test's call as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test."""
     with statement_budget.fixture_setup("seeded"):
         _seed(desk.hub.pool)
-    quiet(migrated_db, *SEEDED)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return desk
+
+
+@pytest.mark.timing
+def test_the_read_log_never_holds_up_a_writer_of_the_audit_chain(
+    seeded: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", MAX_CALLS * 10)
-    first, slowest_sweep, lines = _phase_one(desk.hub.pool, migrated_db, monkeypatch)
-    second, hub_figures, clients, rounds, more = _phase_two(desk, monkeypatch)
+    first, slowest_sweep, lines = _phase_one(seeded.hub.pool, migrated_db, monkeypatch)
+    second, hub_figures, clients, rounds, more = _phase_two(seeded, monkeypatch)
     lines += more
     job_summary("`routes/test_read_log_audit_lock_timing.py`: " + "; ".join(lines))
     assert all(over == 0 for _statement, _count, over, _largest in first + second), lines
