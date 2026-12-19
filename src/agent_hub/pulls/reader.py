@@ -60,6 +60,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -115,6 +116,10 @@ class Reader:
     """The reader of one hub process (module docstring)."""
 
     app: GitHubApp | None
+    scope: github_access.Scope | None = None
+    """The authorized scope of the organization whose installation `app` is (`agent_hub.github_access`, ADR-1778):
+    each pass reads it again and reads only the listed repositories of that organization it covers; every other one
+    says `not_configured`. `reader_of` always sets it with the client; None only for a reader a test builds."""
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
@@ -134,19 +139,23 @@ class Reader:
 
     async def _pass(self, context: Any) -> set[UUID]:
         now = context.clock()
+        if self.scope is not None:
+            self.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
         with transaction(context.pool) as connection:
+            if self.scope is not None:
+                self.scope.refresh(connection)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
             self.was_held = self.app is not None
             return changed
-        readable = [repo for repo in repos if repo.full_name is not None]
+        readable = [repo for repo in repos if self._permitted(repo)]
         try:
             await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
-                readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
+                readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -168,8 +177,15 @@ class Reader:
             self.reconciling.clear()
         return changed
 
+    def _permitted(self, repo: store.Repo) -> bool:
+        """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
+        (`scope`, ADR-1778)."""
+        if repo.full_name is None:
+            return False
+        return self.scope is None or self.scope.permits(repo.org_id, repo.full_name)
+
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
-        if self.app is None:
+        if self.app is None or (self.scope is not None and not self.scope.permits(repo.org_id, repo.full_name)):
             return store.set_reader(connection, repo, "not_configured", None, None)
         held = self.app.guard.paused_until(now.timestamp())
         if held is not None:
@@ -446,27 +462,24 @@ def app_of(config: Any) -> GitHubApp | None:
     """The reader's client from the configuration: with the settings of the one App of DFX Agent
     (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7) once the
     job `dfx_app.verify` received the key from the secrets socket - None (`not_configured`) until then, never a wait for
-    the socket here -, else the reader App of ADR-1137 section 2, else None. The hub never starts with both (no parallel
-    credentials)."""
-    if getattr(config, "dfx_app", None) is not None:
-        from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this package's client
-        from agent_hub.dfx_app.reader_app import ReaderApp  # noqa: PLC0415
-
-        provider = shared.current()
-        return None if provider is None else ReaderApp(provider)
-    credentials = getattr(config, "github_app", None)
-    return None if credentials is None else GitHubApp(credentials)
+    the socket here -, else the reader App of ADR-1137 section 2 where its provisioning record admitted it, else None.
+    The hub never starts with both (no parallel credentials). Either is bound to the scope of the installation it reads
+    with (`agent_hub.github_access.client_for`, ADR-1778): a read outside it is refused `not_found` before a token."""
+    return github_access.client_for(config)
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made from the configuration (`app_of`) and kept once it has a client; while the
-    one App's key has not arrived, each pass gets a reader without a client (`not_configured`) and asks again."""
+    """The reader of this hub process, made from the configuration (`app_of`) with the scope of the installation it
+    reads with (`agent_hub.github_access`, ADR-1778) and kept once it has a client; while the one App's key has not
+    arrived, each pass gets a reader without a client (`not_configured`) and asks again; without any installation it
+    reads nothing."""
     found = _state["reader"]
     if found is None:
         app = app_of(context.config)
+        scope = github_access.scope_of(context)
         if app is None and getattr(context.config, "dfx_app", None) is not None:
-            return Reader(None)
-        found = Reader(app)
+            return Reader(None, scope)
+        found = Reader(app, scope)
         _state["reader"] = found
     return found
 

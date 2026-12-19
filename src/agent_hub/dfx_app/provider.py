@@ -24,7 +24,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and
   head. The rights of a workgroup and of a person (who may order a merge, which task acts on which pull request) are
   checked by the calling component before it asks (the merge orders of ADR-1433, the pull request orchestration); the
-  provider is the last gate, for the organization, the installation, the repository and the operation.
+  provider is the last gate, for the organization, the installation, the repository and the operation. What the
+  installation reaches as GitHub reports it (`installed_repositories`) is the merge writer's side of the
+  organization's scope (ADR-1778): the writer asks for no token outside it.
 - **Short-lived, least-privilege tokens**: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]`
   and exactly the operation's `permissions`; GitHub's answer must echo exactly those permissions, the selection
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
@@ -66,6 +68,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.http import timing
 from agent_hub.pulls.github_app import (
     API_URL,
@@ -584,6 +587,62 @@ class DfxAppProvider:
                 raise DfxAppError("invalid_answer", status)
             self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
+
+    def installed_repositories(self) -> frozenset[str] | None:
+        """The repositories the organization selected for its chosen installation, as GitHub reports them (`GET
+        /installation/repositories`, `owner/name` in lower case, at most `github_access.MAX_INSTALLED`): the side of
+        the merge writer's scope that this installation decides (ADR-1778 section 2), never a list of the hub. The token
+        of this read may read metadata only: GitHub's answer must echo exactly `{"metadata": "read"}` and a valid
+        `expires_at` more than `RENEW_MARGIN_SECONDS` away, as `_token` requires, else nothing is read with it (None).
+        It is used for this read alone and is never kept or handed out. Only a repository of the installation's account
+        counts. None when the provider is refused or not verified,
+        or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
+        only, never in a request (ADR-1191)."""
+        try:
+            self._fresh()
+            with self._lock:
+                account = self._account
+                if self._refusal is not None or account is None:
+                    return None
+            status, _headers, body = self._send(
+                "POST",
+                f"/app/installations/{self._app.installation_id}/access_tokens",
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                json={"permissions": {"metadata": "read"}},
+            )
+            minted = _json(body) if status == 201 else None
+            if not isinstance(minted, dict):
+                return None
+            token, until = minted.get("token"), _expires(minted.get("expires_at"))
+            if (
+                not isinstance(token, str)
+                or _TOKEN_RE.fullmatch(token) is None
+                # exactly the asked permissions and a valid expiry, as `_token` requires: a widened token is never used
+                or minted.get("permissions") != {"metadata": "read"}
+                or until is None
+                or until - RENEW_MARGIN_SECONDS <= self._clock()  # the margin of `_token`, on every path alike
+            ):
+                return None
+            owner = account.login.lower()
+            found: set[str] = set()
+            for page in range(1, MAX_INSTALLED // 100 + 1):
+                status, _headers, body = self._send(
+                    "GET", "/installation/repositories", f"token {token}", params={"per_page": 100, "page": page}
+                )
+                data = _json(body) if status == 200 else None
+                repos = data.get("repositories") if isinstance(data, dict) else None
+                if not isinstance(repos, list):
+                    return None
+                for repo in repos:
+                    name = repo.get("full_name") if isinstance(repo, dict) else None
+                    if isinstance(name, str) and name.lower().partition("/")[0] == owner:
+                        found.add(name.lower())
+                if len(repos) < 100:
+                    break
+            del token
+            return frozenset(found)
+        except DfxAppError:
+            return None
 
     def _drop(self, key: TokenKey) -> None:
         with self._lock:

@@ -14,12 +14,13 @@ from types import SimpleNamespace
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_access
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.identity import load
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls import graphql, reader
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
-from tests.platform.hub.dfx_app.support import NOW, GitHub, provider
+from tests.platform.hub.dfx_app.support import NOW, TENANT, GitHub, provider
 
 QUERY = (
     "query($owner: String!, $name: String!)"
@@ -47,11 +48,33 @@ def _run(coroutine: object) -> object:
     return asyncio.run(coroutine)  # type: ignore[arg-type]
 
 
+class _Listed:
+    """What the organization lists, as `hub.core_repo` answers `github_access.AUTHORIZED` (no database here)."""
+
+    def __init__(self, *repos: str) -> None:
+        self.rows = [(repo.lower(),) for repo in repos]
+
+    def execute(self, _statement: str, _params: object) -> _Listed:
+        return self
+
+    def fetchall(self) -> list[tuple[str]]:
+        return self.rows
+
+
+def _covering(context: SimpleNamespace, *repos: str) -> None:
+    """The organization's scope covers `repos` (ADR-1778): its chosen installation reaches them and it lists them;
+    taken as read, so no request is sent for it."""
+    scope = github_access.scope_of(context)
+    assert scope is not None
+    scope.set_installed(frozenset(repo.lower() for repo in repos))
+    scope.refresh(_Listed(*repos))
+
+
 def test_the_reader_reads_with_the_one_app_when_the_hub_holds_its_key(github: GitHub, key: rsa.RSAPrivateKey) -> None:
     made = provider(github, key)
     shared.configure(made)
     try:
-        found = reader.app_of(SimpleNamespace(dfx_app=object(), github_app=None))
+        found = reader.app_of(SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=TENANT))
         assert isinstance(found, ReaderApp)
         assert found.guard is made.guard
     finally:
@@ -66,7 +89,9 @@ def test_until_the_key_arrives_the_reader_has_no_client_and_asks_again_each_pass
     other credential, and gets the one App's client at the first pass after the job `dfx_app.verify` built it."""
     monkeypatch.setitem(reader._state, "reader", None)
     shared.configure(None, "delivery_unavailable")
-    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=SimpleNamespace(app_id=42)))
+    context = SimpleNamespace(
+        config=SimpleNamespace(dfx_app=object(), github_app=SimpleNamespace(app_id=42), core_repos_org=TENANT)
+    )
     try:
         first = reader.reader_of(context)
         assert first.app is None
@@ -91,7 +116,7 @@ def test_the_glance_and_the_central_builds_read_through_the_one_app_once_the_key
 
     monkeypatch.setitem(central._state, "heads", None)
     monkeypatch.setattr(glance, "STATE", glance._State())
-    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None))
+    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=TENANT))
     shared.configure(None, "delivery_unavailable")
     heads = central.heads_of(context)
     try:
@@ -110,7 +135,8 @@ def test_the_glance_and_the_central_builds_read_through_the_one_app_once_the_key
         assert not github.calls  # no read and no socket while choosing the client
         github.answers[("GET", "/repos/DFXswiss/agent/branches/develop")] = (200, {"commit": {"sha": "b" * 40}}, {})
         rule = SimpleNamespace(id="rule", field={"repo": "DFXswiss/agent", "branch": "develop"}.__getitem__)
-        assert again.read([rule])["rule"].head == "b" * 40  # type: ignore[list-item]
+        _covering(context, "DFXswiss/agent")
+        assert again.read([rule], {"rule": TENANT})["rule"].head == "b" * 40  # type: ignore[list-item]
         mint = github.mints()[-1]
         assert mint.body["repositories"] == ["agent"]
         assert set(mint.body["permissions"].values()) == {"read"}
@@ -133,10 +159,12 @@ def test_a_branch_with_a_slash_is_read_through_the_one_app(
     github.answers[("GET", f"/repos/DFXswiss/agent/compare/release/1.2...{sha}")] = (200, {"files": []}, {})
     monkeypatch.setitem(central._state, "heads", None)
     shared.configure(provider(github, key))
-    heads = central.heads_of(SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None)))
+    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=TENANT))
+    heads = central.heads_of(context)
     try:
         rule = SimpleNamespace(id="rule", field={"repo": "DFXswiss/agent", "branch": "release/1.2"}.__getitem__)
-        assert heads.read([rule])["rule"].head == sha  # type: ignore[list-item]
+        _covering(context, "DFXswiss/agent")
+        assert heads.read([rule], {"rule": TENANT})["rule"].head == sha  # type: ignore[list-item]
         app = heads.app
         assert isinstance(app, ReaderApp)
         found = _run(app.rest(f"/repos/DFXswiss/agent/compare/release%2f1.2...{sha}", keep=False))
@@ -169,7 +197,11 @@ def test_no_other_escape_and_no_other_repository_is_read(app: ReaderApp, github:
 
 def test_without_the_one_app_the_reader_keeps_its_own_app() -> None:
     credentials = SimpleNamespace(app_id=42, installation_id=77)
-    found = reader.app_of(SimpleNamespace(dfx_app=None, github_app=credentials))
+    found = reader.app_of(
+        SimpleNamespace(
+            dfx_app=None, github_app=credentials, core_repos_org=TENANT, github_api_url="https://api.github.invalid"
+        )
+    )
     assert type(found) is GitHubApp
 
 
