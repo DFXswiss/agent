@@ -1355,7 +1355,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - Full pages of 200: a scattered target of 514 rows 27.5 → 15.8, an old one of 500 rows 24.5 → 15.7, the dense organization target 20.0 → 10.3, its leaf action (540 scattered rows) 30.1 → 15.9, behind a deep cursor 24.6 → 12.2.
   - Short pages that read the whole window: the group `org` 20.1 → 21.3, a member 21.5 → 17.2, a scattered target of 514 rows as a member 29.3 → 28.3.
   - With a 3 GiB write running beside it, the same cold cells stayed at 19 to 29 ms (base) and 10 to 19 ms (#1755); the 422 ms did not reappear on that disk.
-- Repair of the cold first call: #1755: the page takes the window's rows one by one and stops at `limit + 1`, the window's size is read only behind a short page, and `TARGET_SCAN` is 500, so one request reads at most 500 of the target's rows from the table; the time of a cold request is that count times the disk's random read time.
+- Repair of the cold first call: #1755: the page takes the window's rows one by one and stops at `limit + 1`, the window's size is read only behind a short page, and `TARGET_SCAN` is 250 (500 until Review 2 of #1755), so one request reads at most 250 of the target's rows from the table; the time of a cold request is that count times the disk's random read time.
+  - Review 2 of #1755 measured the window of 500 on 75f2997 cold on a disk with 0.1 ms per random 8 KiB read: a short page that reads the whole window 63 to 180 ms, with a window of 250 at most 51.9 ms; so 4a286f1 set `TARGET_SCAN` to 250, still more than a page of `LIST_MAX + 1` rows.
 - The timing test asserts it right after its bulk load, before ANALYZE and VACUUM, on new connections, and that every scan of `hub.audit` in the plans of the 20 statements names the expected index; CI has not measured it yet, so the call stays a violation.
 - Its cold phase on #1755 at 11,800,000 rows (`AGENT_HUB_AUDIT_TIMING_VOLUME=production`), first executions in ms: scattered targets of about 1,000 rows alone 3.9, with `wg` 4.3, as a member 2.7; the organization's target 2.1, its leaf 3.2, its group behind the deep cursor 1.9.
   - Its three explained first executions at most 1.7 ms: a full page read 201 rows and never the window's size, a window that matches nothing 500 rows.
@@ -1364,6 +1365,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - Cold first executions: scattered targets alone 19.0, with `wg` 29.2, as a member 3.0; the organization's target 3.5, its leaf 17.4, its group behind the deep cursor 6.1 ms; the three explained ones at most 1.6 ms.
   - The 20 statements at most 26.4 ms first and 0.9 ms warm without statistics, at most 1.8 ms first and 0.9 ms warm analyzed; the calls at most 7.1 ms, the end of a manager at most 5.9 ms.
   - At 2,000,000 rows on the same VM: cold first executions at most 4.1 ms, the statements at most 2.3 ms, the calls at most 5.1 ms.
+- Cold again on 4a286f1 (window of 250) at 11,800,001 rows of three organizations, the newest tenth of another one, synthetic data (work VM with 8 cores, PostgreSQL 16, disk 0.064 ms per random 8 KiB read on average, 0.126 ms at the 99th percentile, fio at queue depth 1).
+  - Before every cell PostgreSQL restarted and the OS caches dropped, then the first execution on a new connection, in 18 cells: scattered targets (every row on a page of its own), an old scattered and an old dense target, the organization's dense target, full pages and windows a `wg`, a group action or a leaf matches nothing in, behind the deep cursor, as an admin and as a member.
+  - Worst first call 27.2 ms without statistics and 27.2 ms analyzed (a member, a scattered target with a group action that matches nothing); every window read whole read at most 257 pages from disk, so at 0.1 ms per read its reads take about 26 ms.
+  - The timing test on 4a286f1 at 11,800,000 rows on the same VM: passed; its cold first executions at most 2.8 ms, its four explained ones at most 1.8 ms with 201 or 250 rows and 207 or 256 pages per page scan, the window's size behind a short page read no page from outside shared buffers.
+  - The same run: the 20 statements at most 2.5 ms first and 0.9 ms warm without statistics, 1.7 and 0.8 ms analyzed; every call at most 5.4 ms (page cache of the load warm).
 
 ### V50
 
