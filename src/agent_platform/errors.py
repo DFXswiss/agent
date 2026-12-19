@@ -946,7 +946,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "With files carried by the MCP tool `run` (`files`, `collect`, and always inside a platform session), an "
         "option that reads a file (`--file`, `--private-key`) names a key of `files` and an option that writes one "
         "(`--output`, `--out`) names a plain file name (letters, digits, `.`, `_`, `-`), never a path; write the "
-        "option in full and call again."
+        "option in full after the command and call again."
     ),
     ("invalid_argument", "output_too_large"): (
         "The command wrote more than the MCP tool `run` returns in one result (8 MiB): ask for less (a shorter "
