@@ -328,6 +328,34 @@ def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_
     assert _open(desk, key) == 0
 
 
+def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two transactions: a push holds the owner's principal while an upload of another login arrives. The upload
+    reads its time after it got that row, so the mark it ends gets that later time as its end - the boundary after
+    which `limits._STREAK` and the grace count a `429` as the new login's - and a `429` of the former login counted
+    while the upload waited lies before it. Read before the lock, the end stayed at the mark's own time."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    _mark(desk, key)
+    marked = desk.hub.clock()
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    answers: list[int] = []
+    upload = threading.Thread(target=lambda: answers.append(desk.put(writer, second, 1).status_code))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (writer.id,))
+        upload.start()
+        upload.join(2)
+        assert upload.is_alive(), "the upload did not wait for the owner's principal"
+        desk.hub.clock.advance(30)
+    upload.join(30)
+    assert answers == [200]
+    assert desk.world.rows(
+        "SELECT ended_at, ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted'", key
+    ) == [(marked + timedelta(seconds=30), limits.ENDED_BY_VERSION)]
+
+
 def test_a_rotation_aborted_as_a_deadlock_victim_is_run_once_more(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The rotation keeps the upload naming current before its audit row, the reverse of an outbox push that names the
     account under the audit lock: `POST /v1/me/credentials/rotate` runs a deadlock victim once more."""

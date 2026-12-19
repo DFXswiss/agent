@@ -621,7 +621,8 @@ _STREAK = (
     " WHERE l.access_key = %(key)s AND l.kind = 'exhausted'), '-infinity')"
 )
 """The counted `429` after the newest mark of the access, or after the new version that ended a mark (`ended_by`
-`version`, the time of its write): the former login's `429` make no streak of the new one."""
+`version`, the time of its write read once the owner's principal is held, or the mark's `at` when that is later): the
+former login's `429` make no streak of the new one."""
 
 
 def _limit(

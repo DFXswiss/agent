@@ -85,6 +85,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -233,12 +234,12 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
 
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
-    user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
+    user, found_kind = user_id(principal), _kind(context, kind)
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects, datetime]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         same = False
@@ -248,6 +249,11 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
             same = accounts.same(connection, user, body.account_ref)
+        # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
+        # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
+        # login's (`limits._STREAK`, `limits.GRACE`)
+        records.lock_owner(connection, user)  # the write takes it next as well (`records.put_record`)
+        now = context.clock()
         # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
         # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
         occasions.new_version(
@@ -271,15 +277,15 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
-        return change, account, effects
+        return change, account, effects, now
 
-    change, account, effects = await _in_transaction(context, work, once_more=True)
+    change, account, effects, written = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()
     # ADR-818 section 6: the hub decides the access of the owner's live sessions again - after the commit of the
     # record, in a transaction that locks the task rows before any audit row (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now)
+    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, written)
     return {"version": change.version}
 
 
@@ -390,7 +396,7 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def work(connection: Any) -> tuple[records.Change, Effects]:
+    def work(connection: Any) -> tuple[records.Change, Effects, datetime]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         if not is_eligible(connection, device, owner_id) or not allowed(connection):
@@ -398,6 +404,9 @@ async def put_device_credential(
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
+        # the time of the write is read once the owner's principal is held, as in `put_credential`
+        records.lock_owner(connection, owner_id)  # the write takes it next as well (`records.put_record`)
+        written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
         # with an outbox push runs the write once more (`_in_transaction`)
@@ -405,7 +414,7 @@ async def put_device_credential(
             connection,
             owner_id,
             kind,
-            now,
+            written,
             expected_version=body.expected_version,
             same_account=body.renewal is not None,
         )
@@ -417,20 +426,20 @@ async def put_device_credential(
             record=body.record,
             expected_version=body.expected_version,
             author=author,
-            now=now,
+            now=written,
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
-        model_retry.after_credential(connection, owner_id, kind, now, effects)
-        return change, effects
+        model_retry.after_credential(connection, owner_id, kind, written, effects)
+        return change, effects, written
 
-    change, effects = await _in_transaction(context, work, once_more=True)
+    change, effects, written = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
     # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), after the
     # commit of the record (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, now)
+    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, written)
     return {"version": change.version}
 
 
