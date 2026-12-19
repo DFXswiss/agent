@@ -1392,6 +1392,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-93](KONZEPT.md#e-93)
+  - Bearing on the key model: Only the central background synchronization reads GitHub, and the Agent database is the one source of GitHub data for every service and client: a rule on which component reads GitHub, not on keys.
+    The hub's GitHub credentials stay where [E-88](KONZEPT.md#e-88) and ADR-1137 keep them, and DFX's own credentials stay with DFX's per-device process of [E-92](KONZEPT.md#e-92); no client, session or device gains a GitHub credential.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
