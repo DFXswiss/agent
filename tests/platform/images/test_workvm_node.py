@@ -41,12 +41,24 @@ PROVISION = IMAGES / "workvm" / "provision.sh"
 VERSIONS = json.loads((IMAGES / "versions.json").read_text(encoding="utf-8"))
 
 
+CONSTANTS = ("DEFAULT_DIR=/usr/local/lib/nodejs", "SIDE_ROOT=/opt", "OWNER=0", "NODE_TIMEOUT_S=10")
+"""The trust constants of the deployed selector: never read from the environment."""
+
+
 def runtime(root: Path, version: str, *, mode: int = 0o755) -> Path:
-    """A fake runtime: `bin/node` answers `v<version>`, `bin/npm` answers a number."""
+    """A fake runtime laid out as an official tarball: `bin/node` answers `v<version>`, `bin/npm` is a link to
+    `lib/node_modules/npm/bin/npm-cli.js`, a script of `env node` that prints the version JSON of its node."""
     (root / "bin").mkdir(parents=True)
-    (root / "bin" / "node").write_text(f"#!/bin/sh\necho v{version}\n", encoding="utf-8")
-    (root / "bin" / "npm").write_text("#!/bin/sh\necho 11.0.0\n", encoding="utf-8")
-    for path in (root / "bin" / "node", root / "bin" / "npm", root / "bin"):
+    cli = root / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    cli.parent.mkdir(parents=True)
+    report = '{\\"npm\\": \\"11.0.0\\", \\"node\\": \\"${NODE_SELF#v}\\"}'
+    cli.write_text(f'#!/usr/bin/env node\necho "{report}"\n', encoding="utf-8")
+    # The fake node runs a script it is given (as `env node` does with npm-cli.js) and names itself in NODE_SELF.
+    (root / "bin" / "node").write_text(
+        f'#!/bin/sh\nif [ -f "$1" ]; then NODE_SELF=v{version} exec sh "$@"; fi\necho v{version}\n', encoding="utf-8"
+    )
+    (root / "bin" / "npm").symlink_to("../lib/node_modules/npm/bin/npm-cli.js")
+    for path in (root / "bin" / "node", cli, root / "bin"):
         path.chmod(0o755)
     root.chmod(mode)
     return root
@@ -62,14 +74,52 @@ def opt(tmp_path: Path) -> Path:
     return opt
 
 
-def selector(opt: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {
-        "PATH": "/usr/bin:/bin",
-        "WORKVM_NODE_ROOT": str(opt),
-        "WORKVM_NODE_DEFAULT_DIR": str(opt.parent / "default"),
-        "WORKVM_NODE_OWNER": str(os.getuid()),
-    }
-    return subprocess.run(["bash", str(SELECTOR), *args], env=env, capture_output=True, text=True, check=False)
+def isolated(opt: Path, owner: int | None = None) -> Path:
+    """A copy of the selector whose constants name the fixture and the test account; the deployed file is never
+    run with places of the test, and nothing of the environment changes what it trusts."""
+    text = SELECTOR.read_text(encoding="utf-8")
+    for line, value in zip(
+        CONSTANTS,
+        (
+            f"DEFAULT_DIR={opt.parent / 'default'}",
+            f"SIDE_ROOT={opt}",
+            f"OWNER={os.getuid() if owner is None else owner}",
+            "NODE_TIMEOUT_S=2",
+        ),
+        strict=True,
+    ):
+        assert text.count(f"\n{line}\n") == 1
+        text = text.replace(f"\n{line}\n", f"\n{value}\n")
+    copy = opt.parent / "workvm-node"
+    copy.write_text(text, encoding="utf-8")
+    return copy
+
+
+def selector(
+    opt: Path, *args: str, owner: int | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(isolated(opt, owner)), *args],
+        env={"PATH": "/usr/bin:/bin", **(env or {})},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def test_the_deployed_selector_trusts_only_its_constants() -> None:
+    """Review of agent#1854: no environment variable may name the places or the owner the selector trusts."""
+    text = SELECTOR.read_text(encoding="utf-8")
+    for line in CONSTANTS:
+        assert f"\n{line}\n" in text
+    assert not re.search(r"\$\{?(WORKVM_|[A-Z_]*NODE_(ROOT|OWNER|DIR))", text)
+
+
+def test_the_environment_changes_nothing_the_selector_trusts(opt: Path, tmp_path: Path) -> None:
+    planted = runtime(tmp_path / "planted" / "node-v24.99.0", "24.99.0")
+    env = {"WORKVM_NODE_ROOT": str(planted.parent), "WORKVM_NODE_DEFAULT_DIR": str(planted), "WORKVM_NODE_OWNER": "0"}
+    assert Path(selector(opt, "dir", "24", env=env).stdout.strip()) == opt / "node-v24.24.0"
 
 
 def test_list_names_the_default_first_and_every_side_by_side_runtime(opt: Path) -> None:
@@ -127,20 +177,7 @@ def test_a_runtime_others_may_write_does_not_count(opt: Path) -> None:
 
 
 def test_a_runtime_of_another_owner_does_not_count(opt: Path) -> None:
-    env_owner = str(os.getuid() + 1)
-    done = subprocess.run(
-        ["bash", str(SELECTOR), "dir", "24.24.0"],
-        env={
-            "PATH": "/usr/bin:/bin",
-            "WORKVM_NODE_ROOT": str(opt),
-            "WORKVM_NODE_DEFAULT_DIR": str(opt.parent / "default"),
-            "WORKVM_NODE_OWNER": env_owner,
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 3
+    assert selector(opt, "dir", "24.24.0", owner=os.getuid() + 1).returncode == 3
 
 
 def test_a_runtime_whose_node_names_another_version_or_a_link_does_not_count(opt: Path) -> None:
@@ -149,6 +186,51 @@ def test_a_runtime_whose_node_names_another_version_or_a_link_does_not_count(opt
     (opt / "node-v24.30.0").symlink_to(opt / "node-v24.9.0")
     runtime(opt / "node-v24.31.0.part", "24.31.0")
     assert Path(selector(opt, "dir", "24").stdout.strip()) == opt / "node-v24.9.0"
+
+
+def test_symlinked_executables_do_not_count(opt: Path, tmp_path: Path) -> None:
+    """Review of agent#1854: a node that is a link, or an npm that leaves its runtime, could run anything."""
+    outside = runtime(tmp_path / "elsewhere", "24.24.0")
+    node = opt / "node-v24.24.0" / "bin" / "node"
+    node.unlink()
+    node.symlink_to(outside / "bin" / "node")
+    assert Path(selector(opt, "dir", "24").stdout.strip()) == opt / "node-v24.9.0"
+    npm = opt / "node-v24.9.0" / "bin" / "npm"
+    npm.unlink()
+    npm.symlink_to(outside / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js")
+    assert selector(opt, "dir", "24").returncode == 3
+    assert selector(opt, "dir", "26").returncode == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "#!/bin/sh\nexit 1\n",  # a node that fails
+        "#!/bin/sh\necho garbage\n",  # a node that answers no version
+        "#!/bin/sh\nexec sleep 30\n",  # a node that hangs: ended after NODE_TIMEOUT_S
+        "not a script\n",  # a node that cannot run
+    ],
+)
+def test_a_malformed_runtime_never_breaks_the_other_choices(opt: Path, body: str) -> None:
+    """Review of agent#1854: an optional runtime that fails is skipped; every other one is listed and chosen."""
+    bad = runtime(opt / "node-v24.30.0", "24.30.0")
+    (bad / "bin" / "node").write_text(body, encoding="utf-8")
+    (opt / "node-v24.31.0").mkdir()  # no bin at all
+    done = selector(opt, "list")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[0].split()[0] == "26.13.1"
+    assert sorted(line.split()[0] for line in done.stdout.splitlines()[1:]) == ["24.24.0", "24.9.0"]
+    assert Path(selector(opt, "dir", "24").stdout.strip()) == opt / "node-v24.24.0"
+    assert Path(selector(opt, "dir", "default").stdout.strip()) == opt.parent / "default"
+
+
+def test_npm_runs_on_the_chosen_runtime(opt: Path) -> None:
+    """Review of agent#1854: npm is a script of `env node`; under `exec` it runs on the chosen node, not the
+    default one first on PATH."""
+    default_bin = opt.parent / "default" / "bin"
+    done = selector(opt, "exec", "24.9", "--", "npm", "version", "--json", env={"PATH": f"{default_bin}:/usr/bin:/bin"})
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["node"] == "24.9.0"
 
 
 def test_a_missing_default_is_exit_3(opt: Path) -> None:
@@ -240,6 +322,61 @@ def test_the_ci_step_links_the_images_runtime_and_downloads_nothing(tmp_path: Pa
     assert (tmp_path / "ci" / "node").resolve() == found
     assert "Node.js v24.24.0 of the work image" in done.stdout
     assert not (tmp_path / "dist" / "requests").exists()
+
+
+def node_version(path: Path) -> str:
+    return subprocess.run([str(path / "bin" / "node"), "--version"], capture_output=True, text=True, check=True).stdout
+
+
+def test_the_image_runtime_replaces_a_real_directory_of_the_cold_path_and_reruns(tmp_path: Path) -> None:
+    """Review of agent#1854: `ln -sfn` into an existing real directory put the link inside it and left the cold
+    path's node in use. The directory is replaced by the link, and a rerun keeps it."""
+    found = runtime(tmp_path / "opt" / "node-v24.24.0", "24.24.0")
+    (tmp_path / "dist").mkdir()
+    old = runtime(tmp_path / "ci" / "node", "24.1.0")  # what a cold run left behind
+    bin_dir = fake_bin(tmp_path, f'#!/bin/sh\n[ "$1 $2" = "dir 24" ] && echo {found}\n')
+    for _ in range(2):
+        done = node_step(tmp_path, bin_dir, "24")
+        assert done.returncode == 0, done.stderr
+        assert old.is_symlink()
+        assert Path(os.readlink(old)) == found
+        assert node_version(old) == "v24.24.0\n"
+        assert sorted(path.name for path in found.iterdir()) == ["bin", "lib"]  # nothing was linked into it
+    assert not (tmp_path / "dist" / "requests").exists()
+
+
+def test_the_cold_path_replaces_a_link_of_an_earlier_run_without_touching_its_target(tmp_path: Path) -> None:
+    found = runtime(tmp_path / "opt" / "node-v24.24.0", "24.24.0")
+    (tmp_path / "ci").mkdir()
+    (tmp_path / "ci" / "node").symlink_to(found)
+    dist(tmp_path, "24.30.1")
+    done = node_step(tmp_path, fake_bin(tmp_path, None), "24")
+    assert done.returncode == 0, done.stderr
+    assert not (tmp_path / "ci" / "node").is_symlink()
+    assert node_version(tmp_path / "ci" / "node") == "v24.30.1\n"
+    assert node_version(found) == "v24.24.0\n"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "echo relative/node-v24.24.0",  # no absolute path
+        "echo {missing}",  # a directory that does not exist
+        "echo {wrong}",  # a runtime of another major
+        "echo {broken}",  # a runtime whose node fails
+        "exit 3",  # the image has no such runtime
+    ],
+)
+def test_a_selector_answer_the_step_cannot_use_falls_back_to_the_cold_path(tmp_path: Path, answer: str) -> None:
+    """Review of agent#1854: a malformed runtime or answer never breaks the cold path."""
+    wrong = runtime(tmp_path / "opt" / "node-v22.1.0", "22.1.0")
+    broken = runtime(tmp_path / "opt" / "node-v24.24.0", "24.24.0")
+    (broken / "bin" / "node").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    body = answer.format(missing=tmp_path / "nowhere", wrong=wrong, broken=broken)
+    dist(tmp_path, "24.30.1")
+    done = node_step(tmp_path, fake_bin(tmp_path, f"#!/bin/sh\n{body}\n"), "24")
+    assert done.returncode == 0, done.stderr
+    assert node_version(tmp_path / "ci" / "node") == "v24.30.1\n"
 
 
 def test_an_old_image_falls_back_to_the_checked_download(tmp_path: Path) -> None:

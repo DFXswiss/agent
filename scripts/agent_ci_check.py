@@ -62,8 +62,11 @@ LEGACY_PG = "host=127.0.0.1 port=5432 user=agent dbname=postgres"
 RECORD_PG = "host=127.0.0.1 port=5433 user=agent dbname=postgres"
 NODE_SCRIPT = (
     'set -euo pipefail; dir=$1 spec=$2; mkdir -p "$(dirname "$dir")"; '
-    'if found=$(workvm-node dir "$spec" 2>/dev/null); then '
-    'ln -sfn "$found" "$dir"; echo "agent-ci: Node.js $("$dir/bin/node" --version) of the work image"; exit 0; fi; '
+    'if found=$(timeout 30 workvm-node dir "$spec" 2>/dev/null) && [[ $found == /* && -d $found ]] '
+    '&& v=$(timeout 30 "$found/bin/node" --version 2>/dev/null) '
+    '&& [[ ${v#v} == "${spec#v}" || ${v#v} == "${spec#v}".* ]]; '
+    'then rm -rf "$dir"; ln -s "$found" "$dir"; '
+    '[ "$("$dir/bin/node" --version)" = "$v" ]; echo "agent-ci: Node.js $v of the work image ($found)"; exit 0; fi; '
     '[[ $spec =~ ^[0-9]+$ ]] || { echo "agent-ci: web/.nvmrc names no major: $spec" >&2; exit 2; }; '
     'arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); base="https://nodejs.org/dist/latest-v$spec.x"; '
     'tmp=$(mktemp -d); sums=$(curl -fsSL --retry 3 "$base/SHASUMS256.txt"); '
@@ -74,9 +77,11 @@ NODE_SCRIPT = (
     'rm -rf "$tmp"'
 )
 """The Node.js of `web/.nvmrc` at `NODE_DIR` (`$1`, spec `$2`): the work image's runtime when it has one for the spec
-(`workvm-node`, images/README.md "Node.js runtimes"), linked and not copied; on an image without it (an image before
-the side-by-side runtimes, or a `.nvmrc` the image does not carry) the newest release of that major from nodejs.org,
-checked against the SHA-256 of its `SHASUMS256.txt` before it is unpacked."""
+(`workvm-node`, images/README.md "Node.js runtimes"), linked and not copied, once its node answers with a version of
+the spec; whatever stood at `NODE_DIR` before (a directory of an earlier cold run, an earlier link) is replaced, never
+linked into. Otherwise (an image before the side-by-side runtimes, a `.nvmrc` the image does not carry, a selector
+answer that cannot be used) the newest release of that major from nodejs.org, checked against the SHA-256 of its
+`SHASUMS256.txt` before it is unpacked."""
 PG_VERSION = "16"
 """PostgreSQL of Ubuntu 24.04, the CI image's base, as in the workflows' `postgres:16` service containers."""
 STATIC_PATHS = (

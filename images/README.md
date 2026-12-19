@@ -205,6 +205,9 @@ A job chooses a runtime explicitly with `workvm-node`:
 - `workvm-node list` names every runtime with its version.
 - A spec the image does not carry ends with exit 3, and a spec that is no version (`lts/*`, a range, a path) ends with exit 2; the caller then takes its own verified download, as an image without `workvm-node` does.
 - Only a directory owned by root that nobody else may write counts, and only when its node answers with the version of the directory's name.
+- The places and the owner it trusts are constants of the script, never read from the environment.
+- A node that is a link, an npm that resolves outside its runtime and a node that fails, hangs or answers no version make that runtime unusable; the others stay listed and selectable.
+- `exec` runs npm on the chosen runtime, because npm starts with `env node`.
 
 The pins are part of the work image's source tag (`agent_runner.workvm.image.SOURCE_PINS`), so a changed pin builds a new image, and the smoke test runs `workvm-node selftest`.
 The consumers are the Node.js step of `scripts/agent_ci_check.py` for `web/.nvmrc` and the backend's CI script for its exact pin.
