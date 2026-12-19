@@ -29,8 +29,21 @@ REVIEWED = {
     "auth/sessions.py": "ends a browser session (an agent ends its access with agents revoke)",
     "me/recovery_code.py": "the browser's proof for a code replacement; an agent's signed request is its own proof",
     "me/routes.py": "lists the passkeys in GET /v1/me (an empty list for an agent account)",
+    "orgs/access.py": (
+        "counts a member's passkeys and valid sessions for the admins (ADR-1811): an agent account counts once,"
+        " with 0 passkeys and 0 sessions and its agents as its permanent access, never left out"
+    ),
 }
 MEMBER_VIEWS = ("ui/screens/members", "ui/screens/workgroups", "core/org")
+WEB_REVIEWED = {
+    "core/org/access.ts": "reads the hub's counts of the members' passkeys (ADR-1811); 0 is a valid count",
+    "ui/screens/members/AccessParts.tsx": (
+        "shows the hub's counts of the members' passkeys to admins (ADR-1811): an agent account shows 0 passkeys and"
+        " its agents, like any member"
+    ),
+}
+"""The member views that show the hub's figures of a member's passkeys, each with the reason why an account without
+one is shown like any other member there."""
 
 
 def hub_modules() -> set[str]:
@@ -56,5 +69,6 @@ def test_the_member_views_of_the_web_client_never_read_passkeys() -> None:
         for path in (WEB / view).rglob("*.ts*")
         if "passkey" in path.read_text(encoding="utf-8").lower()
     ]
-    assert readers == []
+    assert sorted(set(readers) - set(WEB_REVIEWED)) == []
+    assert sorted(set(WEB_REVIEWED) - set(readers)) == []
     assert all((WEB / view).is_dir() for view in MEMBER_VIEWS)

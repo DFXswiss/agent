@@ -235,6 +235,23 @@ def test_the_access_of_every_account_is_counted_once(world: World) -> None:
     assert (disabled["passkeys"], disabled["agents"]) == ([], [])
 
 
+def test_an_account_of_an_agent_alone_counts_like_any_member(world: World) -> None:
+    """Rule E-27 (ADR-071): an account without a passkey and without a browser session is a valid member; it counts
+    once, with its agent as its permanent access."""
+    now = world.hub.clock()
+    alone = world.user()
+    draft = org_with(world, (alone, "member"))
+    execute(world, "DELETE FROM hub.browser_session WHERE user_id = %s", alone.id)
+    execute(world, "DELETE FROM hub.passkey WHERE user_id = %s", alone.id)
+    add_agent(world, alone, "active", now - timedelta(hours=1), remote=True)
+    body = ok(draft.founder, draft.id)
+    found = member(body, alone)
+    assert found["counts"] == {"passkeys": 0, "agents": 1, "permanent": 1, "sessions": 0}
+    assert (found["passkeys"], [item["kind"] for item in found["agents"]]) == ([], ["remote"])
+    assert body["accounts"]["total"] == 2
+    assert body["access"] == {"permanent": 2, "passkeys": 1, "agents": 1, "sessions": 1}
+
+
 def test_nothing_identifies_a_key_a_session_or_a_pairing(world: World) -> None:
     now = world.hub.clock()
     other = world.user()

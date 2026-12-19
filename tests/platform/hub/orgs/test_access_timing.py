@@ -28,7 +28,7 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 100
 WARM = 10
-MEMBERS = 300
+MEMBERS = 1000
 OTHERS = 3000
 PASSKEYS, LIVE, ENDED = 3, 4, 150
 AGENTS, REVOKED = 2, 40

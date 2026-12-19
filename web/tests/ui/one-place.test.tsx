@@ -540,6 +540,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the account menu of the header (the DFX Work design's shell) names the devices of the active organization; the
   // monitoring page, which shows no device (ADR-760), links there from its head
   '/o/:org/devices': [
+    // the accounts and access of the members count the workspace's devices apart and lead to their details (ADR-1811)
+    'src/ui/screens/members/AccessParts.tsx',
     'src/ui/screens/home/Actions.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',

@@ -528,8 +528,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/orgs/{org}/log`
   - Right: org:member
   - Request → Response: `?after=` → `{entries:[{seq,entry}],head}`
-- Endpoint: `GET /v1/orgs/{org}/access` **(ADR-1811)**
-  - Right: org:admin, checked in the same snapshot as every read (a member who lost the role or left meanwhile gets `404 not_found`); read log `read.org.access`
+- Endpoint: `GET /v1/orgs/{org}/access`
+  - Right: org:admin
+  - Rights check: in the same snapshot as every read (a member who lost the role or left meanwhile gets `404 not_found`); read log `read.org.access`; ADR-1811
   - Request → Response: `?after=&limit=` (optional; `after` the user ID of the last member of the previous page, `limit` 1 to 200, default 100) →
     `{org_id,as_of,accounts:{total,admins,members},access:{permanent,passkeys,agents,sessions},inactive:{passkeys,agents},devices:{org,platform},members:[…],next_after}`
   - Counting: every enabled current user member once, also without any access; `permanent` = sign-in passkeys that are not removed (no approval passkey) + agent pairings in state `active`;

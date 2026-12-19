@@ -482,7 +482,7 @@ function DetailBody({
                     key={`a${agent.number}`}
                     mark="agent"
                     label={t('members.accounts.agent', { number: String(agent.number) })}
-                    sub={t(`members.accounts.kind.${agent.kind}`)}
+                    sub={t(`members.accounts.paired-${agent.kind}`)}
                     setUp={agent.activatedAt ?? agent.createdAt}
                     used={agent.lastUsedAt}
                     now={now}

@@ -176,7 +176,7 @@ describe('accounts and access', () => {
     // the own account: every time, the kind of the pairing
     fireEvent.click(within(row(w, 'ada')).getByTestId('members.item.access-detail.toggle'));
     const own = within(row(w, 'ada')).getByTestId('members.accounts.detail.body');
-    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Paired from another computer');
+    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Paired remotely');
     expect(within(own).queryByText('Private')).toBeNull();
     expect(within(own).getByTestId('members.accounts.detail.inactive')).toHaveTextContent('1 removed passkey');
     // a disabled account says so and lists nothing

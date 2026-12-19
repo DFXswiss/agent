@@ -85,19 +85,27 @@ _AGENTS_INACTIVE = (
 )
 
 _TOTALS = (
-    "WITH m AS (SELECT om.principal_id AS id, om.role FROM hub.org_member om"
-    " JOIN hub.principal p ON p.id = om.principal_id AND p.disabled_at IS NULL"
-    " WHERE om.org_id = %(org)s AND om.kind = 'user' AND om.removed_seq IS NULL),"
-    " k AS (SELECT pk.user_id, pk.credential_id, pk.removed_at IS NULL AS live FROM hub.passkey pk"
-    " JOIN m ON m.id = pk.user_id),"
-    " a AS (SELECT ag.state FROM hub.agent ag JOIN m ON m.id = ag.user_id"
-    " WHERE ag.state IN ('active', 'confirmed', 'revoked'))"
-    " SELECT (SELECT count(*) FROM m), (SELECT count(*) FROM m WHERE role = 'admin'),"
-    " (SELECT count(*) FROM k WHERE live), (SELECT count(*) FROM k WHERE NOT live),"
-    " (SELECT count(*) FROM a WHERE state = 'active'), (SELECT count(*) FROM a WHERE state <> 'active'),"
-    " (SELECT count(*) FROM hub.browser_session s JOIN k ON k.live AND k.user_id = s.user_id"
-    " AND k.credential_id = s.credential_id WHERE s.ended_at IS NULL AND s.expires_at > %(now)s)"
+    "SELECT count(*), count(*) FILTER (WHERE om.role = 'admin'), coalesce(sum(k.live), 0),"
+    " coalesce(sum(k.removed), 0), coalesce(sum(a.active), 0), coalesce(sum(a.inactive), 0),"
+    " coalesce(sum(s.sessions), 0)"
+    " FROM hub.org_member om"
+    " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE removed_at IS NULL) AS live,"
+    " count(*) FILTER (WHERE removed_at IS NOT NULL) AS removed"
+    " FROM hub.passkey WHERE user_id = om.principal_id) k"
+    " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE state = 'active') AS active,"
+    " count(*) FILTER (WHERE state IN ('confirmed', 'revoked')) AS inactive"
+    " FROM hub.agent WHERE user_id = om.principal_id) a"
+    " CROSS JOIN LATERAL (SELECT count(*) AS sessions FROM hub.browser_session bs"
+    " JOIN hub.passkey pk ON pk.credential_id = bs.credential_id AND pk.user_id = bs.user_id"
+    " AND pk.removed_at IS NULL"
+    " WHERE bs.user_id = om.principal_id AND bs.ended_at IS NULL AND bs.expires_at > %(now)s) s"
+    " WHERE om.org_id = %(org)s AND om.kind = 'user' AND om.removed_seq IS NULL"
+    " AND (SELECT p.disabled_at IS NULL FROM hub.principal p WHERE p.id = om.principal_id)"
 )
+"""The totals of the organization's enabled current user members in one statement: per member one probe of its
+principal and of each index of its user ID (`passkey_user`, `agent_user`, `browser_session_live`), so the statement
+grows with the members and their own items, never with the tables (a hash join over every principal, agent and session
+of the platform did before)."""
 
 _DEVICES = (
     "SELECT d.kind, count(*) FROM hub.org_member om JOIN hub.device d ON d.id = om.principal_id"
