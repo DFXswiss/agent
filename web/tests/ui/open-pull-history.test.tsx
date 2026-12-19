@@ -8,6 +8,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { historyChartData, historyTarget, loadOpenHistory, type OpenHistory } from '../../src/core/repos/openHistory';
+import { isolatedIndices } from '../../src/ui/charts/Sparkline';
 import { personOf } from '../../src/ui/screens/open-pulls/OpenPullHistory';
 import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -135,6 +136,34 @@ describe('the chart of the open pull requests over time', () => {
     }
   });
 
+  it('draws a count between two gaps as a dot, on a phone as well', async () => {
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const t = await taskWorld();
+      serve(t, () =>
+        answer([
+          [0, 3, 'complete'],
+          [1, null, 'missing'],
+          [2, 4, 'complete'],
+          [3, null, 'partial'],
+          [4, 5, 'complete'],
+          [5, 6, 'complete'],
+        ]),
+      );
+      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      const sparkline = await screen.findByTestId('monitoring.chart.sparkline');
+      // slots 0 and 2 stand alone between gaps; 4 and 5 are a line
+      expect(sparkline.querySelectorAll('[data-part="isolated"]')).toHaveLength(2);
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
   it('shows a failed read with Reload and no figure', async () => {
     const t = await taskWorld();
     let fail = true;
@@ -195,5 +224,11 @@ describe('the core read of the history', () => {
     expect(personOf(PERSON.toUpperCase())).toBe(PERSON);
     expect(personOf('')).toBeNull();
     expect(personOf('alice')).toBeNull();
+    expect(isolatedIndices([1, null, 2, 3, null, 4])).toEqual([0, 5]);
+    expect(isolatedIndices([null, 7, null])).toEqual([1]);
+    expect(isolatedIndices([1, 2])).toEqual([]);
+    // "Mine" of the page's filter: the hub reads it as the reader
+    expect(personOf('mine')).toBe('mine');
+    expect(historyTarget('o', 30, 'mine')).toBe('/v1/orgs/o/pulls/open-history?days=30&person=mine');
   });
 });

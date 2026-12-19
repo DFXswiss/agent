@@ -271,6 +271,34 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
     assert [value for value, _ in values(get(desk, "?days=1"))] == [5, 5]
     # the answer names the person it is for
     assert get(desk, f"?person={scene.reader}")["person"] == scene.reader
+    # "mine" of the page's filter is the caller: the reader's own line, named by the reader's ID
+    mine = get(desk, "?days=1&person=mine")
+    assert mine["person"] == scene.reader
+    assert [value for value, _ in values(mine)] == [2, 1]
+    assert [value for value, _ in values(get(desk, "?days=1&person=mine", actor=desk.scene.writer))] == [1, 2]
+
+
+def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene_of(desk)
+    # another organization with a setting, first in the job's order, whose snapshot fails
+    failing = UUID("00000000-0000-7000-8000-000000000001")
+    desk.fleet.rows(
+        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s) RETURNING org_id",
+        failing,
+        ["example-org/other"],
+        desk.scene.admin.id,
+        now(desk),
+    )
+    real = history.snapshot
+
+    def snapshot(connection: Any, org_id: UUID, at: datetime) -> bool:
+        if org_id == failing:
+            raise RuntimeError("broken organization")
+        return real(connection, org_id, at)
+
+    monkeypatch.setattr(history, "snapshot", snapshot)
+    assert run(desk) == 1
+    assert desk.fleet.rows("SELECT org_id FROM hub.core_pull_open_snapshot") == [(UUID(str(desk.scene.org)),)]
 
 
 def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> None:

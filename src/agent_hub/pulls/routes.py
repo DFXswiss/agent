@@ -306,13 +306,17 @@ async def get_open_history(
     window = history.check_days(days)
     if window is None:
         raise _invalid("days")
-    now, who = context.clock(), _id("person", person)
+    # `mine` is the caller, as the responsible-person filter of the page writes it into the address
+    mine = person == history.MINE
+    now, who = context.clock(), None if mine else _id("person", person)
     return await _read(
         context,
         principal,
         org,
         "open_history",
-        lambda connection, org_id, user: history.history(connection, org_id, user, days=window, person=who, now=now),
+        lambda connection, org_id, user: history.history(
+            connection, org_id, user, days=window, person=user if mine else who, now=now
+        ),
     )
 
 

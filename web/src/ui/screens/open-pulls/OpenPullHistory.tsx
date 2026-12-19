@@ -57,8 +57,10 @@ function daysOf(id: string): HistoryDays {
   return HISTORY_DAYS.find((days) => RANGE_OF[days] === id) ?? DEFAULT_HISTORY_DAYS;
 }
 
-/** The person of the address, null for everyone (also for a value that is no ID: the hub would refuse it). */
+/** The person of the address: an ID, or `mine` for the reader (the hub reads it as the caller); null for everyone,
+ *  also for any other value (the hub would refuse it). */
 export function personOf(value: string): string | null {
+  if (value === 'mine') return value;
   return UUID_RE.test(value) ? value.toLowerCase() : null;
 }
 
@@ -205,6 +207,8 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
           formatAxis={(value) => (Number.isInteger(value) && value >= 0 ? count(value) : '')}
           formatTime={(seconds) => units.time(seconds * 1000)}
           formatTick={units.tick}
+          // a count between two gaps is a dot, never invisible
+          isolated
         />
       )}
     </section>

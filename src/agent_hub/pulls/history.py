@@ -65,6 +65,9 @@ ORGS_MAX = 1000
 """The organizations one pass looks at (every organization with a setting; a bound, never reached in practice)."""
 
 STATES = ("complete", "partial", "missing")
+MINE = "mine"
+"""`person` of the query for the caller, as the page's responsible-person filter writes it (the answer names the
+caller's ID)."""
 
 REPO_IDS: LiteralString = (
     "SELECT r.id FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
@@ -155,7 +158,8 @@ def _attribute(connection: Connection, org_id: UUID, repo_id: UUID, persons: dic
 
 def run_job(context: Any) -> int:
     """One pass of the job `pulls.open_history`: the row of the current slot for every organization with a setting,
-    each in its own transaction of REPEATABLE READ; the number of rows written."""
+    each in its own transaction of REPEATABLE READ; the number of rows written. A failure of one organization (its
+    transaction rolls back, no row) is logged and leaves the others' snapshots of the pass untouched."""
     with transaction(context.pool) as connection:
         orgs = [
             row[0]
@@ -166,9 +170,12 @@ def run_job(context: Any) -> int:
     written = 0
     for org_id in orgs:
         now = context.clock()
-        with transaction(context.pool) as connection:
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            written += snapshot(connection, org_id, now)
+        try:
+            with transaction(context.pool) as connection:
+                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                written += snapshot(connection, org_id, now)
+        except Exception:
+            LOG.exception("open pull request history: the snapshot of organization %s failed", org_id)
     if written:
         LOG.info("open pull request history: %d snapshots written", written)
     return written
@@ -185,8 +192,12 @@ def history(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-history` (module docstring) at the hub's time `now`."""
     start, newest = _window(days, now)
+    # the first and the newest row by the two ends of the unique index (org_id, slot): one row per slot, so the newest
+    # slot holds the newest snapshot; never a scan of the organization's whole history
     bounds = connection.execute(
-        "SELECT min(slot), max(at) FROM hub.core_pull_open_snapshot WHERE org_id = %s", (org_id,)
+        "SELECT (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot LIMIT 1),"
+        " (SELECT s.at FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1)",
+        {"org": org_id},
     ).fetchone()
     first, latest = (None, None) if bounds is None else bounds
     answer: dict[str, Any] = {
