@@ -351,89 +351,48 @@ describe('the fallback read of "Open pull requests"', () => {
     });
   const focus = () => act(() => void window.dispatchEvent(new Event('focus')));
 
-  it('reads again 20 s after the newest read while visible, at once on focus or when visible again, never hidden', async () => {
+  it('reads through the shared fresh reload every 20 s, on focus and when visible again, never hidden', async () => {
+    // the page's interval, taken from the shared hook instead of waiting for it
+    const intervals = vi.spyOn(window, 'setInterval');
     const t = await taskWorld();
     const state = serveCounts(t);
     mount(t, PAGES, `/o/${t.org}/open-pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     expect(state.reads).toBe(1);
-    const start = Date.now();
-    const clock = vi.spyOn(Date, 'now');
-    // not yet due: a check sends nothing
-    clock.mockReturnValue(start + FALLBACK_MS - 1_000);
-    focus();
-    expect(state.reads).toBe(1);
-    // due, but hidden: the interval stops and neither the change nor a focus reads
-    clock.mockReturnValue(start + FALLBACK_MS + 1_000);
-    const clear = vi.spyOn(window, 'clearInterval');
+    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
+    expect(tick).toBeDefined();
+    act(() => tick!());
+    await waitFor(() => expect(state.reads).toBe(2));
+    // hidden: neither the interval, the change nor a focus reads
     visibility('hidden');
-    expect(clear).toHaveBeenCalled();
+    act(() => tick!());
     focus();
-    expect(state.reads).toBe(1);
+    expect(state.reads).toBe(2);
     // visible again: one read at once
     visibility('visible');
-    await waitFor(() => expect(state.reads).toBe(2));
-    // the focus checks at once as well, once the newest read is 20 s old and has ended
-    clock.mockReturnValue(start + 2 * FALLBACK_MS + 2_000);
-    await waitFor(() => {
-      focus();
-      expect(state.reads).toBe(3);
-    });
+    await waitFor(() => expect(state.reads).toBe(3));
+    // the window gets the focus again: one read
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    focus();
+    await waitFor(() => expect(state.reads).toBe(4));
   });
 
-  it('reads once by its interval 20 s after the newest read while visible, and not again while that read runs', async () => {
-    const t = await taskWorld();
-    let release: (() => void) | null = null;
-    let calls = 0;
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
-      calls += 1;
-      if (calls === 1) return COUNTS;
-      return new Promise((resolve) => {
-        release = () => resolve(COUNTS);
-      });
-    });
-    // the page's check of every second, taken from its interval instead of waiting for it
+  it('adds no read beside a read that still runs, and one follow-up after it', async () => {
     const intervals = vi.spyOn(window, 'setInterval');
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
-    const check = intervals.mock.calls.find(([, ms]) => ms === 1_000)?.[0] as (() => void) | undefined;
-    expect(check).toBeDefined();
-    const start = Date.now();
-    const clock = vi.spyOn(Date, 'now');
-    // not yet due
-    clock.mockReturnValue(start + FALLBACK_MS - 1_000);
-    act(() => check!());
-    expect(calls).toBe(1);
-    // due: one read, and the next checks add none while it runs
-    clock.mockReturnValue(start + FALLBACK_MS + 1_000);
-    act(() => {
-      check!();
-      check!();
-    });
-    expect(calls).toBe(2);
-    clock.mockReturnValue(start + 3 * FALLBACK_MS);
-    act(() => check!());
-    expect(calls).toBe(2);
-    await act(async () => {
-      release!();
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
-  });
-
-  it('adds no fallback read beside a read that still runs', async () => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
+      if (calls > 1) return COUNTS;
       return new Promise((resolve) => {
         release = () => resolve(COUNTS);
       });
     });
     mount(t, PAGES, `/o/${t.org}/open-pulls`);
     await waitFor(() => expect(release).not.toBeNull());
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + FALLBACK_MS + 1_000);
+    const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
+    act(() => tick!());
     focus();
     visibility('visible');
     expect(calls).toBe(1);
@@ -441,6 +400,7 @@ describe('the fallback read of "Open pull requests"', () => {
       release!();
       await Promise.resolve();
     });
+    await waitFor(() => expect(calls).toBe(2));
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
   });
 });
