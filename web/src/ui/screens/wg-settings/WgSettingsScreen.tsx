@@ -17,8 +17,10 @@
 // workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-775), switched by
 // the organization's admins.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { WG } from '../../../core/log/state';
+import { useParams } from 'react-router-dom';
+import { USER, WG } from '../../../core/log/state';
+import { mergeRequestsOn } from '../../../core/work/features';
+import { MergeGrantsSection } from '../../merges/MergeGrantsSection';
 import { pullOnce } from '../../../core/tasks/pull';
 import {
   type FieldError,
@@ -47,6 +49,11 @@ import { ProductionLogsSection } from './ProductionLogsSection';
 import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
 import '../../../core/i18n/lazy/wg-settings';
+import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_AREA, FORM_LABEL } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
+import { Page, PageHead } from '../../calm/Page';
+import { BUTTON, PRIMARY } from '../members/ActionDialog';
+import { WorkgroupTabs } from '../workgroups/WorkgroupTabs';
 
 interface Draft {
   readonly input: SettingsInput;
@@ -63,13 +70,10 @@ type Status =
   | { readonly kind: 'conflict' }
   | { readonly kind: 'failed'; readonly code: string };
 
-const AREA = 'min-h-24 rounded border border-gray-400 p-2 font-mono text-sm';
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
-
 function ReadOnly({ settings }: { readonly settings: WorkgroupSettings }) {
   const { t } = useI18n();
   return (
-    <dl className="flex flex-col gap-3" data-testid="wg-settings.view">
+    <dl className="flex flex-col gap-4" data-testid="wg-settings.view">
       <dt className="font-medium">{t('wg-settings.repositories.label')}</dt>
       <dd data-testid="wg-settings.view.repositories">
         {settings.repositories.length === 0 ? (
@@ -147,32 +151,46 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
   };
   const conflict = status.kind === 'conflict' || (draft?.edited === true && latest > draft.from);
   return (
-    <form className="flex flex-col gap-3" onSubmit={submit} data-testid="wg-settings.form" noValidate>
-      <label htmlFor={ids.repos} className="font-medium">
-        {t('wg-settings.repositories.label')}
-      </label>
-      <textarea
-        id={ids.repos}
-        className={AREA}
-        value={input.repositories}
-        onChange={(event) => edit({ repositories: event.target.value })}
-        spellCheck={false}
-        data-testid="wg-settings.repositories"
-      />
-      <p className="text-sm text-gray-600">{t('wg-settings.repositories.hint')}</p>
-      <label htmlFor={ids.patterns} className="font-medium">
-        {t('wg-settings.protected.label')}
-      </label>
-      <textarea
-        id={ids.patterns}
-        className={AREA}
-        value={input.protectedBranches}
-        onChange={(event) => edit({ protectedBranches: event.target.value })}
-        spellCheck={false}
-        data-testid="wg-settings.protected"
-      />
-      <p className="text-sm text-gray-600">{t('wg-settings.protected.hint')}</p>
-      <div className="flex min-h-11 items-center gap-2">
+    <form className={CARD_FORM} onSubmit={submit} data-testid="wg-settings.form" noValidate>
+      <div className={FORM_LABEL}>
+        <InfoRow
+          info={
+            <Info topic={t('wg-settings.repositories.label')} testId="wg-settings.repositories.info">
+              {t('wg-settings.repositories.hint')}
+            </Info>
+          }
+        >
+          <label htmlFor={ids.repos}>{t('wg-settings.repositories.label')}</label>
+        </InfoRow>
+        <textarea
+          id={ids.repos}
+          className={FORM_AREA}
+          value={input.repositories}
+          onChange={(event) => edit({ repositories: event.target.value })}
+          spellCheck={false}
+          data-testid="wg-settings.repositories"
+        />
+      </div>
+      <div className={FORM_LABEL}>
+        <InfoRow
+          info={
+            <Info topic={t('wg-settings.protected.label')} testId="wg-settings.protected.info">
+              {t('wg-settings.protected.hint')}
+            </Info>
+          }
+        >
+          <label htmlFor={ids.patterns}>{t('wg-settings.protected.label')}</label>
+        </InfoRow>
+        <textarea
+          id={ids.patterns}
+          className={FORM_AREA}
+          value={input.protectedBranches}
+          onChange={(event) => edit({ protectedBranches: event.target.value })}
+          spellCheck={false}
+          data-testid="wg-settings.protected"
+        />
+      </div>
+      <div className="flex min-h-11 items-center gap-2 text-sm">
         <input
           id={ids.draft}
           type="checkbox"
@@ -198,7 +216,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
       {conflict && (
         <div
           role="alert"
-          className="flex flex-col gap-2 rounded border border-amber-400 p-3"
+          className="flex flex-col gap-2 rounded-lg border border-amber-400 p-4"
           data-testid="wg-settings.conflict"
         >
           <p>{t('wg-settings.conflict')}</p>
@@ -229,7 +247,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
       )}
       <button
         type="submit"
-        className="min-h-11 self-start rounded bg-blue-700 px-4 text-white"
+        className={`${PRIMARY} self-start`}
         disabled={status.kind === 'saving'}
         data-testid="wg-settings.save"
       >
@@ -289,6 +307,9 @@ export function WgSettingsScreen() {
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
+  const titleId = useId();
+  const { app } = useAppEnv();
+  const mergesOn = useStore(mergeRequestsOn, app.store);
   if (state === null)
     return (
       <p className="p-4" data-testid="wg-settings.unverified">
@@ -301,34 +322,51 @@ export function WgSettingsScreen() {
         {t('wg-settings.not-found')}
       </p>
     );
+  // the design's page of the workgroup's settings (the prototype's `renderSettings`): its name as the heading (the page's
+  // word where it has none yet) without a tool - the workgroup's tab bar is the way to its other pages -, each setting a card
+  const name = directory.workgroups.get(wg);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="wg-settings.screen">
-      <Link
-        className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
-        to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}
-        data-testid="wg-settings.back"
-      >
-        {t('wg-settings.back')}
-      </Link>
-      <h1 className="text-xl font-semibold" data-testid="wg-settings.title">
-        {t('wg-settings.title')}
-        {directory.workgroups.has(wg) && (
-          <span className="block text-base font-normal">{directory.workgroups.get(wg)}</span>
-        )}
-      </h1>
-      <Settings key={wg} org={org} wg={wg} writer={state.canWriteWg(userId, wg)} />
+    <Page head={<PageHead title={name ?? t('wg-settings.title')} testId="wg-settings" />} testId="wg-settings.screen">
+      {/* the workgroup's own tab bar (the prototype's `wgTabs`), Settings current */}
+      <WorkgroupTabs org={org} wg={wg} current="settings" />
+      <section className={CARD_SECTION} aria-labelledby={`${titleId}-repos`} data-testid="wg-settings.repos">
+        <h2 id={`${titleId}-repos`} className={CARD_TITLE}>
+          {t('wg-settings.repositories.title')}
+        </h2>
+        <Settings key={wg} org={org} wg={wg} writer={state.canWriteWg(userId, wg)} />
+      </section>
+      {/* the prototype's order: repositories, default agent, rights profiles, auto-merge, GitHub account, production
+          logs, DFX support; the Mac booking (no card of the prototype) between the GitHub account and the logs */}
+      <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
+      <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
+      <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <GithubDefault
         org={org}
         wg={wg}
         orgName={directory.orgName}
         editable={state.isAdmin(userId) || state.canWriteWg(userId, wg)}
       />
-      <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
-      <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
-      {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
-      <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
-    </main>
+      {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
+      {mergesOn && (
+        <MergeGrantsSection
+          org={org}
+          wg={wg}
+          admin={state.isAdmin(userId)}
+          candidates={[...state.principals.values()]
+            .filter(
+              (principal) =>
+                principal.kind === USER && state.member(principal.id) !== null && state.canWriteWg(principal.id, wg),
+            )
+            .map((principal) => principal.id)
+            .sort()}
+          members={[...state.principals.values()]
+            .filter((principal) => principal.kind === USER && state.member(principal.id) !== null)
+            .map((principal) => principal.id)
+            .sort()}
+        />
+      )}
+    </Page>
   );
 }

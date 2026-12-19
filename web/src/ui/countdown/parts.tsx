@@ -3,7 +3,8 @@
 // `prefers-reduced-motion` it changes without a transition (section 12.3).
 import type { ReactNode } from 'react';
 import type { StepStatus } from '../../core/tasks/countdown';
-import { formatEventTime } from '../../core/i18n';
+import { logTime } from '../../core/calm/time';
+import { TIME } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
 import '../../core/i18n/lazy/countdown';
 
@@ -97,8 +98,9 @@ export function StepRow({ id, label, status, at = null, elapsedMs = null, now = 
       </span>
       <span className="flex-1">{label}</span>
       {at !== null && (
-        <time className="text-xs tabular-nums text-gray-600" dateTime={new Date(at).toISOString()}>
-          {formatEventTime(at, { locale, timeZone, now })}
+        // a step's time as a log time of the design: `HH:MM:SS`, never milliseconds (06-web.md section 12.4)
+        <time className={TIME} dateTime={new Date(at).toISOString()}>
+          {logTime(at, { locale, timeZone, now })}
         </time>
       )}
       {elapsedMs !== null && (

@@ -236,16 +236,21 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    task = c.execute(_TASK + " FOR UPDATE SKIP LOCKED", (x,)).fetchone()\n'
         '    rows = helper(c, x, " FOR UPDATE")\n'
         '    c.execute(f"SELECT 1 FROM {table} q WHERE q.id = %s FOR UPDATE OF q", (x,))\n'
-        '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n',
+        '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n'
+        '    read = "SELECT 1 FROM hub.merge_freeze WHERE org_id = %s"\n'
+        '    c.execute(f"{read} FOR UPDATE", (x,))\n'
+        '    c.execute(f"{_TASK} FOR UPDATE", (x,))\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
         '_LINK = "SELECT 1 FROM hub.pr_link WHERE tag = %s"\n'
+        '_FREEZE = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"\n'
         "def b(c):\n"
         '    c.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
         '    c.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (x,))\n'
         '    c.execute(_LINK + " FOR UPDATE", (x,))\n'
+        '    c.execute(f"{_FREEZE} FOR UPDATE", (x,))\n'
         '    c.execute("SELECT w.id FROM hub.monitor_wake w WHERE EXISTS (SELECT 1 FROM hub.session s"\n'
         '              " WHERE s.id = w.session_id AND s.state = ANY(%s)) FOR UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
@@ -254,7 +259,9 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
-    # table to see), an `OF` name the scan cannot resolve and a strength given at run time
+    # table to see), an `OF` name the scan cannot resolve, a strength given at run time, a lock after a local variable
+    # (no table to see, the form of develop's merging package) and after a module constant of a task; good.py also locks
+    # after a module constant of another table (`merging.freeze._ONE`), which the scan reads as that table
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -263,6 +270,8 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:10",
         "bad.py:11",
         "bad.py:12",
+        "bad.py:14",
+        "bad.py:15",
     ]
 
 

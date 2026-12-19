@@ -5,7 +5,11 @@
   current `cred` epoch of the user (newest `scope_epoch`, null before the first) and the devices holding a wrap of it
   (IDs only, the user's own self-wrap left out; KOR-04). Wraps of the `cred` scope stay when a device leaves an org, so
   the user's browser can tell from this list that a device it cannot see in any verified log still holds the `CK` and
-  rotate it (AUD-01 A-07).
+  rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions concerning the user's live sessions
+  the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
+  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4); for a user
+  with a platform role also `platform`, the same of the decisions after the readings of the platform's token files,
+  which concern no single person.
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
@@ -17,13 +21,14 @@
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
   settings of `GET /v1/me` and the answer of the PUT always carry `fallback` (defaults false/true). A changed
-  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. While the feature
-  `work_management` is on (ADR-906 sections 10 and 11, work package WM-04) the body optionally takes `theme`
-  (`system`, `light` or `dark`: the theme the person chose for the web client; `system` follows the device and is the
-  value of a person who chose nothing), without it the stored theme stays, and the settings of `GET /v1/me`, the
-  answer of the PUT and the audit row carry `theme`. While the feature is off, `theme` in a request is
-  `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, and the stored value stays
-  as it is (the column and its check are there in every environment). `subagent_model_id` (ADR-1032) is the model
+  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. A changed access
+  setting, fallback or model is decided for the user's live sessions right after the answer
+  (`agent_hub.models.pending`; `GET /v1/me` counts it under `access_decisions` until it is made). The body optionally
+  takes `theme` (ADR-906 section 10, work package WM-04: `system`, `light` or `dark`, the theme the person chose for
+  the web client; `system` follows the device and is the value of a person who chose nothing), without it the stored
+  theme stays, and the settings of `GET /v1/me`, the answer of the PUT and the audit row always carry `theme` - also
+  while the feature `work_management` is off (owner decision of 2026-12-18: the theme is the one setting of work
+  management that no switch holds back). `subagent_model_id` (ADR-1032) is the model
   of the person's subagents - the child sessions of `subagent.request` of the tasks the person owns that name no
   model themselves; null: like the main agent, the default. The body takes it optionally: a model sets it (checked
   exactly like `model_id` of the same request, else `400 params_invalid` at `/subagent_model_id`), `null` clears it,
@@ -61,12 +66,11 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
-from agent_hub.models import occasions
+from agent_hub.models import pending
 from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
@@ -160,20 +164,19 @@ def _user(principal: Principal) -> uuid.UUID:
     return cast(uuid.UUID, principal.principal_id)
 
 
-def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
+def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
     """The settings of a person from `(model_access, model_id, locale, fallback_own_to_dfx,
-    fallback_operator_to_platform, theme, subagent_model_id)`; `theme` only while work management is on in this
-    hub's environment (ADR-906 section 12, invariant 11: with the switch off the answer is the one of before).
-    `subagent_model_id` only while the person set a model for their subagents (ADR-1032): without the field they run
-    like the main agent, and the answer of a person who never set it is the one of before."""
+    fallback_operator_to_platform, theme, subagent_model_id)`; `theme` always, whether work management is on or off
+    (owner decision of 2026-12-18, module docstring). `subagent_model_id` only while the person set a model for their
+    subagents (ADR-1032): without the field they run like the main agent, and the answer of a person who never set it
+    is the one of before."""
     body = {
         "model_access": row[0],
         "model_id": row[1],
         "locale": row[2],
         "fallback": {"own_to_dfx": row[3], "operator_to_platform": row[4]},
+        "theme": row[5],
     }
-    if switches.enabled(WORK_MANAGEMENT):
-        body["theme"] = row[5]
     if row[6] is not None:
         body["subagent_model_id"] = row[6]
     return body
@@ -213,10 +216,12 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         holders = cred_holders(connection, user_id)
         # the notification preferences of work management, read by name and only while the feature is on
         notified = preferences.answer(connection, user_id, context.config.features)
+        # the decisions of the person's changes the hub makes right after their answers, still open (ADR-1191)
+        decisions = pending.open_count(connection, user_id, platform=bool(roles))
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:], context.config.features) | notified,
+        "settings": settings_body(identity[2:]) | notified,
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -239,6 +244,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             for credential_id, created_at, last_used_at, prf_seen in passkeys
         ],
         "cred_holders": holders,
+        "access_decisions": decisions,
     }
 
 
@@ -367,9 +373,6 @@ def check_model(config: HubConfig, settings: Settings) -> None:
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
     switches = context.config.features
-    if settings.theme is not None and not switches.enabled(WORK_MANAGEMENT):
-        # a field of a feature that is off here is refused like a field the hub does not take (ADR-906 section 11)
-        raise HubError("request_invalid", detail={"pointers": ["/theme"]})
     check_model(context.config, settings)
     if settings.work_notifications is not None:
         preferences.check(settings.work_notifications, switches)
@@ -379,7 +382,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     theme = settings.theme
     # the subagents' model: a body that names it sets or clears it, a body without it keeps the stored one (ADR-1032)
     subagents = "subagent_model_id" in settings.model_fields_set
-    effects, notices = Effects(), list[Notification]()
+    effects = Effects()
     with transaction(context.pool) as connection:
         before = connection.execute(
             "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id"
@@ -416,7 +419,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                 subagents,
             ),
         ).fetchone()
-        body = settings_body(cast(tuple[Any, ...], row), switches)
+        body = settings_body(cast(tuple[Any, ...], row))
         if subagents:
             # the answer echoes the field the request named, also `null` for a cleared one
             body["subagent_model_id"] = cast(tuple[Any, ...], row)[6]
@@ -426,8 +429,9 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
-            # the hub decides the model access of the owner's live sessions again (ADR-818 section 6)
-            occasions.settings(connection, user_id, now, config=context.config, effects=effects, notices=notices)
+            # the hub decides the model access of the owner's live sessions again (ADR-818 section 6), right after the
+            # answer: the request keeps the open decision with its time (`agent_hub.models.pending`, ADR-1191)
+            pending.owner(connection, effects, user_id, now)
         devices = (
             []
             if former[:2] == after
@@ -453,8 +457,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     "model_id": body["model_id"],
                     "locale": body["locale"],
                     **body["fallback"],
-                    # the theme only while work management is on (`settings_body`)
-                    **({"theme": body["theme"]} if "theme" in body else {}),
+                    "theme": body["theme"],
                     # the subagents' model while one is set, and whenever the request named the field (ADR-1032)
                     **({"subagent_model_id": body["subagent_model_id"]} if "subagent_model_id" in body else {}),
                     **notified.audit,
@@ -464,7 +467,6 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
     effects.flush()
-    publish_rows(notices, context.pool)
     return body
 
 

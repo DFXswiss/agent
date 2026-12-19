@@ -106,7 +106,8 @@ describe('section', () => {
     expect(screen.queryByTestId('rules.remove')).toBeNull();
     expect(screen.getByTestId('rules.save')).toBeDisabled();
     fireEvent.change(input, { target: { value: `${TEXT}\n` } });
-    expect(screen.getByTestId('rules.count')).toHaveTextContent(`${[...TEXT].length + 1} of 20000 characters`);
+    // the count stands only near the limit (the design shows none)
+    expect(screen.queryByTestId('rules.count')).toBeNull();
     fireEvent.click(screen.getByTestId('rules.save'));
     expect(await screen.findByTestId('rules.saved')).toHaveTextContent('New sessions read these rules');
     expect(screen.getByTestId('rules.version')).toHaveTextContent('Version 1');

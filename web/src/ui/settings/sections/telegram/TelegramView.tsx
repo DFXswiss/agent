@@ -27,11 +27,12 @@ import {
   type TelegramState,
   type TelegramStatus,
 } from '../../../../core/credentials/telegram';
-import { catalogs, formatEventTime, type Locale, translate } from '../../../../core/i18n';
+import { catalogs, formatClock, type Locale, translate } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useUnverifiable } from '../credentials/unverifiable';
@@ -56,13 +57,16 @@ const STATUS_POLL_MS = 5_000;
 const NOTICE_LOCALES: readonly Locale[] = ['en', 'de'];
 
 /** The notice's title and text in one of the two fixed languages (`NOTICE_LOCALES`), written out once each: a `.map`
- *  over the languages would count as list markup (`tests/scripts/list-markup.test.ts`). */
+ *  over the languages would count as list markup (`tests/scripts/list-markup.test.ts`). The title runs in before the
+ *  text, in bold with a colon of its own (ADR-796 C2: the notice stands in full in both languages). */
 function NoticeText({ locale }: { readonly locale: Locale }) {
   return (
-    <div lang={locale} className="flex flex-col gap-1" data-testid={`telegram.notice.${locale}`}>
-      <p className="font-medium">{translate(catalogs, locale, 'telegram-bot.notice.title')}</p>
-      <p>{translate(catalogs, locale, 'telegram-bot.notice.body')}</p>
-    </div>
+    <p lang={locale} data-testid={`telegram.notice.${locale}`}>
+      <span className="font-medium after:content-[':']">
+        {translate(catalogs, locale, 'telegram-bot.notice.title')}
+      </span>{' '}
+      {translate(catalogs, locale, 'telegram-bot.notice.body')}
+    </p>
   );
 }
 
@@ -85,7 +89,7 @@ function useTime(): (ms: number) => string {
   const { locale } = useI18n();
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return (ms) => formatEventTime(ms, { locale, timeZone, now });
+  return (ms) => formatClock(ms, { locale, timeZone, now });
 }
 
 /** The notice, its confirmation and the token form (module comment); `username` prefills the bot's username of the
@@ -108,10 +112,7 @@ function ConnectForm({
   const [failure, setFailure] = useState<string | null>(null);
   if (confirmedAt === null)
     return (
-      <div
-        className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
-        data-testid="telegram.notice"
-      >
+      <div className="flex flex-col gap-2 border-t border-gray-200 pt-4" data-testid="telegram.notice">
         {/* one element per language of `NOTICE_LOCALES`, written out (no list markup: tests/scripts/list-markup) */}
         <NoticeText locale="en" />
         <NoticeText locale="de" />
@@ -168,7 +169,7 @@ function ConnectForm({
         <input
           type="password"
           autoComplete="off"
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={token}
           onChange={(event) => setToken(event.target.value)}
           data-testid="telegram.token"
@@ -184,7 +185,7 @@ function ConnectForm({
         <input
           type="text"
           autoComplete="off"
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
           value={username}
           onChange={(event) => setUsername(event.target.value)}
           data-testid="telegram.username"
@@ -302,7 +303,7 @@ function Accounts({
           {record.accounts.map((item) => (
             <li
               key={item.userId}
-              className="flex flex-wrap items-center gap-3 py-2"
+              className="flex flex-wrap items-center gap-4 py-2"
               data-testid={`telegram.account.${item.userId}`}
             >
               <div className="flex min-w-0 flex-1 flex-col">
@@ -395,16 +396,7 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
               {t('credentials.delete.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={PRIMARY}
-              onClick={() => void confirm()}
-              disabled={busy || loading}
-              data-testid="telegram.disconnect.yes"
-            >
-              {t('telegram-bot.disconnect.yes')}
-            </button>
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -414,7 +406,16 @@ function Disconnect({ onDone, loading }: { readonly onDone: () => void; readonly
             >
               {t('credentials.cancel')}
             </button>
-          </div>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void confirm()}
+              disabled={busy || loading}
+              data-testid="telegram.disconnect.yes"
+            >
+              {t('telegram-bot.disconnect.yes')}
+            </button>
+          </DialogActions>
         </Dialog>
       )}
     </>
@@ -502,8 +503,7 @@ export function TelegramView() {
   const record: TelegramRecord | null = shown?.record ?? null;
   const status: Status | null = shown?.status ?? null;
   return (
-    <section className="flex flex-col gap-3" data-testid="telegram.section">
-      <p className="text-sm text-gray-600">{t('telegram-bot.intro')}</p>
+    <section className="flex flex-col gap-4" data-testid="telegram.section">
       {state.kind === 'loading' && state.previous === null && (
         <p aria-live="polite" data-testid="telegram.reading">
           {t('telegram-bot.loading')}

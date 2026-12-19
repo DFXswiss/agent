@@ -14,6 +14,7 @@ test('no code after a PRF registration: one quiet line in the settings, nothing 
   await onboard(page, { origin: baseURL!, code: false });
   await expect(page.getByTestId('shell.layout')).not.toContainText('recovery code');
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'none');
   await expect(page.getByTestId('passkeys.recovery.none')).toHaveText('You have no recovery code yet.');
   await expect(page.getByTestId('passkeys.recovery.create')).toHaveText('Create recovery code');
@@ -66,6 +67,7 @@ test('a new recovery code from the settings replaces the old one (KOR-01)', asyn
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'set');
   await page.getByTestId('passkeys.recovery.create').click();
   const fresh = (await page.getByTestId('recovery-code.code').textContent())!;

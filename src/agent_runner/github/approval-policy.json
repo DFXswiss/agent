@@ -3,14 +3,30 @@
   "check_name": "agent/approval",
   "check_app_id": 6080269,
   "environments": {
-    "dev": true,
+    "dev": false,
     "stg": false,
     "prd": false
   },
   "repositories": ["DFXswiss/*"],
   "a38": {
-    "inline": ["DFXswiss/agent"],
-    "guard_removed": ["DFXswiss/agent"],
+    "inline": [
+      "DFXswiss/agent",
+      "DFXswiss/app",
+      "DFXswiss/backend",
+      "DFXswiss/front-api",
+      "DFXswiss/wallet-api",
+      "DFXswiss/packages",
+      "DFXswiss/docs"
+    ],
+    "guard_removed": [
+      "DFXswiss/agent",
+      "DFXswiss/app",
+      "DFXswiss/backend",
+      "DFXswiss/front-api",
+      "DFXswiss/wallet-api",
+      "DFXswiss/packages",
+      "DFXswiss/docs"
+    ],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },
   "bases": {
@@ -20,7 +36,7 @@
   },
   "required_checks": ["A38 / report ({base})"],
   "release_held_runs": {
-    "enabled": false,
+    "enabled": true,
     "never": []
   },
   "review2_waiver": {

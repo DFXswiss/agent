@@ -111,7 +111,8 @@ def test_member_name_by_id_code_and_invitation(tool: Tool, hub: HubFake, account
     names = {item["invite_id"]: item["name"] for item in shown["open_invites"]}
     assert names == {invited["invite_id"]: "Dora", plain["invite_id"]: None}
     assert {item["invite_id"]: item["name"] for item in shown["invites"]}[invited["invite_id"]] == "Dora"
-    renamed = tool.run("org", "member-name", "--org", org, "--user", plain["invite_id"], "--name", "Emil")[1]
+    # `--user=<id>`: a random base64url ID starts with "-" one time in 64, which argparse reads as an option
+    renamed = tool.run("org", "member-name", "--org", org, f"--user={plain['invite_id']}", "--name", "Emil")[1]
     assert renamed["subject"] == plain["invite_id"]
     shown = tool.run("org", "show", "--org", org)[1]
     assert {item["invite_id"]: item["name"] for item in shown["open_invites"]}[plain["invite_id"]] == "Emil"

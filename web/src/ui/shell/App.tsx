@@ -40,7 +40,7 @@ export function App({ env, languages, router }: AppProps) {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
-  // the look of the person's theme, only on a hub with work management switched on (06-web.md section 12.3a)
+  // the look of the person's theme on every hub, whatever its feature switches (06-web.md section 12.3a)
   useAppliedTheme(config, env.app.store);
   return (
     <AppEnvProvider value={env}>

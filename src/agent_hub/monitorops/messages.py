@@ -256,21 +256,35 @@ def is_restart(connection: Connection, key: UUID) -> bool:
     )
 
 
-def restart_outcome(
-    connection: Connection, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
-) -> dict[str, Any]:
-    """The device's outcome of the restart prompt `key` (module docstring): `404 not_found` unless the prompt's
-    session is `session`, live on the calling device; `delivered` once (a repeat changes nothing)."""
-    if covers != [key]:
-        raise HubError("request_invalid", detail={"pointers": ["/covers"]})
+def _restart_row(connection: Connection, key: UUID, session: UUID, device: UUID, *, lock: bool) -> tuple[Any, ...]:
+    """The restart prompt `key` with its session and task (`restart_outcome`), its row taken with `lock`; `404
+    not_found` unless the prompt's session is `session`, live on `device`."""
     found = connection.execute(
         f"SELECT m.session_id, m.outcome, m.owner_id, s.device_id, s.state, {_TASK} FROM hub.monitor_message m"
         " JOIN hub.session s ON s.id = m.session_id JOIN hub.task t ON t.id = m.task_id"
-        " WHERE m.id = %s AND m.channel = 'session' FOR UPDATE OF m",
+        " WHERE m.id = %s AND m.channel = 'session'" + (" FOR UPDATE OF m" if lock else ""),
         (key,),
     ).fetchone()
     if found is None or found[0] != session or found[3] != device or found[4] not in LIVE:
         raise HubError("not_found")
+    return cast(tuple[Any, ...], found)
+
+
+def restart_outcome(
+    connection: Connection, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
+) -> dict[str, Any]:
+    """The device's outcome of the restart prompt `key` (module docstring): `404 not_found` unless the prompt's
+    session is `session`, live on the calling device; `delivered` once (a repeat changes nothing).
+
+    The prompt is read without a lock first: `held`, `refused` and a repeated `delivered` take no row lock, so their
+    transaction gets no transaction ID and their commit waits for no flush of the write-ahead log (ADR-1191); a
+    delivered prompt never becomes open again. The first `delivered` reads it again locked before it writes: a second
+    report waits for the first and then finds it delivered."""
+    if covers != [key]:
+        raise HubError("request_invalid", detail={"pointers": ["/covers"]})
+    found = _restart_row(connection, key, session, device, lock=False)
+    if found[1] is None and outcome == DELIVERED:
+        found = _restart_row(connection, key, session, device, lock=True)
     if found[1] is not None:
         unchanged()
         return {"state": DELIVERED}
@@ -312,11 +326,11 @@ def orchestrator_owner(connection: Connection, key: UUID) -> UUID | None:
     return None if found is None else cast(UUID, found[0])
 
 
-def orchestrator_rows(connection: Connection, ids: list[UUID]) -> list[tuple[Any, ...]]:
-    """The orchestrator messages among `ids`, locked: `(id, owner_id, outcome)`."""
+def orchestrator_rows(connection: Connection, ids: list[UUID], *, lock: bool = True) -> list[tuple[Any, ...]]:
+    """The orchestrator messages among `ids`, locked unless `lock` is false: `(id, owner_id, outcome)`."""
     return connection.execute(
         "SELECT id, owner_id, outcome FROM hub.monitor_message WHERE id = ANY(%s::uuid[]) AND channel = 'orchestrator'"
-        " ORDER BY ordered_at, id FOR UPDATE",
+        " ORDER BY ordered_at, id" + (" FOR UPDATE" if lock else ""),
         (ids,),
     ).fetchall()
 

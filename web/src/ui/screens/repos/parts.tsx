@@ -3,9 +3,18 @@
 // repositories and the notes of a red develop or staging and of a reader that does not read.
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { BRANCHES, type CiState, type Count, type Reader, type RepoRow } from '../../../core/repos/overview';
-import type { Column } from '../../calm/ResponsiveTable';
+import {
+  BRANCHES,
+  type CiState,
+  type Count,
+  type Reader,
+  type RepoRow,
+  type RepoSummary,
+} from '../../../core/repos/overview';
+import { type Column, ROW_HIT, type TableFooter } from '../../calm/ResponsiveTable';
+import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
+import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 
 export const CI_TONE: Readonly<Record<CiState, string>> = {
@@ -38,12 +47,21 @@ export function CiLabel({ state, branch }: { readonly state: CiState | null; rea
       </span>
     );
   }
+  // the design's ring with the state's word (the prototype's `ciRing`)
   return (
-    <span className={CI_TONE[state]} data-testid="repos.ci" data-branch={branch} data-state={state}>
-      {t(`repos.ci.${state}`)}
+    <span className="inline-flex" data-testid="repos.ci" data-branch={branch} data-state={state}>
+      <StateLabel label={t(`repos.ci.${state}`)} tone={CI_RING[state]} code={state} />
     </span>
   );
 }
+
+/** The tone of the ring of a branch's CI state. */
+const CI_RING: Readonly<Record<CiState, Tone>> = {
+  success: 'good',
+  failure: 'bad',
+  pending: 'busy',
+  none: 'neutral',
+};
 
 /** The CI of develop, staging and main; `named` puts each branch's name before its state (every place but the table,
  *  whose column header names the branches). */
@@ -112,49 +130,94 @@ export function ReadState({ row }: { readonly row: RepoRow }) {
   return <TimeLabel at={Date.parse(row.readAt)} testId="repos.read-at" />;
 }
 
-/** The columns of the table of repositories (the hub's figures, a link to each repository's pull requests). */
-export function useColumns(org: string): Column<RepoRow>[] {
+/** A count of the hub in the table: the number, or a dash where the hub holds none. */
+function useCount(): (value: number | null) => string {
   const { t, locale } = useI18n();
-  const number = (name: Count) => (row: RepoRow) => {
-    const value = row.counts[name];
-    return value === null ? t('repos.ci.absent') : formatNumber(value, locale);
-  };
+  return (value) => (value === null ? t('repos.ci.absent') : formatNumber(value, locale));
+}
+
+/** The columns of the table of repositories as the design's card table (the prototype's `repoTable`): the repository
+ *  (a link to its pull requests over the whole row), the CI of develop, staging and main as rings, the hub's figures
+ *  "Open", "Ready" and "Red CI", then "Conflicts", "Drafts" and "Issues" (which the prototype does not have; the latter
+ *  two from `lg`) and the newest read. */
+export function useColumns(org: string): Column<RepoRow>[] {
+  const { t } = useI18n();
+  const count = useCount();
+  const number = (name: Count, id: string, header: string, kind: 'num' | 'extra', priority?: 3): Column<RepoRow> => ({
+    id,
+    header,
+    kind,
+    ...(kind === 'extra' && { align: 'end' as const, numeric: true }),
+    ...(priority !== undefined && { priority }),
+    sortable: true,
+    sortValue: (row) => row.counts[name],
+    cell: (row) =>
+      kind === 'extra' ? (
+        <span className="font-mono text-xs text-gray-500">{count(row.counts[name])}</span>
+      ) : (
+        count(row.counts[name])
+      ),
+  });
+  const branch = (name: (typeof BRANCHES)[number]): Column<RepoRow> => ({
+    id: name,
+    header: name,
+    kind: 'status',
+    cell: (row) => <CiLabel state={row.branches[name]} branch={name} />,
+  });
   return [
     {
       id: 'repo',
       header: t('repos.column.repo'),
+      kind: 'title',
+      sortable: true,
+      sortValue: (row) => repoLabel(row),
       cell: (row) =>
-        row.id === TOTAL_ID ? (
-          <strong data-testid="repos.total">{row.repo}</strong>
-        ) : row.repo === null ? (
+        row.repo === null ? (
           <span className="text-gray-700" data-testid="repos.row.alias">
             {repoLabel(row)}
           </span>
         ) : (
-          <Link className="text-blue-800 underline" to={repoPath(org, row.repo)} data-testid="repos.row.link">
+          <Link className={ROW_HIT} to={repoPath(org, row.repo)} data-testid="repos.row.link">
             {row.repo}
           </Link>
         ),
     },
-    { id: 'open', header: t('repos.column.open'), cell: number('open'), align: 'end' },
-    { id: 'draft', header: t('repos.column.draft'), cell: number('draft'), align: 'end', priority: 2 },
-    { id: 'conflict', header: t('repos.column.conflict'), cell: number('conflict'), align: 'end' },
-    { id: 'red', header: t('repos.column.red'), cell: number('red'), align: 'end' },
-    { id: 'ready', header: t('repos.column.ready'), cell: number('merge_ready'), align: 'end', priority: 2 },
-    { id: 'issues', header: t('repos.column.issues'), cell: number('open_issues'), align: 'end', priority: 3 },
-    {
-      id: 'ci',
-      header: t('repos.column.ci'),
-      cell: (row) => (row.id === TOTAL_ID ? null : <Branches row={row} />),
-      priority: 2,
-    },
+    branch('develop'),
+    branch('staging'),
+    branch('main'),
+    number('open', 'open', t('repos.column.open'), 'num'),
+    number('merge_ready', 'ready', t('repos.column.ready'), 'num'),
+    number('red', 'red', t('repos.column.red'), 'num'),
+    number('conflict', 'conflict', t('repos.column.conflict'), 'extra'),
+    number('draft', 'draft', t('repos.column.draft'), 'extra', 3),
+    number('open_issues', 'issues', t('repos.column.issues'), 'extra', 3),
     {
       id: 'read',
       header: t('repos.column.read'),
-      priority: 3,
-      cell: (row) => (row.id === TOTAL_ID ? null : <ReadState row={row} />),
+      kind: 'time',
+      cell: (row) => <ReadState row={row} />,
     },
   ];
+}
+
+/** The last row of the table: the hub's totals under "Total" (the one place of the column totals). */
+export function useTotalFooter(summary: RepoSummary): TableFooter {
+  const { t } = useI18n();
+  const count = useCount();
+  const total = summary.totals;
+  return {
+    label: t('repos.total'),
+    cells: {
+      repo: <strong data-testid="repos.total">{t('repos.total')}</strong>,
+      open: count(total.open),
+      ready: count(total.merge_ready),
+      red: count(total.red),
+      conflict: count(total.conflict),
+      draft: count(total.draft),
+      issues: count(total.open_issues),
+    },
+    attributes: { 'data-repo': TOTAL_ID },
+  };
 }
 
 /** The state of a read: "reading", or why it failed (the error catalog's title of the code). */
@@ -188,7 +251,7 @@ export function BlockedNote({ repos }: { readonly repos: readonly RepoRow[] }) {
   const blocked = repos.filter((row) => row.blocked).map(repoLabel);
   if (blocked.length === 0) return null;
   return (
-    <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-900" data-testid="repos.blocked">
+    <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-900" data-testid="repos.blocked">
       {t('repos.blocked', { repos: blocked.join(', ') })}
     </p>
   );
@@ -200,7 +263,7 @@ export function ReaderNote({ repos }: { readonly repos: readonly RepoRow[] }) {
   const reader = repos.find((row) => row.reader.state !== 'ok')?.reader;
   if (reader === undefined) return null;
   return (
-    <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900" data-testid="repos.reader.note">
+    <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900" data-testid="repos.reader.note">
       {t(reader.state === 'not_configured' ? 'repos.reader.note.not_configured' : 'repos.reader.note.throttled')}{' '}
       <ReaderLabel reader={reader} />
     </p>

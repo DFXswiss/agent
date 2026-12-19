@@ -150,7 +150,7 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   expect(both.member(second.id)!.alongside).toBe(true);
   expect(both.epoch('org', ada.org)).toBe(1);
   await expect(page.getByTestId('agents.item.replaces')).toHaveCount(0);
-  await expect(first.getByTestId('agents.item.disconnect')).toHaveCount(1);
+  await expect(first.getByTestId('agents.item.menu.more')).toHaveCount(1);
   // the account audit marks what the first agent did
   await expect(
     page.getByTestId('agents.activity.row.who').filter({ hasText: 'by agent Claude Code' }).first(),
@@ -164,6 +164,8 @@ test('connects the main orchestrator with one gesture; a second one is added nex
 
   // the dialogs say what happens
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
+  await helper.getByTestId('agents.item.menu.more').click();
   await helper.getByTestId('agents.item.disconnect').click();
   await expect(page.getByTestId('agents.dialog.body')).toHaveText(
     'The agent loses all access at once: it is removed from every organization and the keys it could read are ' +
@@ -199,6 +201,14 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   const after = (await user.log(ada.org)).state;
   expect(after.epoch('org', ada.org)).toBe(2);
   expect(after.activeAgents(user.userId).map((found) => found.id)).toEqual([agent.id]);
+});
+
+test('agents on computers of their own pair while the pairings of others are still open', async ({ baseURL }) => {
+  // more open pairings than the hub's limit per source address (3): each test agent is an agent on a computer of its
+  // own (`helpers/agent.ts`), so the pairings this or another spec of the lane leaves open refuse no further one
+  const agents: TestAgent[] = [];
+  for (let count = 0; count < 4; count += 1) agents.push(await TestAgent.pair(baseURL!));
+  expect(new Set(agents.map((agent) => agent.id)).size).toBe(4);
 });
 
 test('a forged fingerprint, an unknown pairing and a malformed link are refused', async ({ page, baseURL }) => {

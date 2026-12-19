@@ -44,8 +44,10 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.operations import dispatch
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_dispatch import body, link
+from tests.platform.hub.quiet import quiet
 
 ROWS = int(os.environ.get("AGENT_HUB_DISPATCH_VOLUME_ROWS", "1000000"))
 WG_LINKS = 100_000
@@ -56,6 +58,8 @@ BOUND_S = 0.100
 OWN = tag("own-pull")
 ROUTE = "/v1/device/operations"
 REMOVED_RE = re.compile(r"Rows Removed by Filter: (\d+)")
+SEEDED = ("hub.pr_link",)
+"""The table `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
 class HubTime:
@@ -177,10 +181,13 @@ def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_ti
 
 
 @pytest.mark.timing
-def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_h4c_holds_the_bound_at_production_volume(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     task, session = ops.session()
     other, other_session = ops.session()
     seed(ops, task, session, other, other_session)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     wg = UUID(ops.scene.sessions[session][1])
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(ROWS,)]
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s", wg) == [(WG_LINKS,)]

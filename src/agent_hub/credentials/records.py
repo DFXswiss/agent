@@ -169,11 +169,13 @@ class Stored:
 @dataclass(frozen=True)
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
-    the wraps stored with it (a company record's new key epoch)."""
+    the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
+    stored already, which writes no version (`put_record`)."""
 
     version: int
     devices: tuple[UUID, ...]
     recipients: frozenset[str] = frozenset()
+    stored: bool = True
 
 
 @dataclass(frozen=True)
@@ -451,7 +453,7 @@ def put_record(
         if bot_id is not None and telegram.stored_bot(connection, stored.id) != bot_id:
             raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
         unchanged()
-        return Change(version=stored.version, devices=())
+        return Change(version=stored.version, devices=(), stored=False)
     current = 0 if stored is None else stored.version
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
@@ -739,6 +741,16 @@ def _check_rotation_wraps(wraps: Sequence[Mapping[str, Any]], owner: UUID, epoch
         raise HubError("request_invalid", detail={"pointers": ["/wraps"]})
 
 
+_NAMED_SINCE = (
+    "UPDATE hub.subscription_account p SET seen_at = GREATEST(p.seen_at, %s) FROM hub.credential c"
+    " WHERE c.id = p.credential_id"
+    " AND c.owner_id = %s AND c.is_primary AND p.source = 'upload' AND p.seen_at >= c.updated_at"
+)
+"""The upload naming of the owner's primary record made since its last version, the only naming
+`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of further records,
+which a rotation may leave out, keep their time, so a later reading of them still replaces them."""
+
+
 def rotate(
     connection: Connection,
     *,
@@ -799,6 +811,9 @@ def rotate(
         (owner.id, epoch, now),
     )
     stored_wraps = store_wraps(connection, list(wraps), wrapper=str(writer.id), now=now, root_key=root_key)
+    # a rotation writes the same login under a new key: a naming made since the record's last version still names its
+    # account (`agent_hub.subscriptions.accounts.same`)
+    connection.execute(_NAMED_SINCE, (now, owner.id))
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"

@@ -7,11 +7,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
-import { formatEventTime } from '../../../../core/i18n';
+import { relativeTime } from '../../../../core/calm/time';
+import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
+import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
 import { pagePath, sectionAnchor } from '../../pages';
 import { useReason } from '../github/reason';
@@ -77,7 +79,7 @@ function ProgramExpiry({
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const expires = Date.parse(summary.expiresAt);
   const expired = expires <= now;
-  const time = formatEventTime(expires, { locale, timeZone, now });
+  const time = formatClock(expires, { locale, timeZone, now });
   return (
     <span
       className={expired ? 'font-semibold text-red-800' : 'text-sm text-gray-700'}
@@ -118,7 +120,7 @@ function SubscriptionOrigin({
               data-testid="credentials.item.claude_subscription.expiry"
               data-expired
             >
-              {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+              {t('credentials.list.expired', { time: formatClock(expires, { locale, timeZone, now }) })}
             </span>
             <span className="text-sm text-gray-700" data-testid="credentials.item.claude_subscription.why">
               {t(`credentials.list.renew.why.${summary.origin}`)}
@@ -130,7 +132,7 @@ function SubscriptionOrigin({
             data-testid="credentials.item.claude_subscription.expiry"
             data-expired={false}
           >
-            {t('credentials.list.expires', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+            {t('credentials.list.expires', { time: formatClock(expires, { locale, timeZone, now }) })}
           </span>
         ))}
     </>
@@ -186,7 +188,7 @@ export function CredentialList({
           return (
             <li
               key={entry.kind}
-              className="flex flex-wrap items-center gap-3 py-2"
+              className="flex flex-wrap items-center gap-4 py-2"
               data-testid={`credentials.item.${entry.kind}`}
               data-status={entry.status}
             >
@@ -209,7 +211,7 @@ export function CredentialList({
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
                   {t('credentials.list.version', {
                     version: entry.version,
-                    time: formatEventTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
+                    time: relativeTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
                   })}
                 </span>
               </div>
@@ -249,16 +251,7 @@ export function CredentialList({
               {t('credentials.delete.failed', { reason: reason(failure) })}
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              onClick={() => void confirm(deleting)}
-              disabled={busy}
-              data-testid="credentials.delete.confirm"
-            >
-              {t('credentials.list.delete')}
-            </button>
+          <DialogActions>
             <button
               type="button"
               className={BUTTON}
@@ -268,7 +261,16 @@ export function CredentialList({
             >
               {t('credentials.cancel')}
             </button>
-          </div>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              onClick={() => void confirm(deleting)}
+              disabled={busy}
+              data-testid="credentials.delete.confirm"
+            >
+              {t('credentials.list.delete')}
+            </button>
+          </DialogActions>
         </Dialog>
       )}
     </>

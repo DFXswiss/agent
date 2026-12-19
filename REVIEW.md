@@ -405,6 +405,32 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
+## Local agents and the hosted orchestrator are equal (E-91)
+
+This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
+Both have the same capabilities, scope, approval requirements and results, whatever program runs the local agent.
+Functions of the local computer that are no platform action are outside the rule (ADR-1750 section 2).
+Each of these is a defect of a change:
+
+- The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
+- The change makes the connection origin alone decide whether a platform action is granted or denied.
+- The change adds a manual step or a delegation that only one side needs for the same action.
+- The change closes a gap by dropping or weakening a personal confirmation or a hardware-backed proof on either side, instead of requiring the same one of both.
+- The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
+
+## Every VM is self-contained (E-92)
+
+This is a rule of the owner ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): whether two VMs run on one device or on two makes no difference, for every VM and every interaction between VMs (session, work VM, `test.run`, browser, subagent, CI, image builds).
+Each of these is a defect of a change:
+
+- The change makes a VM depend on running on the same device as another VM, its session or its parent: a shared host path or mount, implicit access to the host or a sibling VM, runner-local state of other work, a credential that happens to lie on the host, or a placement condition on another VM's location.
+- The change gives a VM different interfaces, data, authorization, isolation, lifecycle or results on one device than across devices.
+- The change places a VM by a rule of the device, or does not reassign it to another eligible device when its device cannot admit it, or moves the session or task to place one of its VMs.
+- The change lets a VM on another device see a different workspace than the session's, uncommitted changes included, runs a command twice, loses a change, or needs an action of the person (a push, a commit) for a placement.
+- The change stores a copy of code at the hub in any form (E-67), copies a credential to the hub, another device or a log to make a placement possible, or makes a hub request or statement take longer than 100 ms for a transfer (E-87).
+- The change offers a smaller disk image or a binding to the session's device as the fix, or cites ADR-059 decision 11, the ADR-631 addendum of 2026-12-12 or ADR-1452's "required affinity" as a permanent exception.
+- The change closes a gap of ADR-1774 section 5 without the acceptance of its section 6.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.

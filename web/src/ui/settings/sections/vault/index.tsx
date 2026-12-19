@@ -1,6 +1,5 @@
 // Settings section "Agent vault" (ADR-101 decision 5, ADR-904 stage S1e): the entry of the settings registry, on the
-// page "Connections" beside GitHub, the mailboxes and Telegram - the accesses the platform uses for the user's sessions
-// (ADR-642: one place). The view (`VaultView`) and its core module are loaded on demand when the page shows it, so the
+// page "Vault" of the category "Account", its one place (ADR-642), a tab of its own as the DFX Work design has it. The view (`VaultView`) and its core module are loaded on demand when the page shows it, so the
 // first load of the app stays within its budget (06-web.md section 12.2).
 import { lazy, Suspense } from 'react';
 import type { SettingsSection } from '../../../registries/settings-sections';
@@ -22,7 +21,7 @@ export function LazyVaultSection() {
 
 export const section: SettingsSection = {
   id: 'vault',
-  page: 'connections',
+  page: 'vault',
   order: 68,
   titleKey: 'vault.title',
   Component: LazyVaultSection,

@@ -1,0 +1,71 @@
+# HUB-MERGE-REQUESTS – the clients of merge requests, merge grants and the merge freeze
+
+ADR-027 section 3 (additive).
+The routes, rights, tables, audit, JSON schemas and the switch `merge_requests` are those of ADR-1660 (pull request #1660, part 2 of the hub-only merge series), which owns them.
+This file names what the web client and the agent tool (part 4, pull request #1659) read and send, and what is still open.
+The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or a form differently, it wins, and #1660 brought the clients in line with it.
+
+## What the clients do and do not do
+
+- The web client and the agent tool call the Agent API only (`/v1/...` of the hub, signed as every other call).
+- They never call GitHub, never read a pull request at GitHub, and never offer a GitHub merge, approval, label or command.
+- They decide nothing: every state, reason and right is the hub's answer, shown as the hub sent it (KONZEPT E-58).
+- A control a person may not use is not shown; the hub refuses it again whatever a client shows.
+- Everything is behind the switch `merge_requests` of ADR-1660 (`features.merge_requests` of `GET /v1/config`); a hub that names no such switch is read as off.
+- A session never asks for a merge, never sets or revokes a grant and never freezes: ADR-1660 refuses the routes to an agent acting as a session (`modes.choice.session_agent`).
+- The user's hosted orchestrator acts for its user there, like the user's local agents (ADR-1528, ADR-1750): the agent tool in session mode refuses none of these commands and leaves the decision to the hub.
+
+## The exact target
+
+- The target a person confirms is the hub's own row of the pull request, `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (ADR-1137): `base`, `head_sha`, `state`, `draft` and `read_at`.
+- The clients send a request only when the base and the full head the person confirmed are exactly that row's, the pull request is open, and a release base (`staging`, `main`) was confirmed as a release.
+- The hub checks all of it again (ADR-1660 section 2) and pins the request; a moved head is `409 conflict` with the reason `stale_head`.
+
+## Routes the clients call (ADR-1660)
+
+- `POST /v1/workgroups/{wg}/merge-requests` with `{repo, number, base, head_sha, idempotency_key}`, answered with the request; the agent tool makes a new key per command unless `--key` repeats one, the web client keeps the key of a request whose answer was lost.
+- `GET /v1/workgroups/{wg}/merge-requests`: `{requests, cut}`.
+- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` with an empty body, answered with the request.
+- `GET /v1/workgroups/{wg}/merge-grants`: `{grants, cut}`.
+- `POST /v1/workgroups/{wg}/merge-grants` with `{person_id, repo, base, release, until?}`.
+- `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` with an empty body.
+- `GET /v1/orgs/{org}/merge-freeze` and `PUT /v1/orgs/{org}/merge-freeze` with `{frozen}`: the freeze holds no text, since the hub keeps no text a person typed in the clear (ADR-1660 section 6).
+- `GET /v1/orgs/{org}/merge-managers`: `{managers, cut, can_manage}`; `POST /v1/orgs/{org}/merge-managers` with `{person_id}`; `POST /v1/orgs/{org}/merge-managers/{manager}/end` with an empty body (the owner's decision of 2026-12-18, below).
+- An answer wrapped in an object of its name (`{request}`, `{grant}`, `{manager}`) is read as well.
+- One request is taken from the list, since ADR-1660 has no route of one request.
+- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
+- When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
+- A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
+- Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).
+
+## Fields the clients read
+
+- A request: `id`, `repo`, `number`, `base`, `head_sha`, `reason`, `cancel_requested`, `created_at` and `updated_at`.
+- Who asked a request: `actor_kind` (`user` or `hub`), `actor_id` (a person's only) and `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`).
+- Its `state`: `queued`, `running`, `merged`, `refused`, `failed` or `cancelled`; `merge_sha` names the merge commit of a merged one only.
+- A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
+- The freeze: `frozen`, `set_by`, `set_at`.
+- A merge manager: `id`, `person_id`, `set_by`, `set_at`, `ended_by`, `ended_at` (an end names its time).
+- `can_manage` of the grants, the freeze and the managers: whether the reader is a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
+- Fields the clients do not know are kept and not shown (`grant_id`, `order_id`, `policy_version`, `attempts`, `ended_at`), so a later field of the hub breaks no client.
+
+## Who manages grants and the freeze (the owner's decision of 2026-12-18)
+
+- Setting and revoking grants and freezing merges is a dedicated right, a merge manager of the organization, not `org:admin` itself; an admin of the organization appoints and ends merge managers, never a session.
+- The hub refuses a grant or freeze change of anyone else with `403 forbidden` and the reason `not_merge_manager`; the clients say it in words.
+- The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the hub refuses the last two only to an agent acting as a session (`mode_needs_instruction`), and the user's hosted orchestrator has them like the user's local agents (ADR-1750).
+- The web client: the section "Merge managers" in the merge part of the workgroup settings, the list for every reader, appointing and ending for an admin, ending confirmed in the shared dialog of destructive changes.
+
+## What is still open
+
+- The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
+  - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
+  - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
+  - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the merge App could not begin), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
+- The live request's ID in the detail of `409 conflict` with the reason `duplicate`: ADR-1660 sends none (the error detail has no such key), so the clients point to the workgroup's list of requests.
+
+## Live progress
+
+- Live progress is the client reading the workgroup's list again while the request is `queued` or `running`, every 5 seconds, only while the page is visible, and never GitHub.
+- The web client reads the history again when the request's state changed; the agent tool reads it once, at the end of `merge show --follow`.
+- Every route answers within 100 ms at the hub (ADR-1191), measured there; a client never waits inside an answer for GitHub.

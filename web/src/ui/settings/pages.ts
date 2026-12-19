@@ -12,6 +12,7 @@ export const SETTINGS_PAGES = {
   account: '/settings',
   preferences: '/settings/preferences',
   connections: '/settings/connections',
+  vault: '/settings/connections/vault',
   manage: '/subscriptions/manage',
   access: '/subscriptions/access',
   skills: '/o/:org/skills',
@@ -25,13 +26,23 @@ export const isSettingsPage = (value: unknown): value is SettingsPage =>
 
 /** The heading of each page (first-load texts). */
 export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
-  account: 'shell.page.account',
+  account: 'shell.page.account-title',
   preferences: 'shell.page.preferences',
   connections: 'shell.page.connections',
+  vault: 'shell.page.vault-title',
   manage: 'shell.page.manage',
   access: 'shell.page.access',
   skills: 'settings.skills.title',
   billing: 'billing.title',
+};
+
+/** The sections a page shows in a second column on a wide screen (from `lg`), each page with its reason; below `lg` the
+ *  page is one column. The second column follows the first in the page's order, so a section named here comes after
+ *  every section of the first column on a narrow screen and for assistive technology. "Connections" holds four
+ *  sections, and the agent vault beside GitHub, the mailboxes and Telegram keeps the page within the height of a calm
+ *  landing page (ADR-796 C2) with every section, notice and card in sight. */
+export const SECOND_COLUMN: Readonly<Partial<Record<SettingsPage, readonly string[]>>> = {
+  connections: ['vault'],
 };
 
 /** The removed sections and the one place of what they showed: "My own subscription" and the link "My subscriptions"

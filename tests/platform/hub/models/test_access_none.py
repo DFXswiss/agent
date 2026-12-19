@@ -15,8 +15,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, occasions, quotas
-from agent_hub.models.access import FILE, Order, Outage
+from agent_hub.models import access, limits, occasions, pending, quotas
+from agent_hub.models.access import FILE, READING, Order, Outage
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.notifications.rules import Notification
@@ -25,6 +25,8 @@ from agent_hub.push import sender
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import summary
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     FABLE,
@@ -526,7 +528,8 @@ def test_an_outage_seen_only_later_is_told_by_the_periodic_job(keys: Keys) -> No
     seq = _current(keys, session)[0]
     full = window("five_hour", 100, format_time(release))
     _files(keys, keys.issuer, _subscription("max-01", "usable", windows=[full], fetched_at=format_time(now)))
-    occasions.read(keys.hub, ["operator:max-01"], keys.hub.clock())
+    read = keys.hub.clock()
+    left(keys, lambda connection, effects: pending.accesses(connection, effects, ["operator:max-01"], READING, read))
     for _ in range(3):
         occasions.review(keys.hub)
         keys.hub.clock.advance(60)
@@ -555,7 +558,7 @@ def test_a_decision_and_the_periodic_check_side_by_side_tell_once(keys: Keys) ->
 
         racing = threading.Thread(target=check)
         racing.start()
-        racing.join(timeout=1.0)
+        until_waiting(keys.hub.pool, what="the periodic check")  # not a fixed sleep (`lock_waits`)
         assert racing.is_alive()  # it waits for the lock of the organization
     racing.join(timeout=10.0)
     assert not racing.is_alive()

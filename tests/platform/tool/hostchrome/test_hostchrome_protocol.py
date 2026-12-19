@@ -1338,6 +1338,59 @@ def _request(request: str, kind: str = "Fetch", *, network: Any = None) -> Json:
     return {"method": "Fetch.requestPaused", "params": params}
 
 
+def _reported(request: str, kind: str = "Fetch") -> Json:
+    """`Network` reports the type of a request (before or after the browser pauses it)."""
+    return {"method": "Network.requestWillBeSent", "params": {"requestId": request, "type": kind}}
+
+
+def test_a_request_paused_before_its_type_is_reported_waits_for_the_report(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1743 (run 50445767379, job 155652594913): under load Chromium paused a `<link rel=prefetch>` as `Fetch` before
+    `Network` reported it as `Other`; the bridge took it for a `fetch`, let it through and it reached this computer. A
+    request paused as `fetch` or `XMLHttpRequest` before its report now waits for it, set aside: reported as `Other`
+    it is failed, reported as `Fetch` it goes on and is waited for at the end; never reported within `REPORT_SECONDS`
+    it is failed (fail closed). A response, and a request without a network ID (which no report can name), do not
+    wait."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.calls.clear()
+    chrome.after = {
+        "Page.getFrameTree": [
+            _request("V1"),  # the prefetch: paused first, reported after
+            _reported("V1", "Other"),
+            _request("V2", "XHR"),  # a `fetch`, paused first as well
+            _reported("V2"),
+            _request("V6", "XHR"),  # paused as `XMLHttpRequest`, reported as what it is: a prefetch
+            _reported("V6", "Other"),
+            _request("V3", network=7),
+        ],
+        "Page.stopLoading": [{"method": "Network.loadingFinished", "params": {"requestId": "V2"}}],
+    }
+    operate(home, user_home, "host.browser.snapshot", {})
+    blocked = [{"requestId": name, "errorReason": "BlockedByClient"} for name in ("V1", "V6")]
+    assert _sent(chrome, "Fetch.failRequest") == blocked
+    assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V2"}, {"requestId": "V3"}]
+    assert "Target.closeTarget" not in chrome.methods()
+    # one reported as `Fetch` after its pause is waited for at the end: neither answered nor ended, the tab is closed
+    chrome.after = {"Page.getFrameTree": [_request("V7"), _reported("V7")]}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V7"}]
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
+    operate(home, user_home, "host.browser.snapshot", {})  # a new tab
+    # never reported: failed once `REPORT_SECONDS` passed, before the end of the operation begins (`_settle`, whose
+    # first step closes the page's peer connections and would fail every request set aside as well)
+    monkeypatch.setattr(hostchrome, "REPORT_SECONDS", -1.0)
+    chrome.after = {"Page.getFrameTree": [_request("V4"), _answered("V5", 200, [])]}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Fetch.failRequest") == [{"requestId": "V4", "errorReason": "BlockedByClient"}]
+    assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V5"}]  # a response goes on as it is
+    steps = [(call["method"], call["params"]) for call in chrome.calls]
+    failed = steps.index(("Fetch.failRequest", {"requestId": "V4", "errorReason": "BlockedByClient"}))
+    assert failed < steps.index(("Runtime.evaluate", {"expression": hostchrome.CLOSE_PEERS_JS}))
+
+
 def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_through_is_waited_for(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -1357,7 +1410,9 @@ def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_t
             # a prefetch: reported as `Other` before the browser pauses it as `Fetch`
             {"method": "Network.requestWillBeSent", "params": {"requestId": "P5", "type": "Other"}},
             _request("P5"),
+            _reported("Q0"),
             _request("Q0"),
+            _reported("Q1"),
             _request("Q1"),
         ],
         "Page.stopLoading": [
@@ -1373,7 +1428,7 @@ def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_t
     assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "Q0"}, {"requestId": "Q1"}]
     assert "Target.closeTarget" not in chrome.methods()
     # one that neither answers nor ends: the tab is closed; one without a network ID is not waited for
-    chrome.after = {"Page.getFrameTree": [_request("Q3"), _request("Q4", network=7)]}
+    chrome.after = {"Page.getFrameTree": [_reported("Q3"), _request("Q3"), _request("Q4", network=7)]}
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
     assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
@@ -1387,6 +1442,7 @@ def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_t
     chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
     chrome.after = {
         "Page.getFrameTree": [
+            _reported("Q6"),
             {**_request("Q6"), "sessionId": "W-F"},
             {"method": "Network.requestWillBeSent", "params": {"requestId": "Q7", "type": "XHR"}},
             _request("Q7", "XHR"),

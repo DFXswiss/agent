@@ -38,6 +38,8 @@ Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): §1 - a runner device takes orders only to run CI jobs, sessions and VMs; §6 - the branch keeper's round, which §6 keeps on the runner, moves to the hub, and so does every other coordination job.
 Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results and the pre-checks, and what of the outcome reads and the branch keeper is left to the central executor; the transport of large archives is D-538-6 (section 9).
 The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored at the hub: before P5 it is sealed only to the one executor the hub names, which alone keeps it (section 4b point 2).
+Amended 2026-12-18 (pull request #1632): the archive channel's transport of D-538-6 is built for the image builds of section 4c (section 4c point 10), and section 4c gets a second kind of build rule, the external image rule (section 4c point 11).
+Its credentials come only from the secrets socket of the executor's own device (DFX's per-device age and YubiKey mechanism), never from a central secret.
 Amended 2026-12-15 (pull request #1320): D-538-6 is decided - large archives travel directly between the session's runner and the central executor (section 4b point 3, section 9); the GitHub reads of Q2, the CI controller's loop (Q3), `rules.set` of the level `personal` (Q4) and the Telegram bridge (Q5, variant A) are part of P4 (section 2, section 7 step 5).
 These decisions, variant A of Q5 among them, were taken by the orchestrator on 2026-12-15 (22:15 CET) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), not by the owner, and the owner may reverse them.
 Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the branch keeper leave the central executor's part of P4 for the hub of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 4b points 6 and 7).
@@ -788,7 +790,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   - the hub decides when a re-delivery has failed: it answers the session's device `gone` once the executor answered `result_gone` or 30 minutes passed since the recorded request for re-delivery, and only on that answer does the device fail the operation `answer_lost`, whose message says that it ran and that its effect must be checked before it is asked again.
 - A large archive takes the chunked form of 04-crypto.md §4.15f: one random data key per transfer, sealed once to each recipient, and parts bound to the operation, the session and their number.
 - Large archives downwards are the trees of `github.checkout` and `github.merge_base` and the bundle of `github.bundle`; upwards the commit snapshot of `github.commit` and the workspace listing of `github.merge_base` (point 5).
-- A sealed result above the relay's bound of 256 KiB that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) takes the same chunked form with the kind `result`, at most 64 MiB, over the same channel; so every result type has a path.
+- A sealed result above the relay's bound of 256 KiB that carries no archive (for example `web.request`, `dfx.debug`, `mail.find` with bodies) takes the same chunked form with the kind `result`, at most 64 MiB, over the same channel; so every result type has a path.
 - Its descriptor (size, parts, `sha256`) travels only inside the seal to the boot key, as an archive is named, so nothing the relay holds lets the hub confirm a guess of the content.
 - Decided on 2026-12-16 by the orchestrator under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), reversible by the owner (pull request #1357): the header of every chunked transfer travels only inside the seal that names it, next to the key item of its data key (04-crypto.md §4.15f and §4.15g).
 - Downwards that seal is the result sealed to the boot key or the git metadata answer sealed to the runner's device key; upwards it is the item sealed to the named executor, which carries the descriptor with its kind and the key item.
@@ -848,6 +850,9 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 ### 4c. Image builds of the CI controller's loop (P4, Q3)
 
 Added 2026-12-16 (pull request #1396, question Q3 of step P4, section 7 step 5: "an amendment of its own within P4").
+Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): no new App of the image builds is created.
+The builds' own App named in this section is retired by the single-App work; under "DFX Agent", the App "agent CI" below, the central executor holds a key of its own, never the CI controller's copy, and narrows each installation token to Contents read and Metadata read on the rule's repository, so the builds' tokens read only the code.
+The statements below that the builds' key is never that App's and can read nothing else describe the builds' own App until then.
 Rule E-78 stopped the image builds of [ADR-865](865-container-images-of-branch-heads.md) on the pool device: no build rule and no registry token may be set up on a device.
 This section moves them, the part of the CI controller's loop that holds a credential and stands still, off the devices.
 Q3 placed the loop with its GitHub and registry calls on the central executor, and placed on the hub what [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) moves there (section 2, the row of the CI controller's loop).
@@ -861,13 +866,15 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 **1. Records.**
 
-- Two new kinds of central secret (04-crypto.md §4.15e) hold the credentials; each is authored and signed by the operator with the platform root and sealed to the device key of every valid central executor, like the secrets of step P3 (section 7 step 4).
+- Two new kinds of central secret (04-crypto.md §4.15e) hold the credentials; each is authored and signed by the operator with the platform root and sealed to the device key of a central executor, like the secrets of step P3 (section 7 step 4).
 - The hub stores their ciphertext and the metadata of the listing (kind, name, version, recipients) and opens none.
 - `registry_token`, named by the registry host (for Docker Hub `registry-1.docker.io`): body `{secret, username, token_host}` - a token issued at the registry for the central executor, with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service.
 - It is never the token of a pool device: that token is not moved; where a pool device still holds one, the rollout revokes it at the registry and deletes its file once the central path has published its first image (point 9), at the latest with the strip (section 5).
 - `github_app`, named by the App's slug: body `{secret, app_id}` - the private key of a GitHub App of its own for the image builds, whose only repository permissions are Contents read and Metadata read, installed only on the repositories of the build rules.
 - It is never the key of the App "agent CI" of the CI controller, which can write branches, workflows and check runs (ADR-871 §10), and never a key file of a pool device: no key moves between hosts.
 - `agent-hub platform secret` writes both kinds; it reads the token or the key only from standard input (`--file -`) or from a file, never from an argument, and a new version replaces the old one for every executor.
+- These two kinds serve the branch rules only.
+  The external image rules of point 11 (amendment of 2026-12-18, pull request #1632) take no central secret: under the DFX credentials rule their values stay on the executor's own device, in its per-device secrets socket (point 11).
 - A **build rule** is no secret: the hub reads it, because it runs the loop.
 - It is a record the operator signs with the platform root (`agent-hub platform build-rule`), stored in clear at the hub, appended and never changed or deleted (E-66); a new version of the same label replaces the old one, and a version with `removed` ends the rule.
 - The field `task` of a rule names the repository's fixed task, as `task=` of the CI controller's `--repository` today.
@@ -968,6 +975,56 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Way back of the token or the key: a new version with `--remove`, and the token or the key revoked at the registry or at GitHub.
 - Way back of the whole step: the executor's setting of the builds removed; it stops announcing `central.builds`, the hub orders no step and no build VM any more, and the archive channel of section 4b stays as it is.
 - This step needs the archive channel of section 4b point 3 and the report `central_channel`; until both are built, no build is ordered.
+
+**10. The archive channel of the image builds (amendment of 2026-12-18, pull request #1632).**
+
+- The transport of D-538-6 is built for the kinds `ci_head` and `ci_image` (`agent_runner.central.archive`, 03-api.md §4.16a "The archive channel"): the executor's own TLS front on `ARCHIVE_LISTEN` with the certificate and key of `ARCHIVE_TLS`, at the URL `ARCHIVE_URL` it reports in `central_channel`.
+- The executor serves `ci_head` only to the device of the build's current placement while it builds and takes `ci_image` only from it while it uploads, by the placement in its own desired state; the device names the build's placement, and the executor refuses another (`not_placed`).
+- Every request is signed by the device's key (label `archive-request`) and checked against the executor's verified platform log; every answer is signed by the executor's key (`central-answer-sig` of kind `key` for an opening, `archive-channel` for a part), and the device checks it against the executor its verified platform log and a central certificate confirm.
+- The parts are sealed and opened one at a time under the transfer's key (04-crypto.md §4.15f), at most 1 MiB of plaintext each, in order; the whole is checked against the descriptor after the last part, and an image archive is renamed to its final name only then, so a step never takes a partial archive.
+- Bounds as point 4: the head archive at most 512 MiB, the image archive at most the rule's `max_bytes` and of exactly the size and SHA-256 the device reported to the hub, one transfer per build, placement and direction at a time (a new opening replaces the older one).
+- It fails closed until provisioned: `channel_ready` is true only with `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` set and the TLS material loading, so an executor without them announces no `central.builds` and the hub orders nothing (point 9).
+- A device with a CI area announces `ci.central_build`; the hub places a build only for a root-signed rule and an executor that serves.
+- Not built: the archives of the handed-over sessions of section 4b (checkout, bundle, merge_base, commit snapshot, workspace listing, large results, the keeper's kinds); they take the same transport once the hand-over is built, and until then no session is handed over (section 4b point 1).
+
+**11. External image rules (amendment of 2026-12-18, pull request #1632).**
+
+- Some images are a third party's source built from a recipe of an own repository and consumed pinned by digest (the issue of the task: a server of a vendor's SDK at a fixed tag); a branch rule fits them neither in what it builds (the root `Dockerfile` of the head) nor in what it writes (a moving channel tag).
+- A build rule with `kind` `external` builds them; the branch rule stays unchanged and the default (a rule without `kind`).
+- Its fields: those of a branch rule without `tag`, plus `path` (the recipe directory with `Dockerfile` and `build.conf`), `sources` (the signed allowlist of the source git URLs), `fail_on` (the lowest severity of a scan finding that refuses the image, default `critical`) and `credentials` (where its credentials are read, below); 04-crypto.md §4.15i.
+- **Credentials** (the operator's credentials policy): the registry token and its account, the image signing key and the private key of the builds' App come only from the secrets socket of the central executor's own device.
+- That socket is DFX's per-device mechanism of the operator's per-device secrets repository (`secrets/README.md`): one age file per value, encrypted for exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`: `device.conf`, `recipient.txt`, `attestation/`).
+  A daemon of the device (on its Macs a launchd LaunchDaemon, `serve.sh`) decrypts them per connection and serves them as `NAME=value` lines on a Unix socket, plaintext only in memory.
+- The rule's `credentials` are `{source: "socket", app_id, token_host, registry_token, registry_username, signing_key, app_key}`: the source, the App's numeric ID, the registry's token host and the names of the four values on that socket; the rule names no value.
+- The executor reads them at each step from the socket of its setting `BUILD_CREDENTIALS_SOCKET` (unset by default) into memory only, never to disk, never into a log line (`agent_runner.central.credsocket`); the keys travel as the base64 of their PEM text in one line.
+- It refuses the step, fail closed and before anything is read, built or written:
+  - `credential_socket_unavailable`: the setting is unset, or the socket is missing, no socket, of another owner, open to group or others, in a directory others may write, does not answer completely in time or answers nothing;
+  - `credential_socket_invalid`: the answer is out of form, names a value twice, or a value is out of its form;
+  - `credential_missing`: a named value is missing or empty.
+- It never falls back to a central secret: no value of an external rule is ever held by the hub (not even sealed), the Vault or a GitHub secret, and the executor's central records refuse an external rule.
+- The hub needs no record for it either: an external rule's `app` and `registry` name the App's slug and the registry host, no central secret.
+  An executor announces `central.builds.socket` next to `central.builds` only while its socket is set and passes the checks above (`buildrun.socket_ready`); that announcement is the hub's one signal to start an external rule's `judge` there, while a branch rule still needs an executor that holds its two records.
+  Without such an executor the build waits with the reason `no_socket_executor`, shown once (`agent_hub.centralbuilds.store.executor_for`).
+- **Gap** (2026-12-18): the central executor's device, the hub host (D-538-2), has no entry `secrets/devices/<device>` in the operator's per-device secrets repository (no attested YubiKey recipient), no age ciphertexts of these four values and no secrets socket or daemon.
+  So nothing of an external rule can be built or published until an admin enrolls it (central-executor.md section 9a).
+- `build.conf` holds `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION` and `IMAGE`, read as text and never sourced.
+- Before the build the executor checks: `REPO` on the signed allowlist, `IMAGE` the rule's image, `TAG` resolving peeled to `COMMIT` on the source remote, every image the Dockerfile builds on or copies from pinned by `@sha256:` digest or an earlier stage, and every cargo build `--locked`.
+- It fetches the source at `COMMIT` anonymously, checks the checked-out commit, and sends the source and the recipe as the head archive.
+- The images a Dockerfile builds on or copies from are those of `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and the frontend BuildKit runs; any of them unpinned is `from_unpinned`.
+- The frontend is found as BuildKit v0.29.0 finds it (`parser.DetectSyntax`): after a leading BOM and a first `#!` line, a `syntax` directive with the prefix `#`, else `//`, else the `syntax` of a JSON object document.
+- A Dockerfile that is a JSON object, or has no `FROM`, is no recipe (`build_conf_invalid`).
+- Nor is one whose `escape` directive names another character than `\`, found wherever BuildKit reads directives (`#` or `//`, after a first `#!` line too): BuildKit would continue lines with it, and the checks join lines at `\` only.
+- The checks read the instructions as BuildKit v0.29.0's parser reads them (`external.instructions`, `builder_flags`).
+  Lines split at a line feed only, and every trailing carriage return is dropped before the continuation is looked for (`trimNewline`); a comment line or a line of space only inside a continuation is skipped; a `\` that is escaped itself is no continuation; the instruction word splits at `[\t\v\f\r ]`; each flag is read byte by byte with its quotes and escapes.
+  A differential test against the compiled parser found no image it reads that the checks miss.
+- `ONBUILD` (an instruction inside another) and a heredoc of `RUN`, `COPY` or `ADD` (lines that are no instructions) are no recipe either (`build_conf_invalid`).
+- The build VM, without any credential, builds `--file recipe/Dockerfile` on the source with `--platform linux/arm64` and the labels source, version and revision (`REPO`, `TAG`, `COMMIT`), and writes an SPDX SBOM (`syft`) and a vulnerability scan of it (`grype`), both pinned by version and SHA-256, into the OCI archive (`agent_runner.ci.build.external_command`).
+- The executor refuses, all fail closed: a configuration user that is not a numeric uid other than 0 with an optional numeric gid (`10001:10001`), so also every name, whose uid the image's own `/etc/passwd` decides; another architecture (`publish.check_archive`); a revision, version or source label other than the values; a missing SBOM or scan; a finding of `fail_on` or above.
+- It pushes by digest, signs the digest with the socket's signing key (an ECDSA P-256 key, the simple signing form `cosign verify --key` checks, `agent_runner.ci.signing`), reads the signature and the digest back and verifies them, and only then writes the revision tag `<TAG>-<sha8>-r<REVISION>`, never `latest` and never again with another digest (`revision_tag_bound`).
+- It reports the digest and the tag with `published`; the hub keeps them on the row, in the audit row `central_build.state` and in `published` of `GET /v1/platform/build-rules`, so a consumer pins exactly that digest and promotes it unchanged; nothing is built again per environment.
+- A head whose revision tag exists is `unchanged`: a recipe change builds only with a new `REVISION` (or `TAG` and `COMMIT`).
+- Residual (section 8): the SBOM and the scan come from the build VM on a runner device, whose host could forge them as it could forge the image itself; the signature names what the executor checked, not what a compromised device built.
+- Release order: the hub (migration `20261218133619_central_build_external`), the runner devices, the central executor; the operator's steps are central-executor.md sections 9 (step 6), 9a (the device's enrollment in the operator's per-device secrets repository) and 10, each with its way back.
 
 ### 5. Migration of existing data
 
@@ -1540,6 +1597,9 @@ path is removed only after every running session moved over by itself.
   - The executor's spool holds at most one head archive and one image archive per rule and removes them with the head's outcome (section 4c point 4); these files are code and images, no credential.
   - The key of the `github_app` record belongs to the builds' own App, whose only permissions are Contents read and Metadata read on the repositories of the build rules: whoever controls the executor or its host can read the code of those repositories with it, and nothing else - no branch, workflow, status or check run, so no forged `agent/approval`.
   - The App "agent CI" of the CI controller (ADR-871 §10, write on contents, workflows, actions, checks and pull requests) is not used by the builds, and its key never reaches the central executor through section 4c.
+  - Amended on 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the two points above hold for the builds' own App until the single-App work retires it.
+    After that the central executor holds a key of its own of "DFX Agent", the App "agent CI", and whoever controls the executor or its host can request tokens with every permission of that App, a forged `agent/approval` included.
+    The narrowing to Contents read and Metadata read is then the executor's own choice per token, and the remedy for a suspected host is revoking only its key on the App's page.
   - Whoever can push to a branch of a rule decides the image of DEV or STG, as today.
 - *Compromised central executor*: every credential of the platform and the session content of every organization with
   platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470

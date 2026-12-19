@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.merge_request.json",
+  "title": "audit detail pr.merge_request",
+  "description": "detail of audit rows with action pr.merge_request: one transition of a merge request (ADR-1660 sections 2 and 4): event names it, state is the request's state after it, reason why it was refused, requeued or ended, attempts its count of write attempts; the request is target_id (target_kind merge_request), whose record names the repository, number, base and head - no repository or branch name in the audit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "cancel",
+        "claimed",
+        "requeued",
+        "lease_expired",
+        "merged",
+        "refused",
+        "cancelled",
+        "failed"
+      ]
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "api",
+        "auto_merge",
+        "merge_order",
+        "coordinator"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "running",
+        "merged",
+        "refused",
+        "cancelled",
+        "failed"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z_]{1,40}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    }
+  },
+  "required": [
+    "event",
+    "origin",
+    "state",
+    "reason",
+    "attempts"
+  ],
+  "additionalProperties": false
+}

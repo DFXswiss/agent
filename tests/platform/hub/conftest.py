@@ -11,12 +11,14 @@ The app, key and client fixtures (HUB-02) follow the database fixtures.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import dataclasses
 import json
 import os
 import re
 import secrets
 import threading
+import time
 import uuid
 import warnings
 from collections import Counter
@@ -61,7 +63,10 @@ from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
+from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
+from tests.platform.hub import io_figures, statement_budget
+from tests.platform.hub.contract_checks import held
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -177,6 +182,52 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
 
 
+_IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
+_IO_DEADLINE = pytest.StashKey[float]()
+IO_TEARDOWN_SECONDS = io_figures.POLL_SECONDS + io_figures.SNAPSHOT_SECONDS + 10.0
+"""What the flush wait of a timing test's io figures leaves of its hard limit: the longest the wait runs past its end
+(one poll, `io_figures.SNAPSHOT_SECONDS`) and 10 s for the test's teardown."""
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
+    """A test marked `timing` keeps when its hard limit (pytest-timeout, `hard_limit` of `tests/platform/conftest.py`)
+    ends, less `IO_TEARDOWN_SECONDS`: the flush wait of its io figures starts no new reading after it, so the wait never
+    lets the signal fire inside `pytest_runtest_makereport`, where it would end the run without the test's report (a
+    call that fails in the last `IO_TEARDOWN_SECONDS` still takes its one reading, of at most
+    `io_figures.SNAPSHOT_SECONDS`, as before this wait)."""
+    limit = hard_limit(item)
+    if limit > 0 and item.get_closest_marker("timing") is not None:
+        item.stash[_IO_DEADLINE] = time.monotonic() + limit - IO_TEARDOWN_SECONDS
+    yield
+
+
+@pytest.fixture(autouse=True)
+def io_figures_of_a_timing_test(request: pytest.FixtureRequest) -> None:
+    """A test marked `timing` keeps the server's WAL, I/O and checkpoint counters at its start; its report carries
+    the figures of its measurement (`pytest_runtest_makereport` below, `tests/platform/hub/io_figures.py`). Every other
+    test reads nothing."""
+    if request.node.get_closest_marker("timing") is not None:
+        request.node.stash[_IO_STARTED] = io_figures.begin()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, None]:
+    """The report of a timing test's call carries the section `io figures` (pytest prints it with a failure), so a
+    slow call can be matched with a slow flush of the machine's disk; for a failed call its end waits until the server's
+    backends flushed their counters (`io_figures.report`), within the time left before its hard limit
+    (`pytest_runtest_protocol` above)."""
+    outcome = yield
+    if call.when != "call" or _IO_STARTED not in item.stash:
+        return
+    result = outcome.get_result()
+    deadline = item.stash.get(_IO_DEADLINE, None)
+    within = None if deadline is None else deadline - time.monotonic()
+    found = io_figures.report(item.stash[_IO_STARTED], failed=result.failed, within=within)
+    if found is not None:
+        result.sections.append(("io figures", found))
+
+
 @pytest.fixture(autouse=True)
 def every_write_audited() -> Iterator[None]:
     """ADR-063 section 1: a successful write whose route left no audit row of its own (outside
@@ -187,6 +238,18 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture
+def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
+    """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
+    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
+    test file (`statement_budget.TAKERS`)."""
+    item: pytest.Item = request.node
+    if not statement_budget.taker(item):
+        pytest.fail("slow_statements is only for the tests of the timing machinery (statement_budget.TAKERS)")
+    return item.stash[statement_budget.COLLECTOR]
 
 
 @pytest.fixture
@@ -686,6 +749,20 @@ def query_instance(schema: Mapping[str, Any], params: httpx.QueryParams) -> dict
 
 
 def check_contract_request(request: httpx.Request) -> None:
+    """Validate a request of an INDEX endpoint against its schema (at the end of an open block of
+    `tests.platform.hub.contract_checks.contracts_after`)."""
+    if not held(lambda: _check_request(request)):
+        _check_request(request)
+
+
+def check_contract_response(response: httpx.Response) -> None:
+    """Validate a response of an INDEX endpoint against its schema (at the end of an open block of
+    `tests.platform.hub.contract_checks.contracts_after`)."""
+    if not held(lambda: _check_response(response)):
+        _check_response(response)
+
+
+def _check_request(request: httpx.Request) -> None:
     """Validate a request of an INDEX endpoint against its schema."""
     endpoint = endpoint_of(request.method, request.url.path)
     if endpoint is None or not request.extensions.get("contract", True) or endpoint.row["request"] is None:
@@ -698,7 +775,7 @@ def check_contract_request(request: httpx.Request) -> None:
         registry.validate(rel, query_instance(registry.schemas[rel], request.url.params))
 
 
-def check_contract_response(response: httpx.Response) -> None:
+def _check_response(response: httpx.Response) -> None:
     """Validate a response of an INDEX endpoint against its schema (errors against the error body)."""
     request = response.request
     endpoint = endpoint_of(request.method, request.url.path)
@@ -861,9 +938,53 @@ def start_hub(
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     app = create_app(config, pool=pool, clock=clock, **options)
-    with TestClient(app, base_url=config.public.origin) as base:
+    with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
         base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
         yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+
+
+class _Inline:
+    """The notification worker of `agent_hub.models.pending` in a test: a queued drain runs at once, on the thread
+    that sent the signal, with the test hub's context - after the commit of the call that left the open rows, as the
+    worker runs it, so the call's caller reads the decisions when the call returned."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    def queue(self, work: Callable[[Any], None]) -> None:
+        work(self.context)
+
+
+@contextlib.contextmanager
+def inline_decisions(context: Any) -> Iterator[None]:
+    """Decide the open rows of `hub.access_pending` right after each call in the test's thread (`_Inline`), unless a
+    test binds the real notification worker (`real_decisions`, the timing tests: every statement of the worker is
+    measured there on its own thread)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the module's worker, swapped for the test
+    setattr(pending, "worker", _Inline(context))  # noqa: B010
+    try:
+        yield
+    finally:
+        setattr(pending, "worker", kept)  # noqa: B010
+
+
+@contextlib.contextmanager
+def real_decisions(context: Any) -> Iterator[None]:
+    """The real notification worker for `access.pending`, bound to `context` and drained at the end (`signals.wait`)."""
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.notifications import signals as worker  # noqa: PLC0415 - imported with the app's areas
+
+    kept = getattr(pending, "worker")  # noqa: B009 - the inline worker of `inline_decisions`
+    setattr(pending, "worker", worker)  # noqa: B010
+    worker.bind(context)
+    try:
+        yield
+    finally:
+        worker.wait()
+        worker.bind(None)
+        setattr(pending, "worker", kept)  # noqa: B010
 
 
 @pytest.fixture

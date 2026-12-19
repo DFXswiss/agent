@@ -6,13 +6,19 @@ agent" of the overview of the open tasks) and the overview filter and counters o
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention.derive import CATEGORIES, WORK_STATES, work_state_of
+from agent_hub.attention.read import work_state_clause
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import read
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
@@ -407,9 +413,22 @@ def test_the_dashboard_counters(desk: Desk) -> None:
             "todo": 1,
             "working": 1,
         },
+        # the task states of DFX Work (DFX-WORK-STATES): the same open tasks, and the completed one closed today
+        "by_work_state": {"merge": 0, "waiting": 1, "working": 1, "noagent": 1, "done": 1},
+        "done_today": 1,
         "total": 4,
     }
     assert counted("situation=person")["total"] == 1
+    # the task states ignore the overview and the situation, as the situations do, and follow the other filters
+    assert counted("situation=person")["by_work_state"] == everything["by_work_state"]
+    assert counted("urgency=urgent")["by_work_state"] == {
+        "merge": 0,
+        "waiting": 0,
+        "working": 0,
+        "noagent": 1,
+        "done": 0,
+    }
+    assert counted("state=closed")["by_work_state"] == {"merge": 0, "waiting": 0, "working": 0, "noagent": 0, "done": 1}
     assert counted("situation=todo")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
@@ -452,6 +471,158 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         response = desk.scene.reader.browser.get(f"{base}?{query}", extensions={"contract": False})
         assert response.status_code == 400, query
         assert response.json()["detail"]["pointers"] == [pointer]
+
+
+def test_finished_today_counts_the_closes_of_the_readers_day(desk: Desk) -> None:
+    """DFX-WORK-STATES: `done_today` is the part of `done` closed at or after the start of the reader's day (UTC
+    without `tz`); a task closed the day before is still `done`, not of today."""
+    found = _dashboard(desk)
+    base = f"/v1/orgs/{desk.org}/tasks/counts"
+
+    def counted(path: str = base) -> dict[str, Any]:
+        response = desk.scene.reader.browser.get(path)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    for path in (base, "/v1/me/tasks/counts"):
+        today = counted(path)
+        assert (today["by_work_state"]["done"], today["done_today"]) == (1, 1), path
+    # the close of a closed task is its record's `since`: a day earlier it is no close of today
+    desk.execute("UPDATE hub.task_attention SET since = since - interval '1 day' WHERE task_id = %s", found["done"])
+    for path in (base, "/v1/me/tasks/counts"):
+        earlier = counted(path)
+        assert (earlier["by_work_state"]["done"], earlier["done_today"]) == (1, 0), path
+
+
+def test_the_list_of_finished_today_holds_the_tasks_done_today_counts(desk: Desk) -> None:
+    """DFX-WORK-STATES: `done_today=<zone>` keeps in the list exactly the tasks `done_today` counts for a counters
+    request in the same zone (`UTC`: one without `tz`), with the other filters; a close of the day before is in none;
+    a value that is no zone is refused at `/done_today`."""
+    found = _dashboard(desk)
+    reader = desk.scene.reader.browser
+    counts = f"/v1/orgs/{desk.org}/tasks/counts"
+
+    def listed(query: str) -> set[str]:
+        response = reader.get(f"/v1/workgroups/{desk.wg}/tasks?{query}")
+        assert response.status_code == 200, response.text
+        return {row["task_id"] for row in response.json()["tasks"]}
+
+    def counted(query: str = "") -> int:
+        response = reader.get(f"{counts}?{query}" if query else counts)
+        assert response.status_code == 200, response.text
+        return int(response.json()["done_today"])
+
+    assert listed("done_today=UTC") == {found["done"]}
+    assert counted() == 1
+    # the reader's day of another zone: the list holds as many as the counters of that zone count, whatever the time
+    for zone in ("Europe/Zurich", "Pacific/Kiritimati", "Pacific/Pago_Pago"):
+        assert len(listed(f"done_today={zone}")) == counted(f"tz={zone}"), zone
+        assert listed(f"done_today={zone}") <= {found["done"]}, zone
+    # the other filters still apply
+    assert listed("done_today=UTC&work_state=waiting") == set()
+    assert listed("done_today=UTC&urgency=urgent") == set()
+    # the close is the record's `since`: a day earlier it is no close of today
+    desk.execute("UPDATE hub.task_attention SET since = since - interval '1 day' WHERE task_id = %s", found["done"])
+    assert (listed("done_today=UTC"), counted()) == (set(), 0)
+    assert listed("work_state=done") == {found["done"]}
+    for value in ("1", "utc", "localtime", "Europe/Nowhere"):
+        response = reader.get(f"/v1/workgroups/{desk.wg}/tasks?done_today={value}", extensions={"contract": False})
+        assert response.status_code == 400, value
+        assert response.json()["detail"]["pointers"] == ["/done_today"], value
+
+
+@switched_off
+def test_finished_today_is_a_parameter_also_without_work_management(desk: Desk) -> None:
+    """DFX-WORK-STATES: the counters count `done_today` also while `work_management` is off (in UTC), so the list
+    takes `done_today` then too - the zone is its value, never the gated `tz`."""
+    found = _dashboard(desk)
+    response = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks?done_today=UTC")
+    assert response.status_code == 200, response.text
+    assert [row["task_id"] for row in response.json()["tasks"]] == [found["done"]]
+
+
+def _relations(node: dict[str, Any], init: bool = False) -> list[tuple[str, bool]]:
+    """Every relation a plan node and its children scan, with whether an `InitPlan` above it computes it once."""
+    inside = init or node.get("Parent Relationship") == "InitPlan"
+    found = [(str(node["Relation Name"]), inside)] if "Relation Name" in node else []
+    return found + [item for child in node.get("Plans", []) for item in _relations(child, inside)]
+
+
+def test_finished_today_reads_the_ids_once_also_in_the_generic_plan(desk: Desk) -> None:
+    """ADR-1191 (inventory M56): from the sixth request on a connection psycopg prepares the list's statement and
+    PostgreSQL may run its generic plan, which knows no instant. `done_today` reads the IDs of the workgroup's closed
+    tasks once, as one value of the statement (an `InitPlan`), so that plan never probes the record of each task of the
+    workgroup; the same statement holds the same tasks."""
+    found = _dashboard(desk)
+    wg = UUID(desk.wg)
+    since = desk.hub.clock() - timedelta(days=1)
+    more, values = read.TicketFilter(closed_since=since).clauses(wg)
+    statement = f"SELECT t.id FROM hub.task t WHERE t.wg_id = %s AND {' AND '.join(more)} ORDER BY t.created_at DESC"
+    numbered = statement
+    for number in range(1, statement.count("%s") + 1):
+        numbered = numbered.replace("%s", f"${number}", 1)
+    with desk.hub.pool.connection() as connection:
+        ((explained,),) = connection.execute(f"EXPLAIN (GENERIC_PLAN, FORMAT JSON) {numbered}").fetchall()
+        plan = json.loads(explained) if isinstance(explained, str) else explained
+        rows = [str(row[0]) for row in connection.execute(statement, [wg, *values]).fetchall()]
+    scanned = _relations(plan[0]["Plan"])
+    assert ("task_attention", True) in scanned, scanned
+    assert ("task_attention", False) not in scanned, scanned
+    assert rows == [found["done"]]
+
+
+def test_the_filter_of_a_task_state_holds_the_records_the_state_names(desk: Desk) -> None:
+    """DFX-WORK-STATES: the condition of each task state holds exactly the records `work_state_of` gives that state,
+    for every reason of every category and the closed task."""
+    with desk.hub.pool.connection() as connection:
+        for category, (_order, reasons) in CATEGORIES.items():
+            for reason in reasons:
+                for state in WORK_STATES:
+                    clause, values = work_state_clause(state)
+                    found = connection.execute(
+                        f"SELECT {clause} FROM (VALUES (%s::text, %s::text)) AS a(category, reason)",
+                        [*values, category, reason],
+                    ).fetchone()
+                    assert found is not None
+                    assert found[0] is (work_state_of(category, reason) == state), (category, reason, state)
+
+
+def test_the_list_and_the_counters_of_a_task_state_hold_the_same_tasks(desk: Desk) -> None:
+    """DFX-WORK-STATES: `work_state` keeps in the list exactly the tasks `by_work_state` counts for that state; the
+    counters take it as a filter of every counter but the overviews, situations and states; another value is refused."""
+    found = _dashboard(desk)
+    counts = f"/v1/orgs/{desk.org}/tasks/counts"
+    reader = desk.scene.reader.browser
+
+    def listed(state: str) -> set[str]:
+        response = reader.get(f"/v1/workgroups/{desk.wg}/tasks?work_state={state}")
+        assert response.status_code == 200, response.text
+        return {row["task_id"] for row in response.json()["tasks"]}
+
+    everything = reader.get(counts).json()
+    expected = {
+        "merge": set(),
+        "waiting": {found["mine"]},
+        "working": {found["agent"]},
+        "noagent": {found["urgent"]},
+        "done": {found["done"]},
+    }
+    for state, tasks in expected.items():
+        assert listed(state) == tasks, state
+        assert everything["by_work_state"][state] == len(tasks), state
+        narrowed = reader.get(f"{counts}?work_state={state}").json()
+        assert narrowed["total"] == len(tasks), state
+        assert (narrowed["by_work_state"], narrowed["by_situation"]) == (
+            everything["by_work_state"],
+            everything["by_situation"],
+        )
+        across = reader.get(f"/v1/me/tasks/counts?work_state={state}").json()
+        assert across["total"] == len(tasks), state
+    assert reader.get(f"{counts}?work_state=done&urgency=urgent").json()["total"] == 0
+    for path in (counts, f"/v1/workgroups/{desk.wg}/tasks", "/v1/me/tasks/counts"):
+        response = reader.get(f"{path}?work_state=no_agent", extensions={"contract": False})
+        assert response.status_code == 400, path
+        assert response.json()["detail"]["pointers"] == ["/work_state"]
 
 
 def test_the_list_by_urgency(desk: Desk) -> None:

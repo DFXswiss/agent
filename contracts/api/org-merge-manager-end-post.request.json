@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-manager-end-post.request.json",
+  "title": "POST /v1/orgs/{org}/merge-managers/{manager}/end request",
+  "description": "POST /v1/orgs/{org}/merge-managers/{manager}/end carries no body (ADR-1660, owner decision of 2026-12-18): an admin of the organization ends the merge manager, never a session; the manager loses the right at once, an ended manager stays ended, and the grants the manager set stay as they are.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

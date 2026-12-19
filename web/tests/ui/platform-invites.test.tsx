@@ -117,11 +117,11 @@ describe('platform invitations', () => {
     expect(used).toHaveTextContent('Used');
     expect(used).not.toHaveTextContent('Passkey registered');
     expect(revoked).toHaveTextContent('Revoked');
-    expect(screen.getAllByTestId('platform-invites.item.revoke')).toHaveLength(1);
+    // the state as a ring and its word; only an open invitation has a menu, with "Revoke"
+    expect(within(used!).getByTestId('platform-invites.item.state')).toHaveAttribute('data-tone', 'good');
+    expect(screen.getAllByTestId('platform-invites.item.menu.more')).toHaveLength(1);
     expect(screen.getAllByTestId('platform-invites.item').at(-1)).toHaveTextContent('Passkey registered');
-    fireEvent.click(screen.getByTestId('platform-invites.open'));
-    fireEvent.click(screen.getByTestId('platform-invites.cancel'));
-    fireEvent.click(screen.getByTestId('platform-invites.open'));
+    // the form card stands on the page (the prototype's), with the default validity
     expect(screen.getByTestId('platform-invites.expiry')).toHaveValue('72');
     fireEvent.change(screen.getByTestId('platform-invites.expiry'), { target: { value: '168' } });
     fireEvent.click(screen.getByTestId('platform-invites.submit'));
@@ -152,7 +152,8 @@ describe('platform invitations', () => {
     expect(screen.queryByTestId('platform-invites.code')).toBeNull();
     // revoke the open invitation of the list ("registered" stays revocable until it is used)
     const registered = screen.getAllByTestId('platform-invites.item').at(-1)!;
-    fireEvent.click(within(registered).getByTestId('platform-invites.item.revoke'));
+    fireEvent.click(within(registered).getByTestId('platform-invites.item.menu.more'));
+    fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
       expect(screen.getAllByTestId('platform-invites.item').at(-1)).toHaveAttribute('data-state', 'revoked'),
     );
@@ -173,8 +174,8 @@ describe('platform invitations', () => {
       throw new HubError('invite_consumed', 409);
     });
     mount(other, at, '/platform/invites');
-    const revoke = await screen.findByTestId('platform-invites.item.revoke');
-    fireEvent.click(revoke);
+    fireEvent.click(await screen.findByTestId('platform-invites.item.menu.more'));
+    fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
       expect(screen.getAllByTestId('platform-invites.list.error').at(-1)).toHaveAttribute(
         'data-code',
@@ -206,6 +207,7 @@ describe('platform invitations', () => {
     expect(screen.queryByTestId('platform-invites.rows.load-more')).toBeNull();
     // a revocation reads both loaded pages again
     older = 'c';
+    fireEvent.click(screen.getByTestId('platform-invites.item.menu.more'));
     fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
       expect(screen.getAllByTestId('platform-invites.item').map((node) => node.dataset.invite)).toEqual(['a', 'c']),

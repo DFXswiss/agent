@@ -5,7 +5,7 @@
 // entry is shown.
 import { useCallback, useEffect, useState } from 'react';
 import type { DeviceInfo, DeviceKeys } from '../../../../core/persist/device-key';
-import { formatEventTime } from '../../../../core/i18n';
+import { formatClock } from '../../../../core/i18n';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -63,8 +63,8 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
   };
 
   return (
-    <div className="flex flex-col gap-3" data-testid="passkeys.browser" data-state={state.step}>
-      <h3 className="text-lg font-semibold">{t('passkeys.browser.title')}</h3>
+    <div className="flex flex-col gap-4" data-testid="passkeys.browser" data-state={state.step}>
+      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.browser.title')}</h3>
       {state.step === 'failed' && (
         <p role="alert" data-testid="passkeys.browser.failed">
           {t('passkeys.browser.failed')}
@@ -74,7 +74,7 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
         <>
           <p data-testid="passkeys.browser.remembered">
             {t('passkeys.browser.remembered', {
-              time: formatEventTime(state.info.createdAt, {
+              time: formatClock(state.info.createdAt, {
                 locale,
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                 now,

@@ -137,5 +137,11 @@
   "reveal.value": "The value {field}",
   "reveal.show": "Show",
   "reveal.hide": "Hide",
-  "reveal.failed": "The value could not be shown: {reason}"
+  "reveal.failed": "The value could not be shown: {reason}",
+  "action.details": "Details",
+  "details.close": "Close",
+  "revoked-count": "{count} revoked",
+  "col.item": "Item",
+  "col.kind": "Kind",
+  "col.purpose": "Purpose"
 }

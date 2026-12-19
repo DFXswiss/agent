@@ -22,7 +22,6 @@ const row = async (page: Page, code: string) =>
   page.locator(`[data-testid="platform-invites.item"][data-invite="${await inviteId(parseCode(code))}"]`);
 
 async function createInvitation(page: Page, hours?: string): Promise<{ code: string; link: string }> {
-  await page.getByTestId('platform-invites.open').click();
   await expect(page.getByTestId('platform-invites.expiry')).toHaveValue('72');
   if (hours !== undefined) await page.getByTestId('platform-invites.expiry').selectOption(hours);
   await page.getByTestId('platform-invites.submit').click();
@@ -89,7 +88,8 @@ test('an inviter creates a platform invitation that brings a new customer into a
   await page.getByTestId('platform-invites.done').click();
   const open = await row(page, second.code);
   await expect(open).toHaveAttribute('data-state', 'open');
-  await open.getByTestId('platform-invites.item.revoke').click();
+  await open.getByTestId('platform-invites.item.menu.more').click();
+  await page.getByTestId('platform-invites.item.revoke').click();
   await expect(open).toHaveAttribute('data-state', 'revoked');
   const late = await context.newPage();
   await late.goto(new URL(second.link).pathname + new URL(second.link).hash);

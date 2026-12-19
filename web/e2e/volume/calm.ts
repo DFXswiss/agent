@@ -46,12 +46,17 @@ export const CALM: Readonly<
   phone: { width: 390, height: 844, max: 2532 },
 };
 /** The landing pages that may be taller than C2 allows, each with the decision that accepts it; every other criterion
- *  still applies to them. */
+ *  still applies to them. A key is the view id the volume spec measures: a registered route, or a registered route
+ *  with the feature switch it is measured under (`route:/o/:org (start_net_free)`), so the exception reaches exactly
+ *  the page its decision names. */
 export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
-  // the hubs of the volume suite have every feature on, so the start page shows the device capacity below the
-  // subscriptions' chart in both of its specs (the situation view stays short without it)
-  'route:/o/:org':
+  // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
+  // this id). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
+  // 1 (its charts open) below the cards of Home. The view `route:/o/:org` is measured with `start_net_free` off: it is
+  // Home (`HomeScreen`) without the devices, and C2 applies to it. The sub-page of the situations
+  // (`route:/o/:org/situation`) is a full list (`FullListPage`, C4), which C2 and C3 do not judge.
+  'route:/o/:org (start_net_free)':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
 };
 /** The most rows a list of a landing page shows (C3). */

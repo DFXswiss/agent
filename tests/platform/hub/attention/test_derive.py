@@ -436,9 +436,46 @@ def test_a_main_session_held_by_the_urgency_rule() -> None:
         "since_kind": "paused",
         "overview": "no_agent",
         "situation": "paused",
+        "work_state": "noagent",
         "next_action": "urgency",
         "waits_for": str(MAIN),
     }
+
+
+WORK_BY_SITUATION = {
+    "answer": "waiting",
+    "person": "waiting",
+    "merge": "merge",
+    "decision": "waiting",
+    "stuck": "noagent",
+    "paused": "noagent",
+    "result": "noagent",
+    "todo": "noagent",
+    "working": "working",
+}
+
+
+def test_every_record_lies_in_exactly_one_task_state_of_dfx_work() -> None:
+    """DFX-WORK-STATES: `merge` is the situation `merge`, `waiting`, `working` and `noagent` the rest of their overview,
+    `done` the closed task - every reason of every category in exactly one state, in the design's order."""
+    assert derive.WORK_STATES == ("merge", "waiting", "working", "noagent", "done")
+    contract = CONTRACTS / "api" / "objects.json"
+    row = json.loads(contract.read_text(encoding="utf-8"))["$defs"]["attention_row"]["properties"]["work_state"]
+    assert tuple(row["anyOf"][0]["enum"]) == derive.WORK_STATES
+    for category, (_order, reasons) in derive.CATEGORIES.items():
+        for reason in reasons:
+            found = derive.work_state_of(category, reason)
+            situation = derive.situation_of(category, reason)
+            expected = "done" if situation is None else WORK_BY_SITUATION[situation]
+            assert found == expected, (category, reason)
+            assert derive.served(category, reason, owner=MAIN, ref_id=None)["work_state"] == found
+    assert derive.work_state_of("done", "closed") == "done"
+    assert derive.work_state_of("needs_decision", "merge") == "merge"
+    assert derive.work_state_of("needs_decision", "question") == "waiting"
+    assert derive.work_state_of("working", "queued") == "working"
+    assert derive.work_state_of("done", "unstarted") == "noagent"
+    assert derive.work_state_of("unknown", "x") is None
+    assert set(WORK_BY_SITUATION) == set(derive.SITUATIONS)
 
 
 def test_an_operation_waiting_for_the_github_quota() -> None:

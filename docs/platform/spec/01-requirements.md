@@ -1807,7 +1807,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-88](../KONZEPT.md#e-88)
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
   - Status: offen
-  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, decisions D-2 to D-7 taken by the orchestrator on 2026-12-15 under the owner's mandate, decision D-1 open for the owner); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
+  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, decisions D-2 to D-7 taken by the orchestrator on 2026-12-15 under the owner's mandate, decision D-1 decided by the owner on 2026-12-18 for the merge, ADR-1660, and open for checks, statuses and actions);
+    [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
 - ID: E-89
   - Ref: [E-89](../KONZEPT.md#e-89)
   - Rule (short): A device whose running runner is below the runner version the hub release expects, or names none, gets no new work from the hub (sessions, moves, subagents, handed operations); running work goes on, other work waits `device_outdated` and is never placed on the old device, and the device lists show `below_minimum_version` with both versions.
@@ -1818,6 +1819,17 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Four separate environments: the session (control), the Ubuntu development VM of `workvm_exec` (1 core without a size), short-lived test VMs of `test.run` for every agent test of a private repository, and independent CI; a `workvm_exec` of a test program the hub names is refused and names `test.run`.
   - Status: gebaut
   - Where: [ADR-1594](../adr/1594-agent-tests-run-in-test-vms.md): `agent_hub.sessions.test_rule`, device-state field `test_rule`, `agent_runner.workvm.test_rule`, `WorkVms._test_vm_only`, `images/harness/RULES.md`; switch `tests_in_run_vm` (`src/agent_hub/features.json`)
+- ID: E-91
+  - Ref: [E-91](../KONZEPT.md#e-91)
+  - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+  - Status: offen
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-92
+  - Ref: [E-92](../KONZEPT.md#e-92)
+  - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
+    no shared host path, implicit access, runner-local state, location or local credential; the same workspace with uncommitted changes, exactly once, no code copy at the hub.
+  - Status: offen
+  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V9 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

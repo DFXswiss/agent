@@ -23,10 +23,10 @@ import type { RowProps } from '../../lists/WindowedList';
 import { NO_REFS, readError, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
 const CHOICE =
-  'min-h-11 rounded border border-gray-300 px-3 text-left text-sm aria-pressed:border-blue-700 aria-pressed:bg-blue-50 disabled:opacity-50';
+  'min-h-11 rounded border border-gray-300 px-4 text-left text-sm aria-pressed:border-blue-700 aria-pressed:bg-blue-50 disabled:opacity-50';
 
 /** One saved view to choose (a row of the `Picker`). */
 interface Choice {
@@ -249,7 +249,7 @@ export function ViewsBar({
                 <span className="text-sm">{t('ticketing.views.delete.confirm', { name: chosen.name })}</span>
                 <button
                   type="button"
-                  className="min-h-11 rounded bg-red-700 px-3 text-sm text-white disabled:opacity-50"
+                  className="min-h-11 rounded bg-red-700 px-4 text-sm text-white disabled:opacity-50"
                   disabled={blocked}
                   onClick={async () => {
                     if (await run(() => deleteView(app.tasks, org, chosen))) {

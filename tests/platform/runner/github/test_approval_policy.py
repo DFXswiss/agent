@@ -46,11 +46,17 @@ def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
         places[match["environment"]] = (number, match)
         number += 1
     assert set(places) == set(policy.ENVIRONMENTS)
+    real = policy.real_repositories(shipped_policy.repositories)
     for environment, (number, match) in places.items():
         flipped = list(lines)
         value = "false" if match["value"] == "true" else "true"
         flipped[number] = lines[number][: match.start("value")] + value + lines[number][match.end("value") :]
         assert sum(a != b for a, b in zip(lines, flipped, strict=True)) == 1
+        if value == "true" and environment != policy.PRODUCTION and real:
+            # a non-production switch is never turned on against real DFX repositories (owner rule of 2026-12-19)
+            with pytest.raises(policy.PolicyInvalid, match=f"environments.{environment} must be false"):
+                policy.parse(json.loads("\n".join(flipped)))
+            continue
         found = policy.parse(json.loads("\n".join(flipped)))
         for name in policy.ENVIRONMENTS:
             expected = shipped_policy.enabled(name)
@@ -58,20 +64,70 @@ def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
         assert found.rule == shipped_policy.rule
 
 
+SYNTHETIC = ["example-org/*"]
+"""Repositories of the test's own: a synthetic fixture owner, never a real DFX repository."""
+
+
+def synthetic(switches: dict[str, bool]) -> dict[str, Any]:
+    """The shipped policy with switches of the test's own, serving only `SYNTHETIC` repositories."""
+    data = change(["environments"], switches)
+    data["repositories"] = list(SYNTHETIC)
+    return data
+
+
 @pytest.mark.parametrize("environment", policy.ENVIRONMENTS)
 def test_the_switch_of_an_environment_turns_the_gate_on_there_alone(environment: str) -> None:
-    """The mechanism of the switch, with switches of the test's own."""
-    alone = policy.parse(change(["environments"], {name: name == environment for name in policy.ENVIRONMENTS}))
+    """The mechanism of the switch, with switches and synthetic repositories of the test's own."""
+    alone = policy.parse(synthetic({name: name == environment for name in policy.ENVIRONMENTS}))
     assert [alone.enabled(name) for name in policy.ENVIRONMENTS] == [
         name == environment for name in policy.ENVIRONMENTS
     ]
-    others = policy.parse(change(["environments"], {name: name != environment for name in policy.ENVIRONMENTS}))
+    others = policy.parse(synthetic({name: name != environment for name in policy.ENVIRONMENTS}))
     assert [others.enabled(name) for name in policy.ENVIRONMENTS] == [
         name != environment for name in policy.ENVIRONMENTS
     ]
-    everywhere = policy.parse(change(["environments"], dict.fromkeys(policy.ENVIRONMENTS, True)))
+    everywhere = policy.parse(synthetic(dict.fromkeys(policy.ENVIRONMENTS, True)))
     assert everywhere.enabled(None) is False  # a device outside the three environments never runs the gate
     assert everywhere.enabled("local") is False
+
+
+@pytest.mark.parametrize("environment", ["dev", "stg"])
+@pytest.mark.parametrize("repositories", [["DFXswiss/*"], ["dfxswiss/agent"], ["example-org/*", "DFXSWISS/app"]])
+def test_a_non_production_switch_is_refused_against_real_dfx_repositories(
+    environment: str, repositories: list[str]
+) -> None:
+    """Owner rule of 2026-12-19: DEV and STG never reach a real DFX repository, so no policy edit can switch their gate
+    on while `repositories` names one; production alone may serve them."""
+    outside = change(["environments"], {name: name == environment for name in policy.ENVIRONMENTS})
+    outside["repositories"] = repositories
+    with pytest.raises(policy.PolicyInvalid, match=f"environments.{environment} must be false"):
+        policy.parse(outside)
+    production = change(["environments"], {name: name == policy.PRODUCTION for name in policy.ENVIRONMENTS})
+    production["repositories"] = repositories
+    assert policy.parse(production).enabled(policy.PRODUCTION) is True
+
+
+@pytest.mark.parametrize("environment", ["dev", "stg"])
+def test_a_policy_built_without_parse_never_runs_outside_production_against_real_repositories(
+    environment: str,
+) -> None:
+    """`Policy.enabled` holds the same rule for a policy that did not come through `parse`."""
+    built = replace(
+        policy.load(),
+        environments=dict.fromkeys(policy.ENVIRONMENTS, True),
+        repositories=("DFXswiss/*",),
+    )
+    assert built.enabled(environment) is False
+    assert built.enabled(policy.PRODUCTION) is True
+    assert replace(built, repositories=tuple(SYNTHETIC)).enabled(environment) is True
+
+
+def test_the_shipped_policy_serves_real_repositories_so_it_loads_only_with_non_production_off() -> None:
+    """The shipped file (owner rule of 2026-12-19): it serves real DFX repositories, and it loads, so the parser has
+    found DEV and STG switched off (`test_a_non_production_switch_is_refused_against_real_dfx_repositories`); the form
+    test shows that switching either on is refused. No switch value is read here (`test_feature_switch_pins.py`), and
+    production's switch is the owner's separate step."""
+    assert policy.real_repositories(policy.load().repositories) == ("DFXswiss/*",)
 
 
 def test_the_shipped_policy_serves_dfx_by_the_release_rule() -> None:
@@ -96,7 +152,9 @@ def test_the_shipped_policy_serves_dfx_by_the_release_rule() -> None:
     assert develop is not None
     assert develop.reviews == "a38"
     assert rule.checks_for("staging") == ("A38 / report (staging)",)
-    assert rule.release_held_runs is False  # off until the guards stop approving (ADR-871 section 8)
+    # on since the hub-only merge of 2026-12-18; the gate releases only where `a38.guard_removed` names the repository
+    # (`approval_gate.judge`), so a guard that still approves never gets a second approver
+    assert rule.release_held_runs is True
     assert rule.never_release == frozenset()
     assert (rule.waiver_prefix, rule.waiver_accounts) == ("ohne review 2:", frozenset())
 
@@ -147,7 +205,7 @@ def change(path: list[Any], value: Any) -> dict[str, Any]:
         (["required_checks"], ["bad\ncheck"], "out of form"),
         (["a38"], DELETE, "misses keys"),
         (["a38", "inline"], "DFXswiss/*", "a38.inline"),
-        (["a38", "guard_removed"], ["DFXswiss/app"], "left unjudged"),
+        (["a38", "guard_removed"], ["DFXswiss/other"], "left unjudged"),
         (["a38", "accounts"], [], "a38.accounts"),
         (["a38", "accounts"], ["not a login!"], "out of form"),
         (["bases"], {}, "non-empty"),
@@ -173,9 +231,11 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 
 
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
-    assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge the adopters
-    # shipped: this repository is in phase 3 (ADR-871 section 7): the gate judges A38 alone, no guard status required
-    assert policy.load().a38_for("DFXswiss/agent") == (True, True)
+    # shipped: this repository and the six whose guard the owner retired on 2026-12-18 are in phase 3 (ADR-871
+    # section 7): the gate judges A38 alone, no guard status required; any other repository keeps its guard
+    for repo in ("agent", "app", "backend", "front-api", "wallet-api", "packages", "docs"):
+        assert policy.load().a38_for(f"DFXswiss/{repo}") == (True, True)
+    assert policy.load().a38_for("DFXswiss/other") == (False, False)
     accounts = ["github-actions[bot]"]
     data = change(
         ["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"], "accounts": accounts}

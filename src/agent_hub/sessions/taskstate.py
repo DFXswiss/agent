@@ -26,7 +26,7 @@ system's (`complete_if_done`): the global audit lock serialises these writers, s
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -119,11 +119,20 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
     lock never conflicts with the `FOR KEY SHARE` a foreign key's check takes on the row - every insert of a row that
     names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
     writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
-    found = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
+    return lock_tasks_sent(connection, task_ids, key=key)()
+
+
+def lock_tasks_sent(
+    connection: Connection, task_ids: Sequence[UUID], *, key: bool = False
+) -> Callable[[], dict[UUID, TaskRow]]:
+    """`lock_tasks` with its statement sent now and its answer read by the returned function. The server runs the
+    statements of a pipeline in the order they were sent, so a read sent after this one runs with the rows locked: in
+    the pipeline of a report (`agent_hub.tasks.completion.report`) the lock and the reads under it cost one wait."""
+    sent = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {KEY_LOCK if key else ROW_LOCK}",
         (list(task_ids),),
-    ).fetchall()
-    return {row[0]: _task(row) for row in found}
+    )
+    return lambda: {row[0]: _task(row) for row in sent.fetchall()}
 
 
 def audit(
@@ -221,7 +230,7 @@ def _write_states(
     touched = ", last_activity_at = %s" if activity else ""
     connection.execute(
         "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        f"{touched} WHERE id = ANY(%s::uuid[])",
+        f"{touched} WHERE id = ANY(%b::uuid[])",
         (
             state,
             reason,
@@ -235,7 +244,7 @@ def _write_states(
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) SELECT k.id,"
         " (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.task_transition t WHERE t.task_id = k.id), %s, %s, %s, %s"
-        " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
+        " FROM unnest(%b::uuid[]) WITH ORDINALITY AS k(id, n) ORDER BY k.n",
         (state, reason, now, actor.id, ids),
     )
     for task in tasks:

@@ -315,9 +315,14 @@ describe('the model on the tab Details', () => {
   }
 
   const chosen = () => screen.getByTestId('task.model.chosen');
+  const OTHER = '0190f000-0000-7000-8000-0000000000c9';
 
   it("shows the task's model with the hub's label, and the session's model only in the head of the conversation", async () => {
-    await details({ task: { model_id: 'claude-opus-5-5' }, session: { model_id: 'claude-fable-5-2' } });
+    // a writer who is not the task's owner reads the model as its label and value
+    await details({
+      task: { owner_id: OTHER, model_id: 'claude-opus-5-5' },
+      session: { model_id: 'claude-fable-5-2' },
+    });
     const section = screen.getByTestId('task.model');
     expect(section).toHaveAccessibleName('Model');
     await waitFor(() => expect(chosen()).toHaveTextContent('Opus 5.5'));
@@ -329,19 +334,25 @@ describe('the model on the tab Details', () => {
       within(section)
         .getAllByRole('term')
         .map((node) => node.textContent),
-    ).toEqual(['Model of the task']);
+    ).toEqual(['Model']);
     // shown once on the page
     expect(screen.getAllByTestId('task.model')).toHaveLength(1);
   });
 
   it('says why a chosen model is not offered now, and names models the list does not know', async () => {
+    // the owner's select says it below itself
     await details({ task: { model_id: 'claude-fable-5-2' }, session: { model_id: 'claude-opus-4-8' } });
+    expect(await screen.findByTestId('task.model.select')).toHaveValue('claude-fable-5-2');
+    expect(screen.getByTestId('task.model.select.wait')).toHaveTextContent(clock(UNTIL));
+    cleanup();
+    // the owner of a closed task reads it beside the model
+    await details({ task: { model_id: 'claude-fable-5-2', state: 'closed', closed_at: '2026-11-21T13:00:00.000Z' } });
     await waitFor(() =>
       expect(screen.getByTestId('task.model.chosen.reason')).toHaveTextContent(`quota used up until ${clock(UNTIL)}`),
     );
     cleanup();
     await details({
-      task: { model_id: 'gpt-x' },
+      task: { owner_id: OTHER, model_id: 'gpt-x' },
       session: null,
       models: () => Promise.reject(new HubError('unavailable', 503)),
     });
@@ -350,65 +361,54 @@ describe('the model on the tab Details', () => {
   });
 
   it('says "Default (settings)" for a task without a model of its own', async () => {
-    await details({ task: { main_session_id: null } });
+    await details({ task: { owner_id: OTHER, main_session_id: null } });
     expect(chosen()).toHaveTextContent('Default (settings)');
     expect(chosen()).toHaveAttribute('data-model', '');
   });
 
-  it("lets a writer change and clear the model for the task's next session", async () => {
+  it('lets the owner choose and clear the model in the select, saved at once, with no sentence about it', async () => {
     const t = await details({ task: { model_id: 'claude-fable-5-2' } });
-    fireEvent.click(screen.getByTestId('task.model.change'));
     const select = await screen.findByTestId('task.model.select');
     expect(select).toHaveValue('claude-fable-5-2');
-    expect(screen.getByTestId('task.model.select.wait')).toBeInTheDocument();
-    expect(screen.getByTestId('task.model.next-turn')).toHaveTextContent(
+    expect(screen.queryByTestId('task.model.next-turn')).toBeNull();
+    // when a change applies stays reachable: behind the (i) beside the select
+    fireEvent.click(screen.getByTestId('task.model.info'));
+    expect(screen.getByTestId('task.model.info.text')).toHaveTextContent(
       "A change applies to the task's next session; a session keeps the model it was started on until it ends.",
     );
+    fireEvent.click(screen.getByTestId('task.model.info.close'));
+    expect(screen.queryByTestId('task.model.change')).toBeNull();
     fireEvent.change(select, { target: { value: 'claude-opus-5-5' } });
-    fireEvent.click(screen.getByTestId('task.model.save'));
-    await waitFor(() => expect(screen.queryByTestId('task.model.select')).toBeNull());
-    expect(chosen()).toHaveTextContent('Opus 5.5');
-    expect(t.store.getState().tasks.tasks[TASK]!.model_id).toBe('claude-opus-5-5');
+    await waitFor(() => expect(t.store.getState().tasks.tasks[TASK]!.model_id).toBe('claude-opus-5-5'));
+    expect(screen.getByTestId('task.model.select')).toHaveValue('claude-opus-5-5');
     // back to the default: null
-    fireEvent.click(screen.getByTestId('task.model.change'));
-    fireEvent.change(await screen.findByTestId('task.model.select'), { target: { value: '' } });
-    fireEvent.click(screen.getByTestId('task.model.save'));
-    await waitFor(() => expect(chosen()).toHaveTextContent('Default (settings)'));
+    fireEvent.change(screen.getByTestId('task.model.select'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('task.model.select')).toHaveValue(''));
     expect(t.client.of(`PUT /v1/tasks/${TASK}/model`).map((call) => call.body)).toEqual([
       { model_id: 'claude-opus-5-5' },
       { model_id: null },
     ]);
-    // "Cancel" sends nothing
-    fireEvent.click(screen.getByTestId('task.model.change'));
-    expect(screen.getByTestId('task.model.select')).toHaveValue('');
-    fireEvent.click(screen.getByTestId('task.model.cancel'));
-    expect(screen.queryByTestId('task.model.select')).toBeNull();
-    expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(2);
   });
 
-  it('says a refused change in the words of the error catalog and keeps the form', async () => {
+  it('says a refused change in the words of the error catalog', async () => {
     const t = await details();
     let release: () => void = () => undefined;
     t.client.on(
       `PUT /v1/tasks/${TASK}/model`,
       () => new Promise((_, reject) => (release = () => reject(new HubError('params_invalid', 400)))),
     );
-    fireEvent.click(screen.getByTestId('task.model.change'));
     fireEvent.change(await screen.findByTestId('task.model.select'), { target: { value: 'claude-opus-5-5' } });
-    fireEvent.click(screen.getByTestId('task.model.save'));
-    // busy: nothing can be clicked twice
-    await waitFor(() => expect(screen.getByTestId('task.model.save')).toBeDisabled());
-    expect(screen.getByTestId('task.model.cancel')).toBeDisabled();
-    expect(screen.getByTestId('task.model.select')).toBeDisabled();
+    // busy: nothing can be chosen twice
+    await waitFor(() => expect(screen.getByTestId('task.model.select')).toBeDisabled());
     await act(async () => release());
     const alert = await screen.findByTestId('task.model.failed');
     expect(alert).toHaveAttribute('data-code', 'params_invalid');
     expect(alert).toHaveTextContent(EN.t('model.task.failed', { reason: EN.error('params_invalid').title }));
     expect(screen.getByTestId('task.model.select')).toBeEnabled();
-    // a new attempt clears the alert; opening the form again too
-    fireEvent.click(screen.getByTestId('task.model.cancel'));
-    fireEvent.click(screen.getByTestId('task.model.change'));
-    expect(screen.queryByTestId('task.model.failed')).toBeNull();
+    // a new attempt clears the alert
+    t.client.on(`PUT /v1/tasks/${TASK}/model`, () => ({}));
+    fireEvent.change(screen.getByTestId('task.model.select'), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByTestId('task.model.failed')).toBeNull());
   });
 
   it('says while the list loads and when it cannot be read, with "Reload"', async () => {
@@ -421,7 +421,6 @@ describe('the model on the tab Details', () => {
           : new Promise((resolve) => (release = () => resolve(MODELS))),
     });
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/models`)).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('task.model.change'));
     const alert = await screen.findByTestId('task.model.load-failed');
     expect(alert).toHaveAttribute('data-code', 'unavailable');
     expect(alert).toHaveTextContent(EN.t('model.task.load-failed', { reason: EN.error('unavailable').title }));
@@ -434,39 +433,32 @@ describe('the model on the tab Details', () => {
 
   it("shows a writer who is not the task's owner the model read-only, without the owner's reasons", async () => {
     const t = await details({
-      task: { owner_id: '0190f000-0000-7000-8000-0000000000c9', model_id: 'claude-fable-5-2' },
+      task: { owner_id: OTHER, model_id: 'claude-fable-5-2' },
       session: { model_id: 'claude-opus-5-5' },
     });
     // a writer of the workgroup, still: the list is read and names the models
     expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'true');
     await waitFor(() => expect(chosen()).toHaveTextContent('Fable 5.2'));
-    // the list describes the viewer's accesses, not the owner's: no reason, no picker
+    // the list describes the viewer's accesses, not the owner's: no reason, no select
     expect(screen.queryByTestId('task.model.chosen.reason')).toBeNull();
-    expect(screen.queryByTestId('task.model.change')).toBeNull();
     expect(screen.queryByTestId('task.model.select')).toBeNull();
     expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(0);
-    // the same task for its owner: the reason and "Change"
+    // the same task for its owner: the select
     cleanup();
     await details({ task: { model_id: 'claude-fable-5-2' } });
-    expect(await screen.findByTestId('task.model.chosen.reason')).toBeInTheDocument();
-    expect(screen.getByTestId('task.model.change')).toBeInTheDocument();
+    expect(await screen.findByTestId('task.model.select')).toBeInTheDocument();
   });
 
-  it('offers no change to a reader or on a closed task, and speaks German', async () => {
+  it('offers no select to a reader or on a closed task, and speaks German', async () => {
     await details({ reader: true });
-    expect(screen.queryByTestId('task.model.change')).toBeNull();
+    expect(screen.queryByTestId('task.model.select')).toBeNull();
+    expect(chosen()).toBeInTheDocument();
     cleanup();
     await details({ task: { state: 'closed', closed_at: '2026-11-21T13:00:00.000Z' } });
-    expect(screen.queryByTestId('task.model.change')).toBeNull();
+    expect(screen.queryByTestId('task.model.select')).toBeNull();
     cleanup();
     await details({ locale: 'de', task: { model_id: 'claude-sonnet-4-6' }, session: { model_id: null } });
     expect(screen.getByTestId('task.model')).toHaveAccessibleName('Modell');
-    await waitFor(() => expect(chosen()).toHaveTextContent('Sonnet 4.6 – Kontingent erschöpft'));
-    fireEvent.click(screen.getByTestId('task.model.change'));
-    expect(await screen.findByTestId('task.model.next-turn')).toHaveTextContent(
-      'Eine Änderung gilt für die nächste Session der Aufgabe',
-    );
-    expect(screen.getByTestId('task.model.save')).toHaveTextContent('Speichern');
-    expect(screen.getByTestId('task.model.cancel')).toHaveTextContent('Abbrechen');
+    expect(await screen.findByTestId('task.model.select')).toHaveValue('claude-sonnet-4-6');
   });
 });

@@ -17,6 +17,7 @@ test('recovery after losing every passkey replaces the passkey and the recovery 
   const lost = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await lose(lost);
   const replacement = await addAuthenticator(page);
@@ -45,12 +46,14 @@ test('recovery after losing every passkey replaces the passkey and the recovery 
   expect(await replacement.credentials()).toHaveLength(1);
   // the account has the lost and the new passkey; the new one unlocks with PRF
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   await expect(page.getByTestId('passkeys.item.current')).toHaveCount(1);
   await page.getByTestId('settings.sign-out').click();
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   // the old code is gone, the new one is the recovery code now
   await page.goto('/recover');
@@ -98,6 +101,7 @@ test('cancelled ceremonies of the recovery can be repeated', async ({ page, base
   const lost = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await lose(lost);
   await addAuthenticator(page);
@@ -122,6 +126,7 @@ test('a new passkey without PRF is refused; the same code begins again with anot
   const lost = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await lose(lost);
   const refused = await addAuthenticator(page, { hasPrf: false });
@@ -141,5 +146,6 @@ test('a new passkey without PRF is refused; the same code begins again with anot
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
   // only the lost and the accepted passkey are on the account
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
 });

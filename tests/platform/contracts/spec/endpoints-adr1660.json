@@ -1,0 +1,102 @@
+{
+  "description": "Endpoints added by ADR-1660 (contracts/changes/ADR-1660.md): merge grants, merge requests and the merge freeze of the hub's single merge executor, and the merge managers of the owner decision of 2026-12-18 (03-api.md section 4.5).",
+  "rights": [
+    "wg:read",
+    "wg:write",
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-grants",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-grants",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-grants/{grant}/revoke",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-requests",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-requests",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-requests/{request}/cancel",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-freeze",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-freeze",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers/{manager}/end",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

@@ -16,15 +16,19 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.monitorops.test_notices_timing import _measure, _seed
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 
 @pytest.mark.timing
 def test_the_driver_report_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
+    # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)
+    quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     task, _session = ops.session()
     for mode in ("test", "auto_merge"):
         assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/{mode}", json={}).status_code == 200

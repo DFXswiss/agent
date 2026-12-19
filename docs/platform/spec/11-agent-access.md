@@ -479,6 +479,11 @@ An
 access key (`key.<hex>`) is not a delegated agent: it is the account's own method and has every route of a browser
 session.
 
+**Local agents and the hosted orchestrator** ([E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)).
+For the same user, every platform action is available alike to a locally connected agent, whatever program runs it, and to the hosted orchestrator (§11a), with the same capabilities, scope, approval requirements and results.
+The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
+Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
+
 ## 7. Audit
 Actions (new): `agent.confirm` (actor user, target agent), `agent.claim` (actor user, `agent_id` set), `agent.revoke`
 (actor user); read resources `me.agents`, `agent.me`, `agent.handover`.
@@ -680,7 +685,8 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
     `--subagent-model` is the model of the person's subagents (ADR-1032, `settings.subagent_model_id`): a child session a main agent starts without naming a model runs it, before the task's model - `default` clears it (like the main agent), without the option the body names no such field and the hub keeps the stored one,
     only the form of the model ID is checked by the tool (`invalid_argument`, reason `model_invalid`), and a model the hub does not offer for the access preference is `invalid_argument`, reason `model_unknown`, whose next step names `agent-platform models`; `status` shows it in `settings` next to `model_id` while one is set;
-    `--theme` is the theme of the web client (WM-04, ADR-906 §10: `system` follows the device) – it belongs to work management, so the tool asks the hub for the switch first and ends with `hub_refused`, reason `work_management_off`, before it writes anything on a hub that has the feature off; without the option the body names no theme and the hub keeps the stored one
+    `--theme` is the theme of the web client (WM-04, ADR-906 §10: `system` follows the device) – the hub takes it whether its feature `work_management` is on or off (owner decision of 2026-12-18), so the tool asks for no switch (a hub from before that decision refuses it while the feature is off with its `400 request_invalid` at `/theme`);
+    without the option the body names no theme and the hub keeps the stored one
 - Command: `telegram status|connect --confirm-notice [--username]|link [--request <id> [--wait N]]|unlink <telegram user id>|disconnect`
   - Effect: ADR-706: the user's own Telegram bot of the hosted orchestrator, the settings section "Telegram" of 06-web.md §8.4 (a new `link` answers the code at once, `--wait` only with `--request`, else `invalid_argument` `wait_needs_request`;
     `telegram_bot` record, token from stdin only, never as an argument, never printed or logged - the user's agent runs all five, `connect` too, on a command line or through the connector's `run` with the token as its `stdin`, however the user gave it (owner rule of 2026-12-10), and passes `--confirm-notice` only after the user agreed -, `GET /v1/me/telegram`,
@@ -848,7 +854,8 @@ commands and options as `agent-platform <group> --help` lists them):
     no WebSocket at all (a page that needs one cannot be driven in the tab): every document of the tab and its frames gets, before its own script, a script whose replacements the page can neither redefine nor remove but may assign over (writable;
     a page's replacement can only call the bridge's) that makes `WebSocket`, `WebSocketStream` and `WebTransport` throw, every document is fulfilled with `connect-src http: https: data: blob:`, under which the browser refuses a WebSocket before it connects, and one that appears all the same ends the operation and closes the tab;
     no request that outlives its page: the same script rejects a `keepalive` `fetch`, makes `navigator.sendBeacon` send nothing and `fetchLater` throw, and makes `window.open` and `document.open(url, name, features)` open nothing and answer `null` and `documentPictureInPicture.requestWindow` reject, a beacon, a hyperlink's `ping`, a policy's report,
-    a prefetch and a request of the type `Other` (the page's icon among them, which the browser neither cancels with the page nor reports as ended, and a `<link rel=preload as=fetch>`) are failed at their request (an `<audio src>` sent no request in headless Chromium 160), the endpoints of the browser's own reports (`NEL`, `Report-To`, `Reporting-Endpoints`) are dropped from every response,
+    a prefetch and a request of the type `Other` (the page's icon among them, which the browser neither cancels with the page nor reports as ended, and a `<link rel=preload as=fetch>`) are failed at their request (an `<audio src>` sent no request in headless Chromium 160;
+    a request paused as `fetch` or `XMLHttpRequest` before the browser reported its type - a prefetch, under load - waits for that report, at most `REPORT_SECONDS` (1 s), and is failed without it), the endpoints of the browser's own reports (`NEL`, `Report-To`, `Reporting-Endpoints`) are dropped from every response,
     a frame the browser starts in a process of its own without waiting for the bridge (a sandboxed `srcdoc` frame) gets every request failed, seen through the browser's own session (every request of the tab's frames that session sees without the frame's own session having paused it first, unless the frame was attached waiting for the bridge:
     such a frame that moved back into the tab's process - a cross-site frame navigating to the tab's site - is paused by the browser's session only and its requests and responses are judged there with every check of the tab's requests), and so do the requests the browser attributes to a window the tab opened, and the end of an operation waits until every `fetch` let through was answered or ended,
     also one of a window or frame gone meanwhile (a subresource or an `XMLHttpRequest` ends with its document), else the tab is closed but its address and what the session saw are kept,
@@ -1550,6 +1557,7 @@ and, for a picture or file it passes on (ADR-908), `PUT /v1/workgroups/{wg}/atta
 is sent with every start of the agent, also a resume.
 The harness block "Hosted orchestrator" names the fixed
 instructions.
+This paragraph still describes the limit of ADR-320 section 3, which [ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) replaced; the target is full parity with the user's locally connected agents ([E-91](../KONZEPT.md#e-91)), and every difference left is a gap of [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 4 (G3, G4).
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`

@@ -50,11 +50,11 @@ export function ModeChoice({
                 </span>
               </label>
               {missing.length > 0 && (
-                <p className="flex flex-wrap items-center gap-2 pl-7 text-sm" data-testid="composer.mode.needs">
+                <p className="flex flex-wrap items-center gap-2 pl-8 text-sm" data-testid="composer.mode.needs">
                   <span>{t('modes.needs', { modes: names })}</span>
                   <button
                     type="button"
-                    className="min-h-11 rounded border border-gray-300 px-3"
+                    className="min-h-11 rounded border border-gray-300 px-4"
                     disabled={disabled}
                     onClick={() => onChange(withNeeds(catalogue, value, entry.name))}
                     data-testid="composer.mode.with-needs"

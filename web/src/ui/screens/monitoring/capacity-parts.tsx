@@ -14,7 +14,7 @@ import type { Range } from '../../../core/monitoring/series';
 import { formatCores } from '../../../core/monitoring/units';
 import { requestErrorCode, type RequestsContext } from '../../../core/requests/client';
 import { useQueryParam } from '../../calm/useQuery';
-import { UsageBar } from '../../calm/UsageBar';
+import { Meter } from '../../calm/Meter';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
@@ -155,8 +155,9 @@ export function RunnerRow({ item }: RowProps<RunnerItem>) {
         {name}
       </span>
       <span className="flex min-w-0 grow basis-40 items-center">
-        <UsageBar
-          share={person.share}
+        <Meter
+          value={Math.round(person.share * 100)}
+          max={100}
           label={t('monitoring.runners.bar', { name })}
           testId="monitoring.runners.share"
         />

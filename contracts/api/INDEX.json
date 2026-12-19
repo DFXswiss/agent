@@ -3612,6 +3612,218 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-grants",
+      "name": "workgroup-merge-grants",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-grants.request.json",
+      "response": "api/workgroup-merge-grants.response.json",
+      "read_resource": "workgroup.merge_grants",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-grants",
+      "name": "workgroup-merge-grants-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-grants-post.request.json",
+      "response": "api/workgroup-merge-grants-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-grants/{grant}/revoke",
+      "name": "workgroup-merge-grant-revoke-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "grant": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-grant-revoke-post.request.json",
+      "response": "api/workgroup-merge-grant-revoke-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-requests",
+      "name": "workgroup-merge-requests",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-requests.request.json",
+      "response": "api/workgroup-merge-requests.response.json",
+      "read_resource": "workgroup.merge_requests",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-requests",
+      "name": "workgroup-merge-requests-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-requests-post.request.json",
+      "response": "api/workgroup-merge-requests-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-requests/{request}/cancel",
+      "name": "workgroup-merge-request-cancel-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "request": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-request-cancel-post.request.json",
+      "response": "api/workgroup-merge-request-cancel-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-freeze",
+      "name": "org-merge-freeze",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-freeze.request.json",
+      "response": "api/org-merge-freeze.response.json",
+      "read_resource": "org.merge_freeze",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-freeze",
+      "name": "org-merge-freeze-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-freeze-put.request.json",
+      "response": "api/org-merge-freeze-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "name": "org-merge-managers",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-managers.request.json",
+      "response": "api/org-merge-managers.response.json",
+      "read_resource": "org.merge_managers",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "name": "org-merge-managers-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-managers-post.request.json",
+      "response": "api/org-merge-managers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers/{manager}/end",
+      "name": "org-merge-manager-end-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "manager": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-manager-end-post.request.json",
+      "response": "api/org-merge-manager-end-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/mac-booking",
       "name": "workgroup-mac-booking",
       "section": "4.5",
@@ -6895,6 +7107,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pr-intents",
+      "name": "org-pr-intents",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pr-intents.request.json",
+      "response": "api/org-pr-intents.response.json",
+      "read_resource": "org.pr_intents",
+      "streaming": false,
+      "owner": "ADR-1661"
     },
     {
       "method": "GET",

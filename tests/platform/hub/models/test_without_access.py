@@ -15,11 +15,12 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, occasions, pending
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
@@ -199,6 +200,10 @@ def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Ke
     assert _log(keys, session)[-1][1] == "reading"
     # without a session without an access nothing is asked, whatever the keys
     assert _unserved(keys, first, limits.own_key(writer), limits.operator_key("max-01")) == []
-    assert occasions.read(keys.hub, [first], _now(keys)) == []
+    now = _now(keys)
+    assert (
+        left(keys, lambda connection, effects: pending.accesses(connection, effects, [first], access.READING, now))
+        == []
+    )
     with keys.hub.pool.connection() as connection:
         assert limits.unserved(connection) is False

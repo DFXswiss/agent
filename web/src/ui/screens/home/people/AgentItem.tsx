@@ -58,7 +58,7 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
         </>
       }
     >
-      <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+      <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
         <span className="text-gray-700" data-testid="agents.item.identity" data-identity={identity ?? ''}>
           {'GitHub: '}
           {identity === null ? (
@@ -81,7 +81,7 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
       <div className="flex flex-wrap gap-2 px-2 pb-2">
         <button
           type="button"
-          className="min-h-11 rounded px-3 text-blue-800 underline"
+          className="min-h-11 rounded px-4 text-blue-800 underline"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           data-testid="agents.item.toggle"

@@ -473,17 +473,28 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
     situation.desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
     results: list[bool] = []
+    pid: list[int] = []
     hub = situation.hub
     with hub.pool.connection() as first, first.transaction():
         assert store.refresh(first, task, hub.clock(), Effects()) is True
 
         def second() -> None:
             with hub.pool.connection() as connection, connection.transaction():
+                pid.append(connection.info.backend_pid)
                 results.append(store.refresh(connection, task, hub.clock(), Effects()))
 
         thread = threading.Thread(target=second)
         thread.start()
-        time.sleep(0.3)
+        # the first commits as soon as the second waits for its lock (`pg_locks`), not after a fixed sleep that made
+        # the waiting statement a hub statement over the budget (`tests/platform/hub/statement_budget.py`)
+        deadline = time.monotonic() + 10
+        with hub.pool.connection() as probe:
+            while (
+                not pid
+                or probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", pid).fetchone() is None
+            ):
+                assert time.monotonic() < deadline, "the second refresh never waited for the first one's lock"
+                time.sleep(0.002)
         assert results == []  # waits for the first transaction
     thread.join(timeout=10)
     assert results == [False]  # derives from the committed state: nothing left to change

@@ -13,6 +13,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
 import { PRESENCE_REFRESH_MS } from '../../src/ui/screens/devices/presence';
+import { SecurityActivity } from '../../src/ui/settings/sections/agents/SecurityActivity';
 import { AgentsSection, section } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
@@ -25,7 +26,23 @@ configure({ asyncUtilTimeout: 10_000 });
 const T = '2026-11-23T12:00:00.000Z';
 const THIRD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 
+/** "Disconnect" of an agent's row: the row's menu opened first (the card table's row menu). */
+function disconnectIn(item: HTMLElement): HTMLElement {
+  fireEvent.click(within(item).getByTestId('agents.item.menu.more'));
+  return within(item).getByTestId('agents.item.disconnect');
+}
+
 type World = Awaited<ReturnType<typeof agentWorld>>;
+
+/** The cards "Connected agents" and "Security activity" of the page "Account" (two sections of the registry). */
+function AccountCards() {
+  return (
+    <>
+      <AgentsSection />
+      <SecurityActivity />
+    </>
+  );
+}
 
 function mount(w: World, element: ReactNode, path = '/settings') {
   const router = createMemoryRouter([{ path: '/settings', element }], { initialEntries: [path] });
@@ -70,6 +87,9 @@ async function world(routes: Record<string, Handler>) {
 describe('AgentsSection', () => {
   it('is registered in the settings', () => {
     expect(section).toMatchObject({ id: 'agents', titleKey: 'agents.title' });
+    // no number beside the title: the connected orchestrators would be a count of the listed agents by their state,
+    // a figure the hub does not send (rule E-58)
+    expect(section.Count).toBeUndefined();
   });
 
   it('reads the agents again while the section is open (owner rule 2026-12-10)', async () => {
@@ -83,7 +103,7 @@ describe('AgentsSection', () => {
         },
         'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
       });
-      mount(w, <AgentsSection />);
+      mount(w, <AccountCards />);
       await waitFor(() => expect(reads).toBe(1));
       act(() => vi.advanceTimersByTime(PRESENCE_REFRESH_MS));
       await waitFor(() => expect(reads).toBe(2));
@@ -136,7 +156,7 @@ describe('AgentsSection', () => {
         replaces: OTHER,
       },
     ];
-    mount(w, <AgentsSection />, '/settings?agent=failed');
+    mount(w, <AccountCards />, '/settings?agent=failed');
     expect(screen.getByTestId('agents.hint.failed')).toBeInTheDocument();
     expect(screen.getByTestId('agents.loading')).toBeInTheDocument();
     const items = await screen.findAllByTestId('agents.item');
@@ -148,7 +168,6 @@ describe('AgentsSection', () => {
     // every live agent is one of the orchestrators (ADR-432); the rest is history; no agent names one it replaced
     expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toEqual([items[0], items[1]]);
     expect(screen.getByTestId('agents.main')).toHaveTextContent('Orchestrators');
-    expect(screen.getByTestId('agents.main')).toHaveTextContent('A new one is added next to the others');
     expect(within(screen.getByTestId('agents.history')).getAllByTestId('agents.item')).toEqual([items[2]]);
     expect(screen.queryByTestId('agents.item.replaces')).toBeNull();
     expect(screen.getByTestId('agents.section')).not.toHaveTextContent('Replace');
@@ -167,10 +186,10 @@ describe('AgentsSection', () => {
     expect(screen.queryByTestId('agents.activity.more')).toBeNull();
 
     // disconnect one: refused first, then done; the unknown agent's dialog names it so
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Unknown agent?');
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
     expect(await screen.findByTestId('agents.dialog.failed')).toHaveAttribute('data-code', 'unavailable');
@@ -220,7 +239,7 @@ describe('AgentsSection', () => {
     ensureOrg(w.store, 'org-a');
     let release: (() => void) | null = null;
     const refreshLog = () => new Promise<boolean>((resolve) => (release = () => resolve(true)));
-    const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
+    const router = createMemoryRouter([{ path: '/settings', element: <AccountCards /> }], {
       initialEntries: ['/settings'],
     });
     const app = { store: w.store, tasks: { ...w.context, refreshLog, now: () => Date.parse(T) }, client: w.client };
@@ -240,12 +259,12 @@ describe('AgentsSection', () => {
     expect(within(items[1]!).queryByTestId('agents.item.runs')).toBeNull();
     expect(within(items[2]!).queryByTestId('agents.item.runs')).toBeNull();
     // an own-identity agent: no word about a copy of the account key
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     expect(screen.getByTestId('agents.dialog.body')).toHaveTextContent('it is removed from every organization');
     expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
     // a held copy keeps opening what is encrypted for the user
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog.held')).toHaveTextContent(
       'That copy keeps opening what is encrypted for you',
     );
@@ -256,7 +275,7 @@ describe('AgentsSection', () => {
     // the disconnect waits for the log clean-up
     const only = [await row(AGENT, { own_identity: true, gen: 2 })];
     agents = only;
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
     expect(await screen.findByTestId('agents.dialog.cleaning')).toHaveTextContent('Removing the agent');
     // the clean-up starts after the revocation and the reload of the list
@@ -279,7 +298,7 @@ describe('AgentsSection', () => {
       },
       'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
     });
-    mount(w, <AgentsSection />, '/settings?agent=connected');
+    mount(w, <AccountCards />, '/settings?agent=connected');
     expect(screen.getByTestId('agents.hint.connected')).toBeInTheDocument();
     expect(await screen.findByTestId('agents.load-failed')).toHaveTextContent('The agents could not be loaded');
     fail = false;
@@ -323,7 +342,7 @@ describe('AgentsSection', () => {
       gen: 1,
     };
     agents = [platform, local];
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     await waitFor(() =>
       expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toHaveLength(2),
     );
@@ -332,14 +351,17 @@ describe('AgentsSection', () => {
     expect(within(items[0]!).getByTestId('agents.item.name')).toHaveTextContent('Orchestrator');
     expect(within(items[0]!).getByTestId('agents.item.kind')).toHaveTextContent('On the platform');
     expect(within(items[0]!).getByTestId('agents.item.session')).toHaveAttribute('data-session', THIRD);
-    expect(within(items[0]!).getByTestId('agents.item.last-used')).toHaveTextContent('Last used');
+    expect(within(items[0]!).getByTestId('agents.item.last-used')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Last used /),
+    );
     expect(within(items[1]!).getByTestId('agents.item.name')).toHaveTextContent('Claude Code');
     expect(within(items[1]!).getByTestId('agents.item.kind')).toHaveTextContent('Local');
     expect(within(items[1]!).getByTestId('agents.item.host')).toHaveTextContent('on Laptop');
     expect(within(items[1]!).getByTestId('agents.item.last-used')).toHaveTextContent('Not used yet');
     expect(screen.queryByTestId('agents.history')).toBeNull();
     // "Disconnect" on the local one revokes only it; the orchestrator on the platform stays in the list
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
     agents = [platform, { ...local, state: 'revoked', revoked_at: T }];
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
@@ -377,7 +399,7 @@ describe('AgentsSection', () => {
         replaces: null,
       },
     ];
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     expect(await screen.findByTestId('agents.main.none')).toHaveTextContent('No orchestrator is connected.');
     const items = within(screen.getByTestId('agents.history')).getAllByTestId('agents.item');
     expect(items).toHaveLength(2);
@@ -394,7 +416,7 @@ describe('AgentsSection', () => {
       'GET /v1/me/agents': () => ({ agents: [] }),
       'GET /v1/me/audit': (_method, target) => answer(target),
     });
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     const rows = () => screen.getAllByTestId('agents.activity.row');
     await waitFor(() => expect(rows()).toHaveLength(100));
     const list = screen.getByTestId('agents.activity.rows');
@@ -415,7 +437,7 @@ describe('AgentsSection', () => {
 
   it('reports an account audit that does not load', async () => {
     const w = await world({ 'GET /v1/me/agents': () => ({ agents: [] }) });
-    mount(w, <AgentsSection />, '/settings?agent=other');
+    mount(w, <AccountCards />, '/settings?agent=other');
     expect(await screen.findByTestId('agents.activity.load-failed')).toHaveAttribute('data-code', 'not_found');
     expect(screen.queryByTestId('agents.hint.other')).toBeNull();
   });

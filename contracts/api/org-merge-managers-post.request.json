@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-managers-post.request.json",
+  "title": "POST /v1/orgs/{org}/merge-managers request",
+  "description": "Body of POST /v1/orgs/{org}/merge-managers (ADR-1660, owner decision of 2026-12-18): an admin of the organization makes person_id (an active member, else 400 request_invalid at /person_id) a merge manager; never a session (403 mode_needs_instruction). The same live manager again changes nothing; at most 100 managers are live.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "person_id"
+  ],
+  "additionalProperties": false
+}

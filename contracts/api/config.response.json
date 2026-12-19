@@ -266,6 +266,30 @@
         "tests_in_run_vm": {
           "type": "boolean",
           "description": "ADR-1594 (contracts/changes/ADR-1594.md): agent tests run in a test VM of test.run, not in the development VM - the device state names test_rule and the runner refuses a workvm_exec of a command it names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_requests": {
+          "type": "boolean",
+          "description": "ADR-1660 (contracts/changes/ADR-1660.md): the routes of merge grants, merge requests and the merge freeze; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_executor": {
+          "type": "boolean",
+          "description": "ADR-1660 sections 4 and 7: the hub's single merge executor; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_orchestration": {
+          "type": "boolean",
+          "description": "ADR-1661 step 2: the shadow of the hub's pull request orchestration - the job prflow.shadow records the planned intents of the core pull requests in the hub and writes nothing on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_merge_handoff": {
+          "type": "boolean",
+          "description": "ADR-1661 step 4: the shadow job hands a merge request it recorded for a linked feature pull request to the hub's merge queue of ADR-1660 with the origin coordinator; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_live": {
+          "type": "boolean",
+          "description": "ADR-1661 step 5: the job prflow.live carries out the recorded GitHub writes of the orchestration over a scoped call of the agent's one existing GitHub App installation (dfx-agent), and writes nothing until the hub's start hands it that call; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_criteria_hub": {
+          "type": "boolean",
+          "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

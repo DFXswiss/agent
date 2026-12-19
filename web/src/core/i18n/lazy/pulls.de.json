@@ -1,6 +1,16 @@
 {
-  "title": "Pull Requests von {wg}",
-  "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben.",
+  "heading": "Pull Requests",
+  "all.open": "Alle Pull Requests",
+  "filters": "Filter",
+  "filter.all": "Alle",
+  "filter.sort": "Sortierung",
+  "col.pull": "Pull Request",
+  "col.state": "Zustand",
+  "col.checks": "Checks",
+  "col.task": "Task",
+  "col.author": "Autor",
+  "col.updated": "Aktualisiert",
+  "col.actions": "Aktionen",
   "summary.open": "Offen",
   "summary.conflict": "Mit Konflikt",
   "summary.untold": "Nicht gemeldet oder nicht gelesen",
@@ -51,6 +61,7 @@
   "person.task": "Wie der Task",
   "person.saved": "Gespeichert",
   "details": "Details",
+  "details.of": "Details zu {name}",
   "actions": "Aktionen für {name}",
   "levels": "Workgroups",
   "wg.unnamed": "Unbenannte Workgroup",
@@ -157,6 +168,7 @@
   "involved.older": "Dieser Hub erfasst noch nicht, wer an einem Pull Request gearbeitet hat.",
   "involved.truncated": "Der Hub hat nur einen Teil der Liste geschickt: Weitere Tasks oder Sessions haben an diesem Pull Request gearbeitet.",
   "involved.lookup": "Wer hat an einem Pull Request gearbeitet?",
+  "involved.lookup.submit": "Nachschlagen",
   "link.title": "Pull Request verknüpfen",
   "link.label": "Adresse des Pull Requests",
   "link.placeholder": "https://github.com/owner/repo/pull/1",
@@ -338,5 +350,6 @@
   "hub.no_row_not_configured": "Der Hub hat keinen Pull Request mit dieser Nummer: Ihm fehlt eine GitHub-App zum Lesen.",
   "reader.throttled": "Das GitHub-Kontingent des Lesers im Hub ist aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.throttled_until": "Das GitHub-Kontingent des Lesers im Hub ist bis {time} aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
-  "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat."
+  "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat.",
+  "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben."
 }

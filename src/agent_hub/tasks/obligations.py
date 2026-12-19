@@ -93,7 +93,7 @@ obligation is open.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -248,9 +248,9 @@ _OBLIGATION = (
 )
 """The obligations `where` names, with the base of their core pull request (`Obligation.model_base`)."""
 _BY_LINKS = (
-    "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id,"
+    "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id,"
     " epoch, tag) ON m.wg_id = k.wg_id AND m.epoch = k.epoch AND m.tag = k.tag UNION ALL SELECT s.obligation_id"
-    " FROM hub.merge_obligation_step s JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " FROM hub.merge_obligation_step s JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON s.epoch = k.epoch AND s.tag = k.tag JOIN hub.merge_obligation m ON m.id = s.obligation_id"
     " AND m.wg_id = k.wg_id WHERE s.kind = 'linked')"
 )
@@ -318,6 +318,11 @@ def find_links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Obligat
     ordered = sorted(wanted)
     wgs, epochs, tags = [key[0] for key in ordered], [key[1] for key in ordered], [key[2] for key in ordered]
     rows = connection.execute(_OBLIGATION.format(where=_BY_LINKS), (wgs, epochs, tags, wgs, epochs, tags)).fetchall()
+    return _links_found(connection, rows)
+
+
+def _links_found(connection: Connection, rows: Sequence[Any]) -> dict[Key, Obligation]:
+    """The obligations of `find_links` by link, from the rows of its statement (`_BY_LINKS`)."""
     found: dict[Key, Obligation] = {}
     for built in _built_all(connection, rows):
         # every obligation the statement finds has a link of the set in its own workgroup: its own or the attached one
@@ -430,7 +435,7 @@ class Known:
 
 _NEWEST_REVIEWS = (
     "SELECT DISTINCT ON (r.wg_id, r.epoch, r.tag) r.wg_id, r.epoch, r.tag, r.seq, r.review1, r.review2"
-    " FROM hub.merge_review r JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " FROM hub.merge_review r JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON r.wg_id = k.wg_id AND r.epoch = k.epoch AND r.tag = k.tag ORDER BY r.wg_id, r.epoch, r.tag, r.seq DESC"
 )
 """The newest kept review facts of a set of links (the primary key of `hub.merge_review`)."""
@@ -438,13 +443,27 @@ _NEWEST_REVIEWS = (
 
 def known(connection: Connection, keys: Iterable[Key]) -> Known:
     """What is known of the links `(wg_id, epoch, tag)` (`Known`)."""
+    return known_sent(connection, keys)()
+
+
+def known_sent(connection: Connection, keys: Iterable[Key]) -> Callable[[], Known]:
+    """`known` with its two reads - the review facts (`_NEWEST_REVIEWS`) and the obligations of the links (`_BY_LINKS`)
+    - sent now and read by the returned function: in a pipeline they cost one wait, together with the statements the
+    caller sends before it reads (`agent_hub.tasks.completion.report`). The steps of the obligations found are read
+    after that (`_built_all`)."""
     wanted = sorted(set(keys))
     if not wanted:
-        return Known({}, {})
+        return lambda: Known({}, {})
     arrays = ([key[0] for key in wanted], [key[1] for key in wanted], [key[2] for key in wanted])
-    rows = connection.execute(_NEWEST_REVIEWS, arrays).fetchall()
-    reviews = {(row[0], int(row[1]), str(row[2])): (int(row[3]), row[4], row[5]) for row in rows}
-    return Known(find_links(connection, wanted), reviews)
+    reviews_sent = connection.execute(_NEWEST_REVIEWS, arrays)
+    links_sent = connection.execute(_OBLIGATION.format(where=_BY_LINKS), (*arrays, *arrays))
+
+    def read() -> Known:
+        rows = reviews_sent.fetchall()
+        reviews = {(row[0], int(row[1]), str(row[2])): (int(row[3]), row[4], row[5]) for row in rows}
+        return Known(_links_found(connection, links_sent.fetchall()), reviews)
+
+    return read
 
 
 def _key(link: Link) -> Key:
@@ -528,7 +547,7 @@ def save_reviews(connection: Connection, kept: Known) -> None:
     columns = list(zip(*kept.unsaved, strict=True))
     connection.execute(
         "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2) SELECT * FROM"
-        " unnest(%s::uuid[], %s::int[], %s::text[], %s::int[], %s::timestamptz[], %s::text[], %s::text[])",
+        " unnest(%b::uuid[], %b::int[], %b::text[], %b::int[], %b::timestamptz[], %b::text[], %b::text[])",
         [list(column) for column in columns],
     )
     kept.unsaved.clear()
@@ -610,15 +629,28 @@ def facts_rank(kept: Known, link: Link) -> int | None:
 def main_sessions(connection: Connection, task_ids: Collection[UUID], device: UUID) -> dict[UUID, UUID | None]:
     """The session the instruction of an obligation goes to (module docstring, "The instruction"), for each task: its
     newest main session on the reporting device, None without one; one statement for all of them."""
+    return main_sessions_sent(connection, task_ids, device)()
+
+
+def main_sessions_sent(
+    connection: Connection, task_ids: Collection[UUID], device: UUID
+) -> Callable[[], dict[UUID, UUID | None]]:
+    """`main_sessions` with its statement sent now and its answer read by the returned function (in a pipeline, one
+    wait with the statements sent before the read, `agent_hub.tasks.completion.report`)."""
     found: dict[UUID, UUID | None] = dict.fromkeys(task_ids)
-    if found:
-        rows = connection.execute(
-            "SELECT DISTINCT ON (task_id) task_id, id FROM hub.session WHERE task_id = ANY(%s) AND depth = 0"
-            " AND device_id = %s ORDER BY task_id, created_at DESC, id DESC",
-            (sorted(found), device),
-        ).fetchall()
-        found.update({row[0]: row[1] for row in rows})
-    return found
+    if not found:
+        return lambda: found
+    sent = connection.execute(
+        "SELECT DISTINCT ON (task_id) task_id, id FROM hub.session WHERE task_id = ANY(%s) AND depth = 0"
+        " AND device_id = %s ORDER BY task_id, created_at DESC, id DESC",
+        (sorted(found), device),
+    )
+
+    def read() -> dict[UUID, UUID | None]:
+        found.update({row[0]: row[1] for row in sent.fetchall()})
+        return found
+
+    return read
 
 
 def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | None:
@@ -848,14 +880,20 @@ def core_repo(connection: Connection, org_id: UUID, full_name: str) -> UUID | No
 def core_repos(connection: Connection, orgs: Collection[UUID]) -> list[str]:
     """The listed core repositories of the organizations of a report (`core_repos` of its answer): the device names
     a merged pull request of one of them in the clear (module docstring, "The device")."""
+    return core_repos_sent(connection, orgs)()
+
+
+def core_repos_sent(connection: Connection, orgs: Collection[UUID]) -> Callable[[], list[str]]:
+    """`core_repos` with its statement sent now and its answer read by the returned function (in a pipeline, one wait
+    with the statements sent before the read, `agent_hub.tasks.completion.report`)."""
     if not orgs:
-        return []
-    rows = connection.execute(
+        return list
+    sent = connection.execute(
         "SELECT DISTINCT full_name FROM hub.core_repo WHERE org_id = ANY(%s) AND unlisted_at IS NULL"
         " AND full_name IS NOT NULL AND coordinated ORDER BY full_name",
         (sorted(orgs),),
-    ).fetchall()
-    return [str(row[0]) for row in rows]
+    )
+    return lambda: [str(row[0]) for row in sent.fetchall()]
 
 
 _DUE = (

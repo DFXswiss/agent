@@ -113,7 +113,8 @@
       "max_bytes": 8589934592,
       "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "placement": 1,
-      "state": "building"
+      "state": "building",
+      "kind": "branch"
     }
   ]
 }

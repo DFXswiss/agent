@@ -1,0 +1,20 @@
+{
+  "user_id": "0193000a-0000-7000-8000-00000000000a",
+  "identity": {
+    "kem_pub": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws",
+    "sig_pub": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+  },
+  "settings": {
+    "model_access": "auto",
+    "model_id": null,
+    "locale": "de"
+  },
+  "orgs": [],
+  "platform_roles": [],
+  "unread_notifications": 0,
+  "passkeys": [],
+  "access_decisions": {
+    "oldest_requested_at": null,
+    "failed": 0
+  }
+}

@@ -31,6 +31,12 @@ realm with the registry token the publisher is given (`credential`, HTTP basic),
   written under the channel tag;
 - `retag`: the manifest of the commit tag is read (`GET`, its digest checked) and written under the channel tag.
 
+The external image rules (ADR-538 section 4c, amendment of #1632) push by digest and tag immutably:
+`publish_digest` uploads the blobs and writes the manifest under its own digest only, `put_blob` and `put_manifest`
+write the signature of `agent_runner.ci.signing`, `manifest`, `blob` and `digest_of` read back what the registry holds
+(every content checked against its digest), and `bind` writes a revision tag only when it names no other manifest
+(`channel bound` otherwise).
+
 Every failure is `PublishError(call, reason)` with closed codes: `call` one of `CALLS`, `reason` one of `REASONS`. The
 caller counts it by `call` and ends the build `error`; the channel tag is written last, so it stays where it was.
 """
@@ -72,7 +78,18 @@ TOKEN_MARGIN_S = 10.0
 TIMEOUT_S = 60.0
 CALLS = frozenset({"token", "state", "blob", "upload", "manifest", "confirm", "channel"})
 REASONS = frozenset(
-    {"unreadable", "realm_refused", "unauthorized", "denied", "not_found", "server", "unreachable", "invalid", "digest"}
+    {
+        "unreadable",
+        "realm_refused",
+        "unauthorized",
+        "denied",
+        "not_found",
+        "server",
+        "unreachable",
+        "invalid",
+        "digest",
+        "bound",
+    }
 )
 ARCHIVE_REASONS = frozenset(
     {
@@ -485,22 +502,116 @@ class Publisher:
                 return None
         return found if isinstance(found, str) and SHA.fullmatch(found) else None
 
+    def _blobs(self, client: httpx.Client, image: str, archive: Path, checked: Image) -> None:
+        """Every blob of `checked` the registry lacks, uploaded from `archive`."""
+        sizes = {blob.digest: blob.size for blob in checked.blobs}
+        missing = self._missing(client, image, checked.blobs)
+        if missing:
+            try:
+                for digest, chunks in blob_content(archive, missing):
+                    self._upload(client, image, digest, sizes[digest], chunks)
+                    missing.discard(digest)
+            except (OSError, tarfile.TarError, EOFError):
+                raise PublishError("upload", "unreadable") from None
+            if missing:
+                raise PublishError("upload", "unreadable")  # gone from the archive since its check
+
+    # -- the calls of an external image rule (ADR-538 section 4c, amendment of #1632) -------------------------------
+
+    def digest_of(self, image: str, reference: str) -> str | None:
+        """The digest the registry names for the manifest of `reference` (a tag or a digest), None without one."""
+        with self._client() as client:
+            return self._manifest_digest(client, image, reference, "state")
+
+    def manifest(self, image: str, reference: str) -> tuple[bytes, str, str] | None:
+        """`(body, media type, digest)` of the manifest of `reference`, None without one; the digest is the body's
+        SHA-256, and a registry that names another one is refused (`state digest`)."""
+        with self._client() as client:
+            url = self._url(image, f"manifests/{reference}")
+            answer = self._send(client, "state", image, "GET", url, headers={"accept": ACCEPT})
+        if answer.status_code == 404:
+            return None
+        if answer.status_code != 200:
+            raise PublishError("state", _status_reason(answer.status_code))
+        body, media = answer.content, answer.headers.get("content-type", "").split(";")[0].strip()
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        named = answer.headers.get("docker-content-digest")
+        if len(body) > MANIFEST_MAX or (named is not None and named != digest):
+            raise PublishError("state", "digest")
+        if reference.startswith("sha256:") and reference != digest:
+            raise PublishError("state", "digest")
+        return body, media, digest
+
+    def blob(self, image: str, digest: str, limit: int = MANIFEST_MAX) -> bytes | None:
+        """The content of the blob `digest`, at most `limit` bytes, None without one; content of another SHA-256 is
+        refused (`state digest`)."""
+        with self._client() as client:
+            answer = self._send(client, "state", image, "GET", self._url(image, f"blobs/{digest}"))
+        if answer.status_code == 404:
+            return None
+        if answer.status_code != 200:
+            raise PublishError("state", _status_reason(answer.status_code))
+        if len(answer.content) > limit or "sha256:" + hashlib.sha256(answer.content).hexdigest() != digest:
+            raise PublishError("state", "digest")
+        return answer.content
+
+    def put_blob(self, image: str, data: bytes) -> str:
+        """Upload `data` unless the registry holds it; its digest."""
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        with self._client() as client:
+            if self._missing(client, image, [Blob(digest, len(data))]):
+                self._upload(client, image, digest, len(data), iter([data]))
+        return digest
+
+    def put_manifest(self, image: str, reference: str, media: str, body: bytes) -> str:
+        """Write the manifest `body` under `reference`; its digest."""
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        with self._client() as client:
+            self._put_manifest(
+                client, "manifest", image=image, reference=reference, media=media, body=body, digest=digest
+            )
+        return digest
+
+    def publish_digest(self, image: str, archive: Path, checked: Image) -> None:
+        """Push `checked` of `archive` under its digest only - no tag -, and confirm that the registry names it."""
+        with self._client() as client:
+            self._blobs(client, image, archive, checked)
+            self._put_manifest(
+                client,
+                "manifest",
+                image=image,
+                reference=checked.digest,
+                media=checked.media_type,
+                body=checked.manifest,
+                digest=checked.digest,
+            )
+            if self._manifest_digest(client, image, checked.digest, "confirm") != checked.digest:
+                raise PublishError("confirm", "digest")
+
+    def bind(self, image: str, digest: str, tag: str) -> None:
+        """Write the immutable tag `tag` for the manifest `digest`: nothing when it names that manifest already, and
+        refused (`channel bound`) when it names another one - such a tag is never written again."""
+        with self._client() as client:
+            current = self._manifest_digest(client, image, tag, "channel")
+            if current == digest:
+                return
+            if current is not None:
+                raise PublishError("channel", "bound")
+            url = self._url(image, f"manifests/{digest}")
+            answer = self._send(client, "channel", image, "GET", url, headers={"accept": ACCEPT})
+            if answer.status_code != 200:
+                raise PublishError("channel", _status_reason(answer.status_code))
+            body, media = answer.content, answer.headers.get("content-type", "").split(";")[0].strip()
+            if "sha256:" + hashlib.sha256(body).hexdigest() != digest or media not in MANIFESTS | INDEXES:
+                raise PublishError("channel", "digest")
+            self._put_manifest(client, "channel", image=image, reference=tag, media=media, body=body, digest=digest)
+
     def publish(self, image: str, archive: Path, checked: Image, sha: str, tag: str, *, channel: bool = True) -> None:
         """Push `checked` of `archive` under the commit tag `sha`, confirm it, then move `tag` (module docstring);
         without `channel` only the commit tag is written (the central executor's channel tag may not move, ADR-538
         section 4c point 2)."""
-        sizes = {blob.digest: blob.size for blob in checked.blobs}
         with self._client() as client:
-            missing = self._missing(client, image, checked.blobs)
-            if missing:
-                try:
-                    for digest, chunks in blob_content(archive, missing):
-                        self._upload(client, image, digest, sizes[digest], chunks)
-                        missing.discard(digest)
-                except (OSError, tarfile.TarError, EOFError):
-                    raise PublishError("upload", "unreadable") from None
-                if missing:
-                    raise PublishError("upload", "unreadable")  # gone from the archive since its check
+            self._blobs(client, image, archive, checked)
             for call, reference in (("manifest", sha), ("channel", tag))[: 2 if channel else 1]:
                 if call == "channel" and self._manifest_digest(client, image, sha, "confirm") != checked.digest:
                     raise PublishError("confirm", "digest")  # the channel tag only after the commit tag is confirmed

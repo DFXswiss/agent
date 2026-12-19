@@ -7,13 +7,25 @@ own actions (`actor_id` = the member); a non-member gets `404 not_found`. No lis
 of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
-ADR-095 section 4), and the time window `from`/`to` (header times, 03-api.md section 1; each optional, both bounds
-inclusive to the millisecond the row's `at` is shown with: the half-open period `from <= at < to + 1 ms` of
-`agent_hub.audit.period`, the rule of the process analysis' audit reads, served by the indexes on `at`; `from` after
-`to` is an empty page answered without a query; rule E-58: the hub applies it, the clients only send it). Rows are
-returned as the hash covers them (`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its
-`prev_hash` taken from the verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent`
-actor of the page with its handles (`agent_hub.audit.agents.actors`).
+ADR-095 section 4), `target` (the row's `target_id`, printable ASCII up to 128 characters; ADR-1660, owner decision of
+2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target_newest`), and the time window
+`from`/`to` (header times, 03-api.md section 1; each optional, both bounds inclusive to the millisecond the row's
+`at` is shown with: the half-open period `from <= at < to + 1 ms` of `agent_hub.audit.period`, the rule of the
+process analysis' audit reads, served by the indexes on `at`; `from` after `to` is an empty page answered without a
+query; rule E-58: the hub applies it, the clients only send it). Rows are returned as the hash covers them
+(`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its `prev_hash` taken from the
+verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent` actor of the page with its
+handles (`agent_hub.audit.agents.actors`).
+
+**Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so a
+list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor, and
+applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
+full and the page is not, `next_before` names the oldest row of the window, so the next page goes on where this one
+stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null still means the end. An
+`action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
+`audit_org_target_action_newest`, so such a page is full when the target has enough rows of that action. The window's
+order `(- seq)` is one only these two indexes return, so no plan reads another index instead
+(`target_window_statement`, Review 2 of #1709).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -50,10 +62,11 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import agents, period
+from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.orgs.rights import org_role
@@ -62,15 +75,20 @@ Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
 EMPTY_HASH = "0" * 64
-FILTERS = ("action", "actor", "task", "session", "wg", "on_behalf_of")
+FILTERS = ("action", "actor", "task", "session", "wg", "on_behalf_of", "target")
 _FILTER_COLUMNS = {
     "actor": "actor_id",
     "task": "task_id",
     "session": "session_id",
     "wg": "wg_id",
     "on_behalf_of": "on_behalf_of",
+    "target": "target_id",
 }
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
+_TARGET_RE = re.compile(r"[ -~]{1,128}")
+"""A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
+TARGET_SCAN = 2000
+"""At most this many rows of a target one list with `target` reads (module docstring, "Target window")."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
@@ -93,11 +111,17 @@ def encode_before(seq: int) -> str:
     return b64u_encode(canonical({"seq": seq}))
 
 
+SEQ_MAX = MAX_SAFE_INTEGER
+"""The largest cursor `seq`: the largest integer of canonical JSON (2^53 - 1, `encode_before`), far below the largest
+bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every cursor reaches the database as a bigint
+(the statements cast it, `::bigint`) and stays a bound of the window's index (Review 2 of #1709)."""
+
+
 def decode_before(text: str) -> int:
-    """The `seq` of a cursor; anything else is `400 request_invalid`."""
+    """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`."""
     try:
         seq = json.loads(b64u_decode(text))["seq"]
-        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1 or encode_before(seq) != text:
+        if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX or encode_before(seq) != text:
             raise ValueError("not a cursor")
     except (CryptoError, ValueError, TypeError, KeyError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
@@ -124,6 +148,10 @@ def parse_filters(params: Mapping[str, str | None]) -> dict[str, Any]:
         if name == "action":
             if len(text) > MAX_ACTION or _ACTION_RE.fullmatch(text) is None:
                 raise HubError("request_invalid", detail={"pointers": ["/action"]})
+            found[name] = text
+        elif name == "target":
+            if _TARGET_RE.fullmatch(text) is None:
+                raise HubError("request_invalid", detail={"pointers": ["/target"]})
             found[name] = text
         else:
             found[name] = _uuid(text, name)
@@ -202,7 +230,7 @@ def list_audit(
         )
         params.extend([user, org, user])
     if cursor is not None:
-        clauses.append("seq < %s")
+        clauses.append("seq < %s::bigint")
         params.append(cursor)
     for name, value in filters.items():
         if name == "action":
@@ -212,16 +240,98 @@ def list_audit(
             clauses.append(f"{_FILTER_COLUMNS[name]} = %s")
             params.append(value)
     window.apply(clauses, params)
-    found = connection.execute(
+    if "target" in filters:
+        found, full_window_low = _target_window(
+            connection, org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+        )
+    else:
+        found, full_window_low = _plain(connection, clauses, params, limit), None
+    rows = [row(record) for record in found[:limit]]
+    if len(found) > limit:
+        next_before: str | None = encode_before(rows[-1]["seq"])
+    else:
+        next_before = None if full_window_low is None else encode_before(full_window_low)
+    return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows)}
+
+
+def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
+    return connection.execute(
         f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
-    rows = [row(record) for record in found[:limit]]
-    return {
-        "rows": rows,
-        "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None,
-        "actors": agents.actors(connection, rows),
-    }
+
+
+def _leaf(action: str) -> bool:
+    """`action` names one action of the hub and no action of the hub lies below it, so the filter's dotted group is
+    that action alone: every audit row's action is one of `AUDIT_ACTIONS` (`agent_hub.audit.chain`)."""
+    return action in AUDIT_ACTIONS and not any(known.startswith(action + ".") for known in AUDIT_ACTIONS)
+
+
+_PAGE_COLUMNS = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
+"""`COLUMNS` of the page of a target window, named one by one (no `*`, `tests/platform/migrations/test_positions`)."""
+
+
+def target_window_statement(
+    org: UUID,
+    *,
+    filters: Mapping[str, Any],
+    cursor: int | None,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> tuple[str, list[Any]]:
+    """The one statement of a list with `target` and its parameters (`_target_window`).
+
+    The window orders by `(- seq)`, which only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`,
+    `(- seq)`) and, for a leaf action, `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`)
+    return in order, with the cursor as `(- seq) > -cursor`, a bound of the same index: no other index of `hub.audit`
+    yields that order, so neither statistics nor a custom or generic plan can choose to walk `audit_pkey` backwards over
+    other organizations' rows (Review 2 of #1709) - a plan without the index would have to sort every row of the target,
+    which costs more than any index scan of `TARGET_SCAN` rows. Each index serves only its own window: the window of a
+    target alone states `seq > 0`, the predicate of `audit_org_target_newest`, and the window of one action proves
+    `action IS NOT NULL`, the predicate of `audit_org_target_action_newest` (migration
+    `20261218203702_audit_target_action`), so no generic plan finds one rare action by reading a dense target."""
+    scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
+    action = filters.get("action")
+    if action is not None and _leaf(action):
+        scan.append("action = %s")  # proves `action IS NOT NULL`, the predicate of `audit_org_target_action_newest`
+        scan_params.append(action)
+    else:
+        scan.append("seq > 0")  # true of every row: the predicate of `audit_org_target_newest`, which only this states
+    if cursor is not None:
+        scan.append("(- seq) > %s::bigint")  # a bigint bound of the index, never a numeric filter
+        scan_params.append(-cursor)
+    # the window is materialized with its rows, and the page reads only the window: no plan walks past it
+    statement = (
+        f"WITH scanned AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(scan)}"
+        " ORDER BY (- seq) LIMIT %s),"
+        " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
+        f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
+        f" SELECT stats.n, stats.low, {_PAGE_COLUMNS} FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC"
+    )
+    return statement, [*scan_params, TARGET_SCAN, *params, limit + 1]
+
+
+def _target_window(
+    connection: Connection,
+    org: UUID,
+    *,
+    filters: Mapping[str, Any],
+    cursor: int | None,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> tuple[list[tuple[Any, ...]], int | None]:
+    """The page of a list with `target` (module docstring, "Target window"): the rows of the newest `TARGET_SCAN` rows
+    of the target below the cursor that pass every clause, and the `seq` of the window's oldest row when the window was
+    full (the next page's cursor when the page is not full), else None (`target_window_statement`)."""
+    statement, values = target_window_statement(
+        org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+    )
+    records = connection.execute(statement, values).fetchall()
+    scanned, low = int(records[0][0]), records[0][1]
+    found = [tuple(record[2:]) for record in records if record[2] is not None]
+    return found, int(low) if scanned >= TARGET_SCAN else None
 
 
 ACCOUNT_ROWS = (
@@ -249,7 +359,7 @@ def list_account_audit(
     clauses = [ACCOUNT_ROWS, HIDDEN]
     params: list[Any] = [user, user]
     if cursor is not None:
-        clauses.append("seq < %s")
+        clauses.append("seq < %s::bigint")
         params.append(cursor)
     window.apply(clauses, params)
     found = connection.execute(

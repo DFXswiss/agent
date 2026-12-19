@@ -144,8 +144,8 @@ _FAMILY_OF = (
 _STORE_ALL = (
     "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
     " SELECT k.id, (SELECT COALESCE(MAX(t.seq), 0) + 1 FROM hub.session_transition t WHERE t.session_id = k.id),"
-    " k.state, k.reason, k.at, k.received_at, k.reported_by FROM unnest(%s::uuid[], %s::text[], %s::text[],"
-    " %s::timestamptz[], %s::timestamptz[], %s::uuid[]) WITH ORDINALITY AS k(id, state, reason, at, received_at,"
+    " k.state, k.reason, k.at, k.received_at, k.reported_by FROM unnest(%b::uuid[], %b::text[], %b::text[],"
+    " %b::timestamptz[], %b::timestamptz[], %b::uuid[]) WITH ORDINALITY AS k(id, state, reason, at, received_at,"
     " reported_by, n) ORDER BY k.n"
 )
 """The transitions of several sessions (each once) in one statement, each after the session's newest."""
@@ -163,8 +163,8 @@ _UPDATE_ALL = (
     f" wait_until = CASE WHEN k.sets THEN k.wait_until WHEN {_CLEARS} THEN NULL ELSE s.wait_until END,"
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
     f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
-    " FROM unnest(%s::uuid[], %s::text[], %s::text[], %s::timestamptz[], %s::text[], %s::text[], %s::text[],"
-    " %s::boolean[], %s::timestamptz[], %s::boolean[], %s::boolean[], %s::timestamptz[]) AS k(id, state, reason,"
+    " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
+    " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[]) AS k(id, state, reason,"
     " received_at, agent_version, model_access, model_id, sets, wait_until, dfx_choice, ends, at)"
     " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
 )

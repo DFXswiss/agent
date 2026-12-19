@@ -313,10 +313,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <form
         ref={form}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           void send();
@@ -331,7 +331,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               <li key={chip}>
                 <button
                   type="button"
-                  className="min-h-11 rounded-full border border-gray-300 px-3 text-sm"
+                  className="min-h-11 rounded border border-gray-300 px-4 text-sm"
                   onClick={() => fill(chip)}
                   data-testid={`composer.chip.${chip}`}
                 >
@@ -431,7 +431,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             <ModeChoice value={modes} onChange={setModes} disabled={sending} />
           </>
         )}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
           <button
             type="submit"
             className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
@@ -446,7 +446,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         {status.kind === 'error' && (
           <div
             role="alert"
-            className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
+            className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-900"
             data-testid="composer.error"
             data-code={status.code}
           >
@@ -463,7 +463,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         )}
       </form>
       {offerGithub && (
-        <div className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="composer.github-hint">
+        <div className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4" data-testid="composer.github-hint">
           <p className="text-sm">{t('github.composer.hint')}</p>
           <GithubConnect />
         </div>
