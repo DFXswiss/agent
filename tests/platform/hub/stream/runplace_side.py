@@ -38,12 +38,16 @@ from agent_runner.runplace.target import Target
 from agent_runner.store.pool import open_pool
 from agent_runner.sync.http import HubClient
 from agent_runner.vm import capacity as vm_capacity
+from agent_runner.workvm import sync
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
 from tests.platform.runner.workvm.kit import START
 from tests.platform.runner.workvm.kit import World as Machine
 from tests.platform.runner.workvm.kit import session as local_session
+
+# the key of `_members` under which the mirror's deletion lists are reported (no workspace path can be empty)
+DELETIONS_KEY = ""
 
 
 class Loopback(httpx.AsyncBaseTransport):
@@ -222,12 +226,20 @@ async def _target(  # noqa: PLR0917 - one device's parts
 
 
 def _members(machine: Machine) -> dict[str, list[Any]]:
+    """Every file the VM received, dotfiles included, with its mode and bytes. Only the mirror's own first member, the
+    deletion list of `agent_runner.workvm.sync` (`DELETIONS`), is no workspace file; it is reported under its
+    own key."""
     found: dict[str, list[Any]] = {}
     for _root, packed in machine.helper.applied:
         raw = Path(packed).read_bytes() if not isinstance(packed, bytes | bytearray) else bytes(packed)
         with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-            for member in archive.getmembers():
+            for index, member in enumerate(archive.getmembers()):
                 data = archive.extractfile(member)
-                if member.isfile() and data is not None and not member.name.startswith(".workvm"):
-                    found[member.name] = [member.mode & 0o777, data.read().hex()]
+                if not member.isfile() or data is None:
+                    continue
+                content = data.read()
+                if index == 0 and member.name == sync.DELETIONS:
+                    found.setdefault(DELETIONS_KEY, []).append(json.loads(content))
+                    continue
+                found[member.name] = [member.mode & 0o777, content.hex()]
     return found

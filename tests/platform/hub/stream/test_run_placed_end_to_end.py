@@ -45,7 +45,7 @@ from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operatio
 from tests.platform.hub.conftest import TEST_HUB_SEED, TEST_POSTGRES, TEST_PUBLIC_URL
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
-from tests.platform.hub.stream.runplace_side import run_device
+from tests.platform.hub.stream.runplace_side import DELETIONS_KEY, run_device
 from tests.platform.hub.stream.support import LiveHub
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
@@ -60,9 +60,18 @@ WORKSPACE = {
     "repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n",
     "repos/o/r/run.sh": b"#!/bin/sh\npytest -q\n",
     "repos/o/r/uncommitted.txt": b"not committed, not pushed\n",
+    # dotfiles travel like every file, also one whose name starts like the mirror's own metadata
+    "repos/o/r/.env.example": b"MODE=test\n",
+    "repos/o/r/.github/workflows/ci.yml": b"on: push\n",
+    ".workvm-notes.txt": b"a file of the session, not of the mirror\n",
+    ".workvm/screenshots/shot.png": b"\x89PNG\r\n",
 }
 EXECUTABLE = {"repos/o/r/run.sh"}
-EXPECTED = {name: [0o755 if name in EXECUTABLE else 0o644, data.hex()] for name, data in WORKSPACE.items()}
+EXPECTED = {
+    **{name: [0o755 if name in EXECUTABLE else 0o644, data.hex()] for name, data in WORKSPACE.items()},
+    # the mirror's own first member, the deletion list of `agent_runner.workvm.sync`: a fresh VM deletes nothing
+    DELETIONS_KEY: [[]],
+}
 BOUND = 0.1
 ROUTES = {
     ("POST", "/v1/device/work-start"),

@@ -50,7 +50,7 @@
   "hub/prflow/test_live_timing.py": 4.8,
   "hub/prflow/test_shadow_timing.py": 8.7,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,
-  "hub/pulls/routes/test_open_counts_device_load_timing.py": 9.0,
+ "hub/pulls/routes/test_open_counts_device_load_timing.py": 9.0,
   "hub/pulls/routes/test_pull_overview_timing.py": 23.6,
   "hub/pulls/routes/test_pulls_read_timing.py": 112.3,
   "hub/pulls/test_a38_review_timing.py": 1.7,
