@@ -563,6 +563,30 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     assert policy.hands_over() is False
 
 
+@pytest.mark.parametrize(
+    "switched_on",
+    [frozenset({MERGE_EXECUTOR}), frozenset({MERGE_CRITERIA_HUB}), frozenset()],
+    ids=["criteria-off", "executor-off", "both-off"],
+)
+def test_the_hand_over_stays_off_while_a_switch_of_it_is_off(
+    monkeypatch: pytest.MonkeyPatch, switched_on: frozenset[str]
+) -> None:
+    """The first step of the rollback of the auto-merge runbook (`merge_criteria_hub` off, ADR-1660 section 3): with the
+    shared provider of DFX Agent's App and the workgroups' kept constraints both present, the hub hands nothing to its
+    executor while `merge_criteria_hub` or `merge_executor` is off, so the device keeps carrying auto-merge out; a hub
+    that handed over before hands nothing over once a switch is off at its next start."""
+    monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
+    with_tokens = SimpleNamespace(github_tokens=object())
+    both = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
+    app._merging_started(with_tokens, cast(Any, both), run_jobs=False)
+    assert policy.hands_over() is True
+    off = SimpleNamespace(features=Switches("dev", switched_on))
+    app._merging_started(with_tokens, cast(Any, off), run_jobs=False)
+    assert policy.hands_over() is False
+    app._merging_stopped(installed=False)
+    assert policy.hands_over() is False
+
+
 def test_a_drain_costs_no_statement_per_link(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """While the hand-over is off and the executor lets a marked request go (the runbook's drain), a report knows the
     request from its one read of the executor's requests (`_EXECUTED_MANY`): no read of its own and no stop
