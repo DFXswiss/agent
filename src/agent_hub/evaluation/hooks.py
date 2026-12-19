@@ -34,6 +34,21 @@ async def notify_changed(cur, repo_id: str, number: int) -> None:
     )
 
 
+def notify_changed_sync(connection, repo_id: str, number: int) -> None:
+    """Synchronous version for use in synchronous store write paths.
+
+    Called after write_pull() to trigger immediate evaluation of the changed PR.
+    """
+    try:
+        connection.execute(
+            f"SELECT pg_catalog.pg_notify('{EVALUATION_CHANNEL}', %s)",
+            (f"{repo_id}:{number}",),
+        )
+    except Exception:
+        # Notification failure must never block the store write
+        pass
+
+
 async def listen_for_changes(pool, evaluate_callback):
     """Listen on the evaluation channel and call evaluate_callback for each event.
 
