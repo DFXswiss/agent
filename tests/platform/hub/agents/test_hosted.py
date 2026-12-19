@@ -23,10 +23,10 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.agents import hosted, store
-from agent_hub.features import Switches
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import routes as org_routes
 from agent_hub.orgs.append import trust_entry

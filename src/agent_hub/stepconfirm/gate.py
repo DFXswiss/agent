@@ -163,7 +163,9 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
         else:
             if found is None:
                 ident, expires = UUID(uuid7(int(now.timestamp() * 1000))), now + TTL
-                connection.execute(_INSERT, (ident, *request[:3], step.route, step.target, step.request_sha256, now, expires))
+                connection.execute(
+                    _INSERT, (ident, *request[:3], step.route, step.target, step.request_sha256, now, expires)
+                )
                 audit(
                     connection,
                     user=user,

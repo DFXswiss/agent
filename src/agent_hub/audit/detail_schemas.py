@@ -229,6 +229,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -355,8 +356,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
-            # the image an external rule published (ADR-538 section 4c, amendment of #1632): its signed digest and its
-            # immutable revision tag, which a consumer pins
             "digest": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"}],
         },
@@ -2561,6 +2560,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -3085,9 +3085,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
-    "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
+    "read.org.pr_intents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
@@ -4817,6 +4817,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["enabled", "identity_id"],
     },
+    "workgroup.merge_constraints": {
+        "properties": {
+            "scope_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "passed_verdicts": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "verdict_profile": [{"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"}],
+            "checks_green": [{"type": "boolean"}],
+            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
+            "separate_duties": [{"type": "boolean"}],
+            "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "disputed": [{"type": "boolean"}],
+        },
+        "required": [
+            "scope_seq",
+            "passed_verdicts",
+            "verdict_profile",
+            "checks_green",
+            "github_approvals",
+            "separate_duties",
+            "protected_count",
+        ],
+    },
     "workgroup.merge_grant": {
         "properties": {
             "person_id": [
@@ -4854,27 +4875,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["person_id", "release", "until"],
-    },
-    "workgroup.merge_constraints": {
-        "properties": {
-            "scope_seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
-            "passed_verdicts": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-            "verdict_profile": [{"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,39}$"}],
-            "checks_green": [{"type": "boolean"}],
-            "github_approvals": [{"type": "integer", "minimum": 0, "maximum": 2147483647}],
-            "separate_duties": [{"type": "boolean"}],
-            "protected_count": [{"type": "integer", "minimum": 0, "maximum": 100}],
-            "disputed": [{"type": "boolean"}],
-        },
-        "required": [
-            "scope_seq",
-            "passed_verdicts",
-            "verdict_profile",
-            "checks_green",
-            "github_approvals",
-            "separate_duties",
-            "protected_count",
-        ],
     },
     "workgroup.merge_order": {
         "properties": {

@@ -258,19 +258,19 @@ def test_the_trust_of_an_organization_needs_the_persons_confirmation(
     owner = person(checkpoints)
     agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
     path = f"/v1/orgs/{checkpoints.scene.org}/log"
-    ident = required(agent.post(path, json=TRUST, extensions=NOT_CONTRACT))
+    ident = required(agent.post(path, json=TRUST, extensions=NO_CONTRACT))
     assert appended == []
     listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
     assert [(item["route"], item["target"]) for item in listed] == [("/v1/orgs/{org}/log", path)]
     other = dict(TRUST, entries=[{"body": {"type": "wg_rename"}}])
-    agent.post(path, json=other, extensions=NOT_CONTRACT)
+    agent.post(path, json=other, extensions=NO_CONTRACT)
     assert len(appended) == 1  # no trust entry: the batch goes on to the append without a confirmation
     appended.clear()
     assert owner.confirm(ident).status_code == 200
-    admitted = agent.post(path, json=TRUST, extensions=NOT_CONTRACT)
+    admitted = agent.post(path, json=TRUST, extensions=NO_CONTRACT)
     assert (admitted.status_code, admitted.json()["error"]) == (409, "conflict")  # the recorded append's answer
     assert len(appended) == 1
-    assert required(agent.post(path, json=TRUST, extensions=NOT_CONTRACT)) != ident
+    assert required(agent.post(path, json=TRUST, extensions=NO_CONTRACT)) != ident
 
 
 def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:

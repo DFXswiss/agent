@@ -35,10 +35,10 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import local_client
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.stepconfirm.test_step_confirmation import Person, person as person_of, required
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
+from tests.platform.hub.stepconfirm.test_step_confirmation import person as person_of
 
 OTHERS, OWN = 200_000, 2_000
 FIRST, WARM = 5, 15
@@ -80,6 +80,39 @@ def statement_figures(connect: Any, statement: str, values: tuple[Any, ...]) -> 
     return max(durations[:FIRST]), max(durations[FIRST:])
 
 
+def seed(owner: psycopg.Connection[Any], hub: Any, user: str, agent: UUID) -> None:
+    """The volume of the module docstring (`VOLUME`)."""
+    old = hub.clock() - timedelta(days=30)
+    values = {"sha": SHA, "old": old, "now": hub.clock(), "user": user, "agent": agent, "others": OTHERS, "own": OWN}
+    for statement in VOLUME.split(";"):
+        if statement.strip():
+            owner.execute(statement, values)
+
+
+def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float, float]]:
+    """Each statement of the gate and the person's open list with its real parameters (`statement_figures`)."""
+    pool = hub.pool
+
+    def connect() -> psycopg.Connection[Any]:
+        return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
+
+    now = hub.clock()
+    request = (user, agent, "DELETE", "/v1/me/agents/own-2", SHA)
+    statements = {
+        "consume": (gate._CONSUME, (now, *request, now)),
+        "pending": (gate._PENDING, (*request, now)),
+        "insert": (
+            gate._INSERT,
+            (uuid7(), *request[:3], "/v1/me/agents/{agent_id}", "/v1/me/agents/x", SHA, now, now + gate.TTL),
+        ),
+        "open list": (person._OPEN, (user, now, person.LIST_LIMIT + 1)),
+    }
+    timed = {name: statement_figures(connect, statement, args) for name, (statement, args) in statements.items()}
+    for name, (first, warm) in timed.items():
+        print(f"ms statement {name} first {first * 1000:.1f} warm {warm * 1000:.1f}")
+    return timed
+
+
 @pytest.mark.timing
 def test_the_step_confirmation_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -91,11 +124,7 @@ def test_the_step_confirmation_stays_below_100_ms(
     user = owner_person.user_id
     agent_key = stored_agent(hub, UUID(user))
     agent = agent_key.client(hub)
-    old = hub.clock() - timedelta(days=30)
-    values = {"sha": SHA, "old": old, "now": hub.clock(), "user": user, "agent": agent_key.agent_id}
-    for statement in VOLUME.split(";"):
-        if statement.strip():
-            owner.execute(statement, {**values, "others": OTHERS, "own": OWN})
+    seed(owner, hub, user, agent_key.agent_id)
     quiet(migrated_db, "hub.step_confirmation")
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -136,7 +165,15 @@ def test_the_step_confirmation_stays_below_100_ms(
         owner.execute(
             "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
             " created_at, expires_at) VALUES (%s, %s, %s, 'PUT', '/v1/vault/items/{id}/send', %s, %s, %s, %s)",
-            (ident, user, agent_key.agent_id, f"/v1/vault/items/{ident}/send", SHA, hub.clock(), hub.clock() + gate.TTL),
+            (
+                ident,
+                user,
+                agent_key.agent_id,
+                f"/v1/vault/items/{ident}/send",
+                SHA,
+                hub.clock(),
+                hub.clock() + gate.TTL,
+            ),
         )
         state["ident"] = ident
 
@@ -174,28 +211,9 @@ def test_the_step_confirmation_stays_below_100_ms(
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     listed = ok(owner_person.browser.get("/v1/me/step-confirmations"))
-    assert len(listed["confirmations"]) == person.LIST_LIMIT
-    assert listed["cut"] is True
+    assert (len(listed["confirmations"]), listed["cut"]) == (person.LIST_LIMIT, True)
 
-    pool = hub.pool
-
-    def connect() -> psycopg.Connection[Any]:
-        return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
-
-    now = hub.clock()
-    request = (UUID(user), agent_key.agent_id, "DELETE", "/v1/me/agents/own-2", SHA)
-    statements = {
-        "consume": (gate._CONSUME, (now, *request, now)),
-        "pending": (gate._PENDING, (*request, now)),
-        "insert": (
-            gate._INSERT,
-            (uuid7(), *request[:3], "/v1/me/agents/{agent_id}", "/v1/me/agents/x", SHA, now, now + gate.TTL),
-        ),
-        "open list": (person._OPEN, (UUID(user), now, person.LIST_LIMIT + 1)),
-    }
-    timed = {name: statement_figures(connect, statement, args) for name, (statement, args) in statements.items()}
-    for name, (first, warm) in timed.items():
-        print(f"ms statement {name} first {first * 1000:.1f} warm {warm * 1000:.1f}")
+    timed = time_statements(hub, UUID(user), agent_key.agent_id)
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()

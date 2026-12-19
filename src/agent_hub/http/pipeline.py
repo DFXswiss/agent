@@ -143,7 +143,9 @@ def check_auth(
     if principal.kind == "agent":
         state = principal.attributes.get("state")
         in_session = session_paired(principal)
-        if not agent_allowed(method, path or "", spec.auth, state, in_session=in_session, confirmed_steps=confirmed_steps):
+        if not agent_allowed(
+            method, path or "", spec.auth, state, in_session=in_session, confirmed_steps=confirmed_steps
+        ):
             raise HubError("forbidden")
         return
     if spec.auth == "anon" or (spec.auth == "device_enroll" and signed):

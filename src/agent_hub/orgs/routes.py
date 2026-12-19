@@ -28,8 +28,8 @@ from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
-from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.events.notify import announce
+from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
