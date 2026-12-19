@@ -412,7 +412,7 @@ def test_the_settled_window_lies_above_the_runners_registration_window() -> None
     until the registration expires (`EXPIRY_S`, also after retries and a restart), so a claim whose model was never
     recorded may stop holding only after that window: else a registration whose facts predate that claim's comment
     could arrive after `SETTLED` and post the same Review 2 twice."""
-    assert reviews.SETTLED > timedelta(seconds=EXPIRY_S)
+    assert timedelta(seconds=EXPIRY_S) < reviews.SETTLED
 
 
 def test_a_succeeded_claim_whose_model_was_never_recorded_frees_the_owed_review_2(ops: Ops) -> None:
