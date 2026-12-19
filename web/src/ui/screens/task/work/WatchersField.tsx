@@ -84,6 +84,9 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
   const toggle = async () => {
     if (busy || watching === undefined) return;
     const on = !watching;
+    // the hub's state as it is known now: the button keeps it, and its place, while the reader is read again (a store
+    // update of the reader can commit before this part's own state)
+    setAnswered(watching);
     setRefused(null);
     setPending(true);
     say(t('watching.pending'));

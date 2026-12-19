@@ -42,6 +42,7 @@ import {
   type WorkLogPage,
   WORKLOGS_SHOWN,
 } from '../../../../core/work/worklogs';
+import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -193,11 +194,12 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
   useEffect(() => {
     if (open) first.current?.focus();
   }, [open]);
+  const focusAfter = useFocusAfter();
   const close = () => {
     setOpen(false);
     setProblem(null);
     // after the form is gone its opener takes the focus, never the body
-    requestAnimationFrame(() => opener.current?.focus());
+    focusAfter(() => opener.current);
   };
   const parse = (text: string): number | null | 'bad' => {
     if (text.trim() === '') return null;
@@ -542,9 +544,10 @@ function LogTime({ row, onLogged }: { readonly row: DetailSectionProps['row']; r
   const opener = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [said, say] = useSaid();
+  const focusAfter = useFocusAfter();
   const close = () => {
     setOpen(false);
-    requestAnimationFrame(() => opener.current?.focus());
+    focusAfter(() => opener.current);
   };
   return (
     <div className="flex flex-col gap-2" data-testid="task.time.log">
@@ -701,6 +704,7 @@ export function LogRow({
   const correct = useRef<HTMLButtonElement>(null);
   const voidButton = useRef<HTMLButtonElement>(null);
   const item = useRef<HTMLLIElement>(null);
+  const focusAfter = useFocusAfter();
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
@@ -811,11 +815,11 @@ export function LogRow({
             setEditing(false);
             onChanged();
             // the corrected log stays, replaced and without controls: its row takes the focus, never the body
-            item.current?.focus();
+            focusAfter(() => item.current);
           }}
           onCancel={() => {
             setEditing(false);
-            requestAnimationFrame(() => correct.current?.focus());
+            focusAfter(() => correct.current);
           }}
           testId="task.time.correct.form"
         />

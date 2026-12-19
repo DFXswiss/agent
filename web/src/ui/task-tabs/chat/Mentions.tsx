@@ -11,6 +11,7 @@
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { mentionText, nameable } from '../../../core/work/watchers';
+import { useFocusAfter } from '../../a11y/focusAfter';
 import { LiveRegion } from '../../a11y/LiveRegion';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
@@ -72,10 +73,11 @@ export function MentionPicker({
   }, [open]);
   const current = found[active];
 
+  const focusAfter = useFocusAfter();
   const close = (focus: 'opener' | 'field') => {
     setOpen(false);
     setSearch('');
-    requestAnimationFrame(() => (focus === 'opener' ? opener.current : field.current)?.focus());
+    focusAfter(() => (focus === 'opener' ? opener.current : field.current));
   };
   const choose = (person: { user: string; name: string }) => {
     const at = caret.current ?? text.length;
@@ -88,10 +90,11 @@ export function MentionPicker({
     setSaid((was) => ({ text: t('watching.mention.inserted', { person: person.name }), round: was.round + 1 }));
     setOpen(false);
     setSearch('');
-    requestAnimationFrame(() => {
-      field.current?.focus();
-      field.current?.setSelectionRange(end, end);
-    });
+    // once the prompt holds the mention: the prompt takes the focus with the caret after it
+    focusAfter(
+      () => field.current,
+      (element) => (element as HTMLTextAreaElement).setSelectionRange(end, end),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
