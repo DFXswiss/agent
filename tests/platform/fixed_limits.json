@@ -21,6 +21,9 @@
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/merging/requests.py": {
+   "BLOCKERS_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -3228,7 +3231,8 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/task_reader/properties/points_children/anyOf/0/maximum": "integer",
    "/$defs/task_reader/properties/points_total/anyOf/0/maximum": "integer",
-   "/$defs/merge_request/properties/attempts/maximum": "retry"
+   "/$defs/merge_request/properties/attempts/maximum": "retry",
+   "/$defs/merge_request/properties/blockers/anyOf/0/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"

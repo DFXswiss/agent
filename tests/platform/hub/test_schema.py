@@ -1238,6 +1238,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claim_id", U),
         ("enqueued_at", TS),
         ("looked_at", TS),
+        ("blockers", A),  # hub migration 20261219171500_merge_request_blockers (ADR-1822)
     ],
     "merge_freeze": [
         ("org_id", U),

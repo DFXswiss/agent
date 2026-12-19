@@ -60,6 +60,9 @@ class Assessment:
     policy_version: str | None
     method: str | None = None
     reasons: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+    """Every condition that blocks the head, in the order of the assessment (ADR-1822): the request keeps them when it
+    is refused, so a person sees each one; empty for an assessor that names only `reasons`."""
 
 
 @dataclass(frozen=True)
