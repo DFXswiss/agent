@@ -29,7 +29,7 @@ from agent_hub.prflow.plan import Intent, intent_key
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent")
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent", "hub.core_pull_change")
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
@@ -42,7 +42,6 @@ CLOSED = ENDED_OLD + ENDED_NEW
 """The closed pull requests take the numbers below the open ones, as a repository's history does: a read of the open
 candidates in the order of the unique key would step through all of them first."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent", "hub.core_pull_change")
 CHANGES = 100
 """The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopen."""
 
