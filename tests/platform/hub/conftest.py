@@ -194,13 +194,15 @@ def io_figures_of_a_timing_test(request: pytest.FixtureRequest) -> None:
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, None]:
     """The report of a timing test's call carries the section `io figures` (pytest prints it with a failure), so a
-    slow call can be matched with a slow flush of the machine's disk."""
+    slow call can be matched with a slow flush of the machine's disk; for a failed call its end waits until the server's
+    backends flushed their counters (`io_figures.report`)."""
     outcome = yield
     if call.when != "call" or _IO_STARTED not in item.stash:
         return
-    found = io_figures.report(item.stash[_IO_STARTED])
+    result = outcome.get_result()
+    found = io_figures.report(item.stash[_IO_STARTED], failed=result.failed)
     if found is not None:
-        outcome.get_result().sections.append(("io figures", found))
+        result.sections.append(("io figures", found))
 
 
 @pytest.fixture(autouse=True)

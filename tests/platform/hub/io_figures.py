@@ -4,7 +4,17 @@ A timing test measures single calls of the hub; a call that commits waits for th
 met a slow flush of the machine's disk is not visible in the call's own time, so every test marked `timing` prints,
 when it ends, what the server did since its measurement began: since `quiet` (`tests/platform/hub/quiet.py`) ended,
 or since the test began where it calls no `quiet`. pytest shows the output of a failing test, so a red timing part in
-CI carries the figures of exactly the measurement that failed.
+CI carries the figures of the measurement that failed.
+
+A backend adds its WAL and I/O counters to the server's shared statistics at most once per second, and one that goes
+idle within that second only 10 s later (PostgreSQL 16; the hub's pool keeps its backends open and idle). So `report`
+of a failed call waits until the counters stayed the same for `SETTLE_SECONDS` before it takes its end, at most
+`SETTLE_LIMIT_SECONDS` per test and `WAIT_BUDGET_SECONDS` per test process; when they still changed, the section says
+so, and then up to the last second of each backend is missing at its end. A passed call waits for nothing. The
+beginning (`mark`, `begin`) waits for nothing either, because that wait would cost every timing test 11 s: up to the
+last second of each backend's work before it (the seed, `quiet`'s own `VACUUM`) can still be unflushed there and is
+then counted into the measurement. The record of a single slow statement is the server's log
+(`log_min_duration_statement`, set by `scripts/ci_postgres_observe.sql` in CI), not these figures.
 
 The figures are differences of the server's own counters (PostgreSQL 16): `pg_stat_wal` (WAL records, bytes, writes and
 syncs with their times, buffers full), `pg_stat_io` summed by backend type (writes, writebacks and fsyncs with their
@@ -18,6 +28,7 @@ fails a test - it is printed instead.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 import psycopg
@@ -40,10 +51,22 @@ _CHECKPOINTS = (
 )
 _CHECKPOINT_NAMES = ("timed", "requested", "write_ms", "sync_ms")
 
+SETTLE_SECONDS = 11.0
+"""How long the counters must stay the same before `report` of a failed call takes its end: longer than the 10 s after
+which an idle backend of PostgreSQL 16 adds what it has not flushed yet (`PGSTAT_IDLE_INTERVAL`)."""
+SETTLE_LIMIT_SECONDS = 30.0
+"""The longest wait of one failed test: counters that still change then (a hub job that keeps writing) end it."""
+WAIT_BUDGET_SECONDS = 90.0
+"""The longest wait of all failed tests of one test process together, so a timing part with many failures keeps the
+9 minutes of its job (`.github/workflows/platform-runner.yml`); after it a failed call waits for nothing."""
+POLL_SECONDS = 0.5
+
 Snapshot = dict[str, dict[str, float]]
 
 _since: list[Snapshot] = []
 """The snapshot `quiet` took at its end, for the test that runs now (`mark`, `report`)."""
+_waited: list[float] = [0.0]
+"""The seconds the failed tests of this process waited for the flush so far (`WAIT_BUDGET_SECONDS`)."""
 
 
 def snapshot() -> Snapshot | None:
@@ -82,12 +105,13 @@ def begin() -> Snapshot | None:
     return snapshot()
 
 
-def report(started: Snapshot | None) -> str | None:
+def report(started: Snapshot | None, *, failed: bool = False) -> str | None:
     """The differences since the measurement began (the `mark` of `quiet`, else `started`), one line per group with
-    a value that changed; None when no snapshot was taken."""
+    a value that changed; None when no snapshot was taken. For a `failed` call the end is taken once the backends
+    flushed (`_flushed`)."""
     since = _since[-1] if _since else started
     _since.clear()
-    ended = snapshot()
+    ended, note = _flushed() if failed else (snapshot(), None)
     if since is None or ended is None:
         return None
     lines = []
@@ -100,7 +124,33 @@ def report(started: Snapshot | None) -> str | None:
     wal = {name: ended["wal"].get(name, 0.0) - since.get("wal", {}).get(name, 0.0) for name in ("syncs", "sync_ms")}
     mean = wal["sync_ms"] / wal["syncs"] if wal["syncs"] else 0.0
     head = f"io figures since the measurement began (WAL fsync mean {mean:.2f} ms over {_number(wal['syncs'])} syncs):"
-    return "\n".join([head, *lines])
+    return "\n".join([head, *lines, *([note] if note else [])])
+
+
+def _flushed() -> tuple[Snapshot | None, str | None]:
+    """The counters once they stayed the same for `SETTLE_SECONDS`, so every idle backend has added what it held,
+    with None; at the end of the wait allowed (`SETTLE_LIMIT_SECONDS`, what is left of `WAIT_BUDGET_SECONDS`) the
+    counters then, with a note that says so; None as soon as they cannot be read."""
+    began = time.monotonic()
+    allowed = min(SETTLE_LIMIT_SECONDS, WAIT_BUDGET_SECONDS - _waited[0])
+    ended = snapshot()
+    steady = began
+    note = None
+    while ended is not None and time.monotonic() - steady < SETTLE_SECONDS:
+        if time.monotonic() - began >= allowed:
+            note = (
+                f"  not flushed: the wait ended after {time.monotonic() - began:.1f} s (at most"
+                f" {SETTLE_LIMIT_SECONDS:.0f} s per test, {WAIT_BUDGET_SECONDS:.0f} s per test process) before the"
+                f" figures stayed the same for {SETTLE_SECONDS:.0f} s, so up to the last second of each backend is"
+                " missing"
+            )
+            break
+        time.sleep(POLL_SECONDS)
+        now = snapshot()
+        if now != ended:
+            ended, steady = now, time.monotonic()
+    _waited[0] += time.monotonic() - began
+    return ended, note
 
 
 def _number(value: Any) -> str:

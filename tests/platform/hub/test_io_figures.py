@@ -1,0 +1,178 @@
+"""The io figures of a timing test (`tests/platform/hub/io_figures.py`, the hook in `tests/platform/hub/conftest.py`)
+against the real test server: a backend that stays open, as the hub's pool keeps its backends, adds the counters of
+commits made within a second of its last flush only once it was idle for 10 s; the report of a failed call waits for
+that and counts them, the report of a passed call reads at once, and the wait is bounded per test and per process.
+
+The tests are marked `timing`: the counters are the whole server's, so they run one at a time in the job `timing`,
+where no other test writes next to them.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from typing import Any, Literal
+
+import pluggy
+import pytest
+
+from tests.platform.hub import conftest as hub_conftest
+from tests.platform.hub import io_figures
+from tests.platform.hub.conftest import HubDatabase
+
+UNREACHABLE = "postgresql://postgres:postgres@127.0.0.1:1/postgres?connect_timeout=2"
+FLUSH = "SELECT pg_catalog.pg_stat_force_next_flush()"
+"""Makes the backend add its counters to the shared statistics before it answers (PostgreSQL 15 and later)."""
+
+
+def records(found: str | None) -> int:
+    """The WAL records of a report (a group shows only the values that changed: 0 when absent)."""
+    assert found is not None
+    match = re.search(r"wal: records (\d+)", found)
+    return int(match.group(1)) if match else 0
+
+
+@pytest.fixture(autouse=True)
+def no_wait_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with the whole budget of the process."""
+    monkeypatch.setattr(io_figures, "_waited", [0.0])
+
+
+@pytest.mark.timing
+def test_a_failed_call_counts_the_commits_its_idle_backend_flushes_later(hub_db: HubDatabase) -> None:
+    with hub_db.admin() as writer:
+        writer.execute("CREATE TABLE figures (n integer)")
+        writer.execute(FLUSH)  # the backend flushes now: its commits of the next second wait for its idle flush
+        started = io_figures.begin()
+        for n in range(5):
+            writer.execute("INSERT INTO figures VALUES (%s)", (n,))
+        at_once_began = time.monotonic()
+        at_once = io_figures.report(started)
+        at_once_took = time.monotonic() - at_once_began
+        waited_began = time.monotonic()
+        flushed = io_figures.report(started, failed=True)
+        waited_took = time.monotonic() - waited_began
+        assert writer.execute("SELECT count(*) FROM figures").fetchone() == (5,)
+    assert at_once_took < io_figures.SETTLE_SECONDS
+    assert waited_took >= io_figures.SETTLE_SECONDS
+    assert io_figures._waited[0] >= io_figures.SETTLE_SECONDS
+    # the inserts with their commits (two records each) reached the shared statistics only during the wait
+    assert records(flushed) >= 10, flushed
+    assert records(flushed) >= records(at_once) + 2, (at_once, flushed)
+    assert flushed is not None
+    assert flushed.startswith("io figures since the measurement began (WAL fsync mean ")
+    # whether the figures then stayed the same for 11 s within the limit depends on the server's own background work
+    # (the WAL of the fixture's CREATE DATABASE, autovacuum, checkpoints); the idle flush of the writer came either way
+
+
+@pytest.mark.timing
+def test_the_report_counts_from_the_mark_of_quiet(hub_db: HubDatabase) -> None:
+    io_figures.mark()
+    with hub_db.admin() as writer:
+        writer.execute("CREATE TABLE figures (n integer)")
+        writer.execute(FLUSH)
+        found = io_figures.report(None)
+    assert records(found) > 0
+    assert io_figures._since == []
+    assert io_figures.report(None) is None  # the mark is used once; without a beginning there is no report
+
+
+@pytest.mark.timing
+def test_the_wait_of_one_test_ends_at_its_limit_with_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(io_figures, "SETTLE_LIMIT_SECONDS", 1.0)
+    began = time.monotonic()
+    found = io_figures.report(io_figures.begin(), failed=True)
+    took = time.monotonic() - began
+    assert 1.0 <= took < io_figures.SETTLE_SECONDS
+    assert found is not None
+    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 1.")
+    assert "(at most 1 s per test, 90 s per test process) before the figures stayed the same for 11 s" in found
+    assert io_figures._waited[0] >= 1.0
+
+
+@pytest.mark.timing
+def test_a_process_that_used_its_budget_waits_no_more() -> None:
+    io_figures._waited[0] = io_figures.WAIT_BUDGET_SECONDS
+    began = time.monotonic()
+    found = io_figures.report(io_figures.begin(), failed=True)
+    assert time.monotonic() - began < io_figures.SETTLE_SECONDS
+    assert found is not None
+    assert found.splitlines()[-1].startswith("  not flushed: the wait ended after 0.")
+
+
+@pytest.mark.timing
+def test_a_server_that_stops_answering_during_the_wait_leaves_no_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = os.environ[io_figures.TEST_POSTGRES]
+    monkeypatch.setenv(io_figures.TEST_POSTGRES, url)  # restored also when an assertion fails
+    started = io_figures.begin()
+    capsys.readouterr()
+    timer = threading.Timer(1.0, os.environ.__setitem__, (io_figures.TEST_POSTGRES, UNREACHABLE))
+    timer.start()
+    began = time.monotonic()
+    found = io_figures.report(started, failed=True)
+    took = time.monotonic() - began
+    timer.join()
+    os.environ[io_figures.TEST_POSTGRES] = url  # the hook's report of this test reads the server again
+    assert found is None
+    assert took < io_figures.SETTLE_SECONDS
+    assert capsys.readouterr().out == "io figures: not read (OperationalError)\n"
+
+
+@pytest.mark.timing
+def test_without_a_test_server_there_is_no_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = io_figures.begin()
+    monkeypatch.delenv(io_figures.TEST_POSTGRES)
+    assert io_figures.report(started, failed=True) is None
+    assert io_figures.report(started) is None
+
+
+def loaded_conftest(config: pytest.Config) -> Any:
+    """The hub's conftest as pytest loaded it, with the stash key of its fixture (the module
+    `tests.platform.hub.conftest` is a second copy of the same file)."""
+    (found,) = (
+        plugin
+        for plugin in config.pluginmanager.get_plugins()
+        if getattr(plugin, "__file__", None) == hub_conftest.__file__
+    )
+    return found
+
+
+def makereport(item: pytest.Item, when: Literal["setup", "call"], *, fails: bool) -> pytest.TestReport:
+    """The report pytest builds for `item` with the hook of the hub's conftest around it."""
+
+    def run() -> None:
+        if fails:
+            raise AssertionError("over 100 ms")
+
+    call = pytest.CallInfo.from_call(run, when)
+    report = pytest.TestReport.from_item_and_call(item, call)
+    hook = loaded_conftest(item.config).pytest_runtest_makereport(item, call)
+    next(hook)
+    with pytest.raises(StopIteration):
+        hook.send(pluggy.Result.from_call(lambda: report))
+    return report
+
+
+@pytest.mark.timing
+def test_the_hook_waits_for_the_flush_only_after_a_failed_call(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(io_figures, "SETTLE_SECONDS", 0.5)
+    item: Any = request.node
+    passed = makereport(item, "call", fails=False)
+    assert passed.passed
+    assert [name for name, _ in passed.sections] == ["io figures"]
+    assert io_figures._waited == [0.0]
+    failed = makereport(item, "call", fails=True)
+    assert failed.failed
+    assert [name for name, _ in failed.sections] == ["io figures"]
+    assert failed.sections[0][1].startswith("io figures since the measurement began")
+    assert "not flushed" not in failed.sections[0][1]  # unchanged for 0.5 s within the 30 s of the limit
+    assert io_figures._waited[0] >= 0.5
+    assert makereport(item, "setup", fails=True).sections == []
+    del item.stash[loaded_conftest(item.config)._IO_STARTED]
+    assert makereport(item, "call", fails=True).sections == []
