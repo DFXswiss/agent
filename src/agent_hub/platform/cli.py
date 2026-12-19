@@ -1000,7 +1000,8 @@ def _rule_command(rules: argparse.ArgumentParser) -> None:
         "--path",
         action="append",
         default=None,
-        help="build a head only when it changed a file under this path or the tagged image has other inputs (repeat)",
+        help="leave a head unbuilt when it provably changed no file under these paths and the tagged image has the "
+        "rule's inputs (repeat)",
     )
 
 
