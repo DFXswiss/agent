@@ -5,7 +5,7 @@ Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pu
 "DFX Agent" stays the App of the gate, the CI results and the company identity, and the reader App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) exists beside it as well.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under "DFX Agent" alone ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub's merges and pull request writes use it too, and each host that signs for it holds a private key of its own.
 The key of the company record (section 1) and the CI controller's copy are never copied, and the further Apps named above are retired by the single-App work.
-Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): the gate runs only in production, the switch of `dev` is off, section 8 step 3 is superseded and section 8 step 5 keeps production only.
+Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; turning `environments.dev` on is task #2184's step once that isolation is verified.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -289,7 +289,8 @@ approves nothing):
 
 - `check_name` `agent/approval`; `check_app_id` the App whose check run of that name is the verdict (6 080 269, the
   rulesets' `integration_id`; read by the auto-merge facts of a repository in `a38.guard_removed`, second addendum of
-  2026-12-11); `repositories` the patterns the gate serves (`DFXswiss/*`);
+  2026-12-11); `repositories` the patterns the rule applies to (`DFXswiss/*`; inventory, never an access decision,
+  addendum of 2026-12-19);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
   `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
   `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
@@ -501,17 +502,16 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    Still missing: the
    permission Variables read (repository and organization, section 10; needed for the gate's own A38 assessment of
    section 7) and the active webhook of section 10 (ADR-798 A1.7; until then no GitHub event reaches the gate).
-3. **DEV** (superseded on 2026-12-19: DEV never judges a real DFX repository, see the addendum of that day).
+3. **DEV** (amended on 2026-12-19: DEV holds no record of a real DFX organization and judges only the repositories of the organizations whose records its hub holds, see the addendum of that day).
    The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
-   DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet.
-   Compare its
-   verdicts with the guard's Ready for a week.
+   DEV the pull requests of the authorized fixture repositories of the test organizations whose records DEV's hub
+   holds and whose patterns the inventory names, and its verdicts are compared there.
 4. **Rulesets** (owner's admin account, per repository, the table of section 2): add the required check
    `agent/approval` from `integration_id` 6080269 and the admin bypass to `develop`, `staging`, `main`; then the `main`
    update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
    workflow token read-only).
    The review counts stay.
-5. **Production** (amended on 2026-12-19: `environments.stg` stays false while the policy names a real DFX repository, see the addendum of that day).
+5. **Production** (amended on 2026-12-19: STG, like DEV, holds no record of a real DFX organization, see the addendum of that day).
    `environments.prd` true in its own pull request, and `APPROVAL_GATE=on` on the production central executor.
 6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
    in one pull request here; `workflow_approval.enabled` false in that repository's `pr-guard.json`.
@@ -609,7 +609,8 @@ admin account):
 - Permission: Installation
   - Now: as today
   - New: All repositories of DFXswiss
-  - Needed for: the gate and the identity reach every repository the policy serves
+  - Needed for: the gate and the identity reach every repository the rule applies to; the installation decides
+    which repositories they reach (addendum of 2026-12-19)
 
 State on 2026-12-10 (section 8 step 2): every row of the table is done except Repository: Variables, Organization:
 Variables and the Webhook; the installation covers all repositories of DFXswiss and of DFX's second GitHub
@@ -905,13 +906,19 @@ The owner's rule of 2026-12-19 supersedes every earlier step that let DEV or STG
 DEV and STG are development environments with no access at all to a real DFX repository: no read, sync, fetch or clone, build, status, CI, approval, dispatch or write.
 The real App "DFX Agent" (6080269) and every real DFX credential belong to production alone; DEV and STG work only with isolated synthetic fixtures.
 
-- Switch: `environments.dev` is false in `approval-policy.json`, as `environments.stg` already was.
-  Whether `environments.prd` is on is the owner's separate step and stays as it was.
-- Section 8 step 3 ("DEV") is superseded: the gate never judges in DEV, also not to compare its verdicts with a guard.
-  In section 8 step 5 only production remains; `environments.stg` is never turned on against real repositories.
-- Enforced in code, not only by the switch: `approval_policy.parse` refuses a policy whose `dev` or `stg` is true while `repositories` names a repository of a real DFX owner (`REAL_OWNERS`, today `DFXswiss`), and `Policy.enabled` refuses the same for a policy built without the parser.
-  A non-production gate can therefore be switched on only against repositories of a synthetic fixture owner.
+The owner's clarification of the same day: features keep working in every environment, and access to a repository is a decision of the organization, never of repository code.
+
+- Access: the gate reaches a repository only through a GitHub App record of an organization that the environment's hub released to the device and whose installation covers the repository's owner (`approval_gate.apps`, `app_for`), with a token GitHub narrows to that one repository (`app.AppTokens`); without such a record it reads and writes nothing there (`no_app`).
+  So DEV and STG are isolated by separate organization configuration and identities: their hubs hold no record of a real DFX organization, only those of test organizations with authorized fixture repositories.
+- No name in code decides access: `repositories` and the `a38` lists describe which repositories the rule and the A38 assessment apply to (inventory, read alike by the gate's rounds, `approval_gate.targets_of`, and by the review rule of a merge), so the gate and the merge side always agree where the rule applies.
+  A name in the inventory never grants access: the gate judges a repository the rule applies to only where a record reaches it, and `no_app` otherwise.
+  A record never widens the rule either: a repository outside the inventory is not judged, also where an installation covers it (decided on 2026-12-19 in task 01a28a0d under the owner's standing delegation, so production judges exactly as before and no further organization's pull requests get a verdict).
+  A test organization's fixture repositories are judged once its patterns stand in the inventory; that entry describes coverage, its record decides access.
+  The hub's host name only selects which environment's switch applies (`approval_policy.environment_of`; a host that is no DNS name selects none).
+  The refusal of `dev` and `stg` against `DFXswiss` that #1781 added to `approval_policy.parse` and `Policy.enabled` (`REAL_OWNERS`) is removed again (#1792).
+- Switch: this addendum changes no switch of `environments` in `src/agent_runner/github/approval-policy.json`; turning `environments.dev` or `environments.stg` on is a step of task #2184, which owns the switches, once the isolation of that environment is verified.
+  `environments.prd` is the owner's separate step.
+- Section 8 step 3 ("DEV") holds again once DEV's isolation is verified: the gate judges the repositories the inventory names of the organizations whose records DEV's hub holds.
 - The hub's copy of the policy (`agent_hub.automerge.rules.policy`) leaves `environments` out and reads no switch, so it does not change.
-- Every other path that can reach a real DFX repository from DEV or STG is gated by a feature switch of `src/agent_hub/features.json`, by the presence of a credential or App key in that environment's configuration, or not at all; pull request #1781 lists them for the owner.
-  Their switches, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
-- Rollback: none intended; reverting the switch line alone is refused by the parser.
+- Every other path that can reach a repository from DEV or STG acts through the records and credentials of that environment's hub; pull request #1781 lists them, and their configuration, credentials and deployments are the owner's to change (task #2184); this addendum changes none of them.
+- Rollback: revert #1792; the switch line alone changes no access.
