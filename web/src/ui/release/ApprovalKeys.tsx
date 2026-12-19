@@ -46,9 +46,10 @@ function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
     <Disclosure summary={t('release.keys.details')} testId="release.keys.details">
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <p>{t('release.keys.allowlist')}</p>
-        <ol className="flex min-w-0 flex-col gap-2">
+        {/* at most two keys matter here, each a block of its own: no list markup (the shared lists are for rows) */}
+        <div className="flex min-w-0 flex-col gap-2">
           {keys.map((item, index) => (
-            <li
+            <div
               key={item.credentialId}
               className="flex min-w-0 flex-col gap-1"
               data-testid="release.keys.item"
@@ -65,9 +66,9 @@ function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {
               >
                 {item.line}
               </code>
-            </li>
+            </div>
           ))}
-        </ol>
+        </div>
       </div>
     </Disclosure>
   );
