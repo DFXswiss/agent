@@ -2,7 +2,7 @@
 Agent (the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1).
 
 - **Tokens.** The writer holds no key and exchanges no token itself: every call asks the hub's shared credential
-  provider (`merging.policy.TokenSource`, task #2218) for a token limited to exactly the request's repository and
+  provider (`merging.policy.TokenSource`) for a token limited to exactly the request's repository and
   exactly the operation's permissions, for the organization that asked (the request's `org`; a provider that holds
   another organization's installation refuses) - `READ` (`pull_requests` and `metadata` read) for the reads, `WRITE`
   (`contents` and `pull_requests` write, `metadata` read) for the merge and the merge queue's mutations - never an
