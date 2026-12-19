@@ -80,6 +80,46 @@ def test_until_the_key_arrives_the_reader_has_no_client_and_asks_again_each_pass
         shared.configure(None)
 
 
+def test_the_glance_and_the_central_builds_read_through_the_one_app_once_the_key_arrives(
+    github: GitHub, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the one App's settings the hub has no reader App (no parallel credentials), so the glance check and the
+    central builds' head reads take the pull reader's client (`reader.app_of`): none while the key has not arrived,
+    asked again at the next pass, then the provider's role `reader`, without waiting for the socket."""
+    from agent_hub.centralbuilds import jobs as central  # noqa: PLC0415
+    from agent_hub.glance import check as glance  # noqa: PLC0415
+
+    monkeypatch.setitem(central._state, "heads", None)
+    monkeypatch.setattr(glance, "STATE", glance._State())
+    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None))
+    shared.configure(None, "delivery_unavailable")
+    heads = central.heads_of(context)
+    try:
+        assert heads.app is None
+        assert glance.app_of(context) is None
+        made = provider(github, key)
+        shared.configure(made)
+        again = central.heads_of(context)
+        assert again is heads  # the same reads, now with the one App's client
+        assert isinstance(again.app, ReaderApp)
+        assert again.app.guard is made.guard
+        found = glance.app_of(context)
+        assert isinstance(found, ReaderApp)
+        assert found.guard is made.guard
+        assert glance.app_of(context) is found  # kept once there is a client
+        assert not github.calls  # no read and no socket while choosing the client
+        github.answers[("GET", "/repos/DFXswiss/agent/branches/develop")] = (200, {"commit": {"sha": "b" * 40}}, {})
+        rule = SimpleNamespace(id="rule", field={"repo": "DFXswiss/agent", "branch": "develop"}.__getitem__)
+        assert again.read([rule])["rule"].head == "b" * 40  # type: ignore[list-item]
+        mint = github.mints()[-1]
+        assert mint.body["repositories"] == ["agent"]
+        assert set(mint.body["permissions"].values()) == {"read"}
+    finally:
+        shared.configure(None)
+        heads.loop.close()
+        glance.STATE.loop.close()
+
+
 def test_without_the_one_app_the_reader_keeps_its_own_app() -> None:
     credentials = SimpleNamespace(app_id=42, installation_id=77)
     found = reader.app_of(SimpleNamespace(dfx_app=None, github_app=credentials))

@@ -454,7 +454,7 @@ def app_of(config: Any) -> GitHubApp | None:
 
         provider = shared.current()
         return None if provider is None else ReaderApp(provider)
-    credentials = config.github_app
+    credentials = getattr(config, "github_app", None)
     return None if credentials is None else GitHubApp(credentials)
 
 
