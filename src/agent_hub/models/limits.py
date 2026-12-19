@@ -400,8 +400,8 @@ _RENEWED_MARKS = (
     " AND kind = 'exhausted' AND ended_at IS NULL AND (until IS NULL OR until > %s)"
 )
 """End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed_marks`), never
-before a mark's own `at`: the write takes its time before it waits for the owner's principal, and a push that held
-that row may have marked the access with a later hub time meanwhile."""
+before a mark's own `at`: the credential routes read the time of the write once they hold the owner's principal, so a
+mark is never later than it there; `GREATEST` is the backstop for a caller that passes a time before a mark's `at`."""
 
 
 def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> int:
