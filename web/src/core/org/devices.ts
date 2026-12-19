@@ -70,6 +70,9 @@ import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
+import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
+
+export type { DeviceRunnerVersion } from './runner-version';
 
 export const DEVICE_PROFILE = 'device.profile';
 /** Device labels are 1–100 characters after trimming (`contracts/events/objects.json`, `body_device_profile`). */
@@ -142,21 +145,6 @@ export interface HubDevice extends CapacityFigures {
   /** KONZEPT E-89: the runner version the hub judged (absent from an older hub, and dropped when malformed). */
   readonly runner_version?: DeviceRunnerVersion;
 }
-
-/** `runner_version` of a device row: below the minimum the hub gives the device no new work (KONZEPT E-89). */
-export interface DeviceRunnerVersion {
-  readonly state: 'ok' | 'below_minimum_version';
-  /** The version the runner named on its last connection; null for a runner older than the rule. */
-  readonly running: number | null;
-  readonly expected: number;
-}
-
-const isDeviceRunnerVersion = (value: unknown): value is DeviceRunnerVersion =>
-  isRecord(value) &&
-  (value.state === 'ok' || value.state === 'below_minimum_version') &&
-  (value.running === null || (typeof value.running === 'number' && Number.isInteger(value.running))) &&
-  typeof value.expected === 'number' &&
-  Number.isInteger(value.expected);
 
 /** The runner version of a hub row when it is below the minimum (the card's badge), else null. */
 export function runnerBelow(hub: HubDevice): DeviceRunnerVersion | null {
