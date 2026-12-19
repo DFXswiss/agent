@@ -187,15 +187,6 @@ def _recorded_names_registry(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _runner_containment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Start every test as a process that took no hub (ADR-1778, `agent_runner.containment`): a test that loads a
-    device's configuration enrols the process to its hub, and the next test must not inherit it."""
-    from agent_runner import containment
-
-    monkeypatch.setitem(containment._ENROLLED, 0, containment.UNENROLLED)
-
-
-@pytest.fixture(autouse=True)
 def _agent_pg(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str | None:
     if request.node.get_closest_marker("no_pg") is not None or request.node.path.name in CORE_LEGACY_TESTS:
         return None

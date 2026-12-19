@@ -87,8 +87,9 @@ An operator registers for a new environment:
 - What: DNS and certificate
   - Per environment: the environment's host; no further name is needed
 - What: GitHub
-  - Per environment: a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`;
-    the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin
+  - PRD only ([ADR-1778](../adr/1778-dev-and-stg-never-reach-a-real-dfx-repository.md), owner rule of 2026-12-19): the real App "DFX Agent" (6080269), the OAuth App of the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`) and the CI app (`agent-ci setup --name`)
+  - DEV and STG: no real GitHub App, OAuth App, CI app, key, token or central record of one; synthetic fixtures only.
+    A DEV or STG hub ignores the GitHub variables and writes one line `agent-hub: github.disabled environment=<env> reason=adr_1778 ignored=<names>` at its start, and its devices refuse every request to a real GitHub host
 - What: model access
   - Per environment: model provider keys, management key and operator subscriptions of its own; never those of production
 - What: runner devices
@@ -105,6 +106,7 @@ The hub reads the pull requests of the core repositories of `docs/a38.md` itself
 Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
 Only production runs the reader: one App installation is one rate limit bucket.
 STG and DEV leave the variables unset; since 2026-12-19 they get no reader App of their own.
+Since [ADR-1778](../adr/1778-dev-and-stg-never-reach-a-real-dfx-repository.md) a DEV or STG hub never reads the three App variables, also not to check them, and every GitHub path of the hub stops there before any call; an operator still removes any real credential from those hosts.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.

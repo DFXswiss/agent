@@ -14,6 +14,7 @@ import pytest
 from coverage import Coverage
 
 from agent_hub import features
+from agent_runner import containment
 from tests.platform import feature_switches, timing_guard
 from tests.platform.hub import statement_budget
 
@@ -189,6 +190,13 @@ def test_feature_file(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(features, "switches", feature_switches.reading(path))
         yield path
+
+
+@pytest.fixture(autouse=True)
+def runner_unenrolled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts as a process that took no hub (ADR-1778, `agent_runner.containment`): a test that loads a
+    device's configuration enrols the process to its hub, and the next test must not inherit it."""
+    monkeypatch.setattr(containment, "_ENROLLED", [containment.UNENROLLED])
 
 
 @pytest.fixture(scope="session")
