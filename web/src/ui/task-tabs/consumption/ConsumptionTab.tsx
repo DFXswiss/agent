@@ -45,11 +45,10 @@ import {
 import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
 import {
   type JobRow,
+  machineClock,
   type Machines,
-  machines as machineFigures,
   stillRunning,
   type TestRunRow,
-  vmTimes,
 } from '../../../core/consumption/machines';
 import {
   MACHINE_KINDS,
@@ -64,7 +63,7 @@ import { show } from '../../../core/store/focus';
 import { boundaryOf, setPage } from '../../../core/store/slices/pages';
 import { pullPages } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
-import { formatNumber, localTimeZone } from '../../../core/i18n';
+import { eventDay, formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
 import { formatBytes, formatCores, formatDuration } from '../../../core/monitoring/units';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -482,18 +481,21 @@ function useMachines(
   const cut = pulled?.task === task && pulled.cut;
   const evicted = boundaryOf(page) > 0;
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
-  // depend on the time)
-  const running = stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running;
+  // depend on the time); read once per change of the events, not at every tick
+  const running = useMemo(
+    () => stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running,
+    [states],
+  );
   const now = useNow(running, 1000);
   const sizes = found?.sizes ?? NO_SIZES;
-  const figures = useMemo(
-    () => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now, sizes),
-    [states, now, sizes],
+  // the events are read once per change; a tick only applies the time to what grows with it (KOR-35, `machineClock`)
+  const clock = useMemo(() => machineClock(states.testRuns, states.jobs, states.timedWorkvms, sizes), [states, sizes]);
+  const figures = useMemo(() => clock.at(now), [clock, now]);
+  const measured = useMemo(() => new Set(found?.workvms.map((vm) => vm.workvmId) ?? []), [found]);
+  const unmeasured = useMemo(
+    () => [...clock.vms(now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length,
+    [clock, measured, now],
   );
-  const unmeasured = useMemo(() => {
-    const measured = new Set(found?.workvms.map((vm) => vm.workvmId) ?? []);
-    return [...vmTimes(states.timedWorkvms, now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length;
-  }, [found, states, now]);
   return useMemo(
     () => ({ states, known, cut, evicted, now, figures, unmeasured }),
     [states, known, cut, evicted, now, figures, unmeasured],
@@ -716,6 +718,20 @@ export function useConsumption(
   return [read?.task === taskId ? read.value : { status: 'loading' }, () => setReload((n) => n + 1)];
 }
 
+/**
+ * The time the breakdown's rows are built with: a row shows its times with the date unless it is today
+ * (`formatEventTime`), so its text changes with the clock only when the local date does. A tick within the day keeps
+ * the rows as they are, and the list renders none of them anew (KOR-35).
+ */
+export function useDayNow(now: number): number {
+  const { locale } = useI18n();
+  const [kept, setKept] = useState(now);
+  const options = { locale, timeZone: localTimeZone() };
+  if (eventDay(kept, options) === eventDay(now, options)) return kept;
+  setKept(now);
+  return now;
+}
+
 export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -732,25 +748,28 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     again();
     setRetry((n) => n + 1);
   };
+  const rowNow = useDayNow(machines.now);
+  const { testRuns, jobs } = machines.figures;
+  // rebuilt only when a row changes: a tick of the clock keeps the rows' arrays unless one of them grows (KOR-35)
   const sessionItems = useMemo<readonly SessionItem[]>(
     () =>
       read.status === 'ready'
         ? read.found.sessions
-            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: machines.now }))
+            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: rowNow }))
             .sort(newestFirst)
         : [],
-    [read, machines.now, name],
+    [read, name, rowNow],
   );
   const items = useMemo<readonly MachineItem[]>(
     () =>
       read.status === 'ready'
         ? [
             ...read.found.workvms.map((vm): MachineItem => ({ kind: 'workvm', row: vm })),
-            ...machines.figures.testRuns.map((run): MachineItem => ({ kind: 'test', row: run, now: machines.now })),
-            ...machines.figures.jobs.map((job): MachineItem => ({ kind: 'job', row: job, now: machines.now })),
+            ...testRuns.map((run): MachineItem => ({ kind: 'test', row: run, now: rowNow })),
+            ...jobs.map((job): MachineItem => ({ kind: 'job', row: job, now: rowNow })),
           ].sort(newestFirst)
         : [],
-    [read, machines],
+    [read, testRuns, jobs, rowNow],
   );
   const button = (
     <button type="button" className={`${BUTTON} min-h-11 md:min-h-8`} onClick={reload} data-testid="consumption.reload">

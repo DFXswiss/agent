@@ -236,10 +236,12 @@ export function VaultSection() {
             </span>
           )}
           <div className={TOOLS}>
-            <label className="flex items-center gap-2">
+            {/* the select keeps its content width (basis auto, at most the row) and only then grows, so it never shrinks
+                below the chosen collection: where the width ends it wraps below its name (#1727) */}
+            <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-xs text-gray-500">{t('vault-view.collection')}</span>
               <select
-                className="min-h-11 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
+                className="min-h-11 min-w-0 max-w-full grow rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
                 value={key}
                 onChange={(event) => setChosen(event.target.value)}
                 data-testid="vault.collection"
