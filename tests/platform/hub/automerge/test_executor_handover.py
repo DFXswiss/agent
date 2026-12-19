@@ -237,9 +237,9 @@ def test_an_organizations_own_repository_goes_through_the_executor_to_the_writer
 
 
 def test_a_repository_that_left_the_organizations_scope_is_never_written(checkpoints: Checkpoints) -> None:
-    """Denied fixture: after the hand-over the organization's installation no longer authorizes the repository (the hub
-    unlisted it); the executor's revalidation right before the write finds no pull request of the organization's scope
-    and writes nothing."""
+    """Denied fixture: after the hand-over the repository is no longer one the hub keeps for the organization, listed
+    and coordinated (the hub unlisted it); the executor's revalidation right before the write finds no pull request of
+    the organization's scope and writes nothing."""
     engine, writer = Engine(), Writer()
     merging_policy_configure(engine)
     ready(checkpoints)

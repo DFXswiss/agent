@@ -1,9 +1,10 @@
 """U-HUB-merging (the owner's clarification of 2026-12-19): access to a repository is a decision of the organization,
 never of a list in the code. The same code admits a merge request and the hub's own automatic paths for any
-repository the hub keeps for the requesting organization's own installation (listed and coordinated), whatever its
-name, and refuses one of another organization, one the hub reads only for the overview and an unknown one - also when
-two organizations keep a repository of the same name. Allowed and denied fixtures run end to end through the queue,
-the executor and a fake writer; nothing reaches GitHub."""
+repository the hub keeps for the requesting organization, listed and coordinated, whatever its name (deriving that
+set from the organization's installation is later work, ADR-1660 section 1), and refuses one of another
+organization, one the hub reads only for the overview and an unknown one - also when two organizations keep a
+repository of the same name. Allowed and denied fixtures run end to end through the queue, the executor and a fake
+writer; nothing reaches GitHub."""
 
 from __future__ import annotations
 
