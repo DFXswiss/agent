@@ -115,7 +115,8 @@ const answer = (
   request_id: requestId,
   pull: 2274,
   approvals: approvals.map((item) => ({ ...item, at: '2026-12-19T10:00:00.000Z' })),
-  count: approvals.length,
+  // as the hub answers: a void request counts nothing, its approvals are kept
+  count: state === 'void' ? 0 : approvals.length,
   state,
   merge_request: merge,
 });
@@ -206,7 +207,9 @@ describe('the release action', () => {
     });
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
-    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1');
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(1);
     expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'stale_head');
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('Staging has a new head');
     expect(screen.getByTestId('release.approve.state')).toHaveTextContent('This request is void');
@@ -239,6 +242,8 @@ describe('the release action', () => {
     made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    // the hub still counts one approval, the page shows the invalid request at 0
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
     expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'expired');
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('The release request expired');
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
@@ -277,8 +282,23 @@ describe('the release action', () => {
     made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
     expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'not_open');
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('no longer open');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // the hub still answers open and counts two approvals (a withdrawn key allowlisted again): the page sees the pull
+    // request closed and shows the request void at 0, never an active 2/2
+    cleanup();
+    made.hub.approvals[0] = answer(requestId, [
+      { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
+      { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
+    ]);
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.getByTestId('release.approve.count')).toHaveTextContent('0/2 approvals');
+    expect(screen.getByTestId('release.approve.count')).not.toHaveTextContent('2/2');
+    expect(screen.getAllByTestId('release.approve.approval')).toHaveLength(2);
     expect(screen.queryByTestId('release.approve.give')).toBeNull();
     // the hub voided it: its own reason; a merged pull request with an ordered request stays ordered
     cleanup();

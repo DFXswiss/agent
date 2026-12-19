@@ -485,7 +485,6 @@ function Ready({
   const { t } = useI18n();
   const { proposal, approval, keys } = view;
   const { request } = proposal;
-  const count = approval?.count ?? 0;
   // the hub's state and reason decide (a request it voided in the background stays void with its reason); a request of
   // a closed pull request or whose time ran out is invalid at once, also before the hub's next pass, and never takes
   // an approval
@@ -493,6 +492,8 @@ function Ready({
   const lapsed = late !== null && (approval?.state ?? 'open') === 'open';
   const state = lapsed ? 'void' : (approval?.state ?? 'open');
   const reason = lapsed ? late : (approval?.reason ?? null);
+  // a void request counts nothing (ADR-1821 section 6): 0, never an active count, also while the hub still counts it
+  const count = state === 'void' ? 0 : (approval?.count ?? 0);
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
