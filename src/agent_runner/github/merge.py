@@ -201,7 +201,9 @@ async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[d
 
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
-    """The one state of a head's checks (module docstring)."""
+    """The one state of a head's checks (module docstring); the hub's own status `HUB_STATUS` is no check of the head
+    and is left out."""
+    statuses = [status for status in statuses if status["context"] != HUB_STATUS]
     if not runs and not statuses:
         return "none"
     failed = any(run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS for run in runs) or any(
@@ -417,7 +419,11 @@ async def _decide(
         own = defined | {AGGREGATE}
         state = checks_state(
             [r for r in checks["check_runs"] if r["name"] not in earlier],
-            [s for s in checks["statuses"] if s["context"] not in earlier and s["context"] not in own]
+            [
+                s
+                for s in checks["statuses"]
+                if s["context"] not in earlier and s["context"] not in own and s["context"] != HUB_STATUS
+            ]
             + own_states(found, gate.login, own - earlier),
         )
     approvals: frozenset[str] = frozenset()
@@ -628,6 +634,9 @@ AGGREGATE = "agent/ci"
 ran passed and every light check of the definition it is stamped with has a run that passed
 (`controller.Head.summary`), so under the base's current digest it stands for every required check (a repository whose
 setting `statuses` is `aggregate` posts no `agent/<name>`)."""
+HUB_STATUS = "agent/hub"
+"""The status the hub's pull request orchestration writes with its explanation of a head (ADR-1661 step 5): no check
+of the head, so the gate never counts it."""
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
