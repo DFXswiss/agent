@@ -264,9 +264,11 @@ def _beside_a_change(checkpoints: Checkpoints, change: str, params: tuple[Any, .
         racing = threading.Thread(target=lambda: answers.append(call()))
         racing.start()
         deadline = time.monotonic() + 10
+        # a backend the holder blocks: this request alone (the server's other databases have lock waits of their own)
+        blocked = "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
         with hub.pool.connection() as probe:
             probe.autocommit = True
-            while probe.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone() == (0,):
+            while probe.execute(blocked, (holder.info.backend_pid,)).fetchone() == (0,):
                 assert racing.is_alive()  # the request waits for the row, it does not end before
                 assert time.monotonic() < deadline
                 time.sleep(0.001)
