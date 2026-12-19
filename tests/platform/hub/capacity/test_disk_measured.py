@@ -84,6 +84,35 @@ def test_the_agent_pool_yields_only_container_room() -> None:
     assert disk.judge_measured(work_binds, 30 * GIB, work=True) == disk.LATER
 
 
+def test_a_yield_must_let_every_volume_hold_the_need() -> None:
+    """Review of #1855 (2026-12-19): both rooms 10 GiB, a ready agent pool of 15 GiB, a need of 15 GiB. The pool lies in
+    the container; giving it back frees the container, never the legacy work volume, which still holds only 10 GiB: the
+    start waits. With a work volume that holds the need, the same yield lets it start."""
+    tie = {**measured(10, 0, work=(10, 0)), disk.POOL: 15 * GIB}
+    assert disk.judge_measured(tie, 15 * GIB, work=True) == disk.LATER
+    above = {**measured(10, 0, work=(12, 0)), disk.POOL: 15 * GIB}
+    assert disk.judge_measured(above, 15 * GIB, work=True) == disk.LATER  # the work room above, still below the need
+    holds = {**measured(10, 0, work=(20, 0)), disk.POOL: 15 * GIB}
+    assert disk.judge_measured(holds, 15 * GIB, work=True) == disk.YIELD
+    assert disk.judge_measured(tie, 15 * GIB, work=False) == disk.YIELD  # a session VM lands in the container alone
+
+
+@pytest.mark.parametrize(
+    "figures",
+    [
+        {disk.CONTAINER_FREE: 500 * GIB},  # no growth: never read as 0
+        {disk.CONTAINER_GROWTH: 0},
+        {disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0, disk.WORK_FREE: 500 * GIB},
+        {disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0, disk.WORK_GROWTH: 0},
+        {disk.WORK_FREE: 500 * GIB, disk.WORK_GROWTH: 0},
+    ],
+)
+def test_incomplete_figures_grant_nothing(figures: dict[str, int]) -> None:
+    assert disk.incomplete(figures) or disk.CONTAINER_FREE not in figures
+    assert disk.judge_measured(figures, 15 * GIB, work=True) == disk.LATER
+    assert disk.binding_room_mib(figures, work=True) is None
+
+
 @pytest.mark.parametrize(("free", "fits"), [(133, 1), (110, 1), (79, 0)])
 def test_a_12_core_vm_never_lands_blindly_on_a_measured_m6(free: int, fits: int) -> None:
     """The M6 devices of 2026-12-19 had 110.2 to 133.4 GiB free: a 12-core VM (180 GiB) waits there with the reason

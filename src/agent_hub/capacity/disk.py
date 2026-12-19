@@ -73,12 +73,33 @@ def binding_room_mib(
     volume (`work`) while that volume has a limit of its own, also the work volume's free space less only the growth
     and the reservations that land on it - a session disk outside the work volume is charged to the container alone,
     and no volume is credited with what another one would give back. The smaller of them binds."""
-    if CONTAINER_FREE not in figures:
+    rooms = volume_rooms(
+        figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
+    )
+    return None if rooms is None else min(rooms.values())
+
+
+def incomplete(figures: Mapping[str, int]) -> bool:
+    """A volume's free space without its growth or the other way round (a runner that broke the contract, or a cut
+    heartbeat): such figures are never read with a growth of 0 - no grant is judged on them."""
+    return any((free in figures) != (growth in figures) for free, growth in VOLUMES)
+
+
+VOLUMES = ((CONTAINER_FREE, CONTAINER_GROWTH), (WORK_FREE, WORK_GROWTH))
+"""Each volume's free space and its growth, which come together or not at all."""
+
+
+def volume_rooms(
+    figures: Mapping[str, int], *, work: bool, reserved_container_mib: int = 0, reserved_work_mib: int = 0
+) -> dict[str, int] | None:
+    """The room of every volume a new VM's disk lands on (`binding_room_mib`): `container`, and `work` for a VM on
+    the work volume while it has a limit of its own; None without measured figures."""
+    if CONTAINER_FREE not in figures or incomplete(figures):
         return None
-    rooms = [figures[CONTAINER_FREE] - figures.get(CONTAINER_GROWTH, 0) - reserved_container_mib]
+    rooms = {"container": figures[CONTAINER_FREE] - figures[CONTAINER_GROWTH] - reserved_container_mib - HEADROOM_MIB}
     if work and WORK_FREE in figures:
-        rooms.append(figures[WORK_FREE] - figures.get(WORK_GROWTH, 0) - reserved_work_mib)
-    return min(rooms) - HEADROOM_MIB
+        rooms["work"] = figures[WORK_FREE] - figures[WORK_GROWTH] - reserved_work_mib - HEADROOM_MIB
+    return rooms
 
 
 def judge_measured(
@@ -89,22 +110,25 @@ def judge_measured(
     reserved_container_mib: int = 0,
     reserved_work_mib: int = 0,
 ) -> Fit | None:
-    """`FITS` when the need (MiB, at least the clone base) fits the binding room now; `YIELD` when it fits only once
-    the device's ready agent pool VMs give back what they hold in the container (`POOL`, the hub's order of a
-    `grant_yield`) - never where the work volume binds, which they do not lie on; else `LATER`. None for a device
-    without measured figures (`judge` then decides as before). Never `NEVER` from these figures alone: what ends on a
-    device frees its disk, so only `MAX` can say that a size never fits."""
-    room = binding_room_mib(
+    """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now; `YIELD` when it fits every
+    one of them only once the device's ready agent pool VMs give back what they hold in the container (`POOL`, the
+    hub's order of a `grant_yield`): they lie in the container, never on a legacy work volume, so that volume must hold
+    the need without them - a tie of both rooms below the need (10 and 10 GiB, a pool of 15, a need of 15) waits; else
+    `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
+    device that reports none of the measured figures (`judge` then decides as before). Never `NEVER` from these figures
+    alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
+    if any(key in figures for key in MEASURED) and (CONTAINER_FREE not in figures or incomplete(figures)):
+        return LATER
+    rooms = volume_rooms(
         figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
     )
-    if room is None:
+    if rooms is None:
         return None
     need = max(need, figures.get(BASE, 0))
-    if need <= room:
+    if all(need <= room for room in rooms.values()):
         return FITS
-    container = binding_room_mib(figures, work=False, reserved_container_mib=reserved_container_mib)
-    assert container is not None
-    if container == room and need <= container + figures.get(POOL, 0):
+    after_yield = {**rooms, "container": rooms["container"] + figures.get(POOL, 0)}
+    if all(need <= room for room in after_yield.values()):
         return YIELD
     return LATER
 
