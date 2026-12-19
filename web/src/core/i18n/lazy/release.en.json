@@ -42,6 +42,8 @@
   "approve.working": "Waiting for your approval key…",
   "approve.signed": "Approved by key {fingerprint}",
   "approve.done": "Your approval is stored.",
+  "approve.unclear": "The answer did not arrive. Your approval is kept on this page: send it again – no new confirmation with your key is needed, and it never counts twice.",
+  "approve.resend": "Send the approval again",
   "approve.cancelled": "The approval key step was cancelled – nothing was approved.",
   "approve.error": "The approval was not stored.",
   "approve.reason.no_grant": "You hold no live release grant of DFXswiss/agent into main in this workgroup.",

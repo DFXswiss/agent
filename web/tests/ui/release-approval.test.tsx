@@ -241,6 +241,102 @@ describe('the release action', () => {
       await waitFor(() => expect(notice()).toHaveAttribute('data-code', error.code));
       expect(notice()).toHaveTextContent(words);
     }
+    // the authenticator answered with another credential: nothing is sent
+    made.auth.state.wrongId = true;
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(notice()).toHaveAttribute('data-code', 'credential_invalid'));
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+  });
+});
+
+describe('a lost reply', () => {
+  async function lostReply() {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    const first = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    made.hub.approve = () => answer(requestId, [{ fingerprint: first, person_id: made.t.me.id }]);
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    return { ...made, requestId, first };
+  }
+
+  it('keeps the approval after a lost reply of the mailbox and sends the identical entry again', async () => {
+    const made = await lostReply();
+    const route = `POST /v1/deploy-targets/${made.target.id}/signatures`;
+    const store = made.t.client.routes.get(route)!;
+    made.t.client.on(route, (body, target) => {
+      store(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'unclear'));
+    // the hub's own state is shown: not counted yet
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '0');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    made.t.client.on(route, store);
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
+    expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'done');
+    const sent = made.t.client.of(route).map((call) => JSON.stringify(call.body));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`)).toHaveLength(1);
+  });
+
+  it('shows the hub state after a lost reply of the hub and sends nothing again once it counted', async () => {
+    const made = await lostReply();
+    made.hub.approve = (body) => {
+      // the hub counts it, the reply is lost
+      made.hub.approvals.splice(0, Infinity, answer(made.requestId, [{ fingerprint: made.first, person_id: made.t.me.id }]));
+      void body;
+      throw new HubError('unavailable', 504);
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-kind', 'done'));
+    expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1');
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+    expect(made.t.client.of(`POST /v1/deploy-targets/${made.target.id}/signatures`)).toHaveLength(1);
+    expect(made.auth.state.gestures).toBe(1);
+  });
+
+  it('keeps the approval while the hub state cannot be read either, and resends only the hub call', async () => {
+    const made = await lostReply();
+    const answerOf = made.hub.approve;
+    made.hub.approve = () => {
+      throw new Error('network');
+    };
+    made.t.client.on(`GET /v1/workgroups/${made.t.wg}/release-approvals`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.resend')).toBeVisible());
+    expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('send it again');
+    made.hub.approve = answerOf;
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-count', '1'));
+    expect(made.t.client.of(`POST /v1/deploy-targets/${made.target.id}/signatures`)).toHaveLength(1);
+    const bodies = made.t.client.of(`POST /v1/workgroups/${made.t.wg}/release-approvals`).map((call) => JSON.stringify(call.body));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+    expect(made.auth.state.gestures).toBe(1);
+  });
+
+  it('drops a kept approval the hub refuses when it is sent again', async () => {
+    const made = await lostReply();
+    made.hub.approve = () => {
+      throw new HubError('unavailable', 503);
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.resend')).toBeVisible());
+    made.hub.approve = () => {
+      throw new HubError('conflict', 409, { reason: 'stale_head' });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.resend'));
+    await waitFor(() => expect(screen.getByTestId('release.approve.notice')).toHaveAttribute('data-reason', 'stale_head'));
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+    expect(screen.getByTestId('release.approve.give')).toBeVisible();
   });
 });
 

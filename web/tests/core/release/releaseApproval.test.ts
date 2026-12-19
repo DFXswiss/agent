@@ -20,16 +20,21 @@ import type { DeployTarget } from '../../../src/core/deploy/targets';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import type { ApprovalKey } from '../../../src/core/release/approvalKeys';
+import { HubError } from '../../../src/core/net/signedFetch';
 import {
   approvalOf,
   approvalOptions,
-  approve,
+  type ApprovalRequest,
+  counted,
   findProposal,
   isReleasePull,
   listApprovals,
   loadReleasePull,
   type Proposal,
   releaseTarget,
+  send,
+  SendFailed,
+  sign,
   unusedKeys,
 } from '../../../src/core/release/releaseApproval';
 import { FakeClient } from '../tasks/world';
@@ -243,6 +248,18 @@ describe('approval requests', () => {
   });
 });
 
+/** The gesture and the send in one, with the cause of a failed send. */
+async function approve(
+  context: Parameters<typeof send>[0],
+  credentials: Parameters<typeof sign>[1],
+  input: Parameters<typeof sign>[2],
+): Promise<ApprovalRequest> {
+  const signed = await sign(context, credentials, input);
+  return send(context, signed).catch((caught: unknown) => {
+    throw (caught as SendFailed).cause;
+  });
+}
+
 describe('one approval', () => {
   async function ready() {
     const made = await world();
@@ -343,5 +360,63 @@ describe('one approval', () => {
     // the header helper's kinds stay in form
     expect(header('status', { deployed: '' }).kind).toBe('status');
     expect(b64uEncode(new Uint8Array([1, 1, 1]))).toBe(first.credentialId);
+  });
+
+  const answered = (shown: Proposal, fingerprints: string[]) => ({
+    request_id: shown.request.requestId,
+    pull: 2274,
+    approvals: fingerprints.map((item) => ({ fingerprint: item, person_id: ME, at: '2026-12-19T10:00:00.000Z' })),
+    count: fingerprints.length,
+    state: 'open',
+    merge_request: null,
+  });
+
+  it('sends the identical entry again after a lost reply of the mailbox, with no second gesture', async () => {
+    const { client, hub, context, proposal: shown, auth, first } = await ready();
+    hub.approve = () => answered(shown, [first.fingerprint]);
+    const signed = await sign(context, auth.credentials, { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN });
+    const gestures = auth.state.lastGet;
+    // the hub stores the entry, but its reply is lost
+    const route = `POST /v1/deploy-targets/${TARGET}/signatures`;
+    const store = client.routes.get(route)!;
+    client.on(route, (body, target) => {
+      store(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    const lost = (await send(context, signed).catch((caught: unknown) => caught)) as SendFailed;
+    expect(lost).toBeInstanceOf(SendFailed);
+    expect(lost.signed.stored).toBeNull();
+    expect(client.of(`POST /v1/workgroups/${WG}/release-approvals`)).toHaveLength(0);
+    // the retry: the same entry with the same ID and bytes, then the hub
+    client.on(route, store);
+    const request = await send(context, lost.signed);
+    expect(counted(lost.signed, request)).toBe(true);
+    const sent = client.of(route).map((call) => JSON.stringify(call.body));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(auth.state.lastGet).toBe(gestures);
+  });
+
+  it('sends the same signature to the hub again after its lost reply, and the entry only once', async () => {
+    const { client, hub, context, proposal: shown, auth, first, second } = await ready();
+    const signed = await sign(context, auth.credentials, { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN });
+    hub.approve = () => {
+      throw new HubError('unavailable', 502);
+    };
+    const lost = (await send(context, signed).catch((caught: unknown) => caught)) as SendFailed;
+    expect(lost.signed.stored).toBe(1);
+    hub.approve = () => answered(shown, [first.fingerprint]);
+    const request = await send(context, lost.signed);
+    expect(request.count).toBe(1);
+    expect(client.of(`POST /v1/deploy-targets/${TARGET}/signatures`)).toHaveLength(1);
+    const bodies = client.of(`POST /v1/workgroups/${WG}/release-approvals`).map((call) => JSON.stringify(call.body));
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toBe(bodies[0]);
+    // whether the hub counted a kept approval
+    expect(counted(signed, null)).toBe(false);
+    expect(counted(signed, approvalOf(answered(shown, [second.fingerprint])))).toBe(false);
+    expect(counted(signed, approvalOf({ ...answered(shown, [first.fingerprint]), request_id: 'e'.repeat(64) }))).toBe(
+      false,
+    );
   });
 });

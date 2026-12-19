@@ -157,6 +157,8 @@ export async function approvalAuthenticator(rpId: string, origin: string) {
   const state = {
     refuse: null as string | null,
     lastGet: null as PublicKeyCredentialRequestOptions | null,
+    /** The `get()` ceremonies so far, each one gesture of the person. */
+    gestures: 0,
     /** Answer with another credential's ID than the one asked for. */
     wrongId: false,
   };
@@ -172,6 +174,7 @@ export async function approvalAuthenticator(rpId: string, origin: string) {
     },
     get: async ({ publicKey }) => {
       state.lastGet = publicKey;
+      state.gestures += 1;
       if (state.refuse !== null) {
         const error = new Error('refused');
         error.name = state.refuse;

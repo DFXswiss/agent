@@ -22,15 +22,20 @@ import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
   type ApprovalRequest,
-  approve,
+  counted,
   findProposal,
   isReleasePull,
   listApprovals,
   loadReleasePull,
   type Proposal,
   releaseTarget,
+  send,
+  type SendFailed,
+  sign,
+  type Signed,
   unusedKeys,
 } from '../../core/release/releaseApproval';
+import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
 import type { PullRef } from '../../core/pulls/address';
@@ -150,8 +155,13 @@ type View =
       readonly approval: ApprovalRequest | null;
     };
 
+/** Whether a failed send may have reached the hub (a lost or malformed answer, an outage): then the hub's own state
+ *  decides, and the kept approval is sent again unchanged. A refusal of the hub (a 4xx) is definite. */
+const unclear = (cause: unknown): boolean =>
+  !(cause instanceof HubError) || cause.status >= 500 || cause.code === 'unavailable';
+
 type Notice =
-  | { readonly kind: 'done' | 'cancelled' }
+  | { readonly kind: 'done' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
 
 function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; readonly number: number }) {
@@ -191,32 +201,67 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
     };
   }, [app, org, wg, number, attempt]);
   // the key steps report their count after every read: two registered keys open the approval
-  const counted = useCallback(
+  const keyCount = useCallback(
     (count: number) => {
       if (count >= REQUIRED_KEYS) reread();
     },
     [reread],
   );
 
+  // the approval signed by the person's gesture and not yet taken by the hub: kept in memory, sent again unchanged
+  const [kept, setKept] = useState<Signed | null>(null);
+
+  /** Sends a kept approval; after an unclear answer the hub's own state decides what the page shows. */
+  const deliver = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
+    try {
+      const approval = await send(app.tasks, signed);
+      setKept(null);
+      setView({ ...ready, approval });
+      setNotice({ kind: 'done' });
+    } catch (caught) {
+      const failed = caught as SendFailed;
+      const cause = failed.cause;
+      if (!unclear(cause)) {
+        // the hub refused: the same bytes would be refused again
+        setKept(null);
+        setNotice({ kind: 'error', code: requestErrorCode(cause), reason: mergeErrorReason(cause) });
+        return;
+      }
+      setKept(failed.signed);
+      setNotice({ kind: 'unclear' });
+      try {
+        const approvals = await listApprovals(app.tasks, wg, number);
+        const approval = approvals.find((item) => item.requestId === ready.proposal.request.requestId) ?? null;
+        setView({ ...ready, approval });
+        if (counted(failed.signed, approval)) {
+          setKept(null);
+          setNotice({ kind: 'done' });
+        }
+      } catch {
+        // the hub's state is unknown as well: the kept approval waits for "Send again"
+      }
+    }
+  };
+
   const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
     setBusy(true);
     setNotice(null);
     try {
-      const approval = await approve(app.tasks, credentials, {
-        wg,
-        proposal: ready.proposal,
-        key,
-        rpId: ready.rpId,
-        origin,
-      });
-      setView({ ...ready, approval });
-      setNotice({ kind: 'done' });
+      const signed = await sign(app.tasks, credentials, { wg, proposal: ready.proposal, key, rpId: ready.rpId, origin });
+      await deliver(ready, signed);
     } catch (caught) {
       if (caught instanceof CeremonyCancelled) setNotice({ kind: 'cancelled' });
       else setNotice({ kind: 'error', code: requestErrorCode(caught), reason: mergeErrorReason(caught) });
     } finally {
       setBusy(false);
     }
+  };
+
+  const resend = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
+    setBusy(true);
+    setNotice(null);
+    await deliver(ready, signed);
+    setBusy(false);
   };
 
   return (
@@ -237,7 +282,7 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
       {view.kind === 'keys' && (
         <>
           <p className="m-0 text-sm text-gray-800">{t('release.approve.keys')}</p>
-          <ApprovalKeys onCount={counted} />
+          <ApprovalKeys onCount={keyCount} />
         </>
       )}
       {view.kind === 'no_target' && (
@@ -255,7 +300,16 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
           {t('release.approve.refused')}
         </p>
       )}
-      {view.kind === 'ready' && <Ready org={org} view={view} busy={busy} onApprove={(key) => void give(view, key)} />}
+      {view.kind === 'ready' && (
+        <Ready
+          org={org}
+          view={view}
+          busy={busy}
+          kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
+          onApprove={(key) => void give(view, key)}
+          onResend={(signed) => void resend(view, signed)}
+        />
+      )}
       {notice !== null && <NoticeLine notice={notice} />}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
         <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
@@ -306,12 +360,16 @@ function Ready({
   org,
   view,
   busy,
+  kept,
   onApprove,
+  onResend,
 }: {
   readonly org: string;
   readonly view: Extract<View, { kind: 'ready' }>;
   readonly busy: boolean;
+  readonly kept: Signed | null;
   readonly onApprove: (key: ApprovalKey) => void;
+  readonly onResend: (signed: Signed) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -388,7 +446,20 @@ function Ready({
           </ul>
         )}
       </div>
-      {state === 'open' && count < REQUIRED_KEYS && unused.length > 0 && (
+      {kept !== null && state === 'open' && (
+        // the kept approval: sent again with the same bytes, no new gesture
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy}
+          onClick={() => onResend(kept)}
+          data-testid="release.approve.resend"
+          data-credential={kept.key.credentialId}
+        >
+          {busy ? t('release.approve.working') : t('release.approve.resend')}
+        </button>
+      )}
+      {kept === null && state === 'open' && count < REQUIRED_KEYS && unused.length > 0 && (
         <button
           type="button"
           className={PRIMARY}

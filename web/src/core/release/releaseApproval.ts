@@ -23,7 +23,7 @@ import { isMergeRequest, type MergeRequest } from '../merges/model';
 import { HubError } from '../net/signedFetch';
 import { TIMEOUT_MS } from '../passkey/options';
 import type { RequestsContext } from '../requests/client';
-import { type Listed, openEntry, postSignature, readEntries, signatureEntry } from '../deploy/mailbox';
+import { type Entry, type Listed, openEntry, postSignature, readEntries, signatureEntry } from '../deploy/mailbox';
 import { NS_PROPOSAL, signedData, verifyDeviceSignature, wrapAssertion } from '../deploy/sshsig';
 import type { DeployTarget } from '../deploy/targets';
 import type { ApprovalKey } from './approvalKeys';
@@ -248,13 +248,21 @@ export async function approvalOptions(
   };
 }
 
-/** One approval (module comment); answers the hub's request after it. A cancelled gesture rejects with
- *  `CeremonyCancelled`, a refusal of the hub with its `HubError`. */
-export async function approve(
-  context: Context,
-  credentials: Credentials,
-  input: ApproveInput,
-): Promise<ApprovalRequest> {
+/** One signed approval kept in memory after the gesture: the wrapped signature and the sealed entry with its ID.
+ *  Every retry after a lost reply sends exactly these bytes again - no new gesture, no new seal - so the mailbox
+ *  answers the same `seq` and the hub never counts the key twice. `stored` is the entry's `seq` once the hub took it. */
+export interface Signed {
+  readonly wg: string;
+  readonly proposal: Proposal;
+  readonly key: ApprovalKey;
+  readonly signature: string;
+  readonly entry: Entry;
+  readonly stored: number | null;
+}
+
+/** The person's gesture over exactly the shown text with exactly `input.key`, wrapped and sealed (module comment).
+ *  A cancelled gesture rejects with `CeremonyCancelled`. Nothing is sent here. */
+export async function sign(context: Context, credentials: Credentials, input: ApproveInput): Promise<Signed> {
   const { proposal, key } = input;
   const { text, requestId } = proposal.request;
   const assertion = await getAssertion(credentials, await approvalOptions(text, key, input.rpId));
@@ -269,18 +277,51 @@ export async function approve(
     },
   );
   const entry = await signatureEntry(proposal.target, requestId, key.fingerprint, signature, context.now());
-  await postSignature(context, entry);
-  const answer = await context.client.request('POST', approvalsPath(input.wg), {
-    body: {
-      target: proposal.target.id,
-      seq: proposal.seq,
-      text,
-      proposal_sig: proposal.sig,
-      credential_id: key.credentialId,
-      signature,
-    },
-  });
-  const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);
-  if (request.requestId !== requestId) return invalid();
-  return request;
+  return { wg: input.wg, proposal, key, signature, entry, stored: null };
 }
+
+/** A send of a kept approval that did not finish: `signed` holds what the hub took so far (the entry's `seq`), and
+ *  `cause` why it stopped. Sending `signed` again repeats only what is still missing, with the same bytes. */
+export class SendFailed extends Error {
+  readonly signed: Signed;
+  readonly cause: unknown;
+
+  constructor(signed: Signed, cause: unknown) {
+    super('send_failed');
+    this.name = 'SendFailed';
+    this.signed = signed;
+    this.cause = cause;
+  }
+}
+
+/** Sends a kept approval: the sealed entry to the device's mailbox (`POST .../signatures`, skipped once stored), then
+ *  the same signature to the hub (`POST release-approvals`). Answers the hub's request; any failure rejects with
+ *  `SendFailed` carrying what was stored. */
+export async function send(context: Context, signed: Signed): Promise<ApprovalRequest> {
+  let current = signed;
+  try {
+    if (current.stored === null) current = { ...current, stored: await postSignature(context, current.entry) };
+    const { proposal, key, signature } = current;
+    const answer = await context.client.request('POST', approvalsPath(current.wg), {
+      body: {
+        target: proposal.target.id,
+        seq: proposal.seq,
+        text: proposal.request.text,
+        proposal_sig: proposal.sig,
+        credential_id: key.credentialId,
+        signature,
+      },
+    });
+    const request = approvalOf(isPlainObject(answer) && 'request' in answer ? answer.request : answer);
+    if (request.requestId !== proposal.request.requestId) return invalid();
+    return request;
+  } catch (caught) {
+    throw new SendFailed(current, caught);
+  }
+}
+
+/** Whether the hub counted the key of a kept approval for its request (then nothing needs to be sent again). */
+export const counted = (signed: Signed, request: ApprovalRequest | null): boolean =>
+  request !== null &&
+  request.requestId === signed.proposal.request.requestId &&
+  request.approvals.some((item) => item.fingerprint === signed.key.fingerprint);

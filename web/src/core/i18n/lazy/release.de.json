@@ -42,6 +42,8 @@
   "approve.working": "Warte auf deinen Freigabeschlüssel…",
   "approve.signed": "Freigegeben mit Schlüssel {fingerprint}",
   "approve.done": "Deine Freigabe ist gespeichert.",
+  "approve.unclear": "Die Antwort ist nicht angekommen. Deine Freigabe bleibt auf dieser Seite: Sende sie erneut – eine neue Bestätigung mit deinem Schlüssel ist nicht nötig, und sie zählt nie doppelt.",
+  "approve.resend": "Freigabe erneut senden",
   "approve.cancelled": "Der Schritt mit dem Freigabeschlüssel wurde abgebrochen – nichts wurde freigegeben.",
   "approve.error": "Die Freigabe wurde nicht gespeichert.",
   "approve.reason.no_grant": "Du hast in dieser Arbeitsgruppe keine gültige Release-Berechtigung für DFXswiss/agent in main.",
