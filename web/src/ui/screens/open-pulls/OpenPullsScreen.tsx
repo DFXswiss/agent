@@ -171,7 +171,8 @@ export function useOpenCounts(org: string): OpenCountsRead {
     let timer: number | undefined;
     const due = () => {
       const c = control.current;
-      if (!visible() || c.running !== null || Date.now() - c.started < FALLBACK_MS) return;
+      // called only while visible: `sync` checks it, and the interval stops while the page is hidden
+      if (c.running !== null || Date.now() - c.started < FALLBACK_MS) return;
       request();
     };
     const sync = () => {

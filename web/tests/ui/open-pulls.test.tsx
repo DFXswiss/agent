@@ -1,6 +1,6 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open" in the
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
 // setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
@@ -110,7 +110,10 @@ describe('the page "Open pull requests"', () => {
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
-    // a failed read shows no row and no figure, never a false zero, and says so with "Reload"
+    // a failed read shows no row and no figure, never a false zero, and says so with "Reload"; the line of the read
+    // time keeps the time of the newest answer, which the alert beside it puts in context
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    const answered = screen.getByTestId('open-pulls.read-at').getAttribute('data-at');
     state.fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     const failed = await screen.findByTestId('open-pulls.failed');
@@ -118,6 +121,7 @@ describe('the page "Open pull requests"', () => {
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryAllByTestId('open-pulls.table.row')).toHaveLength(0);
     expect(screen.queryByTestId('open-pulls.overview.figure.total')).toBeNull();
+    expect(screen.getByTestId('open-pulls.read-at')).toHaveAttribute('data-at', answered);
     state.fail = false;
     const reads = state.reads;
     fireEvent.click(screen.getByTestId('open-pulls.reload'));
@@ -375,6 +379,46 @@ describe('the fallback read of "Open pull requests"', () => {
       focus();
       expect(state.reads).toBe(3);
     });
+  });
+
+  it('reads once by its interval 20 s after the newest read while visible, and not again while that read runs', async () => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+      calls += 1;
+      if (calls === 1) return COUNTS;
+      return new Promise((resolve) => {
+        release = () => resolve(COUNTS);
+      });
+    });
+    // the page's check of every second, taken from its interval instead of waiting for it
+    const intervals = vi.spyOn(window, 'setInterval');
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
+    const check = intervals.mock.calls.find(([, ms]) => ms === 1_000)?.[0] as (() => void) | undefined;
+    expect(check).toBeDefined();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    // not yet due
+    clock.mockReturnValue(start + FALLBACK_MS - 1_000);
+    act(() => check!());
+    expect(calls).toBe(1);
+    // due: one read, and the next checks add none while it runs
+    clock.mockReturnValue(start + FALLBACK_MS + 1_000);
+    act(() => {
+      check!();
+      check!();
+    });
+    expect(calls).toBe(2);
+    clock.mockReturnValue(start + 3 * FALLBACK_MS);
+    act(() => check!());
+    expect(calls).toBe(2);
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
   });
 
   it('adds no fallback read beside a read that still runs', async () => {
