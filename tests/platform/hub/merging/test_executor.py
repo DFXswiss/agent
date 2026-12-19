@@ -362,7 +362,12 @@ def test_facts_that_changed_at_execution_stop_the_merge(checkpoints: Checkpoints
     assert writer.calls == []
 
 
-def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints) -> None:
+def test_the_job_runs_a_pass_with_the_configured_seams(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As production, whose job keeps the configured writer (here a fake: nothing reaches GitHub); outside production
+    the job wires the simulator instead (`test_prd_only.py`)."""
+    monkeypatch.setattr(policy._Environment, "name", policy.PRODUCTION)
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 67, engine)
     policy.configure(assessor=engine, writer_=writer)
@@ -819,7 +824,9 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The writer only, on the hub's shared credential provider of the one App of DFX Agent: the assessor the hub's
-    start put in place (ADR-1688) stays; without the provider there is no writer and no other way to a token."""
+    start put in place (ADR-1688) stays; without the provider there is no writer and no other way to a token. As
+    production, the one environment with a provider; outside it see `test_prd_only.py`."""
+    monkeypatch.setattr(policy._Environment, "name", policy.PRODUCTION)
     hub = checkpoints.outbox.hub
     engine = Engine()
     policy.configure(assessor=engine)
