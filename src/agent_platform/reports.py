@@ -42,7 +42,7 @@ def _path(org: str, *parts: str) -> str:
     return "/".join((f"/v1/orgs/{segment(uuid_argument(org))}", *parts))
 
 
-def _get(account: Account, path: str, params: dict[str, str]) -> dict[str, Any]:
+def _get(account: Account, path: str, params: dict[str, str | None]) -> dict[str, Any]:
     query = {name: value for name, value in params.items() if value is not None}
     return _object(_object(account.call("GET", path + ("?" + urlencode(query) if query else ""))).get("report"))
 
@@ -51,7 +51,7 @@ def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: 
     """`report burndown` and `report burnup` (module docstring): every page of the sprint's report, joined."""
     zone = querydays.machine_zone()
     path = _path(org, "sprints", segment(uuid_argument(sprint)), "reports", kind)
-    params: dict[str, Any] = {"tz": zone, "from": start}
+    params: dict[str, str | None] = {"tz": zone, "from": start}
     found = _get(account, path, params)
     days = list(found.get("days") or [])
     for _ in range(PAGES_MAX - 1):
@@ -63,7 +63,9 @@ def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: 
     return {"org_id": org, "tz": zone, "report": {**found, "days": days, "next_from": found.get("next_from")}}
 
 
-def velocity(account: Account, org: str, board: str, *, limit: str | None = None, before: str | None = None) -> dict[str, Any]:
+def velocity(
+    account: Account, org: str, board: str, *, limit: str | None = None, before: str | None = None
+) -> dict[str, Any]:
     """`report velocity` (module docstring)."""
     path = _path(org, "boards", segment(uuid_argument(board)), "reports", "velocity")
     return {"org_id": org, "report": _get(account, path, {"limit": limit, "before": before})}
@@ -92,7 +94,9 @@ def register(tree: Tree) -> None:
             tree,
             reports,
             kind,
-            lambda account, args, _context, kind=kind: sprint_report(account, args.org, args.sprint, kind, start=args.start),
+            lambda account, args, _context, kind=kind: sprint_report(
+                account, args.org, args.sprint, kind, start=args.start
+            ),
             text,
             example=f"agent-platform report {kind} --org <org_id> --sprint <sprint_id>",
             words=f"report {kind} bericht sprint diagramm chart",

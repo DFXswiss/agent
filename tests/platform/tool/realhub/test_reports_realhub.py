@@ -45,8 +45,21 @@ def test_the_reports_through_the_tool(real: RealHub) -> None:
     ]
     columns = '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
     board = run_ok(
-        tool, "board", "save", "--org", org, "--topic", topic, "--name", "Team", "--columns", columns,
-        "--mode", "scrum", "--unit", "points",
+        tool,
+        "board",
+        "save",
+        "--org",
+        org,
+        "--topic",
+        topic,
+        "--name",
+        "Team",
+        "--columns",
+        columns,
+        "--mode",
+        "scrum",
+        "--unit",
+        "points",
     )["board"]["board_id"]
     sprint = run_ok(tool, "sprint", "save", "--org", org, "--board", board, "--name", "Sprint 1")["sprint"]["sprint_id"]
     run_ok(tool, "task", "plan", "--task", tasks[0], "--sprint", sprint, "--points", "5")
@@ -56,7 +69,8 @@ def test_the_reports_through_the_tool(real: RealHub) -> None:
     _project(real)
     down = run_ok(tool, "report", "burndown", "--org", org, "--sprint", sprint)
     assert (down["report"]["unit"], down["report"]["figures"]["committed"]) == ("points", 8)
-    assert len(down["report"]["days"]) == 365 and down["report"]["next_from"] is None
+    assert len(down["report"]["days"]) == 365
+    assert down["report"]["next_from"] is None
     later = run_ok(tool, "report", "burnup", "--org", org, "--sprint", sprint, "--from", "2026-12-01")
     assert [day["day"] for day in later["report"]["days"]][:1] == ["2026-12-01"]
     speed = run_ok(tool, "report", "velocity", "--org", org, "--board", board, "--limit", "3")
@@ -74,7 +88,11 @@ def test_the_reports_on_a_hub_with_work_management_off(real_off: RealHub) -> Non
     ada = person(real_off, "Ada")
     pair(real_off, ada)
     code, refused = ada.tool.run(
-        "report", "velocity", "--org", "0193a000-0000-7000-8000-000000000001", "--board",
+        "report",
+        "velocity",
+        "--org",
+        "0193a000-0000-7000-8000-000000000001",
+        "--board",
         "0193a000-0000-7000-8000-000000000002",
     )
     assert code != 0

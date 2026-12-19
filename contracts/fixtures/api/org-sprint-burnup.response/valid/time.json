@@ -1,0 +1,24 @@
+{
+  "report": {
+    "sprint_id": "0193a000-0000-7000-8000-000000000071",
+    "state": "active",
+    "unit": "time",
+    "days": [
+      {
+        "day": "2026-11-21",
+        "scope": 57600,
+        "completed": 10800,
+        "logged": 1800
+      }
+    ],
+    "figures": {
+      "scope": 57600,
+      "completed": 10800,
+      "logged": 1800
+    },
+    "from": "2026-11-21",
+    "to": "2026-11-21",
+    "next_from": "2026-11-22",
+    "projected_at": "2026-11-23T12:00:00.123Z"
+  }
+}

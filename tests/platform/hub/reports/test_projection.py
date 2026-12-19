@@ -38,7 +38,8 @@ def test_what_each_row_changes() -> None:
     assert changed(None, _row("task.create", origin="device"))[0] == TaskState(wg_id=WG, category="inProgress")
     assert changed(state, _row("task.create", origin="browser")) == (state, 0)
     own, _ = changed(state, _row("task.fields", status_id=str(STATUS)))
-    assert own.status_id == STATUS and own.category == "todo"
+    assert own.status_id == STATUS
+    assert own.category == "todo"
     moved, _ = changed(own, _row("task.fields", status="inProgress"))
     assert (moved.category, moved.status_id) == ("inProgress", None)
     named, _ = changed(own, _row("task.fields", status="inProgress", status_id=str(STATUS)))
@@ -49,8 +50,8 @@ def test_what_each_row_changes() -> None:
     assert (closed.category, closed.status_id) == ("completed", None)
     unknown, _ = changed(None, _row("task.fields", points=3))
     assert unknown == TaskState(wg_id=WG, points=3)
-    logged = changed(unknown, _row("task.worklog", seconds=600, remaining_before=None, remaining_after=1200))
-    assert (logged[0].remaining_seconds, logged[1]) == (1200, 600)
+    log = changed(unknown, _row("task.worklog", seconds=600, remaining_before=None, remaining_after=1200))
+    assert (log[0].remaining_seconds, log[1]) == (1200, 600)
     edited = changed(unknown, _row("task.worklog", seconds=900, replaced_seconds=600, remaining_after=None))
     assert (edited[0].remaining_seconds, edited[1]) == (None, 300)
     voided = changed(unknown, _row("task.worklog_void", seconds=600, remaining_after=1800))
@@ -65,8 +66,13 @@ def test_logged_work_counts_in_the_sprint_it_was_logged_in(desk: Desk) -> None:
     ok(act(desk, sprint, "start", start_date="2026-11-21", end_date="2026-11-27"))
     response = desk.scene.writer.browser.post(
         f"/v1/tasks/{task}/worklogs",
-        json={"worklog_id": new_id(), "started_at": "2026-11-21T10:00:00.000Z", "seconds": 1800,
-              "adjust": "set", "remaining_seconds": 5400},
+        json={
+            "worklog_id": new_id(),
+            "started_at": "2026-11-21T10:00:00.000Z",
+            "seconds": 1800,
+            "adjust": "set",
+            "remaining_seconds": 5400,
+        },
     )
     assert response.status_code == 200, response.text
     project(desk)
@@ -87,7 +93,9 @@ def test_a_row_before_the_newest_quarter_reaches_every_later_quarter(desk: Desk)
         return Row(seq, at, "task.create", wg, task, None, {"origin": "browser", "topic_id": str(topic_id)})
 
     with desk.hub.pool.connection() as connection, connection.transaction():
-        projection.apply(connection, [row(1, first, UUID(new_id())), row(2, first + timedelta(hours=1), UUID(new_id()))])
+        projection.apply(
+            connection, [row(1, first, UUID(new_id())), row(2, first + timedelta(hours=1), UUID(new_id()))]
+        )
         projection.apply(connection, [row(3, first + timedelta(minutes=20), UUID(new_id()))])
         found = connection.execute(
             "SELECT bucket, created FROM hub.report_topic WHERE topic_id = %s AND wg_id = %s ORDER BY bucket",
@@ -138,13 +146,13 @@ def test_a_pass_ends_after_its_time(desk: Desk) -> None:
         return True
 
     original = projection.step
-    projection.step = step  # type: ignore[assignment]
+    projection.step = step
     try:
         moved = projection.project_pass(
             desk.hub.pool.connection, desk.hub.clock, sleep=slept.append, monotonic=lambda: next(ticks)
         )
     finally:
-        projection.step = original  # type: ignore[assignment]
+        projection.step = original
     assert (moved, slept) == (2, [projection.PAUSE_SECONDS])
 
 
@@ -169,7 +177,8 @@ def test_the_rebuild_equals_what_the_job_kept(desk: Desk) -> None:
     ok(act(desk, sprint, "complete"))
     project(desk)
     kept = _tables(desk)
-    assert kept["report_sprint"] and kept["report_topic"]
+    assert kept["report_sprint"]
+    assert kept["report_topic"]
     with desk.hub.pool.connection() as connection, connection.transaction():
         applied = projection.rebuild(connection)
     assert applied > 0
@@ -187,8 +196,14 @@ def test_the_rebuild_equals_what_the_job_kept(desk: Desk) -> None:
 def test_the_projection_is_no_part_of_the_locked_rebuild() -> None:
     """`agent-hub rebuild-projections` neither locks nor digests nor rebuilds the tables of the reports."""
     assert "reports" not in backup_rebuild.rebuilders()
-    tables = {"report_cursor", "report_task", "report_topic", "report_sprint_series", "report_sprint",
-              "report_scope_wg"}
+    tables = {
+        "report_cursor",
+        "report_task",
+        "report_topic",
+        "report_sprint_series",
+        "report_sprint",
+        "report_scope_wg",
+    }
     assert tables <= backup_rebuild.NOT_PROJECTED
 
 

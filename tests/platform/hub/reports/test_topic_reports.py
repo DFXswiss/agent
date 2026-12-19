@@ -14,7 +14,7 @@ from tests.platform.hub.reports.support import created, flow, later, series
 from tests.platform.hub.sprints.support import fields, in_topic, topic
 from tests.platform.hub.tasks.support import Desk
 
-WINDOW = {"from": "2026-11-20", "to": "2026-11-23"}
+WINDOW: dict[str, Any] = {"from": "2026-11-20", "to": "2026-11-23"}
 
 
 def _scene(desk: Desk) -> dict[str, Any]:
@@ -31,7 +31,10 @@ def _scene(desk: Desk) -> dict[str, Any]:
 
 def _bands(found: dict[str, Any]) -> list[tuple[str, Any]]:
     return [
-        (day["day"], None if day["bands"] is None else [(b["category"], b["status_id"], b["count"]) for b in day["bands"]])
+        (
+            day["day"],
+            None if day["bands"] is None else [(b["category"], b["status_id"], b["count"]) for b in day["bands"]],
+        )
         for day in found["days"]
     ]
 

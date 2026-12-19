@@ -69,9 +69,10 @@ def _invalid(pointer: str) -> HubError:
 
 def _scope_wgs(connection: Connection, scope: UUID, readable: Sequence[UUID]) -> list[UUID]:
     """The workgroups whose rows a report of `scope` reads for this reader (module docstring)."""
-    held = {row[0] for row in connection.execute(
-        "SELECT wg_id FROM hub.report_scope_wg WHERE scope_id = %s", (scope,)
-    ).fetchall()}
+    held = {
+        row[0]
+        for row in connection.execute("SELECT wg_id FROM hub.report_scope_wg WHERE scope_id = %s", (scope,)).fetchall()
+    }
     if not held:
         return []
     shown = set(readable)
@@ -137,8 +138,8 @@ def _sprint_window(held: sprints.Sprint, given: str | None) -> tuple[date, date,
     return first, last, (last + timedelta(days=1)) if last < held.end_date else None
 
 
-def _committed(connection: Connection, sprint: UUID, readable: Sequence[UUID]) -> tuple[Vector, Vector | None]:
-    """What the sprint held at its start and the done tasks at its completion (None before), over `readable`."""
+def _committed(connection: Connection, sprint: UUID, readable: Sequence[UUID]) -> tuple[Vector, Vector]:
+    """What the sprint held at its start and the done tasks at its completion (zero before), over `readable`."""
     rows = connection.execute(
         "SELECT committed_tasks, committed_points, committed_seconds, completed_tasks, completed_points,"
         " completed_seconds FROM hub.report_sprint WHERE sprint_id = %s AND wg_id = ANY(%s::uuid[])",
@@ -153,9 +154,7 @@ def _committed(connection: Connection, sprint: UUID, readable: Sequence[UUID]) -
     return committed, completed
 
 
-def _sprint_base(
-    connection: Connection, user: UUID, org: UUID, sprint: UUID
-) -> tuple[sprints.Sprint, str, list[UUID]]:
+def _sprint_base(connection: Connection, user: UUID, org: UUID, sprint: UUID) -> tuple[sprints.Sprint, str, list[UUID]]:
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     held = sprints.of_org(connection, org, sprint)
     unit = cast(tuple[Any, ...], sprints.board_row(connection, held.board_id))[4]
@@ -172,8 +171,15 @@ def _ideal(held: sprints.Sprint, committed: int, day: date) -> float | None:
 
 
 def sprint_report(
-    connection: Connection, user: UUID, org: UUID, sprint: UUID, *, kind: str, given_from: str | None,
-    now: datetime, zone: tzinfo,
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    sprint: UUID,
+    *,
+    kind: str,
+    given_from: str | None,
+    now: datetime,
+    zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup` (module docstring)."""
     held, unit, readable = _sprint_base(connection, user, org, sprint)
@@ -257,7 +263,7 @@ def velocity(
             ([item[0] for item in shown], list(readable)),
         ).fetchall()
     }
-    items = []
+    items: list[dict[str, Any]] = []
     for sprint, number, started_at, completed_at in shown:
         committed, completed = figures.get(sprint, (0, 0))
         items.append(
@@ -312,13 +318,21 @@ def _band(key: str) -> tuple[int, str]:
 
 
 def cumulative_flow(
-    connection: Connection, user: UUID, org: UUID, topic: UUID, *, window: tuple[date, date], now: datetime,
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    topic: UUID,
+    *,
+    window: tuple[date, date],
+    now: datetime,
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` (module docstring)."""
     readable = _topic_base(connection, user, org, topic)
     first, last = window
-    found = states_at(connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), _ends(first, last, zone))
+    found = states_at(
+        connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), _ends(first, last, zone)
+    )
     keys = sorted(
         {key for vector in found for key, count in vector.items() if not key.startswith("+") and count}, key=_band
     )
@@ -341,7 +355,13 @@ def cumulative_flow(
 
 
 def created_resolved(
-    connection: Connection, user: UUID, org: UUID, topic: UUID, *, window: tuple[date, date], now: datetime,
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    topic: UUID,
+    *,
+    window: tuple[date, date],
+    now: datetime,
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` (module docstring)."""
@@ -349,27 +369,37 @@ def created_resolved(
     first, last = window
     instants = [days.day_start(first, zone), *_ends(first, last, zone)]
     found = states_at(connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), instants)
-    rows = []
+    rows: list[dict[str, Any]] = []
     created_sum = resolved_sum = 0
     for offset in range(len(instants) - 1):
         day = first + timedelta(days=offset)
         if not _begun(day, zone, now):
-            rows.append({"day": day.isoformat(), "created": None, "resolved": None, "created_sum": None,
-                         "resolved_sum": None})
+            rows.append(
+                {"day": day.isoformat(), "created": None, "resolved": None, "created_sum": None, "resolved_sum": None}
+            )
             continue
         before, after = found[offset], found[offset + 1]
         created = after.get(CREATED, 0) - before.get(CREATED, 0)
         resolved = after.get(RESOLVED, 0) - before.get(RESOLVED, 0)
         created_sum += created
         resolved_sum += resolved
-        rows.append({"day": day.isoformat(), "created": created, "resolved": resolved, "created_sum": created_sum,
-                     "resolved_sum": resolved_sum})
+        rows.append(
+            {
+                "day": day.isoformat(),
+                "created": created,
+                "resolved": resolved,
+                "created_sum": created_sum,
+                "resolved_sum": resolved_sum,
+            }
+        )
     answer = _topic_answer(topic, first, last, rows, connection)
     answer["figures"] = {"created": created_sum, "resolved": resolved_sum}
     return {"report": answer}
 
 
-def _topic_answer(topic: UUID, first: date, last: date, rows: list[dict[str, Any]], connection: Connection) -> dict[str, Any]:
+def _topic_answer(
+    topic: UUID, first: date, last: date, rows: list[dict[str, Any]], connection: Connection
+) -> dict[str, Any]:
     return {
         "topic_id": str(topic),
         "days": rows,

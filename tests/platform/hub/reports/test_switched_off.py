@@ -49,5 +49,6 @@ def test_switched_on_the_job_fills_the_time_before(desk: Desk) -> None:
     ((seq,),) = desk.rows("SELECT seq FROM hub.report_cursor")
     ((head,),) = desk.rows("SELECT max(seq) FROM hub.audit")
     assert seq == head
-    found = created(desk, main, **{"from": "2026-11-21", "to": "2026-11-21"})
+    day: dict[str, Any] = {"from": "2026-11-21", "to": "2026-11-21"}
+    found = created(desk, main, **day)
     assert found["figures"] == {"created": 2, "resolved": 0}

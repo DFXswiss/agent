@@ -50,8 +50,9 @@ def _count(text: str | None, default: int, minimum: int, maximum: int, pointer: 
     return parse_count(text, default, minimum, maximum)
 
 
-async def _sprint(context: HubContext, principal: Any, org: str, sprint: str, kind: str, tz: str | None,
-                  start: str | None) -> dict[str, Any]:
+async def _sprint(
+    context: HubContext, principal: Any, org: str, sprint: str, *, kind: str, tz: str | None, start: str | None
+) -> dict[str, Any]:
     zone = days.zone_of(tz)
     return await asyncio.to_thread(
         _read,
@@ -83,7 +84,7 @@ async def burndown(
     tz: str | None = None,
     start: str | None = Query(default=None, alias="from"),
 ) -> dict[str, Any]:
-    return await _sprint(context, principal, org, sprint, "burndown", tz, start)
+    return await _sprint(context, principal, org, sprint, kind="burndown", tz=tz, start=start)
 
 
 @router.get(
@@ -102,7 +103,7 @@ async def burnup(
     tz: str | None = None,
     start: str | None = Query(default=None, alias="from"),
 ) -> dict[str, Any]:
-    return await _sprint(context, principal, org, sprint, "burnup", tz, start)
+    return await _sprint(context, principal, org, sprint, kind="burnup", tz=tz, start=start)
 
 
 @router.get(
@@ -135,8 +136,17 @@ async def velocity(
     )
 
 
-async def _topic(context: HubContext, principal: Any, org: str, topic: str, work: Callable[..., dict[str, Any]],
-                 tz: str | None, start: str | None, end: str | None) -> dict[str, Any]:
+async def _topic(
+    context: HubContext,
+    principal: Any,
+    org: str,
+    topic: str,
+    *,
+    work: Callable[..., dict[str, Any]],
+    tz: str | None,
+    start: str | None,
+    end: str | None,
+) -> dict[str, Any]:
     zone = days.zone_of(tz)
     now = context.clock()
     window = view.topic_window(start, end, now.astimezone(zone).date())
@@ -162,7 +172,7 @@ async def cumulative_flow(
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
-    return await _topic(context, principal, org, topic, view.cumulative_flow, tz, start, end)
+    return await _topic(context, principal, org, topic, work=view.cumulative_flow, tz=tz, start=start, end=end)
 
 
 @router.get(
@@ -182,4 +192,4 @@ async def created_resolved(
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
-    return await _topic(context, principal, org, topic, view.created_resolved, tz, start, end)
+    return await _topic(context, principal, org, topic, work=view.created_resolved, tz=tz, start=start, end=end)

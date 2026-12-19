@@ -1,9 +1,9 @@
 """The projections of the audit rows that the reports read (ADR-906 section 7; work package WM-12).
 
 Every report figure comes from these tables, and they come from the audit rows alone: the job `reports.project`
-(`run`) reads the rows of `ACTIONS` in the order of `seq` from where it stopped (`hub.report_cursor`) and applies each to
-the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time, also for the time before
-this package: the job starts at `seq` 0.
+(`run`) reads the rows of `ACTIONS` in the order of `seq` from where it stopped (`hub.report_cursor`) and applies each
+to the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time, also for the time
+before this package: the job starts at `seq` 0.
 
 **Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction deletes the
 derived rows and puts the cursor back to `seq` 0, and the job projects the audit again in its steps, beside the running
@@ -89,7 +89,8 @@ Connection = psycopg.Connection[Any]
 ALL = UUID(int=0)
 """The workgroup of the rows that sum every workgroup of a scope."""
 REPORT_LOCK = 906012
-"""The advisory lock of a step of the job, of `reset` and of `rebuild` (tried by a step, waited for by the other two)."""
+"""The advisory lock of a step of the job, of `reset` and of `rebuild` (tried by a step, waited for by the other
+two)."""
 QUARTER = timedelta(minutes=15)
 """The length of a bucket: every offset of a time zone in use since 1979 is a multiple of it, so every day of a reader
 starts at the start of a bucket."""
@@ -149,9 +150,7 @@ class Row:
 def bucket_of(moment: datetime) -> datetime:
     """The start of the quarter hour (UTC) that holds `moment`."""
     moment = moment.astimezone(UTC)
-    return moment - timedelta(
-        minutes=moment.minute % 15, seconds=moment.second, microseconds=moment.microsecond
-    )
+    return moment - timedelta(minutes=moment.minute % 15, seconds=moment.second, microseconds=moment.microsecond)
 
 
 def _uuid(value: Any) -> UUID | None:
@@ -189,7 +188,7 @@ def sprint_vector(state: TaskState, sign: int = 1) -> Vector:
     }
 
 
-def changed(old: TaskState | None, row: Row) -> tuple[TaskState | None, int]:
+def changed(old: TaskState | None, row: Row) -> tuple[TaskState, int]:
     """The task's state after `row` and the logged seconds it adds (module docstring, "What a row changes")."""
     detail = row.detail
     if row.action == "task.create":
@@ -219,10 +218,7 @@ def changed(old: TaskState | None, row: Row) -> tuple[TaskState | None, int]:
     else:  # task.worklog, task.worklog_void
         new = replace(state, remaining_seconds=_int(detail.get("remaining_after")))
         seconds = int(detail.get("seconds") or 0)
-        if row.action == "task.worklog":
-            logged = seconds - int(detail.get("replaced_seconds") or 0)
-        else:
-            logged = -seconds
+        logged = seconds - int(detail.get("replaced_seconds") or 0) if row.action == "task.worklog" else -seconds
     moved = new.category != state.category or new.topic_id != state.topic_id
     if moved and not (row.action == "task.fields" and "status_id" in detail):
         new = replace(new, status_id=None)
@@ -237,8 +233,14 @@ class Deltas:
         self.sprint: dict[tuple[UUID, UUID], dict[datetime, Vector]] = defaultdict(dict)
         self.scopes: set[tuple[UUID, UUID]] = set()
 
-    def _add(self, table: dict[tuple[UUID, UUID], dict[datetime, Vector]], scope: UUID, wg: UUID,
-             bucket: datetime, vector: Mapping[str, int]) -> None:
+    def _add(
+        self,
+        table: dict[tuple[UUID, UUID], dict[datetime, Vector]],
+        scope: UUID,
+        wg: UUID,
+        bucket: datetime,
+        vector: Mapping[str, int],
+    ) -> None:
         if not any(vector.values()):
             return
         self.scopes.add((scope, wg))
@@ -358,12 +360,20 @@ def _sprint_encode(vector: Mapping[str, int]) -> tuple[Any, ...]:
 
 
 TOPIC_SERIES = _Series(
-    "report_topic", "topic_id", ("created", "resolved", "flow"), ("bigint", "bigint", "jsonb"),
-    _topic_decode, _topic_encode,
+    "report_topic",
+    "topic_id",
+    ("created", "resolved", "flow"),
+    ("bigint", "bigint", "jsonb"),
+    _topic_decode,
+    _topic_encode,
 )
 SPRINT_SERIES = _Series(
-    "report_sprint_series", "sprint_id", SPRINT_COLUMNS, ("bigint",) * len(SPRINT_COLUMNS),
-    _sprint_decode, _sprint_encode,
+    "report_sprint_series",
+    "sprint_id",
+    SPRINT_COLUMNS,
+    ("bigint",) * len(SPRINT_COLUMNS),
+    _sprint_decode,
+    _sprint_encode,
 )
 
 
@@ -374,7 +384,9 @@ def _plus(base: Mapping[str, int], more: Mapping[str, int]) -> Vector:
     return found
 
 
-def _write_series(connection: Connection, series: _Series, changes: Mapping[tuple[UUID, UUID], dict[datetime, Vector]]) -> None:
+def _write_series(
+    connection: Connection, series: _Series, changes: Mapping[tuple[UUID, UUID], dict[datetime, Vector]]
+) -> None:
     """Add the changes of a step to the stored rows of `series` (module docstring, "A step")."""
     keys = sorted(changes)
     if not keys:
@@ -436,9 +448,7 @@ def _sprint_members(
     connection: Connection, sprint: UUID, states: Mapping[UUID, tuple[TaskState, int]]
 ) -> list[TaskState]:
     """The tasks of a sprint as the step stands: the stored ones the step has not changed, and the changed ones."""
-    stored = connection.execute(
-        f"SELECT {_TASK} FROM hub.report_task WHERE sprint_id = %s", (sprint,)
-    ).fetchall()
+    stored = connection.execute(f"SELECT {_TASK} FROM hub.report_task WHERE sprint_id = %s", (sprint,)).fetchall()
     found = [TaskState(*row[1:]) for row in stored if row[0] not in states]
     return found + [state for state, _ in states.values() if state.sprint_id == sprint]
 
@@ -492,8 +502,6 @@ def apply(connection: Connection, rows: Sequence[Row]) -> None:
         held = states.get(row.task_id)
         old = held[0] if held is not None else loaded.get(row.task_id)
         new, logged = changed(old, row)
-        if new is None:  # pragma: no cover - `changed` keeps a state for every task row
-            continue
         record(deltas, old, new, logged, row.at)
         states[row.task_id] = (new, row.seq)
     _store_tasks(connection, states)
@@ -617,10 +625,7 @@ def rebuild(connection: Connection) -> int:
     after, applied = 0, 0
     while after < through:
         rows = read_rows(connection, after, min(through, after + SCAN_ROWS))
-        if len(rows) == APPLY_ROWS:
-            upto = rows[-1].seq
-        else:
-            upto = min(through, after + SCAN_ROWS)
+        upto = rows[-1].seq if len(rows) == APPLY_ROWS else min(through, after + SCAN_ROWS)
         apply(connection, rows)
         applied += len(rows)
         after = upto

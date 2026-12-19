@@ -1,0 +1,19 @@
+{
+  "report": {
+    "board_id": "0193a000-0000-7000-8000-000000000051",
+    "unit": "points",
+    "sprints": [
+      {
+        "sprint_id": "0193a000-0000-7000-8000-000000000071",
+        "number": 1,
+        "started_at": "2026-11-23T12:00:00.123Z",
+        "completed_at": "2026-11-23T12:00:00.123Z",
+        "committed": 16,
+        "completed": 8
+      }
+    ],
+    "average": 8.0,
+    "next_before": null,
+    "projected_at": "2026-11-23T12:00:00.123Z"
+  }
+}

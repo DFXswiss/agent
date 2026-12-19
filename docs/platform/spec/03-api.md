@@ -2720,7 +2720,9 @@ pointer.
   - Body / response: `?tz=&from=` → `{report}`: as the burndown with `days:[{day, scope, completed, logged?}]` and `figures:{scope, completed, logged?}`: the estimate of all the sprint's tasks and of its done ones; in the unit `time` also the seconds of work logged on its tasks while they stood in the sprint
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
   - Right: org:member
-  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at}`: the closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001); `committed` what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
+  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at}`.
+    The closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001).
+    `committed` is what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
     The computed default board has no sprints (`404`)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
   - Right: org:member
@@ -2728,7 +2730,8 @@ pointer.
     `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
   - Right: org:member
-  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved}, from, to, projected_at}`: per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; the window as for the cumulative flow
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved}, from, to, projected_at}`.
+    Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; the window as for the cumulative flow
 
 ### 4.7 Operations (read-only for browsers)
 

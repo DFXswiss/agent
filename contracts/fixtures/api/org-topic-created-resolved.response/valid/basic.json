@@ -1,0 +1,28 @@
+{
+  "report": {
+    "topic_id": "0193a000-0000-7000-8000-000000000061",
+    "days": [
+      {
+        "day": "2026-11-21",
+        "created": 3,
+        "resolved": 1,
+        "created_sum": 3,
+        "resolved_sum": 1
+      },
+      {
+        "day": "2026-11-22",
+        "created": null,
+        "resolved": null,
+        "created_sum": null,
+        "resolved_sum": null
+      }
+    ],
+    "figures": {
+      "created": 3,
+      "resolved": 1
+    },
+    "from": "2026-11-21",
+    "to": "2026-11-22",
+    "projected_at": "2026-11-23T12:00:00.123Z"
+  }
+}

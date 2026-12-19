@@ -1464,7 +1464,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V53
 
 - Call: `GET /v1/orgs/{org}/boards/{board}/reports/velocity` (WM-12, #1834).
-- Cell over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores; its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk; PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
+- Cell over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores.
+  - Its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk.
+  - PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
 - The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.
 - Cause, not known: the wait is the durable commit of the read log, which every read route with a read action makes (the flush of a commit, as in [V51](#v51)); whether the work VM's disk or the code decides is not known.
 - Measured: 2026-12-19 by #1834 (method and scene in [M61](#m61)); it stays a violation until a run of CI measures it within the bound.
@@ -1810,7 +1812,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M61
 
 - Calls: the five report routes of WM-12 (ADR-906 section 7): `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup`, `GET /v1/orgs/{org}/boards/{board}/reports/velocity`, `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` and `.../created-resolved`; and `PUT /v1/tasks/{task}/fields`, whose audit rows the projection job reads, with the job off and running beside it.
-- Method: the scene built through the hub, grown in SQL as the superuser, then `VACUUM (ANALYZE)` of the whole database, a wait until no autovacuum worker ran and a `CHECKPOINT`; then the hub app served by uvicorn with `freeze_heap` (`freeze_start_heap`, as `agent_hub.cli.build_server` builds it), requests over HTTP from another thread, one at a time, signed as in production, every single request judged by the hub's own line `hub.request ... ms=` of `agent_hub.http.timing`; PostgreSQL 16 with its defaults (`fsync` on) logging every statement of 50 ms or more.
+- Method: the scene built through the hub, grown in SQL as the superuser, then `VACUUM (ANALYZE)` of the whole database, a wait until no autovacuum worker ran and a `CHECKPOINT`.
+  - Then the hub app served by uvicorn with `freeze_heap` (`freeze_start_heap`, as `agent_hub.cli.build_server` builds it), requests over HTTP from another thread, one at a time, signed as in production.
+  - Every single request judged by the hub's own line `hub.request ... ms=` of `agent_hub.http.timing`; PostgreSQL 16 with its defaults (`fsync` on) logging every statement of 50 ms or more.
 - Scene: one topic of 100,000 tasks and, in the second run, of 500,000 tasks over 8 workgroups; two years of projection history at every quarter hour per workgroup and for all workgroups (630,720 rows of `report_topic`); a Scrum board with a 366-day sprint of which 270 days have history (259,209 rows of `report_sprint_series`) and 1,999 closed sprints (15,992 rows of `report_sprint`).
 - Readers: one who reads 4 of the 8 workgroups (`partial`, a probe per day and readable workgroup) and one who reads all of them (`all`, a probe per day of the row of all workgroups); pages of the full 92 days in UTC, `Asia/Kathmandu`, `America/Los_Angeles` and `Pacific/Kiritimati` by turns, velocity pages of 20 sprints.
 - Cells per route: the first 5 requests after the hub's start, 1,000 warm requests per reader and 20 on fresh connections per reader: 2,045 requests per route, 10,225 in all per run; 0 of 20,450 over 100 ms in the two runs.

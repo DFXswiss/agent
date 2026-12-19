@@ -11,7 +11,7 @@ import pytest
 
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.reports.support import project
-from tests.platform.hub.sprints.support import get, scrum, sprint_of, topic
+from tests.platform.hub.sprints.support import scrum, sprint_of, topic
 from tests.platform.hub.tasks.support import Desk
 
 OFF: dict[str, Any] = {"extensions": {"contract": False}}
@@ -40,8 +40,18 @@ def test_odd_values_of_every_parameter_are_refused(desk: Desk, value: str) -> No
         assert _status(desk, path, **{"from": "2026-11-21", "to": value}) == (400, {"pointers": ["/to"]})
 
 
-@pytest.mark.parametrize("zone", ["Europe/Nowhere", "Mars/Olympus", "europe/zurich", "localtime", "posixrules",
-                                  "Etc/../../etc/passwd", "Europe/" + "x" * 40])
+@pytest.mark.parametrize(
+    "zone",
+    [
+        "Europe/Nowhere",
+        "Mars/Olympus",
+        "europe/zurich",
+        "localtime",
+        "posixrules",
+        "Etc/../../etc/passwd",
+        "Europe/" + "x" * 40,
+    ],
+)
 def test_unknown_time_zones(desk: Desk, zone: str) -> None:
     board, topic_id = scrum(desk)
     sprint = sprint_of(desk, board)
