@@ -657,14 +657,19 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
 HOUR_SECONDS = 3600
 """The hour of `runner_usage_hour` (UTC, a multiple of 3600 s since the epoch): the bar of the hourly charts."""
 _HOUR = f"to_timestamp(floor(extract(epoch FROM {{ts}}) / {HOUR_SECONDS}) * {HOUR_SECONDS})"
-HOUR_KINDS = ("session", "workvm", "ci")
-"""The kinds of `runner_usage_hour`: a session (a "Claude session"), a work VM (an "Ubuntu VM") and a CI VM - a work VM
-that `hub.ci_vm` names with the session it counts for (migration `20261215132200_runner_usage_hour`)."""
+HOUR_KINDS = ("session", "workvm", "ci", "test_run")
+"""The kinds of `runner_usage_hour`: a session (a "Claude session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
+work VM that `hub.ci_vm` names, or `hub.test_vm` with the purpose `ci`, with the session it counts for (migration
+`20261215132200_runner_usage_hour`) - and the test VM of one `test.run` - a work VM `hub.test_vm` names with the
+purpose `test_run` (ADR-1836, migration `20261219183000_test_vm`). Each VM counts in exactly one kind."""
 _HOUR_KIND = (
     "CASE WHEN r.entity_kind = 'session' THEN 'session'"
     # by its ID and its session: a later work VM that draws the random ID of a former CI VM stays a work VM
     " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id AND c.session_id = u.session_id) THEN 'ci'"
-    " ELSE 'workvm' END"
+    # the purpose `hub.test_vm` records is the kind (`ci` or `test_run`): one keyed probe per rollup, never a scan of
+    # the table (ADR-1836)
+    " ELSE coalesce((SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id),"
+    " 'workvm') END"
 )
 _HOUR_SUMS = (
     "SELECT u.wg_id, {hour} AS ts, u.owner_id, " + _HOUR_KIND + " AS kind,"
@@ -696,10 +701,15 @@ TOUCHED_HOURS = (
     + _HOUR.format(ts="r.ts")
     + " FROM hub.ci_vm c JOIN hub.metric_rollup r ON r.entity_kind = 'workvm' AND r.entity_id = c.vm_id"
     f" WHERE c.recorded_at > {_SINCE_CURSOR}"
+    " UNION SELECT DISTINCT "
+    + _HOUR.format(ts="r.ts")
+    + " FROM hub.test_vm t JOIN hub.metric_rollup r ON r.entity_kind = 'workvm' AND r.entity_id = t.vm_id"
+    f" WHERE t.recorded_at > {_SINCE_CURSOR}"
 )
 """The hours the pass recomputes: those of the samples received since the cursor (the rule of `ROLLUP`), and every hour
 of the 5-minute rollups of a CI VM recorded since then (`hub.ci_vm.recorded_at`), so a CI VM whose first `runtime` item
-arrives after its samples moves to CI however late it arrives."""
+arrives after its samples moves to CI however late it arrives; the same for a test VM whose purpose was recorded since
+then (`hub.test_vm.recorded_at`, ADR-1836)."""
 RANGE_HOURS = (
     "SELECT generate_series(%(since)s::timestamptz, %(before)s::timestamptz - interval '1 hour',"
     " interval '1 hour') AS hour"
@@ -769,6 +779,25 @@ def hour_start(moment: datetime) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+NO_JIT = "SET LOCAL jit = off"
+"""The hours' statements run without JIT (as `agent_hub.monitoring.runner_hours` reads them): their estimate counts each
+rollup's keyed probes of `hub.ci_vm` and `hub.test_vm` high, so PostgreSQL would compile and optimize them for about
+200 ms, while they take about 30 ms at the volume of `tests/platform/hub/monitoring/test_test_vm_timing.py`. For the
+rest of the transaction (the pass, or the back-fill step)."""
+
+
+def fill_hours(connection: Connection, now: datetime) -> int:
+    """The hours of the hourly charts the pass recomputes (`CI_VMS_FILL`, `HOURS_FILL`, `HOUR_KINDS_FILL`,
+    `PERSON_DAYS_FILL`), without JIT (`NO_JIT`); how many rows they wrote. Inside the pass's transaction."""
+    params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
+    connection.execute(NO_JIT)
+    hours = connection.execute(CI_VMS_FILL).rowcount
+    hours += connection.execute(HOURS_FILL, params).rowcount
+    hours += connection.execute(HOUR_KINDS_FILL, params).rowcount
+    hours += connection.execute(PERSON_DAYS_FILL, params).rowcount
+    return int(hours)
+
+
 def backfill_hours(connection: Connection, now: datetime) -> int:
     """One back-fill step of `runner_usage_hour` (the caller holds the cursor row), as `backfill_usage`: the hours of
     `COARSE_BACKFILL` before `hours_before` (at first the end of the hour holding `now`), down to the oldest 5-minute
@@ -790,6 +819,7 @@ def backfill_hours(connection: Connection, now: datetime) -> int:
     if cast(tuple[datetime | None], oldest)[0] is not None:
         since = max(before - COARSE_BACKFILL, hour_start(cast(tuple[datetime], oldest)[0]), complete)
         params = {"kinds": kinds, "since": since, "before": before}
+        connection.execute(NO_JIT)
         written = connection.execute(HOURS_RANGE, params).rowcount
         written += connection.execute(HOUR_KINDS_RANGE, params).rowcount
         written += connection.execute(PERSON_DAYS_RANGE, params).rowcount
@@ -939,11 +969,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         usage += connection.execute(USAGE_DAYS_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}).rowcount
         usage_backfilled = backfill_usage(connection, now)
         # the hours of the hourly charts, after the entities whose person and workgroup they take
-        hours_params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
-        hours = connection.execute(CI_VMS_FILL).rowcount
-        hours += connection.execute(HOURS_FILL, hours_params).rowcount
-        hours += connection.execute(HOUR_KINDS_FILL, hours_params).rowcount
-        hours += connection.execute(PERSON_DAYS_FILL, hours_params).rowcount
+        hours = fill_hours(connection, now)
         hours_backfilled = backfill_hours(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which

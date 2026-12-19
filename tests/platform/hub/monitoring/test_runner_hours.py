@@ -121,7 +121,7 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
             assert body["since"] == since.isoformat(timespec="milliseconds").replace("+00:00", "Z")
             assert len(body["hours"]) == math.ceil((window.end - since) / timedelta(hours=1))
             assert body["complete_from"] == body["since"]
-            assert [kind["kind"] for kind in body["kinds"]] == ["session", "workvm", "ci"]
+            assert [kind["kind"] for kind in body["kinds"]] == ["session", "workvm", "ci", "test_run"]
             assert_adds_up(body)
     # the admin reads both workgroups, the member only the default one: the member's 90 days are less
     admin, member = answer(watch, watch.admin, "90d"), answer(watch, watch.member, "90d")
@@ -276,6 +276,51 @@ def test_an_hour_with_a_session_a_work_vm_and_a_ci_run_has_three_kinds(watch: Wa
     assert_adds_up(body)
 
 
+def test_a_test_vm_known_late_moves_to_its_kind_and_counts_once(watch: Watch) -> None:
+    """ADR-1836: a work VM `hub.test_vm` names with the purpose `test_run` counts as `test_run`, one with the purpose
+    `ci` as `ci`; a purpose recorded after the last pass of the VM's hours moves them on the next pass, the old key kept
+    with 0, and every split adds up - each VM in exactly one kind."""
+    session = ci_scene(watch)
+    for minute in range(0, 20, 2):
+        raw(watch, "workvm", "wvm-0f1f1f1f", minute + 1, 1.0, session_id=session)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    watch.desk.execute(
+        "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
+        " VALUES ('wvm-0c1c1c1c', %s, 'test_run', %s, 8, now()), ('wvm-0f1f1f1f', %s, 'ci', %s, 2, now())",
+        session,
+        watch.own.id,
+        session,
+        watch.own.id,
+    )
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows(KINDS_SQL) == [("ci", True), ("session", True), ("test_run", True), ("workvm", False)]
+    body = answer(watch, watch.admin, "1h")
+    found = {kind["kind"]: kind["total"] for kind in body["kinds"]}
+    assert found["workvm"] == 0
+    assert found["test_run"] == pytest.approx(found["session"] * 2.0 / 1.25)
+    assert found["ci"] == pytest.approx(found["session"] * 1.0 / 1.25)
+    assert_adds_up(body)
+    assert watch.desk.rows(
+        "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+
+
+def test_a_work_vm_with_the_id_of_a_test_vm_of_another_session_stays_a_work_vm(watch: Watch) -> None:
+    ci_scene(watch)
+    (other,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
+    watch.desk.execute(
+        "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
+        " VALUES ('wvm-0c1c1c1c', %s, 'test_run', %s, 8, now())",
+        other,
+        watch.own.id,
+    )
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert watch.desk.rows(KINDS_SQL) == [("session", True), ("workvm", True)]
+
+
 def test_a_rollup_stored_before_the_rule_keeps_its_value(watch: Watch) -> None:
     """A new formula, old data: a 5-minute rollup of a work VM written before the cores of the guest counted (no
     `cpu_ratio_avg`, only `cpu_busy_ratio_avg`) is not recomputed by a pass or the back-fill of the hours - its raw
@@ -306,6 +351,7 @@ def test_a_rollup_stored_before_the_rule_keeps_its_value(watch: Watch) -> None:
         "session": pytest.approx(15.0),
         "workvm": 0.0,
         "ci": 0.0,
+        "test_run": 0.0,
     }
 
 

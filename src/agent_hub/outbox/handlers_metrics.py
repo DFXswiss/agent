@@ -17,6 +17,10 @@ older runner has none (NULL). Every float bound for a `real` column is rounded t
 (`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
+The optional `purpose` of a work VM sample (ADR-1836: `work`, `test_run` or `ci`, by the scope the runner's own
+executors set) is not stored with the sample: a work VM of the purpose `test_run` or `ci` gets one row in `hub.test_vm`
+(`test_vms`), written once by its VM ID and session, which the platform overview and the hourly capacity read.
+
 The hub keeps the key, device, session and state of the newest sample of every entity in `hub.metric_latest` (`LATEST`,
 migration `20261219175412_metric_latest`), in the transaction of the samples: the platform overview finds the work VMs
 sampled within its window by that table instead of every raw sample of the window (rule E-87).
@@ -83,6 +87,14 @@ QUEUE = (
     " WHERE hub.device_vm_queue.ts < EXCLUDED.ts"
 )
 STORED_QUEUE = "SELECT entries FROM hub.device_vm_queue WHERE device_id = %s"
+TEST_PURPOSES = frozenset({"test_run", "ci"})
+"""The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI
+check."""
+TEST_VM = (
+    "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"
+)
+"""Record a test VM once (migration `20261219183000_test_vm`): its key is the VM ID and the session."""
 SINCE_JITTER = timedelta(seconds=1)
 """How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
 
@@ -178,7 +190,26 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         cursor.executemany(INSERT, rows)
         # sorted by key: two items of one device in parallel lock the rows in the same order
         cursor.executemany(LATEST, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
+        tested = test_vms(item, body, checked)
+        if tested:
+            cursor.executemany(TEST_VM, tested)
     store_queue(item, body)
+
+
+def test_vms(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str], bool]) -> list[tuple[Any, ...]]:
+    """The rows of `hub.test_vm` the item names (ADR-1836 section 4): one per work VM and session whose sample named
+    the purpose `test_run` or `ci` and passed `check_entity`, with the first such sample's time; the table keeps the
+    first row (`TEST_VM`), so a repeated, replayed or late sample adds nothing. A sample of the purpose `work`, or
+    without one (an older runner), records nothing: no purpose is ever inferred from a size or a name."""
+    found: dict[tuple[str, str], tuple[Any, ...]] = {}
+    for sample in sorted(body.samples, key=lambda sample: moment(sample.ts)):
+        if sample.purpose not in TEST_PURPOSES or not checked.get((sample.entity_kind, sample.entity_id), False):
+            continue
+        key = (sample.entity_id, str(sample.session_id))
+        found.setdefault(
+            key, (sample.entity_id, sample.session_id, sample.purpose, item.device, sample.cpus, moment(sample.ts))
+        )
+    return list(found.values())
 
 
 def store_queue(item: ItemContext, body: MetricsBody) -> None:

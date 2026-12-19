@@ -1106,6 +1106,15 @@
           ],
           "description": "DISK-SERIES: its free inodes"
         },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "work",
+            "test_run",
+            "ci"
+          ],
+          "description": "ADR-1836, entity_kind workvm only (the hub refuses it on any other sample), optional: what the work VM is for, by the scope the runner's own executors set - work (an ordinary work VM of a session or the platform browser), test_run (the fresh test VM of one test.run), ci (the VM of one CI check); named only while the device state carries report_vm_purpose, absent from an older runner; a test_run or ci VM that ended between two sampling rounds gets one sample of state deleted"
+        },
         "vm_queue": {
           "$ref": "#/$defs/vm_queue",
           "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"

@@ -42,7 +42,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_runner.errors import RunnerError
@@ -51,7 +51,7 @@ from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError, blocking
-from agent_runner.workvm import records
+from agent_runner.workvm import records, work_cap
 from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import SlotState, StartTimes
 from agent_runner.workvm.service import existing
@@ -65,6 +65,10 @@ PROC_LIMIT = 64 * 1024
 SAMPLED_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 RUNNING_STATES = frozenset({"starting", "running"})
 """States in which a work VM runs: only these have host values and a runtime."""
+ENDED = "deleted"
+"""The state of the one sample of a test or CI VM that ended (`_ended`, ADR-1836 section 4)."""
+ENDED_FIRST = timedelta(minutes=10)
+"""How far the first sampling round of a process looks back for ended test and CI VMs."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,9 @@ class WorkvmEntry:
     disk_host_probe: str = guestdisk.HOST_NOT_RUNNING
     """The status of the host's read of its backing disk (`disk_used_bytes`): `no_permission` in a slot account's
     home."""
+    purpose: str | None = None
+    """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
+    not take it (`report_vm_purpose`), so an older hub never gets the field."""
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -160,9 +167,11 @@ async def entries(
     workvms = existing(context)
     if workvms is None:
         return ()
+    named = workvms.deps.reports_purpose()
+    ended = await _ended(workvms, at) if named else ()
     rows = await records.live(workvms.deps.db, *SAMPLED_STATES)
     if not rows:
-        return ()
+        return ended
     inside: dict[str, VmMemory | None] = {}
     if watch is not None:
         measured = [row for row in rows if row.state == "running"]
@@ -206,7 +215,7 @@ async def entries(
     # into a slot home (0700); in self mode the host values above read it
     found_disks = await asyncio.gather(*(slot_disk(workvms.deps.shell_for(row)) for row in rows))
     blocks = {row.id: read for row, read in zip(rows, found_disks, strict=True) if read is not None}
-    found = []
+    found = list(ended)
     for row in rows:
         values = host.get(row.lima_name) if row.state in RUNNING_STATES else None
         runtime = max(0, int((at - row.created_at).total_seconds())) if row.state in RUNNING_STATES else None
@@ -229,6 +238,7 @@ async def entries(
                 probed=row.id in health,
                 disk=guest.get(row.id, guestdisk.Reading(guestdisk.NOT_RUNNING)),
                 disk_host_probe=host_disk_status(blocks.get(row.id), values),
+                purpose=work_cap.purpose(row.scope) if named else None,
             )
         )
     return tuple(found)
@@ -264,6 +274,35 @@ def host_disk_status(read: DiskBlocks | None, values: vm.HostVm | None) -> str:
     if read is not None:
         return guestdisk.HOST_OK if read.status == DISK_OK else guestdisk.HOST_FAILED
     return guestdisk.HOST_NOT_RUNNING if values is None else values.disk_host_probe
+
+
+async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
+    """One entry of state `deleted` for every test VM (`test.run`, scope `run`) and CI VM (scope `ci`) that ended since
+    the previous round (ADR-1836 section 4), so the hub learns its purpose also when it ran between two rounds and was
+    never sampled. The first round of a process looks back `ENDED_FIRST`; a VM reported twice across a restart is kept
+    once by the hub (`hub.test_vm`, keyed by VM and session). A round that finds more than `records.ENDED_LIMIT` reports
+    the oldest and goes on from the last one's end at the next round, so none is lost."""
+    since = workvms.ended_through or at - ENDED_FIRST
+    rows, cut_at = await records.ended_since(workvms.deps.db, since, sorted(work_cap.TEST_SCOPES))
+    workvms.ended_through = at if cut_at is None else cut_at
+    return tuple(
+        WorkvmEntry(
+            workvm_id=row.id,
+            session_id=row.session_id or row.requested_by,
+            state=ENDED,
+            cpu_ratio=None,
+            memory_bytes=None,
+            memory_limit_bytes=row.memory_mib * MIB,
+            disk_used_bytes=None,
+            disk_limit_bytes=row.disk_gib * GIB,
+            uptime_seconds=None,
+            net_rx_bytes=None,
+            net_tx_bytes=None,
+            cpus=row.cpus,
+            purpose=work_cap.purpose(row.scope),
+        )
+        for row in rows
+    )
 
 
 async def cpu_health(shell: Shell) -> cpu.Reading | None:

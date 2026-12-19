@@ -789,6 +789,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
             " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
         ),
+        "test_vm": (
+            "3c",
+            "a work VM whose samples named the purpose test_run or ci, written once and never changed"
+            " (outbox.handlers_metrics, ADR-1836)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member_span": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

@@ -783,6 +783,9 @@
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
+  "src/agent_hub/sessions/work_cap.py": {
+   "WORK_MAX_CPUS": "setting"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"
@@ -1306,6 +1309,12 @@
   "src/agent_runner/login/capture.py": {
    "MAX_URL": "size"
   },
+  "src/agent_runner/login/container.py": {
+   "HEAD_LIMIT": "size",
+   "LIMITS": "resource",
+   "MAX_DIALED": "rate",
+   "MAX_TUNNELS": "rate"
+  },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
    "MAX_FILE": "size",
@@ -1819,7 +1828,11 @@
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
    "disk_max_gib": "external",
-   "max_cpus": "setting"
+   "max_cpus": "setting",
+   "work_max_cpus": "setting"
+  },
+  "src/agent_runner/workvm/records.py": {
+   "ENDED_LIMIT": "page"
   },
   "src/agent_runner/workvm/public_ci.py": {
    "MESSAGE_LIMIT": "size"
@@ -2878,6 +2891,7 @@
    "/oneOf/1/properties/mac_bookings/items/properties/holder_seq/anyOf/0/maximum": "integer",
    "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/exempt/maxItems": "answer",
+   "/oneOf/1/properties/work_cap_scopes/anyOf/0/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
    "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
