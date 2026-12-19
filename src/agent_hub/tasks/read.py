@@ -15,11 +15,13 @@
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
-  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles). Every row carries
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
+  tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
-  (ADR-108 section 1).
+  (ADR-108 section 1), per task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`) and the tasks
+  closed since the start of the reader's day (`done_today`, "Finished today").
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details"), `model_switch`, the task's
@@ -48,8 +50,18 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, overview_of, situation_of
-from agent_hub.attention.read import situation_clause
+from agent_hub.attention.derive import (
+    CLOSED,
+    DONE,
+    OVERVIEW,
+    SITUATIONS,
+    WORK_DONE,
+    WORK_STATES,
+    overview_of,
+    situation_of,
+    work_state_of,
+)
+from agent_hub.attention.read import situation_clause, work_state_clause
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.attention.store import with_attention
 from agent_hub.consumption import read as consumption
@@ -90,6 +102,17 @@ OVERVIEW_SQL = (
 """A task of one overview of the open tasks (`agent_hub.attention.derive.OVERVIEW`, the start page's three numbers):
 its attention record has a category of the overview and is not `done/closed`."""
 
+DONE_SINCE_SQL = (
+    "t.id = ANY(ARRAY(SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.category = %s"
+    " AND a.reason = %s AND a.since >= %s))"
+)
+"""A task of the listed workgroup closed at or after an instant (contracts/changes/DFX-WORK-STATES.md, "Finished
+today"): its record is `done/closed` and entered it then (a closed task's `since` is its close) - the tasks
+`done_today` of `count_tasks` counts (`work_state_of` `done` and `fresh`). The IDs are read first, on the index
+`task_attention_wg` (a record carries its task's workgroup, which never changes), as one value of the statement: a
+reused connection runs the prepared statement with its generic plan, and an `EXISTS` per task there walked every
+task of the workgroup (19.6 ms at 40,000 tasks against 0.3 ms this way; inventory M53, ADR-1191)."""
+
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
 MINE_SQL = (
@@ -105,9 +128,11 @@ row."""
 class TicketFilter:
     """The ticket filters of a list (ADR-107 section 5): a status, an urgency, a person and a topic (an ID, or `none`
     for tasks without one), the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108) and their
-    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), and `mine`, the user whose own tasks are kept (the
-    caller, whom the route resolves from the authenticated request - never an ID of the query; `MINE_SQL`); None
-    filters nothing."""
+    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), the task state of the design DFX Work (`work_state`,
+    `agent_hub.attention.derive.WORK_STATES`: the same tasks `by_work_state` counts), `closed_since`, the closed tasks
+    whose record entered `done/closed` at or after that instant (`DONE_SINCE_SQL`; the list's `done_today`: the same
+    tasks `done_today` of the counters counts), and `mine`, the user whose own tasks are kept (the caller, whom the
+    route resolves from the authenticated request - never an ID of the query; `MINE_SQL`); None filters nothing."""
 
     status: str | None = None
     urgency: str | None = None
@@ -116,9 +141,12 @@ class TicketFilter:
     overview: str | None = None
     situation: str | None = None
     mine: UUID | None = None
+    work_state: str | None = None
+    closed_since: datetime | None = None
 
-    def clauses(self) -> tuple[list[str], list[Any]]:
-        """The SQL conditions over `hub.task t` and their parameters."""
+    def clauses(self, wg: UUID | None = None) -> tuple[list[str], list[Any]]:
+        """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, which
+        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it)."""
         clauses: list[str] = []
         params: list[Any] = []
         if self.mine is not None:
@@ -131,6 +159,13 @@ class TicketFilter:
             condition, values = situation_clause(self.situation)
             clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
             params.extend(values)
+        if self.work_state is not None:
+            condition, values = work_state_clause(self.work_state)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
+            params.extend(values)
+        if self.closed_since is not None:
+            clauses.append(DONE_SINCE_SQL)
+            params.extend([wg, DONE, CLOSED, self.closed_since])
         given: tuple[tuple[str, UUID | str | None], ...] = (
             ("status", self.status),
             ("urgency", self.urgency),
@@ -265,7 +300,7 @@ def list_tasks(
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
-    more, values = (ticket or TicketFilter()).clauses()
+    more, values = (ticket or TicketFilter()).clauses(wg)
     clauses += [*more, *where[0]]
     params += [*values, *where[1]]
     if sort:
@@ -371,29 +406,36 @@ URGENCY_KEYS = tuple(URGENCY_RANKS)
 
 
 def _counted(
-    connection: Connection, clauses: list[str], params: list[Any], ticket: TicketFilter, group: str | None
+    connection: Connection,
+    clauses: list[str],
+    params: list[Any],
+    ticket: TicketFilter,
+    group: str | None,
+    *,
+    today: datetime,
 ) -> tuple[list[tuple[Any, ...]], list[tuple[str | None, int]]]:
-    """The rows of the counters - `(status, urgency, category, reason, count)` of the tasks of the conditions - and,
-    with `group`, the tasks that match every filter of `ticket` per value of that field: both from one statement,
-    so the groups add up to the `total` of the same snapshot. The groups come in their order (the largest count
-    first, then the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more)."""
-    selected = "SELECT t.status, t.urgency, a.category, a.reason"
+    """The rows of the counters - `(status, urgency, category, reason, fresh, count)` of the tasks of the conditions,
+    `fresh` whether the record entered its category at or after `today` (the start of the reader's day) - and, with
+    `group`, the tasks that match every filter of `ticket` per value of that field: both from one statement, so the
+    groups add up to the `total` of the same snapshot. The groups come in their order (the largest count first, then
+    the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more)."""
+    selected = "SELECT t.status, t.urgency, a.category, a.reason, COALESCE(a.since >= %s, FALSE) AS fresh"
     source = f"FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id WHERE {' AND '.join(clauses)}"
-    grouping = "GROUP BY t.status, t.urgency, a.category, a.reason"
+    grouping = "GROUP BY 1, 2, 3, 4, 5"
     if group is None:
-        return connection.execute(f"{selected}, count(*) {source} {grouping}", params).fetchall(), []
+        return connection.execute(f"{selected}, count(*) {source} {grouping}", [today, *params]).fetchall(), []
     every, values = ticket.clauses()
     hit = " AND ".join(every) or "TRUE"
     found = connection.execute(
         f"WITH m AS MATERIALIZED ({selected}, {query.group_sql(group)} AS g, ({hit}) AS hit {source})"
-        " SELECT 0, m.status, m.urgency, m.category, m.reason, NULL::text, count(*) FROM m"
-        " GROUP BY m.status, m.urgency, m.category, m.reason"
-        " UNION ALL SELECT s.part, s.status, s.urgency, s.category, s.reason, s.g, s.n FROM (SELECT 1 AS part,"
-        " NULL AS status, NULL AS urgency, NULL AS category, NULL AS reason, m.g, count(*) AS n FROM m WHERE m.hit"
-        " GROUP BY m.g ORDER BY n DESC, m.g ASC NULLS LAST LIMIT %s) s",
-        [*values, *params, query.GROUPS_MAX + 1],
+        " SELECT 0, m.status, m.urgency, m.category, m.reason, m.fresh, NULL::text, count(*) FROM m"
+        " GROUP BY m.status, m.urgency, m.category, m.reason, m.fresh"
+        " UNION ALL SELECT s.part, s.status, s.urgency, s.category, s.reason, s.fresh, s.g, s.n FROM (SELECT 1 AS"
+        " part, NULL AS status, NULL AS urgency, NULL AS category, NULL AS reason, NULL::boolean AS fresh, m.g,"
+        " count(*) AS n FROM m WHERE m.hit GROUP BY m.g ORDER BY n DESC, m.g ASC NULLS LAST LIMIT %s) s",
+        [today, *values, *params, query.GROUPS_MAX + 1],
     ).fetchall()
-    return [row[1:5] + row[6:] for row in found if row[0] == 0], [(row[5], row[6]) for row in found if row[0] == 1]
+    return [row[1:6] + row[7:] for row in found if row[0] == 0], [(row[6], row[7]) for row in found if row[0] == 1]
 
 
 def count_tasks(
@@ -404,35 +446,45 @@ def count_tasks(
     ticket: TicketFilter,
     where: Condition = NO_CONDITION,
     group: str | None = None,
+    today: datetime,
 ) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the workgroups `wgs` (the caller checked that
     it reads each): per status the tasks that match every filter but the status, per urgency those that match every
     filter but the urgency, per overview and per situation of the open tasks (`overview_of` and `situation_of` of the
-    attention record) those that match every filter but the overview and the situation, and `total` the tasks that
-    match all of them - so a click on a counter gives that many. `where` is the condition of a query's hub part
-    (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query language, the
-    answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`)."""
+    attention record) those that match every filter but the overview, the situation and the task state, per task state
+    of the design DFX Work (`work_state_of`; the closed tasks under `done`, filter `work_state`) the same tasks,
+    `done_today` the part of `done` closed at or after `today` (the start of the reader's day,
+    `agent_hub.tasks.days.start_of`; a closed task's `since` is its close), and `total`
+    the tasks that match all of them - so a click on a counter gives that many. `where` is the condition of a query's
+    hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query
+    language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`)."""
     clauses = ["t.wg_id = ANY(%s)", *where[0]]
     params: list[Any] = [wgs, *where[1]]
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
-    found, grouped = _counted(connection, clauses + more, params + values, ticket, group)
+    found, grouped = _counted(connection, clauses + more, params + values, ticket, group, today=today)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
     by_situation = dict.fromkeys(SITUATIONS, 0)
+    by_work_state = dict.fromkeys(WORK_STATES, 0)
+    done_today = 0
     total = 0
-    for status, urgency, category, reason, count in found:
-        # a task without a record yet (the backfill derives it) is in no overview and no situation
+    for status, urgency, category, reason, fresh, count in found:
+        # a task without a record yet (the backfill derives it) is in no overview, no situation and no task state
         overview = None if category is None else overview_of(category, reason)
         situation = None if category is None else situation_of(category, reason)
+        work = None if category is None else work_state_of(category, reason)
         status_ok = ticket.status is None or status == ticket.status
         urgency_ok = ticket.urgency is None or urgency == ticket.urgency
-        # the overview and the situation are one choice of the open tasks: their counters ignore both
-        open_ok = (ticket.overview is None or overview == ticket.overview) and (
-            ticket.situation is None or situation == ticket.situation
+        # the overview, the situation and the task state are one choice of the tasks' records: their counters ignore
+        # all three
+        open_ok = (
+            (ticket.overview is None or overview == ticket.overview)
+            and (ticket.situation is None or situation == ticket.situation)
+            and (ticket.work_state is None or work == ticket.work_state)
         )
         by_status[status] += count if urgency_ok and open_ok else 0
         by_urgency[urgency] += count if status_ok and open_ok else 0
@@ -440,12 +492,18 @@ def count_tasks(
             by_overview[overview] += count
         if situation is not None and status_ok and urgency_ok:
             by_situation[situation] += count
+        # the task states join the overviews, the situation `merge` and the closed tasks: they ignore both as well
+        if work is not None and status_ok and urgency_ok:
+            by_work_state[work] += count
+            done_today += count if work == WORK_DONE and fresh else 0
         total += count if status_ok and urgency_ok and open_ok else 0
     return {
         "by_status": by_status,
         "by_urgency": by_urgency,
         "by_overview": by_overview,
         "by_situation": by_situation,
+        "by_work_state": by_work_state,
+        "done_today": done_today,
         "total": total,
         **({} if group is None else {"groups": query.groups(group, grouped)}),
     }

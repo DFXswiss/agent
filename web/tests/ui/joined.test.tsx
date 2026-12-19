@@ -48,7 +48,8 @@ describe('joined notice', () => {
     const bar = screen.getByTestId('shell.header.actions');
     const actions = screen.getByTestId('shell.header.items');
     const notices = screen.getByTestId('shell.header.notices');
-    expect(bar).toHaveClass('h-16', 'border-b');
+    expect(bar).toHaveClass('h-16');
+    expect(screen.getByTestId('shell.header')).toHaveClass('h-16', 'border-b');
     expect(bar).not.toHaveClass('min-h-16');
     expect(actions).toContainElement(screen.getByTestId('bell.link'));
     expect(actions).toContainElement(screen.getByTestId('shell.settings'));
@@ -60,7 +61,7 @@ describe('joined notice', () => {
     expect(actions).not.toContainElement(screen.getByTestId('bell.toasts'));
     expect(notices).toContainElement(screen.getByTestId('shell.joined'));
     expect(notices).toContainElement(screen.getByTestId('bell.toasts'));
-    expect(notices).toHaveClass('col-span-2', 'md:col-span-1', 'md:col-start-2');
+    expect(notices).toHaveClass('row-start-2', 'md:col-start-2');
   });
 
   it('puts the credential rotation toast in the notice row below the bar', async () => {

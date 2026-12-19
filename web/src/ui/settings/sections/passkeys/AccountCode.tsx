@@ -30,7 +30,7 @@ export function AccountCode() {
   if (code === null) return null;
   return (
     <div className="flex flex-col gap-2" data-testid="passkeys.account-code">
-      <h3 className="text-lg font-semibold">{t('passkeys.account-code.title')}</h3>
+      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.account-code.title')}</h3>
       <p>{t('passkeys.account-code.explain')}</p>
       <p className="font-mono text-lg" data-testid="passkeys.account-code.value">
         {code}

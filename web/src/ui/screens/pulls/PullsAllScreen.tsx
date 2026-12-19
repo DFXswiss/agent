@@ -28,6 +28,7 @@ import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { PullHead } from '../../pulls/PullRow';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
@@ -163,6 +164,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
       items={entries}
       getKey={linkKey}
       Row={LinkRow}
+      tableHead={<PullHead />}
       same={sameValue}
       text={searchText}
       matches={matches}

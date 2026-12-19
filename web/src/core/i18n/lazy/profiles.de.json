@@ -22,7 +22,8 @@
   "role.analysis": "Analyse",
   "role.orchestrator": "Orchestrator",
   "role.task_orchestrator": "Orchestrator-Session",
-  "task.current": "Rechteprofil:",
+  "task.current": "Rechteprofil",
   "task.none": "Alle Rechte (kein Profil)",
-  "task.change": "Ändern"
+  "task.change": "Ändern",
+  "actions": "Aktionen"
 }

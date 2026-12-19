@@ -67,7 +67,7 @@ function People(props: {
   const { t } = useI18n();
   const now = useNow(true, 30_000);
   const { people, order, nameOf } = usePeople(org, userId, directory);
-  const back = useSituationBack(org, '?by=person');
+  const back = useSituationBack(org);
   const netFree = useStore(startNetFreeOn, app.store);
   const items = useMemo(
     (): readonly Entry[] =>

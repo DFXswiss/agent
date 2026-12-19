@@ -5,7 +5,7 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
+import { LIGHT } from '../../src/ui/charts/colors';
 import { type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from '../../src/ui/charts/types';
 import UPlotChart, {
   HEIGHT,
@@ -124,22 +124,24 @@ describe('the uPlot chart', () => {
   it('is built again in the colours of the theme when the look of the page changes', async () => {
     type Drawn = {
       series: { stroke?: string }[];
-      axes: { stroke: string; grid: { stroke: string }; ticks: { stroke: string } }[];
+      axes: { stroke: string; grid: { stroke?: string; show?: boolean }; ticks: { show: boolean } }[];
     };
     plots.length = 0;
     const view = render(<UPlotChart {...props(data([0, 60, 120]))} />);
     expect(plots).toHaveLength(1);
     const light = plots[0]!.options as unknown as Drawn;
-    expect(light.series[1]!.stroke).toBe(LIGHT.series[0]);
-    // in the light theme the axes are drawn in uPlot's own colours
-    expect(light.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
-      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
-      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
+    // the design's line style: the one line in the primary colour, the axis text in the tertiary colour, hairlines
+    // only across (three, `threeSplits`), no ticks
+    expect(light.series[1]!.stroke).toBe(LIGHT.line[0]);
+    expect(light.axes.map((axis) => [axis.stroke, axis.grid.stroke ?? null, axis.ticks.show])).toEqual([
+      [LIGHT.label, null, false],
+      [LIGHT.label, LIGHT.hairline, false],
     ]);
+    expect(light.axes[0]!.grid.show).toBe(false);
     const dark: Readonly<Record<string, string>> = {
-      '--theme-chart-series-1': '#7aa7ff',
-      '--theme-chart-axis': '#c9d3e1',
-      '--theme-chart-grid': 'rgba(255,255,255,0.12)',
+      '--theme-accent-border-strong': '#7aa7ff',
+      '--theme-text-subtle': '#c9d3e1',
+      '--theme-border': '#26354d',
     };
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({
       getPropertyValue: (name: string) => dark[name] ?? '',
@@ -151,9 +153,9 @@ describe('the uPlot chart', () => {
     expect(plots[0]!.gone).toBe(true);
     const drawn = plots[1]!.options as unknown as Drawn;
     expect(drawn.series[1]!.stroke).toBe('#7aa7ff');
-    expect(drawn.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
-      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
-      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
+    expect(drawn.axes.map((axis) => [axis.stroke, axis.grid.stroke ?? null])).toEqual([
+      ['#c9d3e1', null],
+      ['#c9d3e1', '#26354d'],
     ]);
     view.unmount();
     delete document.documentElement.dataset.theme;
@@ -199,35 +201,55 @@ describe('the uPlot chart', () => {
     expect(tickSpace('04.12., 12:00', (text) => text.length * 14, 2)).toBe(13 * 7 + 16);
     expect(xRange(undefined, 1, 2)).toEqual([1, 2]);
     plots.length = 0;
-    // the axis measures the label of its end in the format of its span
+    // the design's time axis: only the first, the middle and the last time, drawn at the plot's edges in the format of
+    // the span (`edgeLabelsPlugin`), so they never overlap; the axis itself writes none
     const spans: number[] = [];
     const tick = (seconds: number, span: number) => {
       spans.push(span);
       return span > 86_400 ? `long ${seconds}` : String(seconds);
     };
     render(<UPlotChart {...props(data([0, 60]))} formatTick={tick} />);
-    const axis = (plots[0]!.options as unknown as Options).axes[0]!;
-    const fonts: string[] = [];
-    const plot = {
-      ctx: {
-        font: '',
-        save: () => fonts.push('save'),
-        restore: () => fonts.push('restore'),
-        measureText: (text: string) => ({ width: text.length * 7 }),
+    const options = plots[0]!.options as unknown as Options;
+    const axis = options.axes[0]!;
+    expect(axis.splits(null, 0, 0, 3600)).toEqual([0, 1800, 3600]);
+    expect(axis.values(null, [0, 1800, 3600])).toEqual(['', '', '']);
+    const texts: [string, string, number][] = [];
+    const ctx = {
+      font: '',
+      fillStyle: '',
+      textAlign: '',
+      textBaseline: '',
+      save: () => undefined,
+      restore: () => undefined,
+      fillText(text: string, x: number) {
+        texts.push([text, this.textAlign, x]);
       },
     };
-    expect(axis.space(plot, 0, 0, 2 * 86_400)).toBe(Math.max(TICK_SPACE, 'long 172800'.length * 7 + 16));
+    const draw = options.plugins
+      .map((plugin) => (plugin as { hooks: { draw?: (plot: unknown) => void } }).hooks.draw)
+      .filter((hook) => hook !== undefined);
+    const plot = {
+      ctx,
+      bbox: { left: 40, top: 0, width: 200, height: 100 },
+      scales: { x: { min: 0, max: 2 * 86_400 } },
+      series: [{}, { show: true }],
+      data: [[], []],
+    };
+    for (const hook of draw) hook!(plot);
+    expect(texts).toEqual([
+      ['long 0', 'left', 40],
+      ['long 86400', 'center', 140],
+      ['long 172800', 'right', 240],
+    ]);
     expect(spans.at(-1)).toBe(2 * 86_400);
-    expect(axis.space(plot, 0, 0, 3600)).toBe(TICK_SPACE);
-    expect(fonts).toEqual(['save', 'restore', 'save', 'restore']);
-    expect(axis.values({ scales: { x: { min: 0, max: 3600 } } }, [0, 1800])).toEqual(['0', '1800']);
   });
 
   it('makes the value axis as wide as its widest label, so no label is cut', () => {
     // 7 canvas pixels per character at a pixel ratio of 1
     const measure = (text: string) => text.length * 7;
-    // short labels keep the former width
-    expect(yAxisSize(['0 %', '100 %'], measure, 1)).toBe(Y_AXIS_SIZE);
+    // short labels: as wide as the widest of them (the design's gutter), never below the least width
+    expect(yAxisSize(['0 %', '100 %'], measure, 1)).toBe(5 * 7 + Y_AXIS_ROOM);
+    expect(yAxisSize(['0', '1'], measure, 1)).toBe(Y_AXIS_SIZE);
     expect(yAxisSize(null, measure, 1)).toBe(Y_AXIS_SIZE);
     expect(yAxisSize([null], measure, 1)).toBe(Y_AXIS_SIZE);
     // billions with thousands separators: the widest label and the room beside it
@@ -252,7 +274,9 @@ describe('the uPlot chart', () => {
     // uPlot draws a label right-aligned at tick (10) and gap (5) from the plot: the whole label lies inside the axis
     expect(size - 10 - 5).toBeGreaterThanOrEqual(13 * 7);
     expect(fonts).toEqual(['save', 'restore']);
-    expect(axis.values(null, [0, 50])).toEqual(['0%', '50%']);
+    // written only at the top and at 0, the middle hairline without a label
+    expect(axis.values(null, [0, 50, 100])).toEqual(['0%', '', '100%']);
+    expect(axis.splits(null, 1, 0, 100)).toEqual([0, 50, 100]);
   });
 });
 
@@ -318,7 +342,7 @@ describe('what the chart draws and names', () => {
       ['text', '600 12px system-ui, sans-serif', NOW_STROKE, 'left', 'now', 66, 14],
       ['text', '400 12px system-ui, sans-serif', PREVIEW_TEXT, 'left', 'Preview · without further use', 66, 30],
       // the series reaches the top of the axis (100) at 120
-      ['dot', seriesColor(LIGHT, 0), 120, 0, 4.5],
+      ['dot', LIGHT.line[0], 120, 0, 4.5],
       ['restore'],
     ]);
     // a narrow area: "now" fits, neither the caption nor its short form – no caption at all
@@ -390,10 +414,10 @@ describe('what the chart draws and names', () => {
     expect(legend.live).toBe(false);
     // a filled mark in the colour of the series, measured (1, 3) and foreseen (2, 4) alike
     expect([1, 2, 3, 4].map((index) => legend.markers.fill(null, index))).toEqual([
-      seriesColor(LIGHT, 0),
-      seriesColor(LIGHT, 0),
-      seriesColor(LIGHT, 1),
-      seriesColor(LIGHT, 1),
+      LIGHT.line[0],
+      LIGHT.line[0],
+      LIGHT.line[1],
+      LIGHT.line[1],
     ]);
     const root = document.createElement('div');
     root.innerHTML = `<table class="u-legend">${['a', 'a · preview', 'b', 'b · preview'].map((name) => `<tr class="u-series"><td>${name}</td></tr>`).join('')}</table>`;
@@ -443,10 +467,7 @@ describe('what the chart draws and names', () => {
     // without a preview every entry is a series of its own
     view.rerender(<UPlotChart {...props(data([0, 60]))} />);
     const plain = plots.at(-1)!.options as unknown as Options;
-    expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([
-      seriesColor(LIGHT, 0),
-      seriesColor(LIGHT, 1),
-    ]);
+    expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([LIGHT.line[0], LIGHT.line[1]]);
   });
 
   it('draws the preview of the chart above on the time axis it shares, and nothing without one', () => {
@@ -486,11 +507,11 @@ describe('what the chart draws and names', () => {
     const options = plots[0]!.options as unknown as Options;
     // a fixed top (100 %)
     expect(options.scales.y.range(null, 0, 40)).toEqual([0, 100]);
-    // without one: headroom above the largest value, at least one unit high
+    // without one: the largest value is the top (the design's charts), at least one unit high
     const { yMax: _top, ...free } = props(data([0, 60]));
     view.rerender(<UPlotChart {...free} />);
     const range = (plots.at(-1)!.options as unknown as Options).scales.y.range;
-    expect(range(null, 0, 40)).toEqual([0, 44]);
+    expect(range(null, 0, 40)).toEqual([0, 40]);
     expect(range(null, 0, 0)).toEqual([0, 1]);
   });
 });
@@ -505,7 +526,7 @@ interface Options {
   axes: {
     font?: string;
     size: number | ((plot: unknown, labels: string[], axis: number, cycle: number) => number);
-    space: (plot: unknown, axis: number, min: number, max: number) => number;
+    splits: (plot: unknown, axis: number, min: number, max: number) => number[];
     values: (plot: unknown, ticks: number[]) => string[];
   }[];
 }

@@ -1,11 +1,15 @@
-// Shared steps of the specs that read the start page (06-web.md section 4.0), a calm landing page (rule E-70,
-// ADR-796): six situations are figures of the summary, the others stand behind "More situations"; an entry of a list
-// is one line whose other facts and next step are its detail, closed until it is asked for; the composer stands
-// behind "New task" once the organization has a task.
+// Shared steps of the specs that read the situations of the open tasks (06-web.md section 4.0): their one place is the
+// sub-page `/o/:org/situation?show=…`, which Home links once ("Situations"); every situation stands with its number in
+// "More situations", open there; an entry of a list is one line whose other facts and next step are its detail, closed
+// until it is asked for. Home itself (a calm landing page, rule E-70, ADR-796) shows the five task states of the
+// organization card as its summary and the composer behind "New task with agent" once the organization has a task.
 import { expect, type Locator, type Page } from '@playwright/test';
 
-/** The situations behind "More situations" (`MORE_TILES` of `ui/screens/home/Overview.tsx`). */
-const MORE_TILES: readonly string[] = ['paused', 'todo', 'working', 'done'];
+/** Opens the situations from Home the way a person does: the quiet link "Situations" below the cards. */
+export async function openSituations(page: Page): Promise<void> {
+  await page.getByTestId('home.situations').click();
+  await expect(page.getByTestId('home.situation')).toBeVisible();
+}
 
 /** Opens "More situations" of the overview when it is closed. */
 export async function openMoreTiles(page: Page): Promise<void> {
@@ -18,11 +22,11 @@ export async function openMoreTiles(page: Page): Promise<void> {
 }
 
 /**
- * The number of a situation of the overview (the switch of its list). A situation behind "More situations" is built
- * only while that control is open: the step opens it first.
+ * The number of a situation of the overview (the switch of its list). Every situation stands behind "More situations",
+ * built only while that control is open (it stands open on the sub-page): the step opens it first.
  */
 export async function tileOf(page: Page, name: string): Promise<Locator> {
-  if (MORE_TILES.includes(name)) await openMoreTiles(page);
+  await openMoreTiles(page);
   return page.getByTestId(`overview.count.${name}`);
 }
 

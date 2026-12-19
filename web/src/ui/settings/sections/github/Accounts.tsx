@@ -27,7 +27,8 @@ import { useDate, useIdentities, useIdentityText } from './identities';
 import { useReason } from './reason';
 import '../../../../core/i18n/lazy/identities';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
+const BUTTON =
+  'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 
 type Open =
   | { readonly kind: 'add' }
@@ -122,7 +123,7 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
     );
   if (state.status === 'unknown' || (own.length === 0 && !primaryConnected)) return null;
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="github-accounts-title" data-testid="github.accounts">
+    <section className="flex flex-col gap-4" aria-labelledby="github-accounts-title" data-testid="github.accounts">
       <h3 id="github-accounts-title" className="font-semibold">
         {t('identities.own.title')}
       </h3>
@@ -130,7 +131,7 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
         {own.map((identity) => (
           <li
             key={identity.id}
-            className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+            className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
             data-testid="github.accounts.item"
             data-identity={identity.id}
             data-status={identity.status}
@@ -248,21 +249,21 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              disabled={busy}
-              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
-              data-testid="github.accounts.remove.confirm"
-            >
-              {t('github.disconnect')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               disabled={busy}
               onClick={() => setOpen(null)}
               data-testid="github.accounts.remove.cancel"
             >
               {t('github.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              disabled={busy}
+              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
+              data-testid="github.accounts.remove.confirm"
+            >
+              {t('github.disconnect')}
             </button>
           </div>
         </Dialog>

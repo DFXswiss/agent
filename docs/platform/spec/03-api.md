@@ -334,8 +334,8 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?,subagent_model_id?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`;
     KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
-    `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and while the feature `work_management` is on, `settings` (also in `GET /v1/me`) and the audit row `settings.put` carry it.
-    While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11).
+    `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and `settings` (also in `GET /v1/me`) and the audit row `settings.put` always carry it.
+    The theme is the one setting of work management that the feature switch `work_management` (ADR-906 §11) does not hold back (owner decision of 2026-12-18): the hub takes and answers it whether the feature is on or off; the other fields of work management stay behind the switch.
     **(ADR-906 §9, WM-16a)** While the feature `work_management` is on, `settings` also carries `work_notifications`, the person's preference per notification kind of work management (§4.9): one boolean per preference key (`assigned`, `status`, `changed`, `mentioned`; a later package adds the key of its kind), true unless the person switched it off;
     stored centrally (rule E-50, `hub.user_settings.work_notifications`).
     The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
@@ -1178,6 +1178,14 @@ A captured task nobody started has the record `done/unstarted` (HOT-53; before: 
 Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for
 `…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
+The counts also answer `by_work_state {merge,waiting,working,noagent,done}`, the five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), under the same filters as `by_situation`.
+Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting` and `working` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
+`done_today` is the part of `done` closed at or after the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`).
+Each `attention_row` names its state as `work_state`.
+The list and both counts take `work_state=merge|waiting|working|noagent|done` and keep, or count, only the tasks of that state (`agent_hub.attention.read.work_state_clause`), so a list of one state holds exactly the tasks `by_work_state` counts for it.
+`by_overview`, `by_situation` and `by_work_state` ignore the filter, as they ignore `overview` and `situation`; another value is `400 request_invalid` `/work_state`.
+Each entry of `people` (`people=1`) also names `by_work_state`: the person's tasks that `open` counts, per state with the same mapping (a task without an attention record yet in none).
+The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and

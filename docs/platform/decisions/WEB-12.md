@@ -66,7 +66,7 @@ sections 4.11 and 5; ADR-018, ADR-019).
    (received/sent). uPlot (lazy chunk with its static stylesheet, 06-web.md section 10.2) draws on wide screens with
    its legend and a cursor tooltip (time `HH:MM:SS.mmm` and values, placed in uPlot's cursor layer); x-axis ticks are
    24-hour times of the active locale (with the date beyond a day); the y axis starts at zero.
-   Below `md` (768 px) a
+   Below `md` (861 px, 06-web.md section 12.1) a
    chart is an SVG sparkline of its first series with the newest value (no chart library loaded).
    Every chart has the
    "Data table" toggle: a table with caption and header cells, newest bucket first, "–" for a bucket without data.

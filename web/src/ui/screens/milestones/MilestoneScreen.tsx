@@ -43,6 +43,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Meter } from '../../calm/Meter';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
@@ -64,8 +65,9 @@ import {
   useMilestoneDetail,
   useMilestoneName,
 } from './parts';
+import { PAGE, PAGE_TITLE } from '../../calm/Page';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4';
+const MAIN = PAGE;
 const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
 const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
@@ -594,7 +596,7 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
   const due = Date.parse(milestone.due_at);
   const inZone = { locale, timeZone: target.zone };
   return (
-    <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm sm:grid-cols-2" data-testid="milestone.summary">
+    <dl className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2" data-testid="milestone.summary">
       <div className="flex min-w-0 flex-col gap-1">
         <dt className="text-xs text-gray-600">{t('milestone.summary.state')}</dt>
         <dd className="flex min-w-0 flex-col gap-1">
@@ -626,11 +628,28 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
       <div className="flex min-w-0 flex-col gap-1">
         <dt className="text-xs text-gray-600">{t('milestone.summary.progress')}</dt>
         <dd className="flex min-w-0 flex-col" data-testid="milestone.progress">
-          <span data-testid="milestone.progress.prs">
-            {t('milestone.progress.prs', { merged: number(figures.prs.merged), total: number(figures.prs.total) })}
+          {/* each part with the design's meter of its count (the hub's figures, as the prototype's "Progress") */}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+            <span data-testid="milestone.progress.prs">
+              {t('milestone.progress.prs', { merged: number(figures.prs.merged), total: number(figures.prs.total) })}
+            </span>
+            <Meter
+              value={figures.prs.merged}
+              max={figures.prs.total}
+              unit={t('milestone.prs.heading')}
+              testId="milestone.progress.prs.meter"
+            />
           </span>
-          <span data-testid="milestone.progress.items">
-            {t('milestone.progress.items', { done: number(figures.items.done), total: number(figures.items.total) })}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+            <span data-testid="milestone.progress.items">
+              {t('milestone.progress.items', { done: number(figures.items.done), total: number(figures.items.total) })}
+            </span>
+            <Meter
+              value={figures.items.done}
+              max={figures.items.total}
+              unit={t('milestone.items.heading')}
+              testId="milestone.progress.items.meter"
+            />
           </span>
           <span data-testid="milestone.progress.tasks">
             {t('milestone.progress.tasks', { total: number(figures.tasks.total) })}
@@ -713,9 +732,9 @@ function Section(props: {
 }) {
   const { t, locale } = useI18n();
   return (
-    <section className="rounded-lg border border-gray-200 bg-white px-3" data-testid={`milestone.${props.id}`}>
+    <section className="rounded-lg border border-gray-200 bg-white px-4" data-testid={`milestone.${props.id}`}>
       <Disclosure summary={props.summary} hint={props.hint} urlKey={props.id} testId={`milestone.${props.id}.section`}>
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-4">
           {props.children}
           {props.total > OVERVIEW_LIMIT && (
             <Link
@@ -807,7 +826,7 @@ export function MilestoneScreen() {
       <header className="flex min-w-0 flex-col gap-1">
         {back}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <h1 className="min-w-0 text-2xl font-semibold [overflow-wrap:anywhere]" data-testid="milestone.title">
+          <h1 className={`${PAGE_TITLE} mr-auto`} data-testid="milestone.title">
             <NameWithId name={name(profile)} id={milestone.id} testId="milestone.name" />
           </h1>
           {page.manage && (

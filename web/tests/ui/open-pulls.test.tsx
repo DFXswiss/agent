@@ -1,6 +1,6 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open" in the
 // setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
 // the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
@@ -89,9 +89,24 @@ describe('the page "Open pull requests"', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Repository', 'Open PRs']);
+    ).toEqual(['Repository', 'Open']);
+    // the prototype's "Manage the list": the organization's setting of this page
+    expect(screen.getByTestId('open-pulls.manage')).toHaveAttribute('href', `/o/${t.org}/settings/pull-overview`);
     // three rows: no way to a sub-page, nothing to show beyond them
     expect(screen.queryByTestId('open-pulls.overview.show-all')).toBeNull();
+    // the search card filters the rows while typing; the tile of the repositories without a count filters to them
+    const repos = () =>
+      within(table)
+        .queryAllByTestId('open-pulls.table.row')
+        .map((row) => row.dataset.repo);
+    fireEvent.change(screen.getByTestId('open-pulls.filter.search'), { target: { value: 'DOCS' } });
+    expect(repos()).toEqual(['example-org/docs']);
+    fireEvent.change(screen.getByTestId('open-pulls.filter.search'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('open-pulls.filter.uncounted'));
+    expect(screen.getByTestId('open-pulls.filter.uncounted')).toHaveAttribute('aria-pressed', 'true');
+    expect(repos()).toEqual(['example-org/unread']);
+    fireEvent.click(screen.getByTestId('open-pulls.filter.clear'));
+    expect(repos()).toHaveLength(3);
     // the live frame of the org reads again; a newer answer replaces the rows
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -252,6 +267,11 @@ describe('the page "Open pull request overview"', () => {
       'example-org/app\nexample-org/backend\nexample-org/agent',
     );
     expect(screen.getByTestId('pull-overview.stored')).toHaveTextContent('Changed');
+    // the design's page: the way to the page in the head's tools, the form in the card "Repositories" with their number
+    expect(screen.getByTestId('pull-overview.tools')).toContainElement(screen.getByTestId('pull-overview.page'));
+    expect(screen.getByTestId('pull-overview.card')).toContainElement(screen.getByTestId('pull-overview.form'));
+    expect(screen.getByTestId('pull-overview.card.count')).toHaveTextContent('3');
+    expect(screen.getByTestId('pull-overview.screen')).not.toHaveTextContent('keeps their counts current');
   });
 
   it('names the lines the hub refuses', async () => {

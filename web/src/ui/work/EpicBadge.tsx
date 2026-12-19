@@ -49,7 +49,7 @@ export function EpicBadge({ row, testId = 'work.epic' }: { readonly row: WorkRow
       : t('work.epic.unnamed', { key: label.kind === 'none' ? '' : label.text });
   return (
     <span
-      className={`inline-flex max-w-[14rem] items-center rounded px-1.5 text-xs font-medium leading-5 ${COLOR_SURFACE[color]} ${COLOR_TEXT[color]}`}
+      className={`inline-flex max-w-[14rem] items-center rounded px-2 text-xs font-medium leading-5 ${COLOR_SURFACE[color]} ${COLOR_TEXT[color]}`}
       data-testid={testId}
       data-color={color}
       data-epic={epicId}

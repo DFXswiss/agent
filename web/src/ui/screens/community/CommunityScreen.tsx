@@ -6,8 +6,9 @@
 //
 // States: loading; a hub without the community; errors through the error catalog with "Try again"; waiting for the
 // key ("Community is being unlocked …", after two minutes "… as soon as another user is online"); a failed key; empty;
-// muted (no composer). "Load older messages" at the top; moderators see the muted users. While the page is visible
-// the read position follows the newest message shown.
+// muted (no composer). "Load older messages" at the top; moderators see the muted users (a tool of the page head).
+// While the page is visible the read position follows the newest message shown. States and notices are quiet lines
+// (no tinted boxes, the DFX Work design).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { type Community, codeOf, community } from '../../../core/community/engine';
@@ -19,6 +20,8 @@ import { loginTarget } from '../../shell/guard';
 import { Composer } from './Composer';
 import { Messages } from './Messages';
 import { MutedUsers } from './MutedUsers';
+import { PAGE, PageHead } from '../../calm/Page';
+import { BUTTON, CARD } from '../task/look';
 
 /** After this long without a key the waiting text says that another user has to be online. */
 export const LONG_WAIT_MS = 120_000;
@@ -46,12 +49,7 @@ function Waiting({ since }: { readonly since: number | null }) {
   const now = useNow(true, 5_000);
   const long = since !== null && now - since >= LONG_WAIT_MS;
   return (
-    <p
-      role="status"
-      className="rounded border border-blue-200 bg-blue-50 p-3"
-      data-testid="community.waiting"
-      data-long={long}
-    >
+    <p role="status" className="text-sm text-gray-700" data-testid="community.waiting" data-long={long}>
       {t(long ? 'community.waiting.long' : 'community.waiting')}
     </p>
   );
@@ -74,10 +72,10 @@ function Older({ engine }: { readonly engine: Community }) {
     }
   };
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="flex flex-col items-center gap-2">
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50"
+        className={BUTTON}
         disabled={busy}
         onClick={() => void load()}
         data-testid="community.older"
@@ -105,41 +103,41 @@ function Ready({ engine }: { readonly engine: Community }) {
   const firstPost = !state.posted; // the hub's `posted`
   return (
     <>
-      {state.moderator && (
-        <div className="flex justify-end">
-          <MutedUsers engine={engine} />
-        </div>
-      )}
-      {notice !== null && (
-        <p role="status" className="rounded border border-green-200 bg-green-50 p-3" data-testid="community.status">
-          {notice}
-        </p>
-      )}
-      {state.older && <Older engine={engine} />}
-      {state.loaded && state.messages.length === 0 && (
-        <p className="py-8 text-center text-gray-600" data-testid="community.empty">
-          {t('community.empty')}
-        </p>
-      )}
-      <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
-      {(state.key === 'none' || state.key === 'waiting') && <Waiting since={state.waitingSince} />}
-      {state.key === 'failed' && (
-        <div
-          role="alert"
-          className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
-          data-testid="community.key-failed"
-        >
-          <p className="font-semibold">{t('community.key-failed')}</p>
-          <p>{error(state.keyCode!).body}</p>
-        </div>
-      )}
-      {state.muted ? (
-        <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3" data-testid="community.muted">
-          {t('community.muted')}
-        </p>
-      ) : (
-        state.key === 'ready' && <Composer engine={engine} firstPost={firstPost} />
-      )}
+      {/* the head of the card (the DFX Work design): the composer on top, then what the key or a moderation says */}
+      <div className="flex min-w-0 flex-none flex-col gap-4 border-b border-gray-200 pb-4" data-testid="community.top">
+        {state.muted ? (
+          <p role="status" className="text-sm text-gray-700" data-testid="community.muted">
+            {t('community.muted')}
+          </p>
+        ) : (
+          state.key === 'ready' && <Composer engine={engine} firstPost={firstPost} />
+        )}
+        {(state.key === 'none' || state.key === 'waiting') && <Waiting since={state.waitingSince} />}
+        {state.key === 'failed' && (
+          <div role="alert" className="flex flex-col gap-2 text-sm text-red-800" data-testid="community.key-failed">
+            <p className="font-semibold">{t('community.key-failed')}</p>
+            <p>{error(state.keyCode!).body}</p>
+          </div>
+        )}
+        {notice !== null && (
+          <p role="status" className="text-sm text-gray-700" data-testid="community.status">
+            {notice}
+          </p>
+        )}
+      </div>
+      {/* the conversation newest first; from `md` only this list scrolls, inside the card (a phone scrolls the page) */}
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:-mr-4 md:overflow-y-auto md:overscroll-contain md:pr-4"
+        data-testid="community.feed"
+      >
+        {state.loaded && state.messages.length === 0 && (
+          <p className="py-8 text-center text-sm text-gray-600" data-testid="community.empty">
+            {t('community.empty')}
+          </p>
+        )}
+        <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
+        {state.older && <Older engine={engine} />}
+      </div>
     </>
   );
 }
@@ -155,18 +153,13 @@ function Failure(props: {
   return (
     <div
       role="alert"
-      className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
+      className="flex flex-col gap-2 text-sm text-red-800"
       data-testid={props.testId}
       data-code={props.code}
     >
       <p className="font-semibold">{error(props.code).title}</p>
       <p>{error(props.code).body}</p>
-      <button
-        type="button"
-        className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
-        onClick={props.onRetry}
-        data-testid={props.retryId}
-      >
+      <button type="button" className={`${BUTTON} self-start`} onClick={props.onRetry} data-testid={props.retryId}>
         {t('community.retry')}
       </button>
     </div>
@@ -217,6 +210,7 @@ export function CommunityScreen() {
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const phase = useStore((state) => state.community.phase, app.store);
   const code = useStore((state) => state.community.code, app.store);
+  const moderator = useStore((state) => state.community.moderator, app.store);
   const engine = useCommunity();
   const visit = useVisitRead(engine, unlocked);
   useEffect(() => {
@@ -229,22 +223,32 @@ export function CommunityScreen() {
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   const failed = typeof visit.read === 'object' ? visit.read.code : null;
   return (
+    // the chat card fills the window down to its bottom edge (the DFX Work design): the page takes the rest of the
+    // shell's content column (a flex column: below the header, the notices and the category tabs, above a phone's
+    // bottom navigation), and the card takes what the head leaves; a longer conversation lets the page scroll, so the
+    // conversation keeps following its newest message
     <main
-      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"
+      className={`${PAGE} min-h-0 flex-1`}
+      data-fill=""
       data-testid="community.screen"
       data-phase={phase}
       data-read={visit.read === 'read'}
     >
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">{t('community.title')}</h1>
-        <p className="text-sm text-gray-700">{t('community.intro')}</p>
-      </header>
+      <PageHead
+        title={t('community.title')}
+        testId="community.head"
+        tools={phase === 'ready' && moderator ? <MutedUsers engine={engine} /> : undefined}
+      />
       {(phase === 'idle' || phase === 'loading') && (
-        <p role="status" data-testid="community.loading">
+        <p role="status" className="text-sm text-gray-700" data-testid="community.loading">
           {t('community.loading')}
         </p>
       )}
-      {phase === 'absent' && <p data-testid="community.absent">{t('community.absent')}</p>}
+      {phase === 'absent' && (
+        <p className="text-sm text-gray-700" data-testid="community.absent">
+          {t('community.absent')}
+        </p>
+      )}
       {phase === 'error' && (
         // "Try again" is a new read of the visit, which starts the client again
         <Failure code={code!} onRetry={visit.retry} testId="community.error" retryId="community.retry" />
@@ -252,7 +256,11 @@ export function CommunityScreen() {
       {phase === 'ready' && failed !== null && (
         <Failure code={failed} onRetry={visit.retry} testId="community.read-error" retryId="community.read-retry" />
       )}
-      {phase === 'ready' && <Ready engine={engine} />}
+      {phase === 'ready' && (
+        <section className={`${CARD} min-h-0 flex-1 gap-4 p-4 md:overflow-hidden md:p-6`} data-testid="community.card">
+          <Ready engine={engine} />
+        </section>
+      )}
     </main>
   );
 }

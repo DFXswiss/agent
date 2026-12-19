@@ -67,8 +67,8 @@ export function DetailItem({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-testid={testId}>
-      <dt className="text-xs text-theme-text-muted">{label}</dt>
+    <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
+      <dt className="text-xs text-theme-text-subtle">{label}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-2 break-words text-sm text-theme-text">{children}</dd>
     </div>
   );

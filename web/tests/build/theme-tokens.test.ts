@@ -185,7 +185,7 @@ describe('the token list', () => {
 
   it('writes an own token as a triple and a raw one as it stands', () => {
     expect(FOUND.light[property('mark-closed')]).toBe('11 20 38');
-    expect(FOUND.dark[property('mark-closed')]).toBe('201 211 225');
+    expect(FOUND.dark[property('mark-closed')]).toBe('196 196 202');
     expect(FOUND.light[property('chart-grid')]).toBe('rgba(0,0,0,0.07)');
     expect(FOUND.dark[property('chart-grid')]).toBe('rgba(255,255,255,0.12)');
     expect(Object.keys(FOUND.light)).toEqual(Object.keys(FOUND.dark));
@@ -525,7 +525,7 @@ describe('the Tailwind theme', () => {
     expect(css).toContain('border-color: rgb(var(--theme-border) / 1)');
     // the two sets
     expect(rule(':root, .theme-base, .landing-page, .claude-protocol')).toContain('--theme-surface: 255 255 255');
-    expect(rule(":root[data-theme='dark']")).toContain('--theme-surface: 17 27 46');
+    expect(rule(":root[data-theme='dark']")).toContain('--theme-surface: 26 27 30');
     expect(rule(":root[data-theme='dark']")).toContain('color-scheme: dark');
   });
 });

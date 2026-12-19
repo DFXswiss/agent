@@ -18,6 +18,7 @@ import {
   HELD_POLL_MS,
   OrchestratorScreen,
   OWN_REASONS,
+  withTab,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -67,6 +68,13 @@ vi.mock('../../src/ui/screens/task/TaskScreen', async () => {
     ),
   };
 });
+
+// the conversation is the task's chat tab, tested with the task's tabs; here: which task it shows
+vi.mock('../../src/ui/task-tabs/chat/ChatTab', () => ({
+  ChatTab: ({ orgId, taskId }: { orgId: string; taskId: string }) => (
+    <div data-testid="hosted.chat" data-org={orgId} data-task={taskId} />
+  ),
+}));
 
 const ORG = '01a20964-2442-7c23-b94c-42cbc7f9d1fe';
 const TASK = '01a23640-0acc-7a10-bd28-7c9c4c0abcfb';
@@ -185,9 +193,12 @@ describe('OrchestratorScreen', () => {
     // while it starts, no organization's channel is switched
     expect(mocks.show).not.toHaveBeenCalled();
     // no list, no second one: the page names the one orchestrator in the singular
-    expect(screen.getByTestId('hosted.about')).toHaveTextContent('genau einen');
+    // no sentence explains the page (the DFX Work design): the one orchestrator is the card's summary
+    expect(screen.queryByTestId('hosted.about')).toBeNull();
     expect(screen.queryByTestId('hosted.new')).toBeNull();
     expect(screen.queryByTestId('hosted.list')).toBeNull();
+    // the card "Orchestrators" names the one orchestrator as a summary: nothing to choose, no link
+    expect(screen.getByTestId('hosted.summary').querySelector('a, button')).toBeNull();
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Orchestrator wird gestartet …');
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Die Sitzung des Orchestrators wird verfolgt');
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Eine virtuelle Maschine wird zugeteilt');
@@ -195,16 +206,24 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf ein freies Gerät: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
-    // the running orchestrator's task is shown at the page's own address, never below its organization
-    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    // the running orchestrator at the page's own address, never below its organization (the DFX Work design): the
+    // card "Orchestrators" with its one orchestrator, then its conversation, the task's chat
+    await waitFor(() => expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-task', TASK));
+    expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-org', ORG);
+    expect(screen.getByTestId('hosted.state')).toHaveTextContent('Läuft');
+    expect(screen.getByTestId('hosted.summary')).toBeVisible();
     expect(router.state.location.pathname).toBe('/orchestrator');
-    expect(router.state.location.search).toBe('?tab=terminal');
-    expect(screen.queryByTestId('task.page')).toBeNull();
-    // "Back" leads to the way into the app while no org is selected in this tab
-    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', '/app');
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('hosted.task')).toBeNull();
     // its organization's channel runs while the page shows it, without making it the active one
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.show).toHaveBeenCalledWith(ORG);
+    // "Claude Code" opens the task page on its tab "Claude Code" at the same address
+    fireEvent.click(screen.getByTestId('hosted.terminal'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK);
+    // "Back" leads to the way into the app while no org is selected in this tab
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', '/app');
     // a tab of the page changes neither the start nor the shown organization
     await act(async () => {
       await router.navigate('/orchestrator?tab=chat');
@@ -219,7 +238,8 @@ describe('OrchestratorScreen', () => {
 
   it("keeps a click on a link to the orchestrator's own task on the page, and leads back to the selected org", async () => {
     mocks.startHosted.mockResolvedValue({ orgId: ORG, taskId: TASK, sessionId: 's' });
-    const { router, store } = await show('en');
+    // the task page of a tab of the orchestrator's task
+    const { router, store } = await show('en', '/orchestrator?tab=chat');
     // the org selected in this tab (DFX): "Back" leads to its start page
     act(() => setActiveOrg(store, DFX));
     await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', `/o/${DFX}`));
@@ -272,7 +292,8 @@ describe('OrchestratorScreen', () => {
       return new Promise(() => undefined);
     });
     await show('en');
-    expect(screen.getByTestId('hosted.about')).toHaveTextContent('There is exactly one');
+    // no sentence explains the page (the DFX Work design): the one orchestrator is the card's summary
+    expect(screen.queryByTestId('hosted.about')).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent(
         'Creating your orchestrator in your private organization',
@@ -599,5 +620,13 @@ describe('OrchestratorScreen', () => {
     await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
     again.view.unmount();
     await act(async () => fail(new HubError('unavailable', 0)));
+  });
+});
+
+describe('the task page of the running orchestrator', () => {
+  it("keeps a link to the task's default tab on the task page: it names the tab Details", () => {
+    expect(withTab('/orchestrator')).toBe('/orchestrator?tab=details');
+    expect(withTab('/orchestrator?op=o1#x')).toBe('/orchestrator?op=o1&tab=details#x');
+    expect(withTab('/orchestrator?tab=pulls')).toBe('/orchestrator?tab=pulls');
   });
 });

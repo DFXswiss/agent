@@ -94,7 +94,7 @@ export function AgentName({
   );
 }
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 /** "Rename" of the task's main agent (callers show it to writers of the workgroup only); test IDs below `prefix`. */
 export function RenameAgent({ row, prefix }: { readonly row: TaskRow; readonly prefix: string }) {
@@ -160,7 +160,7 @@ export function RenameAgent({ row, prefix }: { readonly row: TaskRow; readonly p
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
-          className="min-h-11 rounded bg-blue-700 px-3 text-white disabled:opacity-50"
+          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
           disabled={busy || !valid}
           data-testid={`${prefix}.save`}
         >
