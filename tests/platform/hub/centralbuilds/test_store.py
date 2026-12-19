@@ -649,9 +649,9 @@ def _newest(connection: psycopg.Connection[Any]) -> loop.Build:
 def _pass_at(
     connection: psycopg.Connection[Any], at: datetime, heads: dict[str, store.Read] | None = None
 ) -> store.Changes:
-    """A pass of the loop at `at`, every device having sent its heartbeat then - with another capacity each time, as a
-    real runner's report changes with nearly every heartbeat (Review 1 at a2d6daa7): no report brings a refusing device
-    back before its hold ended."""
+    """A pass of the loop at `at`, every device having sent its heartbeat then and moved its `updated_at`, as a
+    changed capacity report does (Review 1 at a2d6daa7); the candidates' capacity itself comes from `_targets`. No
+    report brings a refusing device back before its hold ended."""
     connection.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", (at,))
     connection.execute("UPDATE hub.device SET updated_at = %s", (at,))
     return store.decide(connection, root_public(), heads or {}, at, ONLINE_SECONDS)

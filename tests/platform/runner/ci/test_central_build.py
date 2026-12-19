@@ -230,6 +230,28 @@ def test_a_refused_vm_is_reported_with_its_placement_only_to_a_hub_that_takes_it
     assert (audited[-1]["detail"]["reason"], audited[-1]["detail"]["workvm_id"]) == (body["reason"], None)
 
 
+def test_a_kept_refusal_is_sent_again_as_the_current_order_takes_it(tmp_path: Path, hub: Hub) -> None:
+    """Lost and sent again: a kept `refused` goes out unchanged while the order names `replace_refused`; once the hub
+    was rolled back to a version without the reason (its order no longer names it), the device sends `error` instead,
+    so that hub ends the build rather than refusing the report every pass (Review 2 at 9119d8a4)."""
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    refused = {"build_id": BUILD_ID, "outcome": "failed", "reason": "refused", "placement": 2}
+
+    async def passes() -> None:
+        kept = central_build.state_of(context)
+        kept.outcomes[(BUILD_ID, 2)] = dict(refused)
+        for order in ({**ORDER, central_build.REPLACES: True}, ORDER, ORDER):
+            run = SimpleNamespace(context=context, desired={"central_builds": [order]})
+            await central_build.device_step(cast(Run, run))
+        kept.outcomes.clear()
+
+    asyncio.run(passes())
+    error = {"build_id": BUILD_ID, "outcome": "failed", "reason": "error"}
+    assert hub.posted == [refused, error, error]
+    built = {"build_id": BUILD_ID, "outcome": "built", "size": 1, "sha256": "c" * 64}
+    assert central_build.offered(built, ORDER) == built  # every other kept report goes out as it is
+
+
 def test_only_the_proven_refusal_before_the_vm_is_refused() -> None:
     """`refused_before_start`: the work VMs' own cause, no VM, no job, no start - never another `error` (a credit or
     rights refusal, a lost VM, a failed transfer or start of the command), never a state after the VM existed."""

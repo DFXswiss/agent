@@ -296,6 +296,15 @@ async def upload(context: Any, order: Mapping[str, Any], path: Path, kept: State
     kept.uploaded.add((str(order["build_id"]), int(order["placement"])))
 
 
+def offered(body: Mapping[str, Any], order: Mapping[str, Any]) -> dict[str, Any]:
+    """The kept report `body` as the hub of `order` takes it: a `refused` for an order that no longer names
+    `replace_refused` (a hub rolled back to a version without the reason, which would refuse it every pass and leave
+    the build `building` here) becomes `error`, as `carry` reports it to such a hub (Review 2 at 9119d8a4)."""
+    if body.get("reason") == REFUSED and order.get(REPLACES) is not True:
+        return {"build_id": body["build_id"], "outcome": "failed", "reason": ERROR}
+    return dict(body)
+
+
 def _settled(kept: State) -> None:
     """Forget every task that ended: a failed upload or build is started again by the next pass."""
     for key, task in list(kept.tasks.items()):
@@ -344,6 +353,7 @@ async def device_step(run: Run) -> None:
         key = (str(order["build_id"]), int(order["placement"]))
         if order["state"] == "building":
             if key in kept.outcomes:
+                kept.outcomes[key] = offered(kept.outcomes[key], order)  # a hub rolled back meanwhile: `error`
                 await report(context, kept.outcomes[key])  # again, until the hub's state moved past building
             elif key not in kept.tasks:
                 kept.tasks[key] = asyncio.ensure_future(carry(context, order, spool, kept))

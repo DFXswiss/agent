@@ -10,7 +10,8 @@ It changes no executor selection, no central record, no credential and no build 
   The hub puts the build back to `placing` with the reason `refused` and keeps the refusing device in the row.
   Every placement of the head leaves out each device that refused it within the hub's refusal hold (`agent_hub.centralbuilds.store.refusing`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the build loop), the fourth refusal included; the hub cannot see why a device refused, so no reported figure brings it back earlier.
   While no eligible device can take the build, it waits `placing`; the fourth refused placement ends it `error` with `refused`, and the next poll judges the same head again (`loop.judged_again`), because nothing ran.
-  A `refused` of another placement than the build's current one (late, repeated, sent again after a lost answer) changes nothing and answers the build's state.
+  A `refused` of another placement than the build's current one (late, repeated, sent again after a lost answer) changes nothing: it answers the build's state, or `404 not_found` from a device the build no longer names.
+  A device sends a kept `refused` again only while the order still names `replace_refused`; for an order without it (a hub rolled back) it sends `error`.
 - `GET /v1/device/state`: every order of `central_builds` names `replace_refused: true` (optional in the schema).
   A runner reports `refused` only for an order that names it; for an order without it (an older hub, which refuses the reason) it reports `error` as before.
 - The audit details `central_build.state` and `ci.job` name the reason `refused` in their descriptions; their patterns are unchanged.

@@ -216,6 +216,6 @@ def test_the_reports_of_the_builds_hold_the_bound(
     for path in MEASURED:
         seconds = hub_time.seconds[path]
         _figures(f"POST {path}", seconds)
-        assert len(seconds) == 2 * RUNS if path == STEPS else 3 * RUNS
+        assert len(seconds) == (2 * RUNS if path == STEPS else 3 * RUNS)
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
         assert not over, f"POST {path}: {len(over)} requests over 100 ms: {over}"
