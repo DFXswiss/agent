@@ -49,7 +49,9 @@ interface Row extends OpenPull {
 }
 
 /** The pages `pages` of the open pull requests of `repo`, read one after the other from the first, each page after
- *  the last number of the one before: the rows of every page and the count and `next` of the last one read. */
+ *  the last number of the one before: the rows of every page and the count and `next` of the last one read. A page
+ *  whose count the hub no longer holds (its read failed or went stale between two pages) ends the read with that
+ *  answer and no row: never rows beside a dash. */
 async function readPages(
   tasks: TasksContext,
   org: string,
@@ -61,6 +63,7 @@ async function readPages(
   const pulls = [...answer.pulls];
   for (let page = 1; page < pages && answer.next !== null; page += 1) {
     answer = await loadOpenList(tasks, org, repo, answer.next, person);
+    if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
   return { ...answer, pulls };

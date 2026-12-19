@@ -863,6 +863,23 @@ describe('one entry "Pull Requests"', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('shows no row beside a dash when the count goes away between two pages', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      const after = new URL(target, 'https://hub.example').searchParams.get('after');
+      if (after === null) {
+        const pulls = Array.from({ length: 50 }, (_, index) => openPull(55 - index));
+        return { repo: 'example-org/app', open: 55, pulls, more: true, next: 6 };
+      }
+      // the repository's read failed meanwhile: the hub holds no current count
+      return { repo: 'example-org/app', open: null, pulls: [], more: false, next: null };
+    });
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?pages=2`);
+    expect(await screen.findByTestId('open-pulls.repo.empty')).toHaveTextContent('no current read');
+    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('–');
+    expect(screen.queryAllByTestId('open-pulls.repo.row')).toHaveLength(0);
+  });
+
   it('says when an order covers only the newest pages, beyond the most it reads', async () => {
     const t = await taskWorld();
     let reads = 0;

@@ -74,7 +74,7 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 - A repository that completed a reconciliation before its read error keeps that mark (`reconciled_at` only moves forward), so after the error it counts its stored open pull requests again from the first page on, as a repository between two reconciliations does.
 - The same answer holds the two figures of the page's summary (section 4): `total`, the sum of the counts that are not null, null while no repository has one, and `uncounted`, the number of repositories whose count is null.
 - The hub computes both from the rows of the same statement; the page computes nothing (E-58).
-- The answer is one indexed statement; its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
+- The answer is one indexed statement (with the filter `person` of section 6, three statements before it: the organization's workgroups, which of them the caller reads, and the person's tasks); its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
 - Isolation: the route requires membership of the organization in the path, and the statement reads only that organization's rows, so a setting of another organization that names a core repository answers a dash.
 
 ### 4. The page, a calm page without exception

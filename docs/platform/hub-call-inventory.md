@@ -25,10 +25,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 566 rows (route and method, the five WebSockets included, recounted by #1807 from the route table of this file after its merge of `develop` 31afe6b9, after the counts of #1745 had gone stale on `develop` 4b769d04), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 120 rows - 80 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (four of them, `GET /v1/device/pull`, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Routes: 569 rows (route and method, the five WebSockets included, recounted by #1807 from the route table of this file after its merge of `develop` 31afe6b9, after the counts of #1745 had gone stale on `develop` 4b769d04, and three rows added by #1828), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 121 rows - 80 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 41 held (four of them, `GET /v1/device/pull`, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
-- Not measured: 317 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 319 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M61](#m61), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` are not measured; the counts above include the three rows.
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Since #1673: `GET /v1/me` and `POST /v1/tasks/{task}/model-consent` hold as [M58](#m58), measured in the tests of [V25](#v25) (two rows more held and two fewer not measured than the counts above say); #1673 repairs V25 on a work VM, and V25 stays a violation until a run of CI measures it within the bound.
@@ -1373,9 +1374,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The predicate `reconciled_at IS NULL` of #1820 (a dash until a repository's first completed reconciliation), alone with `test_pull_overview_timing.py`, three runs of 200 requests each, 4 cores and PostgreSQL 16 on 2026-12-19.
 - Before, develop 6be68415: p95 4.6 to 4.8 ms, slowest 5.4 to 6.0 ms, 0 of 600 over 100 ms; after, #1820 at a7e257ca: p95 4.6 to 5.1 ms, slowest 5.9 to 6.1 ms, 0 of 600 over 100 ms.
 - Repair: #1697 (merged) for the wait behind device work, #1653 for the audit-lock wait; the call holds under both loads only with both, and it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
-- With the filter `person` of ADR-1516 section 6 (#1828): two more statements, the workgroups the caller reads and the person's tasks, and the count in one grouped pass over the task links of the claimed open pull requests.
-- At the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests each: with `person` p95 34.7 ms, slowest 36.4 ms; without it in the same run p95 5.1 ms, slowest 6.1 ms; 0 of 400 over 100 ms.
-- Measured: by #1828 on 2026-12-19 in a work VM with 4 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
+- With the filter `person` of ADR-1516 section 6 (#1828): three statements before the count - the organization's workgroups, which of them the caller reads (`rights.readable_wgs`, plus one `can` per workgroup the caller reads only by a support release) and the person's tasks -, and the count in one grouped pass over the task links of the claimed open pull requests.
+- At the volume above with 9,000 of the open pull requests claimed and a person with 3,001 tasks, 200 requests each: with `person` p95 32.7 ms, slowest 35.2 ms; without it in the same run p95 4.3 ms, slowest 5.3 ms; 0 of 400 over 100 ms.
+- Measured: by #1828 at its head a438345 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
 
 ### V48
 
@@ -1782,8 +1783,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M61
 
-- Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 5.0 ms, slowest 5.1 ms; a page after number 101 slowest 7.7 ms; with `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks) slowest 18.9 ms; 200 requests each, 0 of 600 over 100 ms.
-- Measured: by #1828 on 2026-12-19 in a work VM with 4 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
+- Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 4.1 ms, slowest 5.3 ms; a page after number 101 p95 3.4 ms, slowest 7.4 ms.
+- With `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks; three statements before the page, as V47 names them): p95 15.6 ms, slowest 18.3 ms; 200 requests each, 0 of 600 over 100 ms.
+- Measured: by #1828 at its head a438345 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 
 ### M60
 
