@@ -2917,22 +2917,15 @@ def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: W
     assert world.run(body) == [True, False, False]
 
 
-def test_a_work_vm_whose_disk_the_device_cannot_promise_does_not_start(world: World) -> None:
-    """ADR-1085 D3: the disks of every VM of the device stay within its volume less the host reserve
-    (`Deps.disk_room_gib`): a work VM of 4 cores needs 60 GiB of that room, with or without a quota of its own."""
-    room: list[int | None] = [59]
-
-    async def disk_room(pool_gib: int) -> int | None:
-        assert pool_gib == vm_size.disk_gib(4)  # no base known: a pool entry holds the disk of the pool's cores
-        return room[0]
+def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World) -> None:
+    """#1855: a work VM of 4 cores needs 60 GiB of the measured free disk beside what every disk may still take; one GiB
+    short it does not start, and without a measurement the hub's judgement stands."""
 
     async def body(vms: WorkVms) -> list[bool]:
-        vms.deps.disk_room_gib = disk_room
-        found = [await vms.can_start(4)]
-        room[0] = vm_size.disk_gib(4)
-        found.append(await vms.can_start(4))
-        room[0] = None  # the volume's size is unknown: no bound
-        found.append(await vms.can_start(4))
+        found = []
+        for free in (vm_size.disk_gib(4) - 1, vm_size.disk_gib(4), None):
+            world.disk_free_gib = free
+            found.append(await vms.can_start(4))
         return found
 
     assert world.run(body) == [False, True, True]
