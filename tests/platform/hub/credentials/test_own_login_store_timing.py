@@ -16,12 +16,14 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.credentials import records
 from agent_hub.models import limits
+from agent_hub.subscriptions import accounts
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, placed, report, slowest, slowest_sent, status
 from tests.platform.hub.credentials.support import Desk, Json
@@ -101,6 +103,16 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
     figures["PUT /v1/me/credentials/claude_subscription (the same login again, the mark kept)"] = slowest_sent(
         lambda: next_version(same), upload
     )
+    # the naming of the primary record by a measurement (`accounts.NAME`, run by a `quota` item of the outbox with an
+    # `account_ref`): of the account the upload named, which #1496 leaves as it is, and of another, which replaces it
+    with desk.hub.pool.connection() as connection:
+
+        def named(ref: str) -> None:
+            with connection.transaction(force_rollback=True):
+                accounts.measured(connection, UUID(writer.id), None, ref, desk.hub.clock() + timedelta(seconds=1))
+
+        figures["accounts.NAME (a measurement of the account the upload named)"] = slowest(lambda: named(same))
+        figures["accounts.NAME (a measurement of another account)"] = slowest(lambda: named(next(refs)))
     report(figures)
     if not BEFORE:  # the base ends no mark (module docstring)
         # each login of another account ended the mark made before it; the same login again ended none

@@ -412,6 +412,27 @@ def test_a_repeat_of_the_stored_record_ends_no_mark(desk: Desk, calls: list[Call
     assert _open(desk, key) == 1
 
 
+def test_a_repeat_of_the_stored_upload_names_no_account_again(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repeat of the stored upload writes no version, so it leaves the naming a measurement of another account made
+    since the write: the next upload of the first account then is no login of the same account and ends the marks."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    upload = {"record": first, "expected_version": 0, "account_ref": one}
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
+    desk.hub.clock.advance(60)
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
+    _mark(desk, key)
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    body = {"record": second, "expected_version": 1, "account_ref": one}
+    assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).json() == {"version": 2}
+    assert _open(desk, key) == 0
+
+
 def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
     desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch
 ) -> None:

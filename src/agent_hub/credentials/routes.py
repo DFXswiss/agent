@@ -264,7 +264,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
-        if subscription:
+        if subscription and change.stored:
+            # a repeat of the stored bytes writes no version and names no account again: a measurement of another
+            # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)

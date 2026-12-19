@@ -169,11 +169,13 @@ class Stored:
 @dataclass(frozen=True)
 class Change:
     """The outcome of a write: the version now stored, the devices that got a change notice and the recipients of
-    the wraps stored with it (a company record's new key epoch)."""
+    the wraps stored with it (a company record's new key epoch); `stored` false for an idempotent repeat of the bytes
+    stored already, which writes no version (`put_record`)."""
 
     version: int
     devices: tuple[UUID, ...]
     recipients: frozenset[str] = frozenset()
+    stored: bool = True
 
 
 @dataclass(frozen=True)
@@ -451,7 +453,7 @@ def put_record(
         if bot_id is not None and telegram.stored_bot(connection, stored.id) != bot_id:
             raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
         unchanged()
-        return Change(version=stored.version, devices=())
+        return Change(version=stored.version, devices=(), stored=False)
     current = 0 if stored is None else stored.version
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
