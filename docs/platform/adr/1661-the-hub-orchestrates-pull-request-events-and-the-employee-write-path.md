@@ -7,6 +7,9 @@ Nor of [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) and [AD
 Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset or setting changes for hub-only merges ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): part 5 moves nobody to Triage, and people keep their GitHub roles.
 The statements below about Triage (the mandate quoted as it was, part 5, step 4 of the order and the employee's role) describe the mandate before that decision.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269): the hub's write credential below is a key of that App made for the hub, not the separate merge App of #1682.
+Amended on 2026-12-19 by the owner's rule that DEV and STG are development environments with no real access to the DFX repositories and that the real `dfx-agent` App is PRD's alone.
+The orchestration's jobs run only on PRD's hub, and on a local hub with synthetic fixtures (`live.ORCHESTRATED_ENVIRONMENTS`); its GitHub writes run only on PRD (`live.LIVE_ENVIRONMENTS`).
+Its shadow (step 2) and its parity (step 3) run on PRD with every GitHub write off, and a hub of DEV or STG plans and writes nothing, whatever its switches say.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -124,7 +127,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 ### 6. Rollout behind safe defaults
 
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
-2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
+2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`), on PRD's hub only (changed by the amendment of 2026-12-19 above); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
