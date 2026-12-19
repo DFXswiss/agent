@@ -27,7 +27,7 @@ and what happened, without a database, so every rule of the section is one funct
   archive) or `failed` with its reason (`exit`, `timeout`, `oversized`, `error`), which ends the build. `refused` with
   the placement it was ordered (ADR-1774 section 1.4: the device provably refused the build's VM before it existed, so
   nothing ran) gives just that VM to another device: the build is `placing` again with the reason `refused` and keeps
-  the refusing device in the row, which every placement of the head leaves out for five minutes
+  the refusing device in the row, which every placement of the head leaves out for the hub's refusal hold
   (`agent_hub.centralbuilds.store.refusing`); the fourth placement's refusal ends it `error` with `refused`,
   and the next poll judges the same head again (`on_head`), so the head waits for a device instead of ending. A refusal
   of another placement (late, repeated, of an earlier device) changes nothing.

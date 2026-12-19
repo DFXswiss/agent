@@ -127,7 +127,7 @@ REFUSED_ROW = """
 INSERT INTO hub.central_build (id, seq, rule_id, version, label, image, head, state, reason, executor_id, device_id,
   placements, retries, size, sha256, digest, tag, at)
 SELECT id, seq + 1, rule_id, version, label, image, head, 'placing', 'refused', %(executor)s, %(device)s, 1, 0,
-  NULL, NULL, NULL, NULL, now()
+  NULL, NULL, NULL, NULL, %(at)s
 FROM hub.central_build WHERE rule_id = %(rule)s ORDER BY n DESC LIMIT 1
 """
 
@@ -138,21 +138,30 @@ VALUES (%(session)s, %(task)s, %(task)s, %(task)s, %(task)s, NULL, NULL, 0, 'sto
 """
 
 
-def _refused(desk: Desk, executor: Actor, rules: list[str]) -> None:
-    """ADR-1774 section 1.4: the newest build of each of `rules` placing again after its device refused the VM - the
-    device's last capacity report (`hub.device.updated_at`) older than the refusal, so every pass reads the refusals
-    (`store.refusing`, statement `REFUSALS`), leaves that device out and asks for another device. The fixed task has a
-    main session (no `no_owner`) but its workgroup no device, so the builds stay placing in every measured pass: the
-    steady cost of a VM that waits visibly for another device."""
+def _refused(desk: Desk, executor: Actor, rules: list[str]) -> str:
+    """ADR-1774 section 1.4: the newest build of each of `rules` placing again after its device refused the VM at the
+    passes' own time, so the refusal is within the hold in every measured pass: each pass reads the refusals of the
+    rules' newest `REFUSAL_ROWS` rows (`store.refusing`, statement `REFUSALS`), leaves that device out and asks for
+    another device. The fixed task has a main session (no `no_owner`) but its workgroup no device, so the builds stay
+    placing in every measured pass: the steady cost of a VM that waits visibly for another device. The test asserts
+    the hold after the passes (`_held`)."""
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
     online(desk, device, ago=30)
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
-        connection.execute("UPDATE hub.device SET updated_at = now() - interval '1 hour' WHERE id = %s", (device.id,))
         connection.execute(MAIN_SESSION, {"session": "01a27e33-0000-7000-8000-0000000000e5", "task": TASK_ID})
         for rule in rules:
-            connection.execute(REFUSED_ROW, {"executor": executor.id, "device": device.id, "rule": rule})
+            values = {"executor": executor.id, "device": device.id, "rule": rule, "at": desk.hub.clock()}
+            connection.execute(REFUSED_ROW, values)
+    return device.id
+
+
+def _held(desk: Desk, rules: list[str]) -> dict[str, frozenset[str]]:
+    """The devices `store.refusing` leaves out of the placing builds of `rules` at the passes' time."""
+    with desk.hub.pool.connection() as connection:
+        found = store.newest(connection, rules)
+        return store.refusing(connection, list(found.values()), desk.hub.clock())
 
 
 def _figures(name: str, seconds: list[float], rows: int) -> None:
@@ -184,12 +193,13 @@ def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, migrated_db: H
         new_seconds.append(seconds)
         written += rows
     steady = [_pass(desk, heads)[0] for _ in range(RUNS)]
-    _refused(desk, executor, rules[:CHANGED])
+    device = _refused(desk, executor, rules[:CHANGED])
     refused = []  # every pass after the refusals is measured, the first one too
     for _ in range(RUNS):
         seconds, rows = _pass(desk, heads)
-        assert rows == 0  # they wait visibly: nothing is ended, nothing placed on the refusing device
+        assert rows == 0  # they wait visibly: nothing is ended, nothing placed
         refused.append(seconds)
+    assert _held(desk, rules[:CHANGED]) == {rule: frozenset({device}) for rule in rules[:CHANGED]}  # the hold held
     _figures(f"new heads ({CHANGED} rules)", new_seconds, written)
     _figures("steady", steady, 0)
     _figures(f"refused ({CHANGED} builds placing)", refused, 0)

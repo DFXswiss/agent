@@ -695,15 +695,13 @@ def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: 
         assert store.device_orders(connection, refusing) == []  # the refusing device forgets its placement
         [ordered] = store.executor_orders(connection, UUID(executor.id))
         assert (ordered["state"], ordered["step"]) == ("placing", None)  # the executor serves no head meanwhile
-        changes = _pass_at(connection, now + timedelta(minutes=1))
+        hold = store.refusal_hold()
+        assert hold >= 60  # the setting's default, never shorter than an interval of the loop
+        _pass_at(connection, now + timedelta(seconds=hold - 1))  # the next pass comes within the hold
         placed = _newest(connection)
         if targets == 1:  # no eligible device but the refusing one, held: it waits visibly through the hold
-            for minutes in range(1, 5):
-                changes = _pass_at(connection, now + timedelta(minutes=minutes))
-                assert changes.rows == 0
-                placed = _newest(connection)
-                assert (placed.state, placed.reason, placed.device) == (loop.PLACING, loop.REFUSED, str(refusing))
-            _pass_at(connection, now + timedelta(seconds=store.REFUSAL_HOLD_S + 1))  # the hold ended
+            assert (placed.state, placed.reason, placed.device) == (loop.PLACING, loop.REFUSED, str(refusing))
+            _pass_at(connection, now + timedelta(seconds=hold))  # the first pass after the hold
             placed = _newest(connection)
         assert (placed.state, placed.placements, placed.reason) == (loop.BUILDING, 2, None)
         assert placed.device == (
@@ -826,7 +824,7 @@ def test_a_head_whose_placements_were_all_refused_waits_for_a_device_instead_of_
     within the bound of placements, but nothing ran, so the next poll judges the same head again; the fourth refusal
     holds the device out of the new build too, which waits `placing` through the hold and is placed after it."""
     _targets(monkeypatch, runner)
-    hold = timedelta(seconds=store.REFUSAL_HOLD_S + 60)  # the first pass after a hold
+    hold = timedelta(seconds=store.refusal_hold() + 60)  # the first pass after a hold
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
         now = desk.hub.clock()
@@ -838,15 +836,18 @@ def test_a_head_whose_placements_were_all_refused_waits_for_a_device_instead_of_
             assert (_newest(connection).state, _newest(connection).placements) == (loop.BUILDING, placement)
             store.device_report(connection, UUID(runner.id), build, _refused(build, placement), at)
         assert (_newest(connection).state, _newest(connection).reason) == (loop.ERROR, loop.REFUSED)
-        _pass_at(connection, at + timedelta(minutes=1), {RULE_ID: store.Read(HEAD)})  # the same head again
+        later = at + timedelta(seconds=10)
+        _pass_at(connection, later, {RULE_ID: store.Read(HEAD)})  # the same head again
         again = _newest(connection)
         assert (again.id != build, again.head, again.state) == (True, HEAD, loop.JUDGE)
-        me, later = UUID(executor.id), at + timedelta(minutes=1)
+        me = UUID(executor.id)
         store.step_report(connection, me, again.id, step="judge", outcome="build", reason=None, now=later)
         store.step_report(connection, me, again.id, step="fetch", outcome="fetched", reason=None, now=later)
-        assert _pass_at(connection, at + timedelta(minutes=2)).rows == 0  # the fourth refusal holds it out too
+        held = timedelta(seconds=store.refusal_hold())
+        late = at + held - timedelta(seconds=1)  # the fourth refusal holds the device out of the new build too
+        assert _pass_at(connection, late).rows == 0
         assert (_newest(connection).state, _newest(connection).placements) == (loop.PLACING, 0)
-        _pass_at(connection, at + timedelta(seconds=store.REFUSAL_HOLD_S + 1))
+        _pass_at(connection, at + held)
         placed = _newest(connection)
         assert (placed.id, placed.state, placed.device, placed.placements) == (again.id, loop.BUILDING, runner.id, 1)
 
@@ -865,7 +866,7 @@ def test_the_refusals_are_read_from_a_fixed_number_of_the_rules_newest_rows(
         store.append(connection, refused, now)
         placing = replace(refused, reason=None, device=None)
         assert store.refusing(connection, [placing], now) == {RULE_ID: frozenset({runner.id})}
-        assert store.refusing(connection, [placing], now + timedelta(seconds=store.REFUSAL_HOLD_S)) == {}
+        assert store.refusing(connection, [placing], now + timedelta(seconds=store.refusal_hold())) == {}
         assert store.refusing(connection, [replace(placing, head=NEWER)], now) == {}  # another head
         for number in range(store.REFUSAL_ROWS):  # newer rows of the same rule push the refusal out of the window
             store.append(connection, replace(refused, id=f"01a27e33-0000-7000-8000-{number:012d}", reason=None), now)
