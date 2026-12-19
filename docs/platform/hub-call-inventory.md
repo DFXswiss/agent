@@ -951,7 +951,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Their overruns are a single stall of the runner disk's flush of that commit, which no change of the route can remove; they stay as they are.
 - A repetition that changes nothing still wrote: the cancel of an ended request, the revoke of a revoked grant and a freeze with the state it has took their row `FOR UPDATE` before they found nothing to change, a durable commit of a row lock alone.
 - #1729 answers them from a read without a lock; only a change is locked and read again (one statement more for it), so a row changed between the two reads is kept.
-- Before and after #1729 (the test's rows `(repeated)` and `(unchanged)`), durable commits, WAL (median), statements and slowest / p99 / median in ms: cancel of an ended request 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 6.2 / 5.3 / 3.0 → 4.8 / 4.7 / 2.7; revoke of a revoked grant 1 → 0, 520 → 0 B, 15 to 16 → 15 to 16, 4.2 / 4.2 / 3.0 → 6.5 / 5.9 / 2.8; the same freeze 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 5.3 / 5.3 / 3.4 → 4.8 / 4.7 / 2.9.
+- Before and after #1729 (the test's rows `(repeated)` and `(unchanged)`), durable commits, WAL (median), statements and slowest / p99 / median in ms follow.
+- Cancel of an ended request: 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 6.2 / 5.3 / 3.0 → 4.8 / 4.7 / 2.7.
+- Revoke of a revoked grant: 1 → 0, 520 → 0 B, 15 to 16 → 15 to 16, 4.2 / 4.2 / 3.0 → 6.5 / 5.9 / 2.8.
+- The same freeze again: 1 → 0, 520 → 0 B, 13 to 14 → 13 to 14, 5.3 / 5.3 / 3.4 → 4.8 / 4.7 / 2.9.
   The changing calls keep their one commit and WAL, with one statement more: cancel 9.4 / 7.1 / 4.5 → 6.9 / 6.8 / 4.1, revoke 6.1 / 6.0 / 4.1 → 6.8 / 6.7 / 4.2, freeze 7.0 / 6.8 / 4.5 → 9.2 / 8.2 / 4.7.
 
 ### M51
