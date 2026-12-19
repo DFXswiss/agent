@@ -596,7 +596,10 @@ The following allocations are upper bounds in runner-minutes, including the upda
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.
-The fast UI tests in `scripts/light_consistency.py` cover the affected PR overview and release approval screens on feature branches and both screens on the combined release head.
+The coordinator can start the same light jobs before Review 1 (ADR-1478).
+The gate looks for existing dispatches on that repository, workflow, branch and commit and only starts missing jobs.
+A failed job still requires a manual retry.
+The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change and on every combined release head.
 On `develop` a burst of merges can replace waiting light runs without interrupting the running ones or serializing merges.
 The release PR takes both results from its current head.
 

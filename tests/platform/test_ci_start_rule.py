@@ -148,7 +148,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
     "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
-    RELEASE_GATE_FILE: "4e1c9837fb83eba3429e059ede1696046546037729b917a3bc5f484c29d8c211",
+    RELEASE_GATE_FILE: "93e4806f812bd04fc691a3f7a9dd2d57e239bcc3eece1d7c9de9631252744922",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -164,11 +164,11 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "ffc0cddf6b98740e32fa10d63f9b8f9bd83db619d6942aff680e4932b0aa61bb",
+    f"{WF}ci-after-review-1.yml": "70f9163cd5e15509368a7fdd6f3c164cd1c89fd1b3ff685114aef7edabc18a5f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
-    f"{WF}{RELEASE_GATE_FILE}": "1420998696c2e4675f9979df20f7a768b2d374f5d2df846daebdd50b9c29192d",
+    f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -180,7 +180,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "6c2f67bb5cb49742761b8a2d5dcb521f302a66921b34594347d9ef74ad8804b2"
+GATE_SCRIPT_SHA256 = "61f965dd782087784425d1e7d73fb856c4adb4bf1b21cc5c1391a6bf4f678c20"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -923,8 +923,10 @@ def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902()
 
 TESTING_SPEC = "docs/platform/spec/07-testing.md"
 TESTING_SENTENCES = (
-    "a newer run of the same pull request (a newer head) or of the same branch cancels the older run in the same "
-    "workflow, because only the newest state counts. The guard keeps at most one waiting run per pr group: one group "
+    "a newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the "
+    "same workflow. For light checks on `develop` the running job finishes and the newest push replaces the waiting "
+    "run (ADR-957). Only the current commit counts for release. "
+    "The guard keeps at most one waiting run per pr group: one group "
     "per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed "
     "run that names no pull request (docs/a38-guard.md).",
     # Review 2: the superseded rule is gone from the spec, the heavy suites stay as present text
@@ -3646,6 +3648,13 @@ elif "/collaborators/" in path and path.endswith("/permission"):
         sys.stderr.write("gh: Server Error (HTTP 500)\n")
         sys.exit(1)
     print(json.dumps(answer))
+elif "/actions/workflows/" in path:
+    name, _, query = path.split("/actions/workflows/", 1)[1].partition("/runs?")
+    assert query == "event=workflow_dispatch&head_sha=" + state["pull"]["head"]["sha"] + "&per_page=100"
+    runs = state["dispatches"].get(name, [])
+    if runs == "HTTP 500":
+        sys.exit(1)
+    print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
 elif "/contents/.github/workflows/" in path:
     assert args[args.index("-H") + 1] == "Accept: application/vnd.github.raw", args
     name, _, ref = path.rsplit("/", 1)[1].partition("?ref=")
@@ -3727,6 +3736,41 @@ def test_the_gate_dispatches_nothing_for_a_pull_request_into_another_base(tmp_pa
     assert run_gate(tmp_path, comments=[review_comment()], pull=pull, output=output) == []
     notice = f"::notice title=ci after review 1::pull request 7 targets {base}, not develop; nothing dispatched"
     assert notice in output[0]
+
+
+@pytest.mark.parametrize("conclusion", [None, "success", "failure", "timed_out", "cancelled"])
+def test_a_coordinator_dispatch_is_not_repeated_after_review(tmp_path: Path, conclusion: str | None) -> None:
+    run = {
+        "event": "workflow_dispatch",
+        "head_repository": {"full_name": "DFXswiss/agent"},
+        "head_branch": "feature",
+        "head_sha": HEAD,
+        "conclusion": conclusion,
+    }
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={name: [run] for name in LIGHT_FILES})
+    assert calls == []
+
+
+def test_only_the_missing_light_check_starts_after_review(tmp_path: Path) -> None:
+    run = {
+        "event": "workflow_dispatch",
+        "head_repository": {"full_name": "DFXswiss/agent"},
+        "head_branch": "feature",
+        "head_sha": HEAD,
+    }
+    others = [
+        {**run, "head_sha": OLDER},
+        {**run, "head_branch": "other"},
+        {**run, "head_repository": {"full_name": "other/agent"}},
+        {**run, "event": "push"},
+    ]
+    runs = {"platform-static.yml": others, "platform-pr-check.yml": [run]}
+    assert _dispatched(run_gate(tmp_path, comments=[review_comment()], dispatches=runs)) == ["platform-static.yml"]
+
+
+def test_unreadable_dispatch_history_does_not_repeat_the_checks(tmp_path: Path) -> None:
+    runs = dict.fromkeys(LIGHT_FILES, "HTTP 500")
+    assert run_gate(tmp_path, comments=[review_comment()], dispatches=runs, ok=False) == []
 
 
 def test_the_gate_dispatches_a_pull_request_into_develop(tmp_path: Path) -> None:
@@ -3811,6 +3855,7 @@ def run_gate(
     comment_id: str = "0",
     refuse: dict[str, Any] | None = None,
     workflow_files: dict[str, str | None] | None = None,
+    dispatches: dict[str, Any] | None = None,
     permissions: dict[str, Any] | None = None,
     ok: bool = True,
     output: list[str] | None = None,
@@ -3833,6 +3878,7 @@ def run_gate(
         "comments": comments,
         "files": files or ["src/agent_runner/ci/controller.py"],
         "refuse": refuse,
+        "dispatches": dispatches or {},
         "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
         | (workflow_files or {}),
         "permissions": PERMISSIONS if permissions is None else permissions,

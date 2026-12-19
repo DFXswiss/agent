@@ -356,23 +356,29 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
 
 
 @pytest.mark.parametrize(
-    ("paths", "names"),
+    "path",
     [
-        (["docs/platform/KONZEPT.md"], []),
-        (["web/src/ui/screens/open-pulls/OpenPullsScreen.tsx"], ["open-pulls"]),
-        (["web/src/core/i18n/lazy/repos.de.json"], ["open-pulls"]),
-        (["web/tests/ui/open-pulls.test.tsx"], ["open-pulls"]),
-        (["web/src/ui/release/ApprovalKeys.tsx"], ["release-keys"]),
-        (["web/src/ui/screens/pulls/PullsScreen.tsx"], ["open-pulls", "release-keys"]),
-        (["web/src/ui/release/a.ts", "web/src/ui/screens/open-pulls/b.ts"], ["open-pulls", "release-keys"]),
+        "",
+        "web/src/ui/screens/open-pulls/OpenPullsScreen.tsx",
+        "web/src/ui/screens/pull-overview/PullOverview.tsx",
+        "web/src/core/repos/openCounts.ts",
+        "web/tests/ui/harness.tsx",
+        "web/tests/ui/open-pulls.test.tsx",
+        "web/src/ui/release/ApprovalKeys.tsx",
+        "web/package-lock.json",
     ],
 )
-def test_ui_selection_on_a_feature(monkeypatch: pytest.MonkeyPatch, paths: list[str], names: list[str]) -> None:
+def test_ui_selection_on_a_feature(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
     monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
     monkeypatch.setattr(subprocess, "run", lambda *args, **kw: None)
-    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kw: b"\0".join(p.encode() for p in paths))
-    assert TOOL.ui_tests() == [f"tests/ui/{name}.test.tsx" for name in names]
+
+    def diff(args: list[str], **kw: Any) -> bytes:
+        assert args[-4:] == ["FETCH_HEAD", "HEAD", "--", "web/"]
+        return path.encode()
+
+    monkeypatch.setattr(subprocess, "check_output", diff)
+    assert TOOL.ui_tests() == (list(TOOL.UI_TESTS) if path else [])
 
 
 def test_ui_diff_failure_and_combined_heads_run_both_files(monkeypatch: pytest.MonkeyPatch) -> None:

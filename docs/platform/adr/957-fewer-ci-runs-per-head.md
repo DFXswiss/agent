@@ -193,7 +193,7 @@ The push-only guard in each job's group is gone, since no push it guarded reache
 Nothing else changes.
 The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
 The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, and a newer manual run of the same suite still replaces the older one through the suite's own group.
-Under the [default CI budget](../../../CONTRIBUTING.md#default-ci-budget), a push to develop replaces a pending light run while the active run finishes.
+Under the default CI budget of `CONTRIBUTING.md`, a push to develop replaces a pending light run while the active run finishes.
 New pushes on staging and main still replace running light checks.
 No job name is a required check, and the merge queue keeps its run of `check`.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.

@@ -193,7 +193,7 @@ jobs:
       !(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 &&
       (github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check')))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 2 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 3 }}
     steps:
       - name: Judge the release pull request and post the release gate statuses
         shell: python3 -I {0}
@@ -204,7 +204,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           # Bound the wait for older judgments. An undecided head stays pending for the next event.
-          ORDER_WAIT_SECONDS: "15"
+          ORDER_WAIT_SECONDS: ${{ github.event_name == 'pull_request' && 30 || 120 }}
           POLL_SECONDS: "3"
           RETRY_SECONDS: "1"
           RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}

@@ -47,12 +47,8 @@ SCHEMA = "light-consistency/v1"
 SUITES = ("platform", "web")
 WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
-UI_TESTS = {
-    "tests/ui/open-pulls.test.tsx": ("src/ui/screens/open-pulls/", "src/core/i18n/lazy/repos."),
-    "tests/ui/release-keys.test.tsx": ("src/ui/release/", "src/core/release/", "src/core/i18n/lazy/release."),
-}
-"""A small, explicit list. Never expand an untrusted filename into a Vitest filter or start the full UI suite."""
-SHARED = ("src/ui/screens/pulls/", "src/ui/shell/", "src/core/config/", "src/core/store/", "tests/ui/setup.")
+UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
+"""A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -176,12 +172,7 @@ def ui_tests() -> list[str]:
         )
     except (OSError, subprocess.SubprocessError):
         return list(UI_TESTS)
-    paths = [os.fsdecode(path).removeprefix("web/") for path in diff.split(b"\0") if path]
-    return [
-        test
-        for test, prefixes in UI_TESTS.items()
-        if any(path == test or path.startswith(prefixes + SHARED) for path in paths)
-    ]
+    return list(UI_TESTS) if diff else []
 
 
 def run_ui() -> int:

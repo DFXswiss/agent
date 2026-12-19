@@ -56,7 +56,7 @@ def automatic_minutes(name: str, job: dict[str, Any], *, event: str) -> int:
         assert ordinary > 0
         return ordinary
     if name == GATE:
-        assert value == "${{ github.event_name == 'pull_request' && 1 || 2 }}"
+        assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
         return 1  # Only the pull_request event belongs to this push.
     assert type(value) is int
     assert value > 0
@@ -85,6 +85,13 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
     assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 540, "merge_group": 420}
+    # ADR-1478: the coordinator can start both before Review 1. That same gate checks the dispatch
+    # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
+    gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
+    assert gate.index("if already_dispatched(") < gate.index(
+        "    dispatch(repo, workflow, branch, number, head, inputs)"
+    )
+    assert sorted((CHECK, STATIC, REVIEW)) == sorted(FANOUT["feature"])
     # Increasing just the PR opener by one minute must exceed the combined staging budget.
     larger = {**files, OPEN: {"jobs": {"open": {"timeout-minutes": 2}}}}
     assert seconds(larger, "staging") > LIMIT
