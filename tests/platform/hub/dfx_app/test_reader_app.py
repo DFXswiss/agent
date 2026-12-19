@@ -86,23 +86,28 @@ def test_until_the_key_arrives_the_reader_has_no_client_and_asks_again_each_pass
     github: GitHub, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reader never waits for the secrets socket: without the process's provider it is `not_configured`, takes no
-    other credential, and gets the one App's client at the first pass after the job `dfx_app.verify` built it."""
+    other credential, and gets the one App's client at the first pass after the job `dfx_app.verify` built it - on the
+    same reader with the same event loop, so the passes before the key open no loop of their own."""
     monkeypatch.setitem(reader._state, "reader", None)
     shared.configure(None, "delivery_unavailable")
     context = SimpleNamespace(
         config=SimpleNamespace(dfx_app=object(), github_app=SimpleNamespace(app_id=42), core_repos_org=TENANT)
     )
+    first = reader.reader_of(context)
     try:
-        first = reader.reader_of(context)
         assert first.app is None
-        assert reader._state["reader"] is None
+        for _ in range(50):  # many passes before the key: one reader, one loop
+            assert reader.reader_of(context) is first
+        assert first.app is None
         shared.configure(provider(github, key))
         second = reader.reader_of(context)
+        assert second is first
         assert isinstance(second.app, ReaderApp)
         assert reader.reader_of(context) is second
         assert not github.calls
     finally:
         shared.configure(None)
+        first.loop.close()
 
 
 def test_the_glance_and_the_central_builds_read_through_the_one_app_once_the_key_arrives(

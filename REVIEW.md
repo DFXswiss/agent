@@ -312,6 +312,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   request, or a default other than 1 core), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
@@ -430,6 +431,20 @@ Each of these is a defect of a change:
 - The change stores a copy of code at the hub in any form (E-67), copies a credential to the hub, another device or a log to make a placement possible, or makes a hub request or statement take longer than 100 ms for a transfer (E-87).
 - The change offers a smaller disk image or a binding to the session's device as the fix, or cites ADR-059 decision 11, the ADR-631 addendum of 2026-12-12 or ADR-1452's "required affinity" as a permanent exception.
 - The change closes a gap of ADR-1774 section 5 without the acceptance of its section 6.
+
+## Only the central synchronizer reads GitHub (E-93)
+
+This is a rule of the owner ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): the Agent database is the sole authoritative source of GitHub data for the whole platform, and only the central background synchronizer reads GitHub.
+Each of these is a defect of a change:
+
+- The change adds a GitHub read anywhere but the central synchronizer: a direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, also before, during or after a check, a final authorization, an execution, a retry or a verification.
+- The change lets the frontend, the CLI or another client take GitHub data from anything but the Agent API, or lets the Agent API answer from anything but the Agent database.
+- The change answers a missing, stale or inconsistent fact with a read instead of a synchronization blocker in the database.
+- The change lets a decision or an approval rest on anything but the one persisted decision of the pull request with its head, rule version and every blocker, or leaves open pull requests out of the periodic complete reassessment.
+- The change lets anything but a responsible central executor write to GitHub, lets the merge executor send more than the approved merge command for the exact checked head, or lets it confirm success by a read.
+- The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
+
+Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 
 ## No work below the minimum runner version (E-89)
 

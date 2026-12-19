@@ -90,6 +90,8 @@ An operator registers for a new environment:
   - Per environment and organization ([ADR-1778](../adr/1778-github-access-is-the-organizations-decision.md), owner decisions of 2026-12-19): each hub holds the installation of its own organization only, provisioned for that hub (§2.1 step 4, `AGENT_HUB_GITHUB_APP_PROVISIONED`); the real DFX credentials (the App "DFX Agent" 6080269, the OAuth App of the device flow, the CI app) exist on PRD only
   - DEV and STG: their own organizations and a test GitHub account's App or the GitHub double on synthetic data (`AGENT_HUB_GITHUB_API_URL`), or none; never a real DFX App, key, token or central record of one, and no credential is copied between environments.
     A credential whose record names another environment, organization or key is not loaded: the start writes `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>` and the hub reads and writes nothing for any organization
+  - Since the owner's rule of 2026-12-19 ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md#production-only)) no App of DEV or STG is installed on a DFX repository or holds any real access to one, not even read-only; the App "DFX Agent" and every real DFX credential exist only in production.
+    DEV and STG test against isolated synthetic fixtures only, with their features kept on; for the approval gate see the open point in ADR-871.
 - What: model access
   - Per environment: model provider keys, management key and operator subscriptions of its own; never those of production
 - What: runner devices
@@ -108,6 +110,8 @@ Which repositories the hub reads and writes is the organization's decision ([ADR
 Its scope is what the installation reaches as GitHub reports it (`/installation/repositories`, read every five minutes) and the organization lists (its core list and overview setting), never another organization's.
 Only production holds a real DFX installation; DEV and STG provision the installation of their own organization on a test GitHub account or the GitHub double with synthetic data, or none, and never a real DFX credential.
 A credential is loaded only with its provisioning record (step 4); without it, or with a record of another hub origin, organization, API or key, the hub starts, loads nothing, names the reason in one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>` and reads and writes nothing for any organization.
+Since 2026-12-19 DEV and STG get no reader App of their own and no real access to a DFX repository at all.
+The reader's behavior is tested there against isolated synthetic fixtures rather than switched off; until such a fixture source is provisioned for the reader, its answers in DEV and STG say `reader: "not_configured"`, a gap of the single-App work, not a decision to keep the feature off.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
@@ -138,6 +142,10 @@ With them the job `pulls.read` reconciles every listed repository every 60 secon
      `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
      The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
+
+These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
+The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).
+Remove the three when the hub switches to the one App.
 
 Rotating the key: generate a new private key on the App's page, replace `AGENT_HUB_GITHUB_APP_KEY` and the key's SHA-256 in `AGENT_HUB_GITHUB_APP_PROVISIONED` together, restart, then delete the old key at GitHub.
 Moving a credential to another hub is provisioning it anew for that hub's environment and organization; a credential copied without a new record is not loaded there.

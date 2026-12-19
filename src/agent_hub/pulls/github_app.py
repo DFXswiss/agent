@@ -94,6 +94,7 @@ READ_PERMISSIONS: Mapping[str, str] = MappingProxyType(
         "actions": "read",
         "checks": "read",
         "contents": "read",
+        "issues": "read",
         "metadata": "read",
         "pull_requests": "read",
         "statuses": "read",

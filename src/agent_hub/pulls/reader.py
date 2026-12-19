@@ -469,18 +469,17 @@ def app_of(config: Any) -> GitHubApp | None:
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made from the configuration (`app_of`) with the scope of the installation it
-    reads with (`agent_hub.github_access`, ADR-1778) and kept once it has a client; while the one App's key has not
-    arrived, each pass gets a reader without a client (`not_configured`) and asks again; without any installation it
-    reads nothing."""
+    """The one reader of this hub process with its one event loop, made from the configuration (`app_of`) with the scope
+    of the installation it reads with (`agent_hub.github_access`, ADR-1778) on the first pass; while the one App's key
+    has not arrived it has no client (`not_configured`), and each pass asks again and sets the client on the same
+    reader once there is one (no new reader and no new event loop per pass); without any installation it reads
+    nothing."""
     found = _state["reader"]
     if found is None:
-        app = app_of(context.config)
-        scope = github_access.scope_of(context)
-        if app is None and getattr(context.config, "dfx_app", None) is not None:
-            return Reader(None, scope)
-        found = Reader(app, scope)
+        found = Reader(app_of(context.config), github_access.scope_of(context))
         _state["reader"] = found
+    elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
+        found.app = app_of(context.config)
     return found
 
 

@@ -363,7 +363,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     asked: list[str] = []
 
     class App:
-        async def rest(self, path: str, params: Any = None) -> Any:
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> Any:
             asked.append(path)
             return SimpleNamespace(data=answers[path], has_next=False)
 
