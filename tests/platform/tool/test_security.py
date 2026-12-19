@@ -254,13 +254,16 @@ def test_platform_fleet_prints_the_figures_of_the_shared_fixture(tool: Tool, hub
             "memory_alarms": 1,
             "active_vms": 1,
             "active_sessions": 2,
+            # ADR-1836: the test VMs apart from the ordinary work, as the hub counted them
+            "test_vms": {"ci": 0, "test_run": 0},
+            "active_test_vms": {"ci": 0, "test_run": 0},
         }
     )
     assert [vm["group"] for vm in shown["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
     device = shown["devices"][0]
     assert (device["cpu_share"], device["group_counts"]) == (0.25, answer["devices"][0]["group_counts"])
     # the work the device carries now, apart from its inventory, as the hub counted it
-    assert device["active"] == {"sessions": 2, "vms": 1}
+    assert device["active"] == {"sessions": 2, "vms": 1, "tests": 0}
     assert shown["devices"] == answer["devices"]
     # a VM's footprint over its RAM and the shares of its sample, the hub's as they came
     vm = shown["vms"][0]

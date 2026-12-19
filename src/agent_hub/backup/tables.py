@@ -443,6 +443,8 @@ RULES: tuple[TableRule, ...] = (
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
+    # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
+    TableRule("metric_latest", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),
@@ -477,6 +479,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("runner_usage_hour_kind", WG_ROWS),
     TableRule("runner_usage_person_day", WG_ROWS),
     TableRule("ci_vm", SESSION_ROWS),
+    # the test VMs of the org's sessions by the purpose their runner named (ADR-1836)
+    TableRule("test_vm", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)

@@ -169,6 +169,14 @@ starting services and containers are allowed there without asking.
    (`standard`, `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
+   While the platform's one-core rule for work VMs is on, the context of your session says so in a line `Work VM
+   size: ...`: then every work VM - `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the
+   platform browser - has exactly 1 core, and only that size is offered.
+   A larger `cpus` or resource declaration is then refused (`params_invalid` of `workvm_exec` and `workvm_browse`,
+   `vm_size_invalid` of `workvm.request`): name no size and lower or remove the declaration; `test.run` keeps its sizes
+   for tests that need more cores.
+   A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
+   `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
    Request a VM
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
    a subagent that needs its own VM, or with `command` for the script it is for.
@@ -1235,10 +1243,17 @@ The tools of the MCP server
    members, devices, whiteboards, billing and every other command of the guide; the hub checks your user's rights as
    for your user's own agent and audits each request as made by your agent.
    Do it yourself instead of telling your user to click.
+   On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>` for one pull
+   request, `pr merge --all --repo <owner>/<name>` for every ready one of a repository; the hub checks every condition
+   at the current head and merges, never into `staging` or `main`, and you pass on its answer - the merge commit,
+   one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
+   with the hub's reason; a refusal for lack of
+   rights (`no_grant`) is for your user's merge manager to settle.
    Only the steps that stay with the person are refused (`not_in_session`): the passkey, the account's security, the
    person's approvals and the laptop bridge; tell your user which step is theirs.
    Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
-   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
+   merges of your own (`github.merge`), review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`,
+   `web.request`, `host.exec`,
    `host.file`, `host.applescript`, `host.browser.*`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

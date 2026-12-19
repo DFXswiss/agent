@@ -93,6 +93,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
+  // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
+  // request page, and the person's two approval keys with their operator details, in that card's dialog only
+  ReleaseCard: 'src/ui/screens/pulls/PullsScreen.tsx',
+  ApprovalKeys: 'src/ui/release/ReleaseCard.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -388,6 +392,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
+  },
+  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
+  RunnerBelow: {
+    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
+      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
+      'same field through this one component; each page shows it once',
   },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {

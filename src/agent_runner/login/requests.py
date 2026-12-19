@@ -68,7 +68,7 @@ from agent_cli.account_login import Mailbox
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
-from agent_runner.login import automation, program_login
+from agent_runner.login import automation, container, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import Page
@@ -345,6 +345,18 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
         starter = load_playwright(opts.playwright)
         use_browsers(config.home)
         return await ProcessSandbox.start(starter, workdir / "browser", url, opts.page_timeout)
+    if config.login_sandbox == "container":  # the central executor's Linux host: one container per login
+        if config.login_container_image is None:
+            raise SandboxError("no_sandbox")
+        return await container.start(
+            config.login_container_image,
+            flow.id,
+            workdir,
+            url,
+            starter=load_playwright(opts.playwright),
+            timeout=opts.page_timeout,
+            log=lambda text: _line(flow, text),
+        )
     workvms = workvms_for(flow.context)
     if workvms is None:
         raise SandboxError("no_sandbox")
