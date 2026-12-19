@@ -28,6 +28,34 @@ import { ES256, TIMEOUT_MS } from '../passkey/options';
 
 /** The keys a release needs: exactly two valid approvals by two distinct allowlisted keys. */
 export const REQUIRED_KEYS = 2;
+/** The one release the one-step flow serves (the owner's narrow rule): the same-repository release of this repository
+ *  from `staging` into `main`. Every other repository and base keeps its own way. */
+export const RELEASE_REPO = 'dfxswiss/agent';
+export const RELEASE_BASE = 'main';
+
+/** Whether a live merge grant of `person` opens the one-step release flow: a release grant of exactly
+ *  `RELEASE_REPO` into `RELEASE_BASE`, not revoked and not ended at `now` (Unix ms). */
+export function opensReleaseFlow(
+  grant: {
+    readonly person_id: string;
+    readonly repo: string;
+    readonly base: string;
+    readonly release: boolean;
+    readonly until: string | null;
+    readonly revoked_at: string | null;
+  },
+  person: string,
+  now: number,
+): boolean {
+  return (
+    grant.person_id === person &&
+    grant.repo.toLowerCase() === RELEASE_REPO &&
+    grant.base === RELEASE_BASE &&
+    grant.release &&
+    grant.revoked_at === null &&
+    (grant.until === null || Date.parse(grant.until) > now)
+  );
+}
 /** The name the hub gives every approval key (`agent_hub.auth.approval_passkeys.USER_NAME`). */
 export const APPROVAL_USER_NAME = 'agent.dfx.swiss deploy approval';
 /** The most active approval keys of one person (`PER_USER` of the hub). */
@@ -123,7 +151,10 @@ export function approvalCreationOptions(json: unknown, rpId: string): PublicKeyC
   const known = ['rp', 'user', 'challenge', 'pubKeyCredParams', 'authenticatorSelection', 'timeout'];
   const optional = ['attestation', 'excludeCredentials'];
   const keys = Object.keys(json);
-  if (!known.every((key) => keys.includes(key)) || !keys.every((key) => known.includes(key) || optional.includes(key))) {
+  if (
+    !known.every((key) => keys.includes(key)) ||
+    !keys.every((key) => known.includes(key) || optional.includes(key))
+  ) {
     // an `extensions` member (PRF or any other) is refused here: an approval key has none
     fail('header_invalid');
   }

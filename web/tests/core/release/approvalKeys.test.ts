@@ -23,6 +23,7 @@ import {
   enrollApprovalKey,
   keyPlaceOptions,
   loadApprovalKeys,
+  opensReleaseFlow,
   releaseKeyCount,
 } from '../../../src/core/release/approvalKeys';
 import { createStore } from '../../../src/core/store';
@@ -59,6 +60,8 @@ async function signedIn() {
   const login = await signIn({ anon: app.anon, credentials: auth, origin: ORIGIN, now: () => T0 });
   await app.begin(login);
   await app.unlock(registration.identity);
+  // the registration's own create() is no approval key
+  auth.lastCreate = null;
   const request = (method: string, target: string, options?: { body: unknown }) =>
     app.client.request(method, target, options);
   return { hub, auth, request, login, user: hub.users.get(registration.userId)! };
@@ -172,7 +175,13 @@ describe('what the enrollment refuses', () => {
       { ...hubOptions(), rp: { id: 'evil.example', name: 'agent.dfx.swiss' } },
       { ...hubOptions(), user: { id: b64uEncode(new Uint8Array(16)), name: 'someone', displayName: 'someone' } },
       { ...hubOptions(), pubKeyCredParams: [{ type: 'public-key', alg: -257 }] },
-      { ...hubOptions(), pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }] },
+      {
+        ...hubOptions(),
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7 },
+          { type: 'public-key', alg: -8 },
+        ],
+      },
       {
         ...hubOptions(),
         authenticatorSelection: { residentKey: 'required', userVerification: 'preferred', requireResidentKey: true },
@@ -197,11 +206,13 @@ describe('what the enrollment refuses', () => {
   });
 
   it('refuses a finish that names another key', async () => {
-    const { hub, auth, request } = await signedIn();
+    const { hub, auth, request, login } = await signedIn();
+    // the confirmation always comes from the sign-in passkey, not from a key an earlier attempt created
+    const enroll = () => enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]);
     hub.override.set(FINISH, () => ({ credential_id: 'b3RoZXI' }));
-    expect(await codeOf(() => enrollApprovalKey(request, auth, RP, 'this-device'))).toBe('header_invalid');
+    expect(await codeOf(enroll)).toBe('header_invalid');
     hub.override.set(FINISH, new HubFailure(400, 'user_verification_missing'));
-    expect(await codeOf(() => enrollApprovalKey(request, auth, RP, 'this-device'))).toBe('user_verification_missing');
+    expect(await codeOf(enroll)).toBe('user_verification_missing');
   });
 
   it('does not accept a confirmation or a ceremony twice', async () => {
@@ -233,6 +244,29 @@ describe('what the enrollment refuses', () => {
         }),
       ),
     ).toBe('ceremony_invalid');
+  });
+});
+
+describe('the entry of the release flow', () => {
+  it('opens only for a live release grant of DFXswiss/agent into main of the person', () => {
+    const grant = {
+      person_id: 'p',
+      repo: 'dfxswiss/agent',
+      base: 'main',
+      release: true,
+      until: null,
+      revoked_at: null,
+    };
+    expect(opensReleaseFlow(grant, 'p', T0)).toBe(true);
+    expect(opensReleaseFlow({ ...grant, repo: 'DFXswiss/agent' }, 'p', T0)).toBe(true);
+    expect(opensReleaseFlow({ ...grant, until: '2027-01-01T00:00:00.000Z' }, 'p', T0)).toBe(true);
+    expect(opensReleaseFlow(grant, 'q', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, repo: 'dfxswiss/app' }, 'p', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, base: 'staging' }, 'p', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, base: 'develop', release: false }, 'p', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, release: false }, 'p', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, revoked_at: '2026-11-01T00:00:00.000Z' }, 'p', T0)).toBe(false);
+    expect(opensReleaseFlow({ ...grant, until: '2026-11-01T00:00:00.000Z' }, 'p', T0)).toBe(false);
   });
 });
 
