@@ -18,7 +18,7 @@ and due posts) takes every such entry and, in this order:
    executes only parameters it kept from a pre-check request of exactly that operation (03-api.md section 8.3), so an
    operation whose items it never received or whose items ended (`KEEP_S` after they came) ran nowhere;
 5. fails it `params_invalid` when the kept items belong to another session or type, or do not open as the items of
-   exactly this operation, session, executor and certification (`Executor._opened`, the same check as its pre-check);
+   exactly this operation, session, executor and certification (`Executor.opened`, the same check as its pre-check);
 6. fails it `upstream_error`, retryable, when the items name an upward transfer (`NO_CHANNEL`: the archive channel of
    sessions is not built);
 7. fails it `upstream_error`, retryable, with `NOT_EXECUTED` otherwise: no type is executed centrally yet.
