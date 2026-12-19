@@ -76,7 +76,7 @@ What existed before this decision:
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
   While the freeze holds, a link whose order the hub took back is not decided again as long as its head stays, and nothing is tried; a new head is decided.
-  A report reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a request it read as marked already costs no stop statement.
+  A report with a handed link reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a report without one reads nothing for them, and a request it read as marked already costs no stop statement.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
   Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 
@@ -126,7 +126,8 @@ What existed before this decision:
 - The policy version a request is pinned to is its `VERSION`, computed without a read and pinned also while the executor is off or its assessor not yet in place (`requests._insert`); a deployment with other rules refuses older requests with `policy_changed`.
 - The trusted configuration is the one the hub's reader keeps with the facts (`mergepolicy.inputs`, ADR-1688); the writer reads nothing for the assessment.
 - The condition `criteria` (ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties) lives in the device-held workgroup settings, which the hub cannot read.
-  Until the owner switches `merge_criteria_hub` on - deciding that the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) stand for it - the assessment fails on `merge_criteria` and the hub merges nothing.
+  The hub's merges keep every one of these constraints as the workgroup set them; the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) never stand for them (the owner's order of 2026-12-19).
+  Until the owner switches `merge_criteria_hub` on the assessment fails on `merge_criteria` and the hub merges nothing; with it on, the assessor applies the workgroup's constraints as the hub keeps them (`HubAssessor.criteria`) and fails on `merge_criteria` while it keeps none of the request's workgroup.
 - A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for.
   A request of the hub's own paths passes only on `merge`.
   Every other verdict fails with its first failing rule.

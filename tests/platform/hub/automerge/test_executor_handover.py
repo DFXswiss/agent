@@ -477,19 +477,22 @@ def test_a_new_head_during_a_freeze_is_decided(checkpoints: Checkpoints) -> None
 
 
 def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A report reads the executor's request of every handed attempt with its other rows (`Prefetched.executed`), not
-    one per link; a link the report handed over again meanwhile (here its attempt ended unclear and the same facts are
-    ordered again) reads its new attempt's request itself."""
+    """A report reads the executor's request of every handed attempt in one statement at its first handed link
+    (`Prefetched.executed_of`), not one per link; a report without a handed link reads nothing for it (here the
+    statement would fail); a link the report handed over again meanwhile (here its attempt ended unclear and the same
+    facts are ordered again) reads its new attempt's request itself."""
     ready(checkpoints)
     core_repo(checkpoints)
-    decided(checkpoints, merge_item(facts()))
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "_EXECUTED_MANY", "SELECT 1 / 0")
+        assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"  # ordered, nothing handed yet
     desk = checkpoints.outbox.desk
     first = request_of(checkpoints)[0]
     seen = observe(monkeypatch)
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
     attempt = attempt_of(checkpoints)
     [prefetched] = seen
-    assert list((prefetched.executed or {}).values()) == [(UUID(attempt), "queued", None, False)]
+    assert [list(read.values()) for read in prefetched.executed] == [[(UUID(attempt), "queued", None, False)]]
     desk.execute(
         "UPDATE hub.merge_request SET state = 'failed', reason = 'attempts_exhausted', ended_at = now() WHERE id = %s",
         first,

@@ -1035,10 +1035,19 @@ class Prefetched:
     held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
     """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
     most once per report and organization (`_held`) and kept up to date by the report's own tries."""
-    executed: Mapping[Key, Executed] | None = None
-    """The executor's request of every handed attempt of the report (`Executed`), read with the report's other rows
-    (`_EXECUTED_MANY`), also while the hand-over is off and its links are let go; None (a decision without the report's
-    reads): `_executed` and `_stopped` read each link's own."""
+    keys: tuple[Key, ...] = ()
+    """The report's links, for the one read of the executor's requests (`executed_of`)."""
+    executed: list[dict[Key, Executed]] = field(default_factory=list)
+    """The executor's request of every handed attempt of the report (`Executed`) once `executed_of` read it: only when
+    a link of the report is handed over, also while the hand-over is off and its links are let go, so a report without
+    a handed link (every report while the executor never ran) reads nothing for it."""
+
+    def executed_of(self, connection: Connection) -> dict[Key, Executed]:
+        """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
+        the report (`_EXECUTED_MANY`) and kept for its later ones."""
+        if not self.executed:
+            self.executed.append(_executed_many(connection, self.keys))
+        return self.executed[0]
 
 
 Executed = tuple[UUID, str, str | None, bool]
@@ -1055,23 +1064,25 @@ of the hub's requests (`merge_request_key_hub`). An end the executor writes afte
 an ended request never comes back to life, so a read before the link's lock only defers an outcome."""
 
 
+def _executed_many(connection: Connection, keys: tuple[Key, ...]) -> dict[Key, Executed]:
+    """The executor's requests of the handed attempts of `keys` in one statement (`_EXECUTED_MANY`)."""
+    rows = connection.execute(
+        _EXECUTED_MANY,
+        {
+            "wgs": [wg for wg, _epoch, _tag in keys],
+            "epochs": [epoch for _wg, epoch, _tag in keys],
+            "tags": [tag for _wg, _epoch, tag in keys],
+        },
+    ).fetchall()
+    return {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5], row[6]) for row in rows}
+
+
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and the executor's requests of every link
-    of a report in three statements, whatever the number of links (ADR-1191: one statement per report instead of one or
-    three per link)."""
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`) and the reads of every link of a report in two
+    statements, whatever the number of links (ADR-1191: one statement per report instead of two per link); the
+    executor's requests follow in one more only for a report with a handed link (`Prefetched.executed_of`)."""
     wanted = list(dict.fromkeys(keys))
-    executed: dict[Key, Executed] = {}
-    if wanted:
-        rows = connection.execute(
-            _EXECUTED_MANY,
-            {
-                "wgs": [wg for wg, _epoch, _tag in wanted],
-                "epochs": [epoch for _wg, epoch, _tag in wanted],
-                "tags": [tag for _wg, _epoch, tag in wanted],
-            },
-        ).fetchall()
-        executed = {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5], row[6]) for row in rows}
-    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), executed=executed)
+    return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), keys=tuple(wanted))
 
 
 _EXECUTED = (
@@ -1384,7 +1395,7 @@ def decide(
         # when its ground went (`_stopped`)
         found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
-        executed = None if prefetched is None or prefetched.executed is None else prefetched.executed.get(key)
+        executed = None if prefetched is None else prefetched.executed_of(connection).get(key)
         reported = _executed(connection, link, before, gone=gone, known=executed)
         if reported is None:
             reported = _stopped(connection, link, before, gone, now, known=executed)

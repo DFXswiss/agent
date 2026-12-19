@@ -84,8 +84,13 @@ def request(base: str = "develop", head: str = HEAD) -> Pinned:
     return Pinned("01a28a0c-0000-7000-8000-0000000000aa", APP.name.lower(), 42, base, head, engine.VERSION, 0)
 
 
+def held(connection: Any, request: Pinned) -> str | None:
+    """A check of the workgroup's kept constraints that finds them holding (the tests of the assessment itself)."""
+    return None
+
+
 def assessor(found: tuple[Any, ...] | None) -> engine.HubAssessor:
-    return engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True)
+    return engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True, criteria=held)
 
 
 def test_the_version_is_pinned_and_follows_the_shipped_policy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +110,7 @@ def test_a_persons_request_of_a_clean_head_passes_with_the_method() -> None:
 
 def test_the_read_is_one_statement_by_the_requests_key() -> None:
     pool = FakePool(row(stored(feature_facts(APP))))
-    engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True).assess(request())
+    engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held).assess(request())
     assert pool.asked == [(engine._ROW, ("01a28a0c-0000-7000-8000-0000000000aa",))]
 
 
@@ -226,4 +231,30 @@ def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is False
     assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
     engine.uninstall()
+
+
+def test_the_hubs_own_conditions_never_stand_for_the_workgroups_constraints() -> None:
+    """ADR-1316 D-7 with the switch on: a clean head that every condition of the hub passes still fails on
+    `merge_criteria` while the hub keeps no constraints of the workgroup (the default check), and a kept constraint
+    that does not hold refuses with its own reason; the check reads in the same connection as the request."""
+    clean = row(stored(feature_facts(APP, change_class="none")))
+    pool = FakePool(clean)
+    found = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True).assess(request())
+    assert (found.passes, found.head_sha, found.reasons) == (False, "", ("merge_criteria",))
+    assert engine.no_kept_criteria(None, request()) == "merge_criteria"
+    seen: list[tuple[Any, Pinned]] = []
+
+    def unmet(connection: Any, asked: Pinned) -> str | None:
+        seen.append((connection, asked))
+        return "merge_criteria_checks_green"
+
+    refused = engine.HubAssessor(FakePool(clean), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(request())
+    assert (refused.passes, refused.reasons) == (False, ("merge_criteria_checks_green",))
+    assert [asked for _connection, asked in seen] == [request()]
+    # an unknown request never reaches the check
+    assert engine.HubAssessor(FakePool(None), lambda: NOW, criteria_on_hub=True, criteria=unmet).assess(
+        request()
+    ).reasons == ("pull_unknown",)
+    assert len(seen) == 1
