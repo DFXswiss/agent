@@ -87,7 +87,12 @@ const REASONS = [
   'frozen',
   'duplicate',
   UNDELIVERED,
+  // a reason of the hub's answer, not a refusal: a stored approval whose key was retired no longer counts
+  'key_retired',
 ];
+/** The hub's refusals that clear up by themselves (its trust readable again, its facts read, merges unfrozen, the
+ *  entry in the mailbox): the signed approval is kept and sent again with the same bytes, never signed anew. */
+const PASSING: readonly string[] = ['trust_unavailable', 'facts_missing', 'frozen', UNDELIVERED];
 
 /** The release action once per workgroup that links the pull request (module comment). */
 export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
@@ -270,9 +275,9 @@ function Flow({
       const failed = caught as SendFailed;
       const cause = failed.failure;
       const reason = mergeErrorReason(cause);
-      if (reason === UNDELIVERED) {
-        // the device's mailbox does not hold the signature yet: the same approval waits for "Send again", which posts
-        // the same entry to the mailbox first - no new gesture
+      if (reason !== null && PASSING.includes(reason)) {
+        // a refusal that clears up by itself: the same approval waits for "Send again" with the same bytes - no new
+        // gesture; after `signature_undelivered` it posts the same entry to the mailbox first
         setKept(failed.signed);
         setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
@@ -485,15 +490,14 @@ function Ready({
   const { t } = useI18n();
   const { proposal, approval, keys } = view;
   const { request } = proposal;
-  // the hub's state and reason decide (a request it voided in the background stays void with its reason); a request of
-  // a closed pull request or whose time ran out is invalid at once, also before the hub's next pass, and never takes
-  // an approval
-  const late = !open ? 'not_open' : proposal.expired ? 'expired' : null;
-  const lapsed = late !== null && (approval?.state ?? 'open') === 'open';
-  const state = lapsed ? 'void' : (approval?.state ?? 'open');
-  const reason = lapsed ? late : (approval?.reason ?? null);
-  // a void request counts nothing (ADR-1821 section 6): 0, never an active count, also while the hub still counts it
-  const count = state === 'void' ? 0 : (approval?.count ?? 0);
+  // state, count and reason are the hub's as it answered them (a request it voided counts 0, ADR-1821 section 6)
+  const state = approval?.state ?? 'open';
+  const count = approval?.count ?? 0;
+  const reason = approval?.reason ?? null;
+  // what the page sees itself while the hub still says open - a closed pull request, a request past its not-after -
+  // withholds the approval with its reason; it never relabels the hub's state or count
+  const withheld = state !== 'open' ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
+  const offered = state === 'open' && withheld === null;
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;
@@ -543,6 +547,11 @@ function Ready({
             <ReasonWords code={reason} />
           </p>
         )}
+        {withheld !== null && (
+          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.withheld" data-reason={withheld}>
+            <ReasonWords code={withheld} />
+          </p>
+        )}
         {state === 'ordered' && (
           <p className="m-0 text-sm text-gray-800" data-testid="release.approve.merge" data-state={merge?.state ?? ''}>
             {merge === null
@@ -562,7 +571,7 @@ function Ready({
           />
         )}
       </div>
-      {kept !== null && state === 'open' && (
+      {kept !== null && offered && (
         // the kept approval: sent again with the same bytes, no new gesture
         <button
           type="button"
@@ -575,7 +584,7 @@ function Ready({
           {busy ? t('release.approve.working') : t('release.approve.resend')}
         </button>
       )}
-      {kept === null && state === 'open' && count < REQUIRED_KEYS && unused.length > 0 && (
+      {kept === null && offered && count < REQUIRED_KEYS && unused.length > 0 && (
         <button
           type="button"
           className={PRIMARY}

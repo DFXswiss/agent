@@ -265,20 +265,26 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   await give.click();
   await expect(count).toHaveAttribute('data-count', '1', { timeout: 30_000 });
 
-  // (5) the trusted configuration becomes unsafe (a file writable by others): the hub trusts nothing and says so
+  // (5) the trusted configuration becomes unsafe (a file writable by others): the hub trusts nothing and says so; the
+  // page keeps the second key's signed approval and offers only to send it again
+  const secondGestures = await gestures(page, second!.credential_id);
   unsafeTrust(trustDir);
   await page.waitForTimeout(TRUST_RELOAD_MS);
   await give.click();
   await expect(notice).toHaveAttribute('data-reason', 'trust_unavailable', { timeout: 30_000 });
   await expect(notice).toContainText('cannot read the trusted configuration');
   await expect(count).toHaveAttribute('data-count', '1');
+  await expect(give).toHaveCount(0);
+  const resend = page.getByTestId('release.approve.resend');
+  await expect(resend).toHaveAttribute('data-credential', second!.credential_id);
 
-  // (6) the operator withdraws the first key: the second key's approval leaves the request open at 1/2, and the page
-  // shows the hub's reason under the count
+  // (6) the operator withdraws the first key: the kept approval of the second key, sent again with the same bytes and
+  // no new gesture, leaves the request open at 1/2, and the page shows the hub's reason under the count
   trust(trustDir, target, receiver.bareLine, [lineOf(second!)]);
   await page.waitForTimeout(TRUST_RELOAD_MS);
-  await give.click();
+  await resend.click();
   await expect(reason).toBeVisible({ timeout: 30_000 });
+  expect(await gestures(page, second!.credential_id)).toBe(secondGestures + 1);
   await expect(count).toHaveAttribute('data-count', '1');
   await expect(count).toHaveAttribute('data-state', 'open');
   const withdrawn = (await approvals()).find((item) => item.state === 'open' && item.approvals.length === 2)!;
