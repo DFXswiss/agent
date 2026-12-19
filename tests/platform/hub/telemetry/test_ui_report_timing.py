@@ -28,6 +28,7 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.platform.conftest import Platform
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.telemetry.test_routes import (
+    CROWD,
     EACH,
     REPORTERS,
     at_once,
@@ -141,3 +142,17 @@ def test_reports_of_a_day_at_once_within_100_ms(
     rows = at_once(hub)  # the first reports insert the day's rows, the others update them
     assert [row[2] for row in rows] == ["home", "monitoring", "task.chat"]
     _held(timer, caplog, "POST /v1/telemetry/ui at once", REPORTERS * EACH)
+
+
+def test_more_reports_at_once_than_slots_within_100_ms(
+    hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`CROWD` clients at once, more than the slots and as many as the hub's pool has connections: the reports beyond
+    the slots add to the slot of their process and wait for its holder, and every report holds the bound all the
+    same."""
+    assert seeded == SEEDED
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
+    timer = _timed(hub, monkeypatch)
+    rows = at_once(hub, CROWD)
+    assert [row[2] for row in rows] == ["home", "monitoring", "task.chat"]
+    _held(timer, caplog, f"POST /v1/telemetry/ui {CROWD} at once", CROWD * EACH)

@@ -1012,9 +1012,10 @@ At most once an hour, and only when it counted something, it sends
 
 The hub accepts at most 64 views and 8 KiB per report, clamps each view's values (`count` ≤ 100 000, `blocked_ms` ≤
 3 600 000, `max_bucket` ≤ 6), counts a view type it does not know (a newer client) as `other`, and adds the values to
-`hub.ui_health_slot` per UTC day, version, view type and one of 8 slots (`reports` counts the reports; reports at once
-take different slots and wait for no other report's commit, the read sums the slots and the rows the previous hub code
-kept in `hub.ui_health_daily`; hub migration `20261219013056_ui_health_slot`, ADR-1191).
+`hub.ui_health_slot` per UTC day, version, view type and one of 8 slots (`reports` counts the reports; up to 8 reports
+at once take different slots and wait for no other report's commit, a report beyond them waits for the holders of the
+slot of its process; the read sums the slots and the rows the previous hub code kept in `hub.ui_health_daily`; hub
+migration `20261219013056_ui_health_slot`, ADR-1191).
 Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; a report adds its

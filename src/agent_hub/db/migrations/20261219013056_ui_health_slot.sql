@@ -10,8 +10,8 @@
 -- `hub.ui_health_slot` holds the same counters in `SLOTS` (8) rows per day, version and view, told apart by `slot`.
 -- A report adds to the rows of the first slot whose transaction-scoped advisory lock it gets without waiting
 -- (`pg_try_advisory_xact_lock(0x75695F73, slot)`, `agent_hub.telemetry.store.UPSERT`), so up to 8 reports at once
--- never touch the same row; with all 8 taken it adds to the slot of its backend's process ID and waits for that one
--- holder only. Eight keep the read of 90 days within its bound when every slot of every day holds counters (16 took up
+-- never touch the same row; with all 8 taken it adds to the slot of its backend's process ID and waits for the
+-- reports that hold that slot's rows until their commits, as every report did before. Eight keep the read of 90 days within its bound when every slot of every day holds counters (16 took up
 -- to 69.7 ms on the work VM of the figures, too close to the bound for the slower runners of CI). The read sums the slots and the rows of `hub.ui_health_daily` (`store.rows`), so the counters and their
 -- answers stay the same; no row is moved or changed.
 --

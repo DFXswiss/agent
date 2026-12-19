@@ -11,11 +11,13 @@ reports that name the same views never deadlock.
 
 The counters of `(day, version, view)` are `SLOTS` rows, one per `slot` (migration `20261219013056_ui_health_slot`): a
 report adds to the rows of the first slot whose transaction-scoped advisory lock (`SLOT_LOCK`, the slot) it gets
-without waiting, so reports at once never touch the same row and none waits for another's commit. When one row of the
-day held them all, each report waited for the row locks of every report before it until that one's commit had
-flushed: eight clients at once took up to 215 ms per report on CI (run 50420114762, ADR-1191, M50). With every slot
-taken a report adds to the slot of its backend's process ID and waits for that holder only. No report waits for a
-lock of the whole day either (the advisory lock of a day held every report behind the slowest one: 502.8 ms in #1656).
+without waiting, so up to `SLOTS` reports at once never touch the same row and none of them waits for another's
+commit. When one row of the day held them all, each report waited for the row locks of every report before it until
+that one's commit had flushed: eight clients at once took up to 215 ms per report on CI (run 50420114762, ADR-1191,
+M50). With every slot taken - more than `SLOTS` reports at once - a report adds to the slot of its backend's process
+ID and waits for the reports that hold that slot's rows until their commits, as every report did before. No report
+waits for a lock of the whole day either (the advisory lock of a day held every report behind the slowest one: 502.8
+ms in #1656).
 
 The days are kept (rule E-66: the hub does not delete; the triggers `ui_health_daily_kept` and `ui_health_slot_kept`
 turn a delete into nothing). `rows` reads the counters of the last `days` days (today included) - the slots summed with

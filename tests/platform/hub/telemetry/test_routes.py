@@ -106,6 +106,10 @@ HELD_S = 5
 """How long `test_a_report_waits_for_no_lock_of_its_day` holds the former lock of the day while the report runs."""
 REPORTERS, EACH = 8, 10
 """Clients that report at once, and reports per client (`test_reports_of_a_day_at_once_lose_nothing`)."""
+CROWD = 10
+"""More clients at once than slots, as many as the hub's pool has connections (`agent_hub.db.pool.open_pool`): the
+reports beyond the slots add to the slot of their backend's process ID and wait there
+(`test_more_reports_at_once_than_slots_lose_nothing`)."""
 
 
 @pytest.fixture
@@ -144,27 +148,27 @@ def beside_the_former_lock(hub: HubHarness) -> None:
     assert statuses == [200]
 
 
-def at_once(hub: HubHarness) -> list[tuple[Any, ...]]:
-    """`REPORTERS` clients report the same views of one day at once, half of them naming the views in the reverse
+def at_once(hub: HubHarness, reporters: int = REPORTERS) -> list[tuple[Any, ...]]:
+    """`reporters` clients report the same views of one day at once, half of them naming the views in the reverse
     order: no report fails (no deadlock: the upsert takes the rows in the sorted order of the views) and every count
     is added; the rows of that day."""
     before = {row[2]: row for row in stored_today(hub)}
     views = {"home": (1, 300, 1), "task.chat": (2, 500, 2), "monitoring": (1, 250, 0)}
     backwards = dict(reversed(views.items()))
     statuses: list[int] = []
-    start = threading.Barrier(REPORTERS)
+    start = threading.Barrier(reporters)
 
     def reporter(index: int) -> None:
         body = report(**(views if index % 2 else backwards))
         start.wait()
         statuses.extend(send(hub, body).status_code for _ in range(EACH))
 
-    threads = [threading.Thread(target=reporter, args=(index,)) for index in range(REPORTERS)]
+    threads = [threading.Thread(target=reporter, args=(index,)) for index in range(reporters)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(60)
-    total = REPORTERS * EACH
+    total = reporters * EACH
     assert statuses == [200] * total
     after = {row[2]: row for row in stored_today(hub)}
 
@@ -192,6 +196,12 @@ def test_reports_of_a_day_at_once_lose_nothing(hub: HubHarness, unlimited: None)
     """ADR-1191: reports at once add every count and never deadlock (their time at a volume like production's:
     `test_ui_report_timing.py`)."""
     assert [row[2] for row in at_once(hub)] == ["home", "monitoring", "task.chat"]
+
+
+def test_more_reports_at_once_than_slots_lose_nothing(hub: HubHarness, unlimited: None) -> None:
+    """More reporters than slots: the reports beyond the slots add to the slot of their process and wait there, and
+    still every count is added without a deadlock (their time: `test_ui_report_timing.py`)."""
+    assert [row[2] for row in at_once(hub, CROWD)] == ["home", "monitoring", "task.chat"]
 
 
 def beside_an_open_report(hub: HubHarness) -> None:
