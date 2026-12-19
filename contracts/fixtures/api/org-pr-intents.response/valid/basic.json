@@ -1,0 +1,39 @@
+{
+  "intents": [
+    {
+      "id": "0193002d-0000-7000-8000-000000000092",
+      "repo": "dfxswiss/agent",
+      "number": 1754,
+      "head_sha": "8b53196c5b7d36048e5029980b5cff2f52675d2b",
+      "kind": "ready",
+      "mode": "live",
+      "detail": {},
+      "recorded_at": "2026-12-19T08:00:01.000Z",
+      "outcome": "done"
+    },
+    {
+      "id": "0193002d-0000-7000-8000-000000000093",
+      "repo": null,
+      "number": 1754,
+      "head_sha": "8b53196c5b7d36048e5029980b5cff2f52675d2b",
+      "kind": "status",
+      "mode": "shadow",
+      "detail": {
+        "description": "held:review_hold,stale"
+      },
+      "recorded_at": "2026-12-19T08:00:00.000Z",
+      "outcome": null
+    }
+  ],
+  "summary": {
+    "kinds": {
+      "ready": 1,
+      "status": 1
+    },
+    "modes": {
+      "live": 1,
+      "shadow": 1
+    }
+  },
+  "cut": true
+}

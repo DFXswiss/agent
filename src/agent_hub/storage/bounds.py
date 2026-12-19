@@ -538,6 +538,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
         ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
+        "access_pending": (
+            "latest",
+            "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
+            " made open again by the next change (models.pending, 20261218193348_access_pending)",
+        ),
         "merge_manager": (
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
@@ -622,6 +627,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
             " of the owner's decision of 2026-12-15 behind a signed anchor)",
+        ),
+        "audit_read_wait": (
+            "record",
+            "one per first read of a read-log key stored while the audit lock was held, appended to the chain later;"
+            " never deleted, chained_seq set once (ADR-063 section 3 amendment of 2026-12-18,"
+            " 20261218173012_audit_read_wait)",
         ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),

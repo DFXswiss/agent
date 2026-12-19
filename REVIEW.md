@@ -405,6 +405,19 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
+## Local agents and the hosted orchestrator are equal (E-91)
+
+This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
+Both have the same capabilities, scope, approval requirements and results, whatever program runs the local agent.
+Functions of the local computer that are no platform action are outside the rule (ADR-1750 section 2).
+Each of these is a defect of a change:
+
+- The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
+- The change makes the connection origin alone decide whether a platform action is granted or denied.
+- The change adds a manual step or a delegation that only one side needs for the same action.
+- The change closes a gap by dropping or weakening a personal confirmation or a hardware-backed proof on either side, instead of requiring the same one of both.
+- The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.

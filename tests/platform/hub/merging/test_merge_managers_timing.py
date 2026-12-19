@@ -20,9 +20,10 @@ dense target (alone, with the group `org` and with the leaf `org.merge_freeze`),
 member clause of `list_audit` (the organization's target, the merge request's target with `wg`, and the group behind
 the deep cursor), and the largest cursor `decode_before` admits (`query.SEQ_MAX`, alone and with the leaf). For each
 the test asserts `EXPLAIN EXECUTE` of the real statement with its real parameters, as a forced custom and as a forced
-generic plan: the window reads `audit_org_target_newest` (or `audit_org_target_action_newest` for a leaf action) and
-never `audit_pkey` - first with no column statistics of the seeded audit (no ANALYZE, autovacuum held, as after a
-restore or an upgrade), then analyzed; the statements are timed in both states. Calls: the same combinations as an
+generic plan: both scans of `hub.audit` (the page and the window's size behind it, #1755) read
+`audit_org_target_newest` (or `audit_org_target_action_newest` for a leaf action), no other node reads the table, and
+no plan names `audit_pkey` - first with no column statistics of the seeded audit (no ANALYZE, autovacuum held, as after
+a restore or an upgrade), then analyzed; the statements are timed in both states. Calls: the same combinations as an
 admin, two as a member, and the next pages (`before` the deep cursor) as an admin (alone, group, leaf) and as a member
 (group). With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test also measures the base's statement of the same lists (before
 Review 2 of #1687: `target` as a plain filter, ordered by `seq DESC`, over `audit_org_target`, which it builds for
@@ -395,6 +396,42 @@ def plans(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> dict[
     return found
 
 
+_AUDIT_SCAN = re.compile(r"\bon audit\b(?: \w+)?(?:\s+\(|\s*$)")
+"""A line of a text plan that scans `hub.audit` (`Seq Scan on audit`, `Bitmap Heap Scan on audit`, `Index Scan using
+... on audit`, also with the alias `audit_1` EXPLAIN gives a second reference), never `... on audit_org_target_newest`.
+"""
+
+
+def audit_scan_lines(plan: str) -> list[str]:
+    """Every line of the text plan `plan` that scans `hub.audit`, whatever the node (`_AUDIT_SCAN`)."""
+    return [line for line in plan.splitlines() if _AUDIT_SCAN.search(line)]
+
+
+def _uses(line: str, index: str) -> bool:
+    """Whether the scan of `hub.audit` on `line` is an index scan through `index` itself (no bitmap, no other index)."""
+    return re.search(rf"Index (?:Only )?Scan(?: Backward)? using {re.escape(index)} on audit\b", line) is not None
+
+
+def test_audit_scan_lines_name_every_scan_of_the_audit() -> None:
+    """`audit_scan_lines` and `_uses` find each node that reads `hub.audit` and accept only the named index."""
+    plan = "\n".join(
+        (
+            "Append  (cost=1.00..2.00 rows=1 width=8)",
+            "  ->  Index Scan using audit_org_target_newest on audit  (cost=0.56..8.58 rows=1 width=8)",
+            "        Index Cond: ((org_id = $1) AND (target_id = $2))",
+            "  ->  Bitmap Heap Scan on audit audit_1  (cost=4.18..12.64 rows=4 width=8)",
+            "        ->  Bitmap Index Scan on audit_org_target_newest  (cost=0.00..4.18 rows=4 width=0)",
+            "  ->  Index Scan using audit_pkey on audit audit_2  (cost=0.56..8.58 rows=1 width=8)",
+            "  ->  Seq Scan on audit audit_3  (cost=0.00..1.00 rows=1 width=8)",
+            "  ->  CTE Scan on page  (cost=0.00..0.02 rows=1 width=8)",
+        )
+    )
+    scans = audit_scan_lines(plan)
+    assert len(scans) == 4, scans
+    assert [_uses(line, "audit_org_target_newest") for line in scans] == [True, False, False, False]
+    assert not _uses(scans[0], "audit_org_target_action_newest")
+
+
 def executions(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> dict[str, tuple[float, float]]:
     """Per statement, on a new connection: the slowest of its `FIRST` first executions and of the `WARM` ones after
     them, in seconds (ADR-1191: every single one)."""
@@ -477,7 +514,7 @@ def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, de
         scans = _audit_scans(plan["Plan"])
         assert {index for index, _rows, _loops in scans} == {"audit_org_target_newest"}, (name, plan)
         assert "audit_pkey" not in json.dumps(plan), (name, plan)
-        assert len(scans) == 2, (name, plan)  # noqa: PLR2004
+        assert len(scans) == 2, (name, plan)
         page, stats = scans  # the page's scan, then the window's size behind it (`target_window_statement`)
         if name == "scattered target":  # a full page: limit + 1 rows of the target, the window's size never read
             assert page[1:] == (201, 1), (name, scans)
@@ -510,13 +547,20 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
         return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
 
     def assert_plans(state: str) -> None:
+        leaves = 0
         for name, modes in plans(connect, windows).items():
             raw = all_cases[name][0]
             leaf = "action" in raw and query._leaf(raw["action"])
+            leaves += leaf
             index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
             for mode, plan in modes.items():
-                assert f"using {index} on audit" in plan, (state, name, mode, plan)
+                scans = audit_scan_lines(plan)
+                # the page's scan and the window's size behind it (#1755): both, and each through the window's index
+                assert len(scans) == 2, (state, name, mode, plan)
+                assert all(_uses(line, index) for line in scans), (state, name, mode, plan)
                 assert "audit_pkey" not in plan, (state, name, mode, plan)
+        # the leaf's own index is asserted too: at least its first pages, behind the deep and behind the largest cursor
+        assert leaves >= 4, leaves
 
     print("audit rows", audit_rows())
     # no column statistics of the seeded audit, as after a restore or an upgrade (Review 2 of #1709)

@@ -33,6 +33,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -258,14 +259,17 @@ def _ok(response: Any) -> None:
     assert response.status_code == 200, response.text
 
 
-def _estate(desk: Desk) -> tuple[str, str]:
-    """The volume of the module docstring; a task whose main session rests on the scene's device, and its ID."""
+def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str]:
+    """The volume of the module docstring; a task whose main session rests on the scene's device, and its ID. The bulk
+    rows go through the test's own owner connection: they are the test's SQL, no statement of the hub, so they never
+    run on the hub's timed pool (tests/platform/hub/statement_budget.py)."""
     desk.online(desk.scene.device)
     desk.online(desk.scene.other_device)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle")
     values: dict[str, Any] = {"device": desk.scene.device.id, "task": task, "session": session, "now": desk.hub.clock()}
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    connection = owner
+    with connection.transaction():
         connection.execute(_DEVICES, {**values, "count": DEVICES})
         connection.execute(_PRESENCE, values)
         tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
@@ -280,11 +284,15 @@ def _estate(desk: Desk) -> tuple[str, str]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
-    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
-    task, _session = _estate(desk)
+    task, _session = _estate(desk, owner)
     grant_operator(desk, fleet, scene.writer)
     device, executor = UUID(scene.device.id), UUID(scene.other_device.id)
     desk.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", central.HANDOVER, device)

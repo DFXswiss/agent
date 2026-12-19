@@ -697,7 +697,7 @@ def test_an_older_guest_sees_a_later_part_as_truncated(store_dsn: str) -> None:
             for op_type, result in (("github.get_pull_request", last), ("github.get_issue", tail)):
                 stored = {"operation_id": "o", "status": "succeeded", "result": result}
                 seen = (await guest_features.answer_for(env.pool, OLD_VM, stored, op_type))["result"]
-                assert (seen["truncated"], guest_features.BODY_FIELDS & set(seen)) == (True, set())
+                assert (seen["truncated"], guest_features.BODY_FIELDS & set(seen)) == (True, frozenset())
                 assert SCHEMAS.errors(f"ops/{op_type}.result.json", seen) == []
             # a part from the start that reaches the end is the whole text: not truncated for an older guest either
             whole = {"operation_id": "o", "status": "succeeded", "result": {"body_offset": 0, "body_next_offset": None}}

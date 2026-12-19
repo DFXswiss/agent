@@ -353,7 +353,38 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     `rows` are checked before the kept rows are taken, so a row that breaks the form leaves them kept."""
     own = [_prepared(row) for row in rows]
     early = _take_held(connection)
-    stored_rows = [*early, *own]
+    found = _append(connection, [*early, *own], wait=True)
+    assert found is not None  # a waiting append always gets the lock
+    return found[len(early) :]
+
+
+def prepare(row: AuditRow) -> AuditRow:
+    """`row` as `append_audits` stores it, checked: the acting agent of this context filled in where it names none and
+    `at` in milliseconds. For a row stored now and appended later, in another context
+    (`agent_hub.audit.readwait`)."""
+    return _prepared(row)
+
+
+def try_append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit] | None:
+    """`append_audits` without waiting for the audit lock: None, with nothing appended, while another transaction holds
+    it (`pg_try_advisory_xact_lock`; a transaction that holds it already gets it again). Used where the caller has a
+    durable way to store the rows that does not wait (the read log, `agent_hub.audit.readwait`), so no request waits
+    for a writer of the chain (ADR-1191). Not inside a `held` block: its kept rows would need the lock."""
+    found = _HELD.get()
+    if found is not None and found[0] is connection and found[1]:
+        raise RuntimeError("try_append_audits inside a held block with kept rows")
+    return _append(connection, [_prepared(row) for row in rows], wait=False)
+
+
+_LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
+_LOCK_TRYING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_try_advisory_xact_lock(%s)"
+
+
+def _append(
+    connection: psycopg.Connection[Any], stored_rows: Sequence[AuditRow], *, wait: bool
+) -> list[StoredAudit] | None:
+    """Append prepared rows under the audit lock (`append_audits`); without `wait` None when the lock is held by
+    another transaction (`try_append_audits`)."""
     if not stored_rows:
         return []
     found: list[StoredAudit] = []
@@ -361,16 +392,16 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
     inside = connection.info.transaction_status != TransactionStatus.IDLE
     with nullcontext() if inside else connection.transaction():
         # both statements go out before either answer is read: the server runs them in order, so the head is read
-        # after the lock is held, and in a pipeline (`agent_hub.tasks.completion.report`) that is one wait, not two
-        locking = connection.execute(
-            "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)",
-            (AUDIT_LOCK,),
-        )
+        # after the lock is held, and in a pipeline (`agent_hub.tasks.completion.report`) that is one wait, not two;
+        # without `wait` a head read while another transaction holds the lock is read and dropped
+        locking = connection.execute(_LOCK_WAITING if wait else _LOCK_TRYING, (AUDIT_LOCK,))
         reading = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
         locked = cast(tuple[Any, ...], locking.fetchone())
         if locked[0] != "read committed":
             raise AuditIsolationError("append_audit needs READ COMMITTED")
         head = reading.fetchone()
+        if not wait and locked[1] is not True:
+            return None
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
         for stored_row in stored_rows:
             seq += 1
@@ -381,7 +412,7 @@ def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow])
         connection.execute(_INSERT, tuple(list(column) for column in zip(*values, strict=True)))
     for stored in found:
         note(stored.seq, stored.hash, stored.row.result)
-    return found[len(early) :]
+    return found
 
 
 _TYPES = (

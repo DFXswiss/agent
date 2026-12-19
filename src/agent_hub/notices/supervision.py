@@ -11,7 +11,10 @@
 - `outcome`: `delivered` appends the `delivered` row once (`agent_hub.supervision.store.delivered`), also after the
   hub escalated that wake (E-66: the report is kept, and the decision, the attention record and the list never take
   a `delivered` row for the task's newest row); `held` and `refused` change nothing - the wake stays listed until the
-  hub escalates it (`undelivered`). A wake that is not one of the session's on the device is `404 not_found`. The
+  hub escalates it (`undelivered`). A wake that is not one of the session's on the device is `404 not_found`. A
+  repeated `delivered` is answered from a read without the task's row lock: an outcome that changes nothing writes
+  nothing, so its commit waits for no flush of the write-ahead log (ADR-1191). Only the first `delivered` takes the
+  task's row and reads the delivery again under it, so a second report that raced it waits and then finds it. The
   task row and the global audit lock of the write are each waited for at most `LOCK_WAIT_MS` (ADR-1191); a held lock
   answers `503` with `Retry-After`, nothing is written, and the device reports again.
 """
@@ -116,6 +119,9 @@ def outcome(
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
+    if store.was_delivered(connection, key):
+        unchanged()  # a repeated report, answered from a read without the task's row lock
+        return {"state": "delivered"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
     try:  # the whole write: the audit row of `store.delivered` waits for the global audit lock as well
         task = cast(TaskRow, lock_task(connection, row[8]))
