@@ -33,7 +33,6 @@ from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - the read
 )
 
 INSTALLATION = 77
-SCOPE = ("DFXswiss/Invented-Core", "DFXswiss/invented-docs")
 
 
 class OneAppGitHub:
@@ -53,7 +52,7 @@ class OneAppGitHub:
                 json={
                     "id": INSTALLATION,
                     "app_id": 6080269,
-                    "account": {"login": "DFXswiss", "type": "Organization"},
+                    "account": {"id": 3003, "login": "DFXswiss", "type": "Organization"},
                     "target_type": "Organization",
                     "suspended_at": None,
                     "permissions": FULL,
@@ -87,7 +86,7 @@ def test_the_reader_feeds_core_repo_and_core_pull_through_the_one_app(
     provider = DfxAppProvider(
         DfxAppCredentials(INSTALLATION, key),
         identity_file.load(),
-        repos=SCOPE,
+        binding=lambda org, app: (org, app) == (ORG, 6080269),  # the organization holds the App
         tenant=ORG,
         origin=PRD,
         transport=httpx.MockTransport(github.handle),
@@ -107,5 +106,5 @@ def test_the_reader_feeds_core_repo_and_core_pull_through_the_one_app(
     assert scene.operations() == ["reconcile", "pull", "pull", "pull"]
     wanted = dict(identity_file.load().operations["pulls.read"].permissions)
     assert github.mints
-    assert all(mint == {"repositories": ["Invented-Core"], "permissions": wanted} for mint in github.mints)
+    assert all(mint == {"repositories": ["invented-core"], "permissions": wanted} for mint in github.mints)
     assert "write" not in wanted.values()

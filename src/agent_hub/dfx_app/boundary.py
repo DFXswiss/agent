@@ -1,24 +1,30 @@
-"""Real DFX access only on the production hub (ADR-1759 section 0, the owner's rule of 2026-12-19).
+"""The containment of real credentials outside the production hub (ADR-1759 section 0, the owner's rules of
+2026-12-19 and their corrections).
 
-DEV and STG are development environments: they have no real access to DFX repositories at all - no read, sync, clone,
-build, status, CI, approval or write - and neither has a local hub. The real App "DFX Agent" (6080269) and every other
-real DFX credential belong to the production hub alone; non-production hubs work with isolated synthetic fixtures only.
+This is no authorization decision. Which organization the App acts for and which repositories it reaches is decided by
+the organization: its company record that holds the App (`binding`), its installation and the repositories it selected
+there, checked in the trusted hub for every token (`provider`). This module only keeps a fail-closed protection in
+place until the isolation of DEV and STG is verified: DEV and STG never receive real DFX access or real credentials,
+they are isolated through their own organization configuration, their own identities and authorized test fixtures, and
+a configuration mistake must not reach a real repository meanwhile. It never stops a hub or a feature: a DEV, STG or
+local hub starts with every feature as before and only leaves the settings of real credentials unread, so its GitHub
+paths stay fail-closed or work on isolated synthetic fixtures. Lifting or narrowing it is a reviewed change of its own
+once the isolation is verified, coordinated with the feature switches.
 
-- `production(origin)`: the hub is the production hub only when its public origin is exactly `production_origin` of
-  `dfx_app.json` (`https://agent.dfx.swiss`) and the environment the hub derives from it (`features.environment_of`)
-  is `prd`. Both must hold: `environment_of` names every host it does not know `prd`, so an unknown or mistyped host
-  never counts as production here.
-- `require(environ, origin)`: the hub's start (`agent_hub.config.load_config`) refuses every setting of real DFX access
-  (`REAL_ACCESS`: the one App's settings, its secrets socket and the reader App's `AGENT_HUB_GITHUB_APP_*`) on any
-  other hub, before any of them is parsed, so no key or socket is read there and there is no fallback to the reader
-  App outside production. The message names the setting and the rule, never a value.
-- The provider refuses to exist outside production as well (`provider.DfxAppProvider`, `environment_refused`), a second
-  guard for a provider built without the start's check.
+- `production(origin)`: the hub counts as the production hub only when its public origin is exactly
+  `PRODUCTION_ORIGIN` and the environment the hub derives from it (`features.environment_of`) is `prd`. Both must hold:
+  `environment_of` names every host it does not know `prd`, so an unknown or mistyped host never counts here.
+- `ignored(environ, origin)`: the names of the settings of real credentials (`REAL_ACCESS`: the one App's settings, its
+  secrets socket and the reader App's `AGENT_HUB_GITHUB_APP_*`) set on another hub. The hub's start
+  (`agent_hub.config.load_config`) never reads or parses them there - so no key or socket is read and there is no
+  fallback to the reader App - and names them once (`start_line`), never a value.
+- The socket is not read outside the production hub (`shared.build`, `environment_refused`), and the provider refuses
+  to exist there as well (`provider.DfxAppProvider`), second guards for a build without the start's check.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from agent_hub import features
 from agent_hub.config import (
@@ -28,10 +34,10 @@ from agent_hub.config import (
     GITHUB_APP_ID,
     GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY,
-    ConfigError,
 )
-from agent_hub.dfx_app import identity as identity_file
 
+PRODUCTION_ORIGIN = "https://agent.dfx.swiss"
+"""The public origin of the production hub, the only hub that reads real credentials while the containment holds."""
 REAL_ACCESS = (
     DFX_APP_INSTALLATION_ID,
     DFX_APP_KEY,
@@ -40,21 +46,26 @@ REAL_ACCESS = (
     GITHUB_APP_INSTALLATION_ID,
     GITHUB_APP_KEY,
 )
-"""The settings that would give a hub real access to DFX repositories."""
+"""The settings of real credentials: left unread outside the production hub."""
 
 
-def production(origin: str, found: identity_file.Identity | None = None) -> bool:
+def production(origin: str) -> bool:
     """Whether the hub with public origin `origin` is the production hub (module docstring)."""
-    pinned = (found or identity_file.load()).production_origin
-    return bool(pinned) and origin == pinned and features.environment_of(origin) == "prd"
+    return origin == PRODUCTION_ORIGIN and features.environment_of(origin) == "prd"
 
 
-def require(environ: Mapping[str, str], origin: str) -> None:
-    """Refuse the hub's start when a setting of real DFX access is set on a hub that is not the production hub."""
-    named = [name for name in REAL_ACCESS if environ.get(name)]
-    if named and not production(origin):
-        pinned = identity_file.load().production_origin
-        raise ConfigError(
-            f"{named[0]} must not be set: only the production hub {pinned} holds real DFX access;"
-            " DEV, STG and local hubs use synthetic fixtures only"
-        )
+def ignored(environ: Mapping[str, str], origin: str) -> tuple[str, ...]:
+    """The names of the settings of real credentials set on a hub that is not the production hub; empty on the
+    production hub, where they are read as usual (module docstring). Their values are never looked at."""
+    if production(origin):
+        return ()
+    return tuple(name for name in REAL_ACCESS if environ.get(name))
+
+
+def start_line(origin: str, names: Iterable[str]) -> str | None:
+    """The one line of the hub's start on a hub that is not the production hub (`agent_hub.cli`): that real
+    credentials are contained and the names of the settings left unread, never a value; None on the production hub."""
+    if production(origin):
+        return None
+    listed = ",".join(sorted(names)) or "none"
+    return f"agent-hub: dfx_app.disabled reason=not_production ignored={listed}"

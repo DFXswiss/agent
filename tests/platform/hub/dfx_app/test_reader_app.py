@@ -119,12 +119,12 @@ def test_the_readers_rules_hold(app: ReaderApp, github: GitHub) -> None:
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda app: app.graphql(QUERY, {"owner": "DFXswiss", "name": "not-core"}), "dfx_app repo_outside_scope"),
-        (lambda app: app.rest("/repos/someone/else/pulls"), "dfx_app repo_outside_scope"),
+        (lambda app: app.graphql(QUERY, {"owner": "DFXswiss", "name": "not-selected"}), "dfx_app not_granted"),
+        (lambda app: app.rest("/repos/someone/else/pulls"), "dfx_app repo_outside_account"),
         (lambda app: app.rest("/orgs/DFXswiss/repos"), "dfx_app path_refused"),
     ],
 )
-def test_a_read_outside_the_core_repositories_is_refused_before_any_request(
+def test_a_read_outside_the_organizations_installation_is_refused_without_a_repository_request(
     app: ReaderApp, github: GitHub, call: object, message: str
 ) -> None:
     with pytest.raises(GitHubAppError) as raised:

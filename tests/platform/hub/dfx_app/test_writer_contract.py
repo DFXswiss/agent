@@ -78,6 +78,6 @@ def test_every_refusal_reaches_the_executor_as_the_writers_error(
 def test_a_repository_outside_the_scope_is_the_writers_error_too(made: DfxAppProvider, github: GitHub) -> None:
     writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
     with pytest.raises(WriterError) as raised:
-        writer.merged_at(_request("DFXswiss/not-a-core-repository"))
-    assert raised.value.code == "token_repo_outside_scope"
+        writer.merged_at(_request("someone-else/agent"))
+    assert raised.value.code == "token_repo_outside_account"
     assert not github.requests()

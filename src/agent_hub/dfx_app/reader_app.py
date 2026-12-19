@@ -4,13 +4,15 @@
 App 6080269 (`AGENT_HUB_DFX_APP_*`): it answers exactly what the reader App's client (`pulls.github_app.GitHubApp`)
 answers - `guard`, `status`, `graphql` and `rest` - so the reader, the facts of auto-merge, the coordinator's carry and
 scope, the glance and the central builds read through it unchanged. Every read goes through the provider's role
-`reader` and its one operation `pulls.read`: a token per core repository with metadata, contents, pull requests,
+`reader` and its one operation `pulls.read`: a token per repository with metadata, contents, pull requests,
 checks, statuses and actions at read, nothing else.
 
 - The repository of a read is named by the read itself: a GraphQL query by its variables `owner` and `name` (every
-  query of the reader has them), a REST read by its path `/repos/{owner}/{name}/...`. A read without one, or of a
-  repository outside the eight core repositories, is refused before any request (`forbidden`, with the provider's code
-  as GitHub's message, which the reader records on the repository as it records every refused read).
+  query of the reader has them), a REST read by its path `/repos/{owner}/{name}/...`. A read without one or of a
+  repository outside the installation's account is refused before any request, and one of a repository the
+  organization did not select for its installation by GitHub's token exchange (`forbidden`, with the provider's code
+  as GitHub's message, which the reader records on the repository as it records every refused read). Which
+  repositories the reader reads is its inventory (`core_repos.json`); which it may read is the organization's decision.
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App.
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers; `keep` false keeps
   nothing, E-67); GraphQL keeps the reader's rules (`rateLimit` asked, never `markPullRequestReadyForReview`) and the
