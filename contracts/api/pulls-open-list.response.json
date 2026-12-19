@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-list.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/open-list response",
+  "description": "ADR-1516 section 5: one page of the open pull requests of one repository of the organization's setting, exactly the rows its count of GET /v1/orgs/{org}/pulls/open-counts counts (drafts, every author and base, release pull requests, with or without a task, also the ones the caller ignores), newest number first, at most 50. repo is the entry as the setting holds it; open is that count, null while no current read holds it, and then pulls is empty. Each pull request carries GitHub's facts only and whether the caller ignores it; no task, workgroup or review. more says a further page exists, next is the number to pass as after for it.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "open": {
+      "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
+    },
+    "pulls": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string", "maxLength": 300 },
+          "author": { "anyOf": [{ "type": "string", "maxLength": 100 }, { "type": "null" }] },
+          "draft": { "type": "boolean" },
+          "base": { "anyOf": [{ "type": "string", "maxLength": 255 }, { "type": "null" }] },
+          "release": { "type": "boolean" },
+          "created_at": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+          "updated_at": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+          "ignored": { "type": "boolean" }
+        },
+        "required": ["number", "title", "author", "draft", "base", "release", "created_at", "updated_at", "ignored"],
+        "additionalProperties": false
+      }
+    },
+    "more": { "type": "boolean" },
+    "next": {
+      "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+    }
+  },
+  "required": ["repo", "open", "pulls", "more", "next"],
+  "additionalProperties": false
+}

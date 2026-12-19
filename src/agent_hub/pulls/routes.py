@@ -11,12 +11,14 @@
 | `POST /v1/orgs/{org}/pulls/ignores` | `org:member`: audit `pull_ignore.add` |
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
+| `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
 
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
-organization holds them. The `PUT` of the setting writes the reader's list of the core organization in the same
+organization holds them; `open-list` answers one page of exactly those pull requests of one repository of the setting
+(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). The `PUT` of the setting writes the reader's list of the core organization in the same
 transaction (`agent_hub.pulls.sync.sync_in`) and sends the frame `pulls` after the commit, so the page and the reader
 follow the setting without a deploy.
 
@@ -293,6 +295,26 @@ async def get_open_counts(context: Context, principal: CurrentPrincipal, org: st
         org,
         "open_counts",
         lambda connection, org_id, _user: overview.counts(connection, org_id, now),
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list"
+)
+async def get_open_list(
+    context: Context, principal: CurrentPrincipal, org: str, *, repo: str | None = None, after: str | None = None
+) -> dict[str, Any]:
+    if repo is None or REPO_RE.fullmatch(repo) is None:
+        raise _invalid("repo")
+    if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
+        raise _invalid("after")
+    now, name, page_after = context.clock(), repo.lower(), None if after is None else int(after)
+    return await _read(
+        context,
+        principal,
+        org,
+        "open_list",
+        lambda connection, org_id, user: overview.open_list(connection, org_id, user, name, page_after, now),
     )
 
 

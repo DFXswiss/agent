@@ -20,6 +20,16 @@
   #1560): `total`, the sum of the counts that are not null (null while no repository has one, never a false zero), and
   `uncounted`, the number of repositories whose count is null. The page computes neither (E-58).
 
+- `open_list(connection, org, user, name, after, now)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the
+  organization, owner decision of 2026-12-19 on the one entry "Pull Requests"), one statement: the open pull requests
+  of one repository of the setting, exactly the rows its count of `counts` counts (the same rows, the same condition of
+  a current read), newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
+  page before. The repository must be an entry of the setting (any case), else `404 not_found`: the read is scoped to
+  the setting and never names a repository of the organization the setting does not name. Each row holds GitHub's facts
+  only - number, title, author, draft, base, release, created and updated time - and whether the caller ignores it; no
+  task, workgroup or review, so the read widens neither the access to a workgroup nor to coordination. While its count
+  is null the read answers `open` null and no row, never a row that looks current and is not.
+
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
 """
@@ -38,6 +48,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.pulls.ignores import IGNORED
 
 Connection = psycopg.Connection[Any]
 AUDIT = "org.pull_overview"
@@ -59,6 +70,31 @@ COUNTS: LiteralString = (
 """The counts of the page (module docstring): the setting's names in order, each with the open pull requests of the
 organization's listed row of that name (the unique index `core_repo_listed_name`, the partial index of the open pull
 requests of a repository)."""
+
+OPEN_LIST_MAX = 50
+"""The rows of one page of `open_list`."""
+AFTER_NONE = 2**31
+"""`after` of the first page: above every number a pull request can have (`agent_hub.pulls.routes.NUMBER_MAX`)."""
+
+OPEN_LIST: LiteralString = (
+    "SELECT s.name, c.current,"
+    " CASE WHEN c.current THEN (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END,"
+    " CASE WHEN c.current THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('number', x.number, 'title', x.title,"
+    " 'author', x.author, 'draft', x.draft, 'base', x.base, 'release', x.release, 'created_at', x.created_at,"
+    " 'updated_at', x.updated_at, 'ignored', x.ignored) ORDER BY x.number DESC), '[]'::jsonb)"
+    " FROM (SELECT p.number, p.title, p.author, p.draft, p.base, p.release, p.created_at, p.updated_at, "
+    + IGNORED
+    + " AS ignored FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open' AND p.number < %(after)s"
+    " ORDER BY p.number DESC LIMIT %(limit)s) x) END"
+    " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+    " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
+    " CROSS JOIN LATERAL (SELECT r.id IS NOT NULL AND r.read_at IS NOT NULL AND r.read_error IS NULL"
+    " AND r.read_failure IS NULL AND r.read_at >= %(now)s - make_interval(secs => %(stale)s) AS current) c"
+    " WHERE o.org_id = %(org)s AND lower(s.name) = %(name)s"
+)
+"""One repository of the setting (module docstring): its name as the setting holds it, whether its count is current
+(the negation of the condition of `COUNTS` that makes a count null), the count, and one page of its open pull
+requests by the unique index `(repo_id, number)` or the partial index of the open ones."""
 
 
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:
@@ -130,3 +166,49 @@ def counts(connection: Connection, org_id: UUID, now: datetime) -> dict[str, Any
     repos = [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]
     counted = [repo["open"] for repo in repos if repo["open"] is not None]
     return {"repos": repos, "total": sum(counted) if counted else None, "uncounted": len(repos) - len(counted)}
+
+
+def _json_time(value: str | None) -> str | None:
+    """A time as `jsonb_build_object` writes a `timestamptz`, in the format of the API."""
+    return None if value is None else format_time(datetime.fromisoformat(value))
+
+
+def open_list(
+    connection: Connection, org_id: UUID, user: UUID, name: str, after: int | None, now: datetime
+) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/pulls/open-list` (module docstring) for the repository `name` (`owner/name`
+    in lower case) at the hub's time `now`; `not_found` when the setting does not name it."""
+    row = connection.execute(
+        OPEN_LIST,
+        {
+            "org": org_id,
+            "user": user,
+            "name": name,
+            "after": AFTER_NONE if after is None else after,
+            "limit": OPEN_LIST_MAX + 1,
+            "stale": STALE_SECONDS,
+            "now": now,
+        },
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    repo, current, count, items = row
+    if not current:
+        return {"repo": repo, "open": None, "pulls": [], "more": False, "next": None}
+    page = [
+        {
+            **item,
+            "number": int(item["number"]),
+            "created_at": _json_time(item["created_at"]),
+            "updated_at": _json_time(item["updated_at"]),
+        }
+        for item in items[:OPEN_LIST_MAX]
+    ]
+    more = len(items) > OPEN_LIST_MAX
+    return {
+        "repo": repo,
+        "open": int(count),
+        "pulls": page,
+        "more": more,
+        "next": page[-1]["number"] if more else None,
+    }
