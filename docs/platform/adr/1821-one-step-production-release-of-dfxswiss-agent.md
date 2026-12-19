@@ -15,19 +15,14 @@ Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call
 
 ## Context
 
-The owner's order of 2026-12-19, in its core sentences:
+The owner's mandate of 2026-12-19, for DFXswiss/agent only: two personal passkey approvals on the release pull request, followed by the hub's direct merge and the automatic deployment of exactly that release, in one flow.
+It narrowly changes the earlier rule that only a person merges into `main` and releases production by hand; nothing else changes.
 
-> Two explicit human passkey approvals on agent.dfx.swiss BEFORE merge of the same-repo staging -> main release PR then the Hub merges immediately through its existing DFX Agent App writer and the target can automatically deploy that exact release without any post-merge approval.
+The implementation keeps to these constraints of the task:
 
-> This is the owner's new narrow change to the old human-only main merge and manual PRD rule.
-> Nothing else changes, including DEV/STG, other projects, session denials and other merge conditions.
-
-The owner's further constraints of the same day:
-
-> The owner wants to approve a PR, no separate key administration.
-
-> Treat 2/2 as that single order; guard the ordinary main request route and executor from any missing, stale or single proof.
-> Do not enable an ungated release by merely assigning an ordinary grant.
+- one action on the pull request and no separate key administration;
+- the 2/2 is the single merge order, and the ordinary route and the executor refuse every missing, stale or single proof;
+- a grant alone never releases.
 
 What existed before:
 
@@ -76,7 +71,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 - `pull` is the positive decimal number of the pull request without leading zeros.
 - `base` is the head of `main`, which is the deployed commit, and the merge's first parent; `head` is the head of `staging` and the merge's second parent; `tree` is the tree of the merge of exactly these two (`git merge-tree --write-tree`).
-- The target's device writes the request, never the hub (owner's decision D-2 of 2026-12-19): it reads both branches into its mirror, computes the tree itself, reads the number of the one open pull request `staging` -> `main` with exactly this head read-only from GitHub, signs the text in the namespace `dfx-deploy-proposal` and seals it as a proposal of ADR-849's mailbox (DFXServer/server #4175).
+- The target's device writes the request, never the hub (D-2, the device protocol per ADR-849 and DFXServer/server#4175): it reads both branches into its mirror, computes the tree, reads the number of the one open pull request `staging` -> `main` with exactly this head read-only from GitHub, signs the text in the namespace `dfx-deploy-proposal` and seals it as a proposal of ADR-849's mailbox.
 - The hub, the mailbox and the device API stay those of ADR-849 sections 3 and 4; this text is a second kind of proposal text, for the target `agent-core/agent-hub` only.
 - Object IDs are 40 lower-case hex characters, times `YYYY-MM-DDTHH:MM:SSZ` in UTC, `not-after` lies after `issued` and at most 24 hours after it, and `nonce` is 32 lower-case hex characters from a secure random source.
 - There is no rollback and no mutable field: everything a merge or a deploy depends on is in the signed text.
@@ -116,7 +111,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 ### 7. GitHub's protections stay intact
 
 - The ruleset of `main` (21100936) requires a merge commit and one approving GitHub review; the executor merges with a merge commit, and GitHub refuses the write while the review is missing.
-- Owner's decision D-1 of 2026-12-19: every existing GitHub approval and every ruleset stays in live operation as it is.
+- Implementation choice D-1: every existing GitHub approval and every ruleset stays in live operation as it is.
 - A qualifying approving review of a person with write access on the current head is respected; on such a ready pull request the second approval is the final action, and the person presses nothing else.
 - While the review or another protection is missing, the page says so; the executor's assessment refuses the merge as ADR-1660 section 5 says (`approvals_missing`), and nothing is written.
 - The platform never bypasses a ruleset, never submits a review of its own, never uses a personal token and never changes a live rule.
@@ -130,18 +125,18 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - `repository`, `environment`, `target` and `branch` are its own mapping;
   - `M` is fetched from `main` itself, its parents are exactly `[base, head]` in this order and its tree is exactly `tree`; never the branch tip, never the staging commit;
   - the nonce was never seen before.
-- Only `M` goes to the gated hook `DFX_GATE_COMMIT` of the target's gate (DFXServer/server #98, `DFX_GATE_KIND=release-merge`); a later head of `main` or a merge commit that does not match never deploys.
+- Only `M` goes to the gated hook `DFX_GATE_COMMIT` of the target's gate (DFXServer/dfxstuff #98, `DFX_GATE_KIND=release-merge`); a later head of `main` or a merge commit that does not match never deploys.
 
 ### 9. Facts in the background
 
 - A hub job reads, for an open release pull request of DFXswiss/agent only, GitHub's computed merge of the pull request (its commit, parents and tree) and the head of `main` with the App's read token, and keeps them with the pull request's facts.
 - Every route reads only the hub's own records, so each request and statement stays within 100 ms; a missing or stale fact refuses the action, never waits for GitHub.
 
-## Decisions of the owner (2026-12-19)
+## Settled points
 
-- **D-1:** every existing GitHub approval and ruleset stays in live operation (section 7).
-- **D-2:** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
-- **D-3:** which approval keys the target's allowlist holds is operational enrollment by the operators, no blocker of this decision; with two keys enrolled through the platform, ADR-849 section 2's enrollment residual applies.
+- **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).
+- **D-2 (device protocol per ADR-849 and DFXServer/server#4175):** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
+- **D-3 (operational enrollment):** which approval keys the target's allowlist holds is the operators' enrollment, no blocker of this decision; with two keys enrolled through the platform, ADR-849 section 2's enrollment residual applies.
 - Until an operator confirmed it, the platform calls an approval key registered, never ready.
 
 ## Consequences
