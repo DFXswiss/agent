@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# agent-resources: cpus=2 memory=4GiB
+# agent-resources: cpus=1 memory=2GiB
 """ADR-1191 section 2 measurement of `POST /v1/github/webhooks` at the hub (follow-up of #1280).
 
 The hub runs as in production (`agent_hub.cli.HubServer` on uvicorn, one process, its own pool of 10 connections) on
@@ -20,6 +20,10 @@ Usage (root in the work VM after setup.sh, from /root/agent with /root/venv/bin/
     python measure.py run --state /root/bench --out /root/bench/head.jsonl
     python measure.py report /root/bench/head.jsonl
 """
+
+# ruff: noqa: PLC0415, PLR0912, PLW0603
+# (a measurement script, outside the linted paths of the Makefile: the hub and test imports are taken where they are
+# needed, so `report` runs without a database, and the head SHA of the seeded pull request is set once per run)
 
 from __future__ import annotations
 
@@ -44,11 +48,11 @@ from psycopg.types.json import Jsonb
 
 sys.path.insert(0, os.getcwd())
 
-from agent_doubles.github import webhooks as gh  # noqa: E402
-from agent_doubles.github.repos import CheckRun, Pull, Repo  # noqa: E402
-from agent_hub.crypto import platformkey  # noqa: E402
-from agent_hub.crypto.encoding import b64u_decode  # noqa: E402
-from agent_hub.webhooks import store  # noqa: E402
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import CheckRun, Pull, Repo
+from agent_hub.crypto import platformkey
+from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.webhooks import store
 
 PATH = "/v1/github/webhooks"
 PORT = 8899
@@ -130,15 +134,22 @@ def _seed(database: Any, now: datetime, pulls_seed: Any) -> dict[str, Any]:
                 owner.execute(
                     "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at)"
                     " VALUES (%s, %s, %s, %s, %s, %s)",
-                    (uuid.uuid4(), f"retired-{index}", secrets.token_bytes(32), created, creator,
-                     created + timedelta(days=1)),
+                    (
+                        uuid.uuid4(),
+                        f"retired-{index}",
+                        secrets.token_bytes(32),
+                        created,
+                        creator,
+                        created + timedelta(days=1),
+                    ),
                 )
             for index in range(HOOKS_ACTIVE):
                 secret = secrets.token_bytes(32)
                 name = OWNER if index == 0 else f"owner-{index}"
                 hook_id = uuid.uuid4()
                 owner.execute(
-                    "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by) VALUES (%s, %s, %s, %s, %s)",
+                    "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by)"
+                    " VALUES (%s, %s, %s, %s, %s)",
                     (hook_id, name, secret, now - timedelta(days=30 - index), creator),
                 )
                 hooks.append({"id": str(hook_id), "owner": name, "secret": secret.hex()})
@@ -157,8 +168,16 @@ def _seed(database: Any, now: datetime, pulls_seed: Any) -> dict[str, Any]:
                     " os, arch, capacity, updated_at, features, name_hint, vm_class, runner_version)"
                     " VALUES (%s, 'platform', %s, %s, NULL, 'active', %s, '0.1.0', 'linux', 'x86_64', %s, %s, %s,"
                     " 'bench', NULL, %s)",
-                    (device, secrets.token_bytes(32), secrets.token_bytes(32), now, Jsonb({}), now,
-                     CURRENT_RUNNER_FEATURES, CURRENT_RUNNER_VERSION),
+                    (
+                        device,
+                        secrets.token_bytes(32),
+                        secrets.token_bytes(32),
+                        now,
+                        Jsonb({}),
+                        now,
+                        CURRENT_RUNNER_FEATURES,
+                        CURRENT_RUNNER_VERSION,
+                    ),
                 )
         ids = [hook["id"] for hook in hooks]
         _timed(
@@ -185,7 +204,8 @@ def _seed(database: Any, now: datetime, pulls_seed: Any) -> dict[str, Any]:
         _timed(
             owner,
             f"audit {AUDIT_ROWS:,}",
-            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, target_kind, target_id, detail, prev_hash, hash)"
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, target_kind, target_id, detail, prev_hash,"
+            " hash)"
             " SELECT i, date_trunc('milliseconds', %(now)s - (%(n)s - i) * interval '3 milliseconds'), 'anonymous',"
             " 'request.write', 'ok', 'route', 'POST /v1/github/webhooks', '{\"status\": 200}'::jsonb,"
             " CASE WHEN i = 1 THEN NULL ELSE encode(sha256(int8send(i - 1)), 'hex') END,"
@@ -196,15 +216,53 @@ def _seed(database: Any, now: datetime, pulls_seed: Any) -> dict[str, Any]:
         for statement in pulls_seed.SEED.split(";"):
             if statement.strip():
                 owner.execute(statement, values if "%(" in statement else None)
+        _heads(owner)
         print("  core pull tables seeded", flush=True)
         _timed(owner, "vacuum analyze", "VACUUM ANALYZE")
         counts = {
-            table: int(owner.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0])  # noqa: S608
-            for table in ("github_hook", "github_delivery", "github_delivery_count", "audit", "core_repo",
-                          "core_pull", "core_pull_change", "device")
+            table: int(owner.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0])
+            for table in (
+                "github_hook",
+                "github_delivery",
+                "github_delivery_count",
+                "audit",
+                "core_repo",
+                "core_pull",
+                "core_pull_change",
+                "device",
+            )
         }
         print(f"  rows: {counts}", flush=True)
     return {"hooks": hooks, "rows": counts}
+
+
+HEADS = (
+    "UPDATE hub.core_pull SET head_sha = md5(id::text) || left(md5(number::text), 8),"
+    " mergeable_head_sha = md5(id::text) || left(md5(number::text), 8);"
+    " UPDATE hub.core_check c SET head_sha = p.head_sha FROM hub.core_pull p"
+    " WHERE p.repo_id = c.repo_id AND p.number = 500;"
+    " ANALYZE hub.core_pull, hub.core_check"
+)
+"""The read timing seed gives all 1,000 pull requests of a repository one head SHA, so a check of that head would
+recompute every one of them; in production a head belongs to one pull request. Each pull request gets a head of its
+own, and the seeded checks belong to the head of pull request 500, which the measured deliveries name."""
+
+
+def _heads(owner: Any) -> None:
+    for statement in HEADS.split(";"):
+        owner.execute(statement)
+
+
+def head_of(env: dict[str, str]) -> str:
+    """The head SHA of pull request 500 of `REPO`."""
+    with psycopg.connect(env["AGENT_HUB_DATABASE"].replace("?sslmode=disable", "")) as connection:
+        row = connection.execute(
+            "SELECT p.head_sha FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+            " WHERE r.full_name = %s AND p.number = %s",
+            (f"{REPO.owner}/{REPO.name}".lower(), PULL.number),
+        ).fetchone()
+    assert row is not None
+    return str(row[0])
 
 
 def serve(state: Path, out: Path) -> None:
@@ -245,14 +303,19 @@ def serve(state: Path, out: Path) -> None:
 
         def record() -> None:
             ended = time.perf_counter_ns()
-            sink.write(json.dumps({
-                "path": scope.get("path"),
-                "case": case,
-                "status": result["status"],
-                "ms": (ended - started) / 1e6,
-                "queued_ms": (started_app - started) / 1e6,
-                "bytes": int(headers.get(b"content-length", b"0") or 0),
-            }) + "\n")
+            sink.write(
+                json.dumps(
+                    {
+                        "path": scope.get("path"),
+                        "case": case,
+                        "status": result["status"],
+                        "ms": (ended - started) / 1e6,
+                        "queued_ms": (started_app - started) / 1e6,
+                        "bytes": int(headers.get(b"content-length", b"0") or 0),
+                    }
+                )
+                + "\n"
+            )
 
         async def timed_send(message: Any) -> None:
             if message["type"] == "http.response.start":
@@ -286,6 +349,7 @@ def serve(state: Path, out: Path) -> None:
 def _padded(payload: dict[str, Any], size: int) -> dict[str, Any]:
     """`payload` grown to exactly `size` bytes of compact JSON with commit-like objects (a large push carries many
     commits)."""
+
     def length(value: Any) -> int:
         return len(json.dumps(value, separators=(",", ":")).encode())
 
@@ -293,8 +357,14 @@ def _padded(payload: dict[str, Any], size: int) -> dict[str, Any]:
         return payload
     commits: list[dict[str, Any]] = []
     padded = {**payload, "commits": commits}
-    one = {"id": "0" * 40, "message": "x" * 600, "author": {"name": "a", "email": "a@b.c"},
-           "added": [], "removed": [], "modified": ["src/file.py"]}
+    one = {
+        "id": "0" * 40,
+        "message": "x" * 600,
+        "author": {"name": "a", "email": "a@b.c"},
+        "added": [],
+        "removed": [],
+        "modified": ["src/file.py"],
+    }
     per = length(one) + 1
     for _ in range(max(0, (size - length(padded)) // per - 1)):
         commits.append({**one, "id": secrets.token_hex(20)})
@@ -325,9 +395,10 @@ def _delivery(event: str, size: int, key: bytes, *, bad: bool = False) -> gh.Del
 
 def _post(client: Any, case: str, delivery: gh.Delivery) -> int:
     try:
-        return int(client.post(PATH, content=delivery.body, headers={**delivery.headers, "X-Bench-Case": case})
-                   .status_code)
-    except Exception as error:  # noqa: BLE001 - an oversize body may end the connection
+        return int(
+            client.post(PATH, content=delivery.body, headers={**delivery.headers, "X-Bench-Case": case}).status_code
+        )
+    except Exception as error:
         print(f"  {case}: {type(error).__name__}", flush=True)
         return -1
 
@@ -335,8 +406,11 @@ def _post(client: Any, case: str, delivery: gh.Delivery) -> int:
 def drive(state: Path, runs: int) -> None:
     import httpx
 
+    global SHA
     hooks = json.loads((state / "hooks.json").read_text(encoding="utf-8"))["hooks"]
     key = hooks[0]["secret"].encode("ascii")  # GitHub signs with the pasted hex text (#1280)
+    SHA = head_of(json.loads((state / "env.json").read_text(encoding="utf-8")))
+    REPO.refs["refs/heads/feature-500"] = SHA
     base = f"http://127.0.0.1:{PORT}"
     statuses: dict[str, dict[str, int]] = {}
 
@@ -379,7 +453,8 @@ def drive(state: Path, runs: int) -> None:
         with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
             for _ in range(rounds):
                 batch = [_delivery("check_run", SIZES[name], key) for _ in range(parallel)]
-                for status in pool.map(lambda pair: _post(pair[0], case, pair[1]), zip(clients, batch)):
+                sent = [pool.submit(_post, client, case, found) for client, found in zip(clients, batch, strict=True)]
+                for status in (future.result() for future in sent):
                     note(case, status)
                 time.sleep(1.0)
         for client in clients:
@@ -423,10 +498,14 @@ def report(path: Path) -> None:
         p99 = times[min(len(times) - 1, int(len(times) * 0.99))]
         over = sum(1 for value in times if value > 100)
         worst = max(worst, times[-1])
-        print(f"| {case} | {len(times)} | {','.join(map(str, codes))} | {times[-1]:.2f} | {p99:.2f} |"
-              f" {statistics.median(times):.2f} | {times[0]:.2f} | {over} |")
-    print(f"requests: {len(rows)}; slowest: {worst:.2f} ms;"
-          f" longest hand-over to app start: {max(row['queued_ms'] for row in rows):.2f} ms")
+        print(
+            f"| {case} | {len(times)} | {','.join(map(str, codes))} | {times[-1]:.2f} | {p99:.2f} |"
+            f" {statistics.median(times):.2f} | {times[0]:.2f} | {over} |"
+        )
+    print(
+        f"requests: {len(rows)}; slowest: {worst:.2f} ms;"
+        f" longest hand-over to app start: {max(row['queued_ms'] for row in rows):.2f} ms"
+    )
 
 
 def main() -> None:

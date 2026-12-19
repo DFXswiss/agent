@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-resources: cpus=2 memory=4GiB
+# agent-resources: cpus=1 memory=2GiB
 # Prepares a work VM for the ADR-1191 measurement of POST /v1/github/webhooks (measure.py): PostgreSQL 16 and the
 # hub's Python in /root/venv, the repository copied to /root/agent. Usage: setup.sh <repository root>
 set -euo pipefail
