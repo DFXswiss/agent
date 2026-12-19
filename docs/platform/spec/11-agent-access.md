@@ -1562,7 +1562,7 @@ text of a linked account's private chat goes to the guest (`POST /v1/sessions/{i
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the
 task as `orchestrator`, this session its newest main session and the phase `running`, `connecting` or `paused`
-(`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, already one of the writes above).
+(`orchestrator_starting` while the main session starts or waits, else `not_orchestrator`; nothing sent), and sends through the relay with `POST /v1/tasks/{task}/prompts`, a route the hub admits for every agent of its user).
 The
 runner mirrors every assistant text of the session to the linked chats.
 None of the lists above changes: the command is
