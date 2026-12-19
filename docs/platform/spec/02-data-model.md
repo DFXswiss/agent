@@ -1654,12 +1654,14 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`), `chained_seq` bigint NULL UNIQUE
-  - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`).
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*` or `audit.repeat`), `chained_seq` bigint NULL UNIQUE
+  - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
-    The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken with `pg_try_advisory_xact_lock` (waiting only in the two background cases named below), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once; the chained row is the same row (`at` the time of the read), only its `seq` is later.
+    A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
+    The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
+    The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.
     A pass reads only rows whose action this release knows and checks each again (`validate_row`); a row of a known action whose form it does not accept is logged and stays waiting, a row of an action it does not know (of a newer release) is not read and stays waiting without a line in the log, neither holds up the rows after it, and nothing is marked for good.
-    The final flush of a stop and a sweep while more windows wait than the read log's `MAX_KEYS` wait for the lock (background work, never a request).
+    While writers keep the lock's queue from ever being empty no pass gets the lock, and the rows wait here until it empties: committed, counted, never lost, and no request waits for them.
     `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
     Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.

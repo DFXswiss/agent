@@ -166,6 +166,41 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   in the log; neither holds up the rows after it, and nothing is marked for good.
   The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
   its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
+- Amendment of 2026-12-19 (task 01a28eb0, ADR-1191 sections 2, 3 and 6): nothing of the read log waits for the audit
+  lock, and its repeat rows wait for their place like its first rows.
+  It replaces the sentences of the amendment of 2026-12-18 by which the sweep's `audit.repeat` rows, the final flush
+  of a stop and a sweep with more waiting windows than `MAX_KEYS` wait for the lock.
+  The sweep appended its `audit.repeat` rows one by one in one transaction that waited for the lock in
+  `pg_advisory_xact_lock` and then held it for every row; with the lock held 250 ms by another writer that statement
+  waited 250.6 ms, a sweep took 527.9 ms, and a `PUT` that writes to the chain beside the sweep waited up to 205.3 ms.
+  A wait for the lock cannot be both bounded and sure of its turn: a bounded wait loses its place in the queue each
+  time it ends, and a try alone never finds the lock free while writers queue back to back (PostgreSQL hands a
+  released advisory lock straight to a waiting transaction; Review 1 measured 0 of 102 tries in 5 s).
+  So the read log's work no longer needs a turn at all.
+  Every pass over the waiting rows and every batch of repeat rows takes the lock only with
+  `pg_try_advisory_xact_lock`, which answers at once, and appends at most `readwait.BATCH` rows in one insert; there
+  is no wait for the lock, no `lock_timeout` and no retry loop.
+  A repeat row the sweep cannot append at once is stored in `hub.audit_read_wait` instead, in its order, with an
+  insert that takes no lock (migration `20261219160000_audit_read_wait_repeat` admits `audit.repeat` there); its
+  detail names `first_seq`, or `first_wait`, the `id` of a first row that waits too, which a pass turns into that
+  row's `seq` when it appends the repeat row after it.
+  So a window ends once its first row is recorded, in the chain or waiting, and a sweep leaves no ended window in
+  memory; the windows in memory stay bounded by `MAX_KEYS` whatever the lock's queue does.
+  A stop's final flush does the same for every window and ends at once: every repeat count is committed before the
+  stop ends, also of a window whose first row waits, which until now was named lost (`unplaced`); only a window whose
+  first row is still being written is named lost now.
+  What holds as before: every row in the chain is appended under the lock, gapless and hash-linked, in the order the
+  rows were stored; every repeat count is written once (a failed batch keeps its rows, a committed one is not written
+  again).
+  What the design cannot give: while writers keep the lock's queue from ever being empty, the waiting rows reach the
+  chain only once it empties; they are committed and counted in `reads_waiting` meanwhile, and no request waits for
+  them.
+  A guaranteed turn without any wait would need every writer of the chain to give the read log one, outside the read
+  log.
+  Measured at the hub on a work VM: with four writers that keep the queue full (each waits about 25 ms), the read
+  log's work and statements stay within 4 ms and the writers' waits are those of their own queue
+  (`tests/platform/hub/core/test_read_log_wait.py`); figures beside the API writes are in `hub-call-inventory.md`
+  (V50, V51).
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,
