@@ -610,11 +610,10 @@ _HOUR_KIND = (
     "CASE WHEN r.entity_kind = 'session' THEN 'session'"
     # by its ID and its session: a later work VM that draws the random ID of a former CI VM stays a work VM
     " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id AND c.session_id = u.session_id) THEN 'ci'"
-    " WHEN EXISTS (SELECT 1 FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id"
-    " AND t.purpose = 'ci') THEN 'ci'"
-    " WHEN EXISTS (SELECT 1 FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id"
-    " AND t.purpose = 'test_run') THEN 'test_run'"
-    " ELSE 'workvm' END"
+    # the purpose `hub.test_vm` records is the kind (`ci` or `test_run`): one keyed probe per rollup, never a scan of
+    # the table (ADR-1836)
+    " ELSE coalesce((SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id),"
+    " 'workvm') END"
 )
 _HOUR_SUMS = (
     "SELECT u.wg_id, {hour} AS ts, u.owner_id, " + _HOUR_KIND + " AS kind,"
@@ -724,6 +723,25 @@ def hour_start(moment: datetime) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+NO_JIT = "SET LOCAL jit = off"
+"""The hours' statements run without JIT (as `agent_hub.monitoring.runner_hours` reads them): their estimate counts each
+rollup's keyed probes of `hub.ci_vm` and `hub.test_vm` high, so PostgreSQL would compile and optimize them for about
+200 ms, while they take about 30 ms at the volume of `tests/platform/hub/monitoring/test_test_vm_timing.py`. For the
+rest of the transaction (the pass, or the back-fill step)."""
+
+
+def fill_hours(connection: Connection, now: datetime) -> int:
+    """The hours of the hourly charts the pass recomputes (`CI_VMS_FILL`, `HOURS_FILL`, `HOUR_KINDS_FILL`,
+    `PERSON_DAYS_FILL`), without JIT (`NO_JIT`); how many rows they wrote. Inside the pass's transaction."""
+    params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
+    connection.execute(NO_JIT)
+    hours = connection.execute(CI_VMS_FILL).rowcount
+    hours += connection.execute(HOURS_FILL, params).rowcount
+    hours += connection.execute(HOUR_KINDS_FILL, params).rowcount
+    hours += connection.execute(PERSON_DAYS_FILL, params).rowcount
+    return int(hours)
+
+
 def backfill_hours(connection: Connection, now: datetime) -> int:
     """One back-fill step of `runner_usage_hour` (the caller holds the cursor row), as `backfill_usage`: the hours of
     `COARSE_BACKFILL` before `hours_before` (at first the end of the hour holding `now`), down to the oldest 5-minute
@@ -745,6 +763,7 @@ def backfill_hours(connection: Connection, now: datetime) -> int:
     if cast(tuple[datetime | None], oldest)[0] is not None:
         since = max(before - COARSE_BACKFILL, hour_start(cast(tuple[datetime], oldest)[0]), complete)
         params = {"kinds": kinds, "since": since, "before": before}
+        connection.execute(NO_JIT)
         written = connection.execute(HOURS_RANGE, params).rowcount
         written += connection.execute(HOUR_KINDS_RANGE, params).rowcount
         written += connection.execute(PERSON_DAYS_RANGE, params).rowcount
@@ -894,11 +913,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         usage += connection.execute(USAGE_DAYS_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS)}).rowcount
         usage_backfilled = backfill_usage(connection, now)
         # the hours of the hourly charts, after the entities whose person and workgroup they take
-        hours_params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
-        hours = connection.execute(CI_VMS_FILL).rowcount
-        hours += connection.execute(HOURS_FILL, hours_params).rowcount
-        hours += connection.execute(HOUR_KINDS_FILL, hours_params).rowcount
-        hours += connection.execute(PERSON_DAYS_FILL, hours_params).rowcount
+        hours = fill_hours(connection, now)
         hours_backfilled = backfill_hours(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which

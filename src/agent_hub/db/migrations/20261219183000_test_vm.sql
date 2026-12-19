@@ -27,8 +27,9 @@ CREATE TABLE hub.test_vm (
 );
 -- the test VMs recorded since the last rollup pass, whose hours the pass recomputes
 CREATE INDEX test_vm_recorded ON hub.test_vm (recorded_at);
--- the rows of an organization's sessions (the export)
-CREATE INDEX test_vm_session ON hub.test_vm (session_id);
+-- the rows of an organization's sessions (the export); with the VM ID, so a lookup by VM and session is one exact probe
+-- whichever of the two indexes the planner takes (many VMs of one session would make a session-only index scan them)
+CREATE INDEX test_vm_session ON hub.test_vm (session_id, vm_id);
 
 REVOKE ALL ON hub.test_vm FROM PUBLIC;
 GRANT SELECT, INSERT ON hub.test_vm TO {writer};
