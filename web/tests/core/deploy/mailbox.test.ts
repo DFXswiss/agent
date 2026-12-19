@@ -1,5 +1,5 @@
 // The sealed mailbox of a deploy target in the browser (ADR-849 sections 3.4 and 3.5, `core/deploy/mailbox.ts`): an
-// entry the device client of DFXServer/server sealed opens here (fixture `fixtures/deploy/release-mailbox.json`), a
+// entry a receiving device's client sealed opens here (fixture `fixtures/deploy/release-mailbox.json`), a
 // person's signature entry opens for the device and the reader, every check of the hub and of a reader refuses, and the
 // pages of `GET .../entries` and the answer of `POST .../signatures` are read strictly.
 import { readFileSync } from 'node:fs';

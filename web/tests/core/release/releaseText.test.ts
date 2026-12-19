@@ -1,11 +1,11 @@
-// The release request `dfx-agent-release-v1` (ADR-1821 section 3), the port of the gate's `parse_release` and
-// `check_time` (DFXServer/server `deploy_gate.py` at bd70587): the gate's own fixture text parses, and every text the
-// gate refuses is refused here with its reason.
+// The release request `dfx-agent-release-v1` (ADR-1821 section 3), the port of the receiving device's gate rules for
+// this text and its time: the gate's own example text parses, and every text the gate refuses is refused here with its
+// reason.
 import { describe, expect, it } from 'vitest';
 import { checkTime, parseRelease, RELEASE_ORDER } from '../../../src/core/release/releaseText';
 import { failure, releaseText, requestIdOf } from '../deploy/world';
 
-/** `agent-release-fixture.json` of the gate's tests (`release_text`). */
+/** The gate's own example release text. */
 const GATE_FIXTURE =
   'dfx-agent-release-v1\nrepository DFXswiss/agent\nenvironment prd\ntarget agent-core/agent-hub\npull 2274\nbranch main\n' +
   'base 1111111111111111111111111111111111111111\nhead-branch staging\nhead 2222222222222222222222222222222222222222\n' +

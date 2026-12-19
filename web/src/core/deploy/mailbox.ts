@@ -1,5 +1,5 @@
 // The sealed mailbox of a deploy target (ADR-849 sections 3.4 and 3.5), the browser twin of `agent_hub.deploy.mailbox`
-// and of the device's `deploy_mailbox.py` (DFXServer/server). An entry is `{"header": {...}, "boxes": {...}}`; each box
+// and of the receiving device's client of ADR-849's device protocol. An entry is `{"header": {...}, "boxes": {...}}`; each box
 // is the HPKE single-shot seal (`crypto/hpke.ts`) of the body JSON to one recipient's X25519 key with
 // `info = P || "deploy-entry\0" || <recipient> || "\0" || canonical(header)` and empty AAD.
 //

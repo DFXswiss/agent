@@ -1,6 +1,6 @@
 // The signed release request of the one-step production release of DFXswiss/agent (`dfx-agent-release-v1`, ADR-1821
-// section 3), an exact port of the gate's `parse_release` and `check_time` (DFXServer/server
-// `infrastructure/deploy-gate/deploy_gate.py`): these lines in this order, one space, LF line ends and a final LF,
+// section 3), an exact port of the rules of the receiving device's gate for this text and its time (the twin of
+// `agent_hub.release.text`): these lines in this order, one space, LF line ends and a final LF,
 // printable ASCII, at most 1024 bytes, every value fixed or checked, at most 24 hours of validity. The page refuses every
 // text the gate would refuse, each with its reason, and shows only a text that parsed.
 import { sha256 } from '../crypto/subtle';

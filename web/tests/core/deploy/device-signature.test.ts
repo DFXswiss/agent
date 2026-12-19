@@ -1,6 +1,6 @@
 // The device's own Ed25519 signatures (ADR-849 sections 3.1 and 3.2, `core/deploy/sshsig.ts`): signatures that
-// `ssh-keygen -Y sign` made (the fixture `fixtures/deploy/release-mailbox.json`, built with OpenSSH and the device
-// client `deploy_mailbox.py` of DFXServer/server at bd70587), the key line and both fingerprints, and every refusal.
+// `ssh-keygen -Y sign` made (the fixture `fixtures/deploy/release-mailbox.json`, built with OpenSSH and a receiving
+// device's client of ADR-849's device protocol), the key line and both fingerprints, and every refusal.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

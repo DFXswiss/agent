@@ -46,7 +46,7 @@ const MAX_CT_BYTES = 4096;
 export const MAX_ASK = 20;
 /** The longest label (`agent_hub.deploy.record.MAX_LABEL`). */
 export const MAX_LABEL = 100;
-/** The gate's `REPO_RE` and `TARGET_RE` (`deploy_gate.py`). */
+/** The forms of a repository and of a target string the receiving device's gate takes (`agent_hub.deploy.record`). */
 export const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 export const TARGET_RE = /^[a-z0-9][a-z0-9.-]{0,62}(\/[a-z0-9@][a-z0-9.@-]{0,62}){1,3}$/;
 /** A printable label: no control, format, separator or unassigned character except the plain space (Python's

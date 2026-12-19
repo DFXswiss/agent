@@ -257,8 +257,8 @@ export async function x25519Fingerprint(raw: Uint8Array): Promise<string> {
   return fingerprint(raw);
 }
 
-/** The SSHSIG blob of an armored signature (at most `MAX_SIGNATURE_BYTES` characters), as `deploy_mailbox.py`
- *  `armored_blob` reads it: `size_exceeded` above the size, `header_invalid` for every other fault. */
+/** The SSHSIG blob of an armored signature (at most `MAX_SIGNATURE_BYTES` characters), as the readers of ADR-849's
+ *  mailbox read it: `size_exceeded` above the size, `header_invalid` for every other fault. */
 export function armoredBlob(armored: string): Uint8Array<ArrayBuffer> {
   if (armored.length > MAX_SIGNATURE_BYTES) fail('size_exceeded');
   const lines = armored.replace(/^\n+|\n+$/g, '').split('\n');

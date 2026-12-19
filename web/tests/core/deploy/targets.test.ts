@@ -130,7 +130,7 @@ describe('a deploy target from draft to retirement', () => {
 
   it('stores a target of another repository without the release mark', async () => {
     const { t } = await world();
-    const created = await create(t, { repository: 'DFXswiss/backend', target: 'prd-host/api/dfx-api' });
+    const created = await create(t, { repository: 'example-org/service', target: 'example-device/service' });
     expect(created.secret!.release).toBe(false);
   });
 
