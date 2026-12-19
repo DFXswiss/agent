@@ -65,7 +65,7 @@ What existed before this decision:
 ### 4. Who carries the merge out
 
 - The hub decides every merge and orders it with the organization's merge account (ADR-695 D4); the merge itself still runs where ADR-1316 P6 says: on the watching device until the hub holds a write credential of its own.
-- That credential is decision D-1 of ADR-1316, which the owner took on 2026-12-18 for the merge: the hub's merge App of ADR-1660.
+- That credential is decision D-1 of ADR-1316, which the owner took on 2026-12-18 for the merge and settled on 2026-12-19: the one App of DFX Agent through the hub's shared credential provider (ADR-1660 section 7), no separate merge App.
 
 ## Consequences
 

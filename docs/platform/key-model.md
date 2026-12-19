@@ -649,7 +649,8 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
-    One further exception, decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)) as the owner took it on 2026-12-18: the key of the hub's merge App ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7) lies in the hub's service environment, its installation tokens in the hub's memory only; no other writing App.
+    One further exception, decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)) as the owner settled it on 2026-12-19: the hub writes with the one existing App of DFX Agent (6080269) through its shared credential provider ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
+    The key that provider uses is made for the hub alone and reaches it only through the per-device age/YubiKey process; its tokens, per repository and operation, live in the hub's memory only; no separate merge App and no other writing App.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
