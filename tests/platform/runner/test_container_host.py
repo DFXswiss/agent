@@ -6,22 +6,30 @@ behaviour. Synthetic configurations only."""
 from __future__ import annotations
 
 import asyncio
+import grp
+import os
+import pwd
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner import service
 from agent_runner.config import PREFIX, Config, load_config
 from agent_runner.doctor import checks
+from agent_runner.doctor import cli as doctor_cli
 from agent_runner.errors import RunnerError
 from agent_runner.host import Account as HostAccount
-from agent_runner.host import Host
+from agent_runner.host import Host, account_groups
+from agent_runner.login import container as login_container
 from agent_runner.login import profile as login_profile
+from agent_runner.login import requests as login_requests
+from agent_runner.login.sandbox import SandboxError
 from agent_runner.sync import ws
 from agent_runner.vm import heartbeat, lima
 from agent_runner.vm import tasks as vm_tasks
@@ -166,6 +174,110 @@ def test_the_unit_is_refused_for_a_privileged_or_unprepared_account(
         service.install(config, host, user=change.get("user", "agentrun"))
     assert caught.value.code == code
     assert not (tmp_path / "rh" / "agent-runner.service").exists()
+
+
+def test_the_unit_is_enabled_started_and_removed_through_systemctl_as_root(host_config: Config, tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    owned: list[Path] = []
+
+    def systemctl(argv: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+    host = service_host(
+        tmp_path,
+        env={PREFIX + "HOME": str(tmp_path / "rh")},
+        geteuid=lambda: 0,
+        systemctl=systemctl,
+        systemd_dir=tmp_path / "systemd",
+        chown=lambda path, uid, gid: owned.append(path),
+    )
+    (tmp_path / "systemd").mkdir()
+    config = replace(host_config, home=tmp_path / "rh")
+    path = service.install(config, host, user="agentrun")
+    assert path == tmp_path / "systemd" / "agent-runner.service"
+    unit = "agent-runner.service"
+    assert calls == [["daemon-reload"], ["enable", "--now", unit], ["restart", unit]]
+    assert tmp_path / "rh" in owned  # the home belongs to the service account, not to root
+    calls.clear()
+    assert service.uninstall(config, host) is True
+    assert calls == [["disable", "--now", "agent-runner.service"], ["daemon-reload"]]
+    assert service.uninstall(config, host) is False
+
+
+def test_the_unit_needs_root_and_a_working_systemctl(host_config: Config, tmp_path: Path) -> None:
+    config = replace(host_config, home=tmp_path / "rh")
+    unprivileged = service_host(tmp_path, env={PREFIX + "HOME": str(tmp_path / "rh")}, geteuid=lambda: 1500)
+    with pytest.raises(RunnerError) as caught:
+        service.install(config, unprivileged, user="agentrun")
+    assert caught.value.code == "service_permission"
+
+    def failing(argv: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 1, "", "failed")
+
+    other = tmp_path / "other"
+    other.mkdir()
+    broken = service_host(
+        other,
+        env={PREFIX + "HOME": str(tmp_path / "rh")},
+        geteuid=lambda: 0,
+        systemctl=failing,
+        systemd_dir=tmp_path,
+        chown=lambda path, uid, gid: None,
+    )
+    with pytest.raises(RunnerError) as caught:
+        service.install(config, broken, user="agentrun")
+    assert caught.value.code == "service_bootstrap_failed"
+
+
+def test_the_account_groups_are_read_from_the_system() -> None:
+    entry = pwd.getpwuid(os.getuid())
+    found = account_groups(entry.pw_name, entry.pw_gid)
+    assert grp.getgrgid(entry.pw_gid).gr_name in found
+
+
+def test_a_login_on_the_host_gets_its_container_with_the_image_and_url(
+    host_config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started: dict[str, Any] = {}
+
+    async def start(image: str, request_id: str, workdir: Path, url: str, **options: Any) -> str:
+        started.update(image=image, request_id=request_id, workdir=workdir, url=url, timeout=options["timeout"])
+        return "sandbox"
+
+    monkeypatch.setattr(login_container, "start", start)
+    monkeypatch.setattr(login_requests, "load_playwright", lambda factory: object)
+    opts = SimpleNamespace(sandbox=None, playwright=None, page_timeout=12.0)
+    flow: Any = SimpleNamespace(id="req1", context=SimpleNamespace(config=host_config))
+    made: Any = asyncio.run(
+        login_requests._sandbox(flow, "https://claude.ai/oauth/authorize", tmp_path, cast(Any, opts))
+    )
+    assert made == "sandbox"
+    assert started == {
+        "image": IMAGE,
+        "request_id": "req1",
+        "workdir": tmp_path,
+        "url": "https://claude.ai/oauth/authorize",
+        "timeout": 12.0,
+    }
+    flow.context.config = replace(host_config, login_container_image=None)
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(login_requests._sandbox(flow, "https://claude.ai/", tmp_path, cast(Any, opts)))
+    assert caught.value.reason == "no_sandbox"
+
+
+def test_the_doctor_checks_engine_and_image_with_the_containers_own_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    async def ready(run: Any, image: str) -> None:
+        seen.append(image)
+        if image == "refused":
+            raise SandboxError("image_missing")
+
+    monkeypatch.setattr(login_container, "ready", ready)
+    assert doctor_cli.container_ready(IMAGE) is None
+    assert doctor_cli.container_ready("refused") == "image_missing"
+    assert seen == [IMAGE, "refused"]
 
 
 def test_the_platform_profile_puts_no_sudo_rule_and_no_browser_on_the_host() -> None:

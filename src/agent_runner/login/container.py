@@ -13,12 +13,14 @@ The container (`run_argv`) has:
   `LABEL_PLAYWRIGHT` must name the Playwright version of this installation, or the start is refused (`image_version`);
 - an unprivileged user of its own (`CONTAINER_USER`), every capability dropped, `no-new-privileges`, a read-only root
   file system with private scratch space only, its own IPC namespace and bounds of memory, CPU and processes;
-- no network of its own (`--network none`) and no mount but one directory of this login (`box`, `MOUNT`): no key, store,
-  setting, home or socket of the executor, no Docker socket and no directory of another login, and no variable of the
-  executor's environment;
-- two Unix sockets in that directory as its only ways out: `control.sock`, which the container serves and the executor
-  drives the browser through (`Bridge`, the Playwright protocol over a loopback port of the executor), and
-  `proxy.sock`, which the executor serves (`Proxy`) and the browser's only route to the internet.
+- no network of its own (`--network none`) and no mount but one directory of this login (`box`, `MOUNT`), read-only: no
+  key, store, setting, home or socket of the executor, no Docker socket and no directory of another login, and no
+  variable of the executor's environment - its one variable is the login's random token (`TOKEN_ENV`);
+- two Unix sockets in that directory as its only ways out, both served by the executor, so the container creates,
+  links or fills nothing there: `control.sock` (`Control`), which the container dials into once its browser server
+  listens and the executor drives the browser through (`Bridge`, a loopback port that forwards only a request for the
+  login's random path, which is also the only path the browser server answers), and `proxy.sock` (`Proxy`), the
+  browser's only route to the internet.
 
 `Proxy` is the sign-in boundary of ADR-538 section 2: it takes `CONNECT <host>:443` only (HTTPS), refuses every name
 outside `SIGNIN_HOSTS` before it is resolved, and connects only when every address the name resolves to is a public
@@ -37,8 +39,8 @@ architecture, seccomp on, rootless) and the image; a failure refuses the sandbox
 and the login goes on as after any failed sandbox. Docker is called as `DOCKER` with an environment of its own
 (`docker_env`): no registry login of the executor's account is read, and a client that is not a file of root, or that
 another account may change, is refused (`trusted_client`). After the start the executor reads the running container
-back and removes it unless the engine applied every restriction above (`confinement_faults`, `container_unconfined`),
-before any page loads.
+back and removes it unless the engine applied every restriction above - the flags and the bounds of `LIMITS`, also in
+the container's own cgroup (`confinement_faults`, `cgroup_applied`, `container_unconfined`) - before any page loads.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -91,18 +94,26 @@ LABEL_PLAYWRIGHT = "agent.login.playwright"
 NAME_PREFIX = "agent-login-"
 _REQUEST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _CONNECT_RE = re.compile(rb"^CONNECT ([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\]):([0-9]{1,5}) HTTP/1\.[01]\r\n")
+CPU_COUNT = 2
+MEMORY_BYTES = 2 * 1024**3
+PROCESS_COUNT = 512
+SHM_BYTES = 512 * 1024**2
 LIMITS = (
     "--memory",
-    "2g",
+    str(MEMORY_BYTES),
     "--memory-swap",
-    "2g",
+    str(MEMORY_BYTES),
     "--cpus",
-    "2",
+    str(CPU_COUNT),
     "--pids-limit",
-    "512",
+    str(PROCESS_COUNT),
     "--shm-size",
-    "512m",
+    str(SHM_BYTES),
 )
+"""The bounds of one login's container (2 cores, 2 GiB without swap, 512 processes, 512 MiB of shared memory); the
+engine must apply them, read back from the container's own cgroup (`check_confined`)."""
+TOKEN_ENV = "LOGIN_TOKEN"
+"""The one variable a container gets: the random path of its browser server for this login (`Bridge`)."""
 ARCHITECTURES = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64", "amd64": "amd64"}
 SIGNIN_HOSTS = frozenset(
     {"claude.ai", "claude.com", "platform.claude.com", "console.anthropic.com", "challenges.cloudflare.com"}
@@ -246,8 +257,9 @@ def container_name(request_id: str) -> str:
     return NAME_PREFIX + request_id
 
 
-def run_argv(name: str, request_id: str, image: str, box: Path) -> list[str]:
-    """`docker run` of one login's container (module docstring); nothing of it comes from the hub or a page."""
+def run_argv(name: str, request_id: str, image: str, box: Path, token: str) -> list[str]:
+    """`docker run` of one login's container (module docstring); nothing of it comes from the hub or a page. Its
+    directory is mounted read-only: the container connects to the executor's two sockets there and writes nothing."""
     return [
         "run",
         "--detach",
@@ -272,8 +284,10 @@ def run_argv(name: str, request_id: str, image: str, box: Path) -> list[str]:
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,size=1g",
         *LIMITS,
+        "--env",
+        f"{TOKEN_ENV}={token}",
         "--mount",
-        f"type=bind,source={box},target={MOUNT}",
+        f"type=bind,source={box},target={MOUNT},readonly",
         image,
     ]
 
@@ -415,8 +429,13 @@ class Proxy:
         except _Refused as refused:
             await self._refuse(writer, refused.status, refused.reason)
             return
-        writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-        await writer.drain()
+        try:
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+        except (ConnectionError, OSError):
+            upstream[1].close()  # the browser went away before the tunnel: the provider's side ends too
+            writer.close()
+            return
         await _join((reader, writer), upstream)
 
     async def _destination(self, reader: asyncio.StreamReader) -> str:
@@ -479,11 +498,54 @@ def _public(address: str) -> bool:
         return False
 
 
+Stream = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+DIAL_FRESH_S = 20.0
+"""A connection the container dialed in is used only this long after it arrived; an older one is dropped (the browser
+server ends an idle connection on its own)."""
+
+
 @dataclass
-class Bridge:
-    """A loopback port of the executor that leads to the container's `control.sock` (the Playwright connection)."""
+class Control:
+    """`control.sock`, served by the executor: the container dials in to it, each connection already joined to its
+    browser server on the container's own loopback (the image's dialer connects there first). So a dialed connection
+    exists only while that server listens, and the container never creates or changes anything in its directory."""
 
     path: Path
+    dialed: asyncio.Queue[tuple[float, Stream]] = field(default_factory=asyncio.Queue)
+    server: asyncio.Server | None = None
+
+    async def start(self) -> None:
+        self.server = await asyncio.start_unix_server(self._serve, path=str(self.path))
+        os.chmod(self.path, 0o666)  # the container's user connects; only this login's directory holds it
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.dialed.put_nowait((asyncio.get_running_loop().time(), (reader, writer)))
+
+    async def take(self, timeout: float) -> Stream:
+        """A fresh connection to the browser server (`TimeoutError` when none comes within `timeout`)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            at, stream = await asyncio.wait_for(self.dialed.get(), max(deadline - loop.time(), 0.0))
+            if loop.time() - at <= DIAL_FRESH_S and not stream[0].at_eof():
+                return stream
+            stream[1].close()
+
+    async def close(self) -> None:
+        if self.server is not None:
+            self.server.close()
+        while not self.dialed.empty():
+            self.dialed.get_nowait()[1][1].close()
+
+
+@dataclass
+class Bridge:
+    """A loopback port of the executor for Playwright's connection: it forwards only a request for the login's own
+    random path (`token`), so another local account that finds the port reaches nothing, and joins it to a connection
+    the container dialed in (`Control`)."""
+
+    control: Control
+    token: str
     server: asyncio.Server | None = None
     links: set[asyncio.Task[None]] = field(default_factory=set)
 
@@ -496,11 +558,15 @@ class Bridge:
         if task is not None:
             self.links.add(task)
         try:
-            inner = await asyncio.open_unix_connection(str(self.path))
-        except OSError:
-            writer.close()
-            return
-        try:
+            try:
+                line = await asyncio.wait_for(reader.readline(), HEAD_TIMEOUT_S)
+                if line != f"GET /{self.token} HTTP/1.1\r\n".encode():
+                    raise ConnectionError("foreign")
+                inner = await self.control.take(PROBE_TIMEOUT_S)
+            except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                writer.close()
+                return
+            inner[1].write(line)
             await _join((reader, writer), inner)
         finally:
             if task is not None:
@@ -521,12 +587,11 @@ PROBE_TIMEOUT_S = 2.0
 """The bound of one readiness probe."""
 
 
-async def _answers(path: Path) -> bool:
-    """The browser server itself answers through `control.sock`: an HTTP status line comes back for `PROBE`. A bare
-    connection proves nothing - the container's forwarder accepts it before the server listens and then closes it."""
+async def _answers(control: Control) -> bool:
+    """The browser server itself answers on a connection the container dialed in: an HTTP status line for `PROBE`."""
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(path)), PROBE_TIMEOUT_S)
-    except (TimeoutError, OSError):
+        reader, writer = await control.take(PROBE_TIMEOUT_S)
+    except TimeoutError:
         return False
     try:
         writer.write(PROBE)
@@ -539,13 +604,13 @@ async def _answers(path: Path) -> bool:
     return line.startswith(b"HTTP/1.")
 
 
-async def wait_ready(path: Path, run: Runner, name: str, timeout: float = READY_TIMEOUT_S) -> None:
-    """Wait until the browser server in the container answers through `control.sock` (`_answers`);
-    `SandboxError("container_start")` when the container ended or the time is up."""
+async def wait_ready(control: Control, run: Runner, name: str, timeout: float = READY_TIMEOUT_S) -> None:
+    """Wait until the browser server in the container answers (`_answers`); `SandboxError("container_start")` when the
+    container ended or the time is up."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while loop.time() < deadline:
-        if await _answers(path):
+        if await _answers(control):
             return
         try:
             code, out = await run(["inspect", "--format", "{{.State.Running}}", name], DOCKER_TIMEOUT_S)
@@ -576,14 +641,26 @@ def confinement_faults(found: object, box: Path) -> list[str]:
         faults.append("rootfs")
     if [str(cap).upper() for cap in host.get("CapDrop") or []] != ["ALL"] or host.get("CapAdd"):
         faults.append("capabilities")
-    if "no-new-privileges" not in (host.get("SecurityOpt") or []):
+    options = [str(option) for option in host.get("SecurityOpt") or []]
+    if "no-new-privileges" not in options:
         faults.append("no_new_privileges")
+    if any("unconfined" in option for option in options):
+        faults.append("profile_unconfined")
+    bounds = {
+        "NanoCpus": CPU_COUNT * 10**9,
+        "Memory": MEMORY_BYTES,
+        "MemorySwap": MEMORY_BYTES,
+        "PidsLimit": PROCESS_COUNT,
+        "ShmSize": SHM_BYTES,
+    }
+    if {key: host.get(key) for key in bounds} != bounds or "/tmp" not in (host.get("Tmpfs") or {}):
+        faults.append("bounds")
     if host.get("PidMode") or host.get("UTSMode") or host.get("UsernsMode") or host.get("IpcMode") != "private":
         faults.append("namespaces")
     if host.get("Binds") or host.get("Devices") or host.get("VolumesFrom") or host.get("PortBindings"):
         faults.append("host_access")
     mounts = item.get("Mounts")
-    wanted = {"Type": "bind", "Source": str(box), "Destination": MOUNT}
+    wanted = {"Type": "bind", "Source": str(box), "Destination": MOUNT, "RW": False}
     if (
         not isinstance(mounts, list)
         or len(mounts) != 1
@@ -605,9 +682,29 @@ async def check_confined(run: Runner, name: str, box: Path, log: Callable[[str],
     if code != 0:
         raise SandboxError("container_start")
     faults = confinement_faults([_json(out)], box)
+    if not faults:
+        try:
+            code, out = await run(["exec", name, "cat", *CGROUP_FILES], DOCKER_TIMEOUT_S)
+        except DockerError as error:
+            raise SandboxError(error.reason) from None
+        faults = [] if code == 0 and cgroup_applied(out) else ["cgroup"]
     if faults:
         log(f"container_unconfined faults={','.join(faults)}")
         raise SandboxError("container_unconfined")
+
+
+CGROUP_FILES = ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/pids.max")
+"""The container's own cgroup files of its bounds (cgroup v2): an engine whose user services lack the delegated
+controllers records the bounds but cannot apply them, and these files tell."""
+
+
+def cgroup_applied(text: str) -> bool:
+    """`cpu.max`, `memory.max` and `pids.max` hold exactly the bounds of `LIMITS`."""
+    words = text.split()
+    if len(words) != 4 or not all(word.isdigit() for word in words):
+        return False
+    quota, period, memory, pids = (int(word) for word in words)
+    return period > 0 and quota == CPU_COUNT * period and memory == MEMORY_BYTES and pids == PROCESS_COUNT
 
 
 class ContainerSandbox(ProcessSandbox):
@@ -638,6 +735,7 @@ class Parts:
     name: str
     box: Path
     proxy: Proxy | None = None
+    control: Control | None = None
     bridge: Bridge | None = None
     started: bool = False
 
@@ -647,6 +745,8 @@ class Parts:
                 await self.bridge.close()
             if self.started:
                 await remove(self.run, self.name)
+            if self.control is not None:
+                await self.control.close()
             if self.proxy is not None:
                 await self.proxy.close()
         finally:
@@ -694,26 +794,40 @@ async def start(
         await ready(call, image, machine=machine, version=version)
         await sweep(call, log)
         mount = box / "mount"
-        mount.mkdir()
-        os.chmod(mount, 0o777)  # the container's own user writes its control socket here; the parents are private
+        mount.mkdir(mode=0o755)  # the executor's sockets only; mounted read-only, the container writes nothing here
+        os.chmod(mount, 0o755)
         parts.proxy = Proxy(mount / PROXY_SOCKET, log, resolve)
         await parts.proxy.start()
+        parts.control = Control(mount / CONTROL_SOCKET)
+        await parts.control.start()
+        token = secrets.token_hex(16)
         parts.started = True
-        try:
-            code, _ = await call(run_argv(name, request_id, image, mount), DOCKER_TIMEOUT_S)
-        except DockerError as error:
-            raise SandboxError(error.reason) from None
-        if code != 0:
-            raise SandboxError("container_start")
+        await _run_container(call, run_argv(name, request_id, image, mount, token))
         log("container_started")
         await check_confined(call, name, mount, log)
-        await wait_ready(mount / CONTROL_SOCKET, call, name)
-        parts.bridge = Bridge(mount / CONTROL_SOCKET)
+        await wait_ready(parts.control, call, name)
+        parts.bridge = Bridge(parts.control, token)
         port = await parts.bridge.start()
-        return await _connect(starter, f"ws://127.0.0.1:{port}/", timeout, parts.release)
+        return await _connect(starter, f"ws://127.0.0.1:{port}/{token}", timeout, parts.release)
     except BaseException:
         await asyncio.shield(asyncio.ensure_future(parts.release()))
         raise
+
+
+async def _run_container(call: Runner, argv: list[str]) -> None:
+    """`docker run`, carried to its end even when the login is cancelled meanwhile (bounded by `DOCKER_TIMEOUT_S`), so
+    the removal that follows never runs before the engine created the container."""
+    task = asyncio.ensure_future(call(argv, DOCKER_TIMEOUT_S))
+    try:
+        code, _ = await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await task
+        raise
+    except DockerError as error:
+        raise SandboxError(error.reason) from None
+    if code != 0:
+        raise SandboxError("container_start")
 
 
 async def _connect(

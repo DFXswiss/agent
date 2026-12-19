@@ -129,12 +129,9 @@ def build_manager(context: Any) -> VmManager:
 
     # the central executor's Linux host runs no VM at all (`Config.container_host`): its Lima answers every call as
     # missing and it keeps no warm VM, whatever a central certificate says (ADR-538 sections 1 and 2)
-    limactl = (
-        lima.refused_limactl
-        if config.container_host
-        else functools.partial(lima.run_limactl, env=dict(context.host.env))
-    )
-    central = (lambda: True) if config.container_host else functools.partial(role.current, context)
+    free = vm_free(context)
+    limactl = lima.refused_limactl if free else functools.partial(lima.run_limactl, env=dict(context.host.env))
+    central = (lambda: True) if free else functools.partial(role.current, context)
     env = VmEnv(
         lima=lima.Lima(limactl, prefix=config.vm_prefix),
         db=context.pool,

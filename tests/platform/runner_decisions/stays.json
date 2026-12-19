@@ -278,6 +278,7 @@
     },
     "agent_runner.login.container": {
       "CONNECT_TIMEOUT_S": "MI-43",
+      "DIAL_FRESH_S": "MI-43",
       "DOCKER_TIMEOUT_S": "MI-43",
       "HEAD_TIMEOUT_S": "MI-43",
       "PROBE_TIMEOUT_S": "MI-43",

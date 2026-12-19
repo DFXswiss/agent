@@ -23,6 +23,8 @@ IMAGE = "sha256:" + "ab" * 32
 VERSION = "1.99.0"
 PUBLIC = "93.184.216.34"
 URL = "https://claude.ai/oauth/authorize?code=true"
+CGROUP = "200000 100000\n2147483648\n512\n"
+"""`cpu.max`, `memory.max` and `pids.max` of a container the engine bounded as `LIMITS` asks."""
 
 
 class FakeDocker:
@@ -37,10 +39,11 @@ class FakeDocker:
             "ps": (0, ""),
             "run": (0, "c0ffee\n"),
             "inspect": (0, "true\n"),
+            "exec": (0, CGROUP),
             "rm": (0, ""),
             **answers,
         }
-        self.control: asyncio.Server | None = None
+        self.dialers: list[asyncio.Task[None]] = []
         self.box: Path | None = None
         self.confinement: dict[str, Any] = {}
         """Changes of the container the fake engine reports back (`confined`)."""
@@ -76,8 +79,14 @@ def confined(box: Path | None, **changes: Any) -> dict[str, Any]:
         "Devices": [],
         "VolumesFrom": None,
         "PortBindings": {},
+        "NanoCpus": 2 * 10**9,
+        "Memory": 2 * 1024**3,
+        "MemorySwap": 2 * 1024**3,
+        "PidsLimit": 512,
+        "ShmSize": 512 * 1024**2,
+        "Tmpfs": {"/tmp": "rw,nosuid,nodev,size=1g"},
     }
-    mounts: Any = [{"Type": "bind", "Source": str(box), "Destination": container.MOUNT, "RW": True}]
+    mounts: Any = [{"Type": "bind", "Source": str(box), "Destination": container.MOUNT, "RW": False}]
     user = container.CONTAINER_USER
     for key, value in changes.items():
         if key == "Mounts":
@@ -90,21 +99,40 @@ def confined(box: Path | None, **changes: Any) -> dict[str, Any]:
 
 
 class Serving(FakeDocker):
-    """A fake engine whose `run` serves the container's control socket (a container that came up)."""
+    """A fake engine whose `run` starts a container that came up: its two dialers connect into the executor's
+    `control.sock`, each joined to the browser server (`_browser_server`), as the image's entrypoint does."""
 
     async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
         answer = await super().__call__(argv, timeout)
         if argv[0] == "run":
-            source = next(item for item in argv if item.startswith("type=bind,"))
-            box = Path(source.split("source=", 1)[1].split(",", 1)[0])
-            self.control = await asyncio.start_unix_server(_browser_server, path=str(box / container.CONTROL_SOCKET))
+            assert self.box is not None
+            path = self.box / container.CONTROL_SOCKET
+            self.dialers = [asyncio.ensure_future(_dialer(path)) for _ in range(2)]
         return answer
+
+    def stop(self) -> None:
+        for task in self.dialers:
+            task.cancel()
+
+
+async def _dialer(path: Path) -> None:
+    """One dialer of the image: connect into the executor's socket, serve that connection, dial again."""
+    while True:
+        try:
+            reader, writer = await asyncio.open_unix_connection(str(path))
+        except OSError:
+            await asyncio.sleep(0.01)
+            continue
+        await _browser_server(reader, writer)
 
 
 async def _browser_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     """The container's browser server behind `control.sock`: an HTTP answer to the readiness probe, else the bytes
     back (the Playwright connection of `FakeChromium`)."""
     first = await reader.read(1024)
+    if not first:
+        writer.close()
+        return
     if first.startswith(b"GET / HTTP/1.1"):
         writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nRunning")
         await writer.drain()
@@ -154,12 +182,14 @@ class FakeChromium:
 
     async def connect(self, endpoint: str, **options: Any) -> FakeBrowser:
         self.connected = {"endpoint": endpoint, **options}
-        # the endpoint is the executor's loopback bridge to the container's control socket: it carries bytes
-        host, port = endpoint.removeprefix("ws://").rstrip("/").split(":")
+        # the endpoint is the executor's loopback bridge with the login's path; it carries the request to the server
+        address, path = endpoint.removeprefix("ws://").split("/", 1)
+        host, port = address.split(":")
         reader, writer = await asyncio.open_connection(host, int(port))
-        writer.write(b"ping")
+        request = f"GET /{path} HTTP/1.1\r\nping".encode()
+        writer.write(request)
         await writer.drain()
-        assert await reader.readexactly(4) == b"ping"
+        assert await reader.readexactly(len(request)) == request
         writer.close()
         return self.browser
 
@@ -201,14 +231,19 @@ def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None
                 **options,
             )
         finally:
-            if docker.control is not None:
-                docker.control.close()
+            if isinstance(docker, Serving):
+                docker.stop()
 
     return asyncio.run(go()), lines
 
 
 def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tmp_path: Path) -> None:
-    argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box")
+    argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box", "f00d")
+    text = " ".join(argv)
+    # its one variable: the login's random path, nothing of the executor's environment
+    assert argv.count("--env") == 1
+    assert argv[argv.index("--env") + 1] == "LOGIN_TOKEN=f00d"
+    argv = [word for word in argv if word not in ("--env", "LOGIN_TOKEN=f00d")]
     text = " ".join(argv)
     assert argv[0] == "run"
     assert argv[-1] == IMAGE
@@ -226,7 +261,7 @@ def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tm
         assert flag in text
     assert not container.CONTAINER_USER.startswith("0:")
     assert argv.count("--mount") == 1
-    assert f"type=bind,source={tmp_path / 'box'},target=/run/login" in argv
+    assert f"type=bind,source={tmp_path / 'box'},target=/run/login,readonly" in argv
     for forbidden in ("--privileged", "--volume", "-v", "--env", "-e", "--cap-add", "docker.sock", "--network host"):
         assert forbidden not in argv
         assert forbidden not in text.replace("--network none", "")
@@ -402,19 +437,21 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
         seen["live"] = "agent-login-req1" in container._live
         seen["calls"] = list(docker.calls)
         await sandbox.close()
-        assert docker.control is not None
-        docker.control.close()
+        docker.stop()
 
     asyncio.run(go())
     assert isinstance(seen["sandbox"], container.ContainerSandbox)
     assert seen["live"] is True
     docker_calls = seen["calls"]
     assert isinstance(docker_calls, list)
-    assert [call[0] for call in docker_calls] == ["version", "info", "image", "ps", "run", "inspect"]
+    assert [call[0] for call in docker_calls] == ["version", "info", "image", "ps", "run", "inspect", "exec"]
     run = next(call for call in docker.calls if call[0] == "run")
     assert "agent-login-req1" in run
     assert "--network" in run
+    token = run[run.index("--env") + 1].removeprefix("LOGIN_TOKEN=")
+    assert len(token) == 32
     assert manager.chromium.connected["endpoint"].startswith("ws://127.0.0.1:")
+    assert manager.chromium.connected["endpoint"].endswith(f"/{token}")
     options = json.loads(manager.chromium.connected["headers"]["x-playwright-launch-options"])
     assert options["proxy"] == {"server": container.PROXY_IN_CONTAINER}
     assert manager.chromium.browser.proxy == {"server": container.PROXY_IN_CONTAINER}
@@ -443,22 +480,69 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
         ({"Devices": [{"PathOnHost": "/dev/kvm"}]}, "host_access"),
         ({"Mounts": []}, "mounts"),
         ({"Mounts": [{"Type": "bind", "Source": "/", "Destination": container.MOUNT}]}, "mounts"),
+        ({"Mounts": "writable"}, "mounts"),
         ({"User": "0:0"}, "user"),
         ({"User": ""}, "user"),
+        ({"SecurityOpt": ["no-new-privileges", "seccomp=unconfined"]}, "profile_unconfined"),
+        ({"SecurityOpt": ["no-new-privileges", "apparmor=unconfined"]}, "profile_unconfined"),
+        ({"NanoCpus": 0}, "bounds"),
+        ({"Memory": 0}, "bounds"),
+        ({"MemorySwap": -1}, "bounds"),
+        ({"PidsLimit": None}, "bounds"),
+        ({"ShmSize": 67108864}, "bounds"),
+        ({"Tmpfs": None}, "bounds"),
+        ({"cgroup": "max 100000\nmax\nmax\n"}, "cgroup"),
+        ({"cgroup": "100000 100000\n2147483648\n512\n"}, "cgroup"),
+        ({"cgroup": ""}, "cgroup"),
     ],
 )
 def test_a_container_the_engine_did_not_confine_is_removed_before_any_page(
     change: dict[str, Any], fault: str, tmp_path: Path
 ) -> None:
     docker = Serving()
-    docker.confinement = change
+    if "cgroup" in change:  # the engine recorded the bounds but its cgroup does not hold them
+        docker.answers["exec"] = (0, change["cgroup"])
+    elif change.get("Mounts") == "writable":
+        docker.confinement = {"Mounts": [{"Type": "bind", "Destination": container.MOUNT, "RW": True}]}
+    else:
+        docker.confinement = change
     manager = FakeManager()
+    lines: list[str] = []
     with pytest.raises(SandboxError) as caught:
-        start(docker, tmp_path, manager)
+        asyncio.run(_start_logged(docker, tmp_path, manager, lines))
     assert caught.value.reason == "container_unconfined"
+    assert any(line.startswith("container_unconfined faults=") and fault in line for line in lines)
     assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
     assert manager.chromium.connected == {}
     assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+async def _start_logged(docker: FakeDocker, tmp_path: Path, manager: FakeManager, lines: list[str]) -> Any:
+    try:
+        return await container.start(
+            IMAGE,
+            "req1",
+            workdir(tmp_path),
+            URL,
+            starter=lambda: manager,
+            timeout=5.0,
+            log=lines.append,
+            run=docker,
+            machine="aarch64",
+            version=VERSION,
+        )
+    finally:
+        if isinstance(docker, Serving):
+            docker.stop()
+
+
+def test_the_cgroup_read_back_takes_only_the_shipped_bounds() -> None:
+    assert container.cgroup_applied(CGROUP)
+    assert container.cgroup_applied("400000 200000\n2147483648\n512\n")  # another period, the same 2 cores
+    for text in ("max 100000\n2147483648\n512\n", "200000 100000\nmax\n512\n", "200000 100000\n2147483648\nmax\n"):
+        assert not container.cgroup_applied(text)
+    assert not container.cgroup_applied("200000 0\n2147483648\n512\n")
+    assert not container.cgroup_applied("200000 100000\n2147483648\n")
 
 
 def test_the_confinement_read_back_names_every_fault(tmp_path: Path) -> None:
@@ -481,59 +565,89 @@ def test_a_docker_client_another_account_may_change_is_refused(tmp_path: Path) -
     assert caught.value.reason == "docker_unavailable"
 
 
-def test_ready_waits_for_the_browser_server_not_for_its_forwarder(
+def test_ready_waits_for_the_browser_server_not_for_the_listening_socket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The container's forwarder listens on `control.sock` before the browser server is bound: it accepts and closes
-    at once (as `socat` does when its target refuses). Ready is the server's own HTTP answer, never that connection."""
+    """`control.sock` listens from the start, before the container's browser server is bound. Neither the listening
+    socket nor a connection that is dropped unanswered (a server still starting) counts: ready is the server's own
+    HTTP answer to the probe on a connection the container dialed in."""
     monkeypatch.setattr(container, "READY_POLL_S", 0.01)
-    path = tmp_path / container.CONTROL_SOCKET
+    monkeypatch.setattr(container, "PROBE_TIMEOUT_S", 0.05)
     seen: list[str] = []
-    backend_up = asyncio.Event()
 
-    async def forwarder(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if not backend_up.is_set():
-            seen.append("closed")
-            writer.close()  # the backend still starts: the forwarder drops the connection
-            return
-        seen.append("answered")
-        await _browser_server(reader, writer)
+    async def go() -> None:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        polls: list[int] = []
+        served: list[asyncio.Future[None]] = []
 
-    async def running(argv: Sequence[str], timeout: float) -> tuple[int, str]:
-        if seen.count("closed") >= 3:
-            backend_up.set()
-        return 0, "true\n"
+        async def running(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+            polls.append(1)
+            if len(polls) in (3, 4):  # the server accepted but still starts: dropped without an answer
+                _, writer = await asyncio.open_unix_connection(str(control.path))
+                seen.append("dropped")
+                writer.close()
+            if len(polls) == 6:  # it listens: the container dials in, joined to it
+                reader, writer = await asyncio.open_unix_connection(str(control.path))
+                seen.append("answered")
+                served.append(asyncio.ensure_future(_browser_server(reader, writer)))
+            return 0, "true\n"
 
-    async def go(timeout: float) -> None:
-        server = await asyncio.start_unix_server(forwarder, path=str(path))
         try:
-            await container.wait_ready(path, running, "agent-login-req1", timeout=timeout)
+            await container.wait_ready(control, running, "agent-login-req1", timeout=5.0)
+            seen.append(f"ready_after_polls={len(polls)}")
         finally:
-            server.close()
+            await control.close()
 
-    asyncio.run(go(5.0))
-    assert seen[:3] == ["closed", "closed", "closed"]
-    assert seen[-1] == "answered"
-
-    seen.clear()
-    backend_up.clear()
+    asyncio.run(go())
+    assert seen == ["dropped", "dropped", "answered", "ready_after_polls=6"]
 
     async def never(argv: Sequence[str], timeout: float) -> tuple[int, str]:
-        return 0, "true\n"  # running, but its server never comes up
+        return 0, "true\n"  # running, but its server never comes up: nothing dials in
 
     async def stuck() -> None:
-        server = await asyncio.start_unix_server(forwarder, path=str(path))
+        control = container.Control(tmp_path / "other.sock")
+        await control.start()
         try:
-            await container.wait_ready(path, never, "agent-login-req1", timeout=0.3)
+            await container.wait_ready(control, never, "agent-login-req1", timeout=0.3)
         finally:
-            server.close()
+            await control.close()
 
-    path.unlink()
     with pytest.raises(SandboxError) as caught:
         asyncio.run(stuck())
     assert caught.value.reason == "container_start"
-    assert seen
-    assert set(seen) == {"closed"}
+
+
+def test_the_bridge_forwards_only_the_logins_own_path(tmp_path: Path) -> None:
+    """Another local account that finds the loopback port reaches nothing without the login's random path."""
+    answers: list[bytes] = []
+
+    async def go() -> None:
+        control = container.Control(tmp_path / container.CONTROL_SOCKET)
+        await control.start()
+        dialer = asyncio.ensure_future(_dialer(control.path))
+        bridge = container.Bridge(control, "f00d")
+        port = await bridge.start()
+        try:
+            for line in (b"GET / HTTP/1.1\r\n", b"GET /f00e HTTP/1.1\r\n", b"GET /f00d HTTP/1.0\r\n", b"\r\n"):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.write(line + b"x")
+                await writer.drain()
+                answers.append(await asyncio.wait_for(reader.read(100), 2.0))
+                writer.close()
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(b"GET /f00d HTTP/1.1\r\nping")
+            await writer.drain()
+            answers.append(await asyncio.wait_for(reader.read(100), 2.0))
+            writer.close()
+        finally:
+            dialer.cancel()
+            await bridge.close()
+            await control.close()
+
+    asyncio.run(go())
+    assert answers[:4] == [b"", b"", b"", b""]  # closed unanswered
+    assert answers[4].startswith(b"GET /f00d HTTP/1.1\r\n")  # forwarded to the container's server
 
 
 def test_a_container_that_does_not_start_is_removed(tmp_path: Path) -> None:
@@ -770,3 +884,138 @@ def test_the_proxy_socket_is_only_in_the_logins_own_directory(tmp_path: Path) ->
         return mode
 
     assert asyncio.run(go()) == 0o666
+
+
+def proxy_refusal(tmp_path: Path, proxy: container.Proxy, request: bytes, *, half_close: bool = False) -> bytes:
+    """The answer of `proxy` to one `request` (with `half_close` the sender ends after it)."""
+
+    async def go() -> bytes:
+        await proxy.start()
+        try:
+            reader, writer = await asyncio.open_unix_connection(str(proxy.path))
+            writer.write(request)
+            await writer.drain()
+            if half_close:
+                writer.write_eof()
+            answer = await asyncio.wait_for(reader.read(4096), 2.0)
+            writer.close()
+            return answer
+        finally:
+            await proxy.close()
+
+    return asyncio.run(go())
+
+
+def test_the_proxy_answers_every_failure_and_never_connects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    connect = b"CONNECT claude.ai:443 HTTP/1.1\r\n\r\n"
+
+    async def no_name(host: str, port: int) -> list[str]:
+        raise OSError("no such name")
+
+    async def public_name(host: str, port: int) -> list[str]:
+        return [PUBLIC]
+
+    async def unreachable(address: str, port: int) -> Any:
+        raise OSError("unreachable")
+
+    path = tmp_path / "proxy.sock"
+    answer = proxy_refusal(tmp_path, container.Proxy(path, lines.append), b"CONNECT claude.ai:443", half_close=True)
+    assert answer.startswith(b"HTTP/1.1 400 Bad Request")
+    assert proxy_refusal(tmp_path, container.Proxy(path, lines.append, no_name), connect).startswith(b"HTTP/1.1 502")
+    unreached = container.Proxy(path, lines.append, public_name, opener=unreachable)
+    assert proxy_refusal(tmp_path, unreached, connect).startswith(b"HTTP/1.1 502")
+    monkeypatch.setattr(container, "MAX_TUNNELS", 0)
+    busy = proxy_refusal(tmp_path, container.Proxy(path, lines.append, public_name), connect)
+    assert busy.startswith(b"HTTP/1.1 503")
+    reasons = [line.removeprefix("proxy_refused reason=") for line in lines]
+    assert reasons == ["head_invalid", "resolve_failed", "connect_failed", "busy"]
+
+
+def test_the_executors_own_account_is_read_from_the_process() -> None:
+    account = container.own_account()
+    assert account.uid == os.geteuid()
+    assert account.groups  # at least its primary group
+    assert account.rootful == container.ROOTFUL_SOCKETS
+
+
+def engine_socket(tmp_path: Path) -> tuple[Path, socket.socket]:
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(runtime / "docker.sock"))
+    os.chmod(runtime / "docker.sock", 0o660)
+    return runtime / "docker.sock", server
+
+
+def test_the_docker_client_runs_a_call_bounded_and_ends_it_on_timeout_and_cancellation(tmp_path: Path) -> None:
+    """`Docker.call` through `spawner` with the client's environment, a call that does not end in time ended with
+    `docker_timeout`, and a cancelled call that leaves no process behind (a root-owned shell stands for the client)."""
+    engine, server = engine_socket(tmp_path)
+    account = container.Account(os.getuid(), frozenset({"runner"}), ())
+    client = container.Docker(tmp_path, program="/bin/sh", account=lambda: account, engine=engine)
+    try:
+        code, out = asyncio.run(client.call(["-c", 'printf "%s %s" "$DOCKER_HOST" "$DOCKER_CONFIG"']))
+        assert (code, out) == (0, f"unix://{engine} {tmp_path}")
+        with pytest.raises(container.DockerError) as caught:
+            asyncio.run(client.call(["-c", "sleep 30"], timeout=0.2))
+        assert caught.value.reason == "docker_timeout"
+        marker = tmp_path / "late"
+
+        async def cancelled() -> None:
+            task = asyncio.ensure_future(client.call(["-c", f"sleep 1; touch {marker}"]))
+            await asyncio.sleep(0.2)
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            await asyncio.sleep(1.6)  # the abandoned process got SIGTERM and SIGKILL after the grace
+
+        asyncio.run(cancelled())
+        assert not marker.exists()
+    finally:
+        server.close()
+
+
+def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_container(tmp_path: Path) -> None:
+    """The removal never runs before the engine created the container: a cancel during `docker run` waits for it."""
+    order: list[str] = []
+
+    class SlowRun(FakeDocker):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+
+        async def __call__(self, argv: Sequence[str], timeout: float) -> tuple[int, str]:
+            if argv[0] == "run":
+                order.append("run_started")
+                self.started.set()
+                await asyncio.sleep(0.3)
+                order.append("run_ended")
+            if argv[0] == "rm":
+                order.append("rm")
+            return await super().__call__(argv, timeout)
+
+    async def go() -> None:
+        docker = SlowRun()
+        task = asyncio.ensure_future(
+            container.start(
+                IMAGE,
+                "req1",
+                workdir(tmp_path),
+                URL,
+                starter=FakeManager,
+                timeout=5.0,
+                log=lambda _: None,
+                run=docker,
+                machine="aarch64",
+                version=VERSION,
+            )
+        )
+        await docker.started.wait()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    assert order == ["run_started", "run_ended", "rm"]
+    assert not container.box_path(tmp_path / "login-req1", "req1").exists()
