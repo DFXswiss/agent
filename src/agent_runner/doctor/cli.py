@@ -15,7 +15,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
         supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
-    runner.status.pool size=<n> ready=<n> warm=on|off|unknown    (the fixed POOL_SIZE while the hub's switch
+    runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the fixed POOL_SIZE while the hub's switch
         `warm_vm_pool` is on, else 0, ADR-1824; 0 as well under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…

@@ -57,7 +57,7 @@ from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
-from agent_runner.vm.pool import VmEnv, VmSettings, warm_pool_named
+from agent_runner.vm.pool import VmEnv, VmSettings, warm_pool_named, warm_pool_unreadable
 from agent_runner.vm.records import TokenStore
 
 POOL_INTERVAL_S = 60.0
@@ -121,6 +121,15 @@ def warm_pool_of(context: Any) -> bool | None:
     return warm_pool_named(None if service is None else service.env.desired)
 
 
+def warm_pool_unreadable_of(context: Any) -> bool:
+    """Whether the newest device state of this daemon names `warm_pool` with a value that is no boolean
+    (`vm.pool.warm_pool_unreadable`, ADR-1824)."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session area builds the service
+
+    service = running_service(context)
+    return warm_pool_unreadable(None if service is None else service.env.desired)
+
+
 def build_manager(context: Any) -> VmManager:
     config = context.config
     log = functools.partial(_line, context)
@@ -162,6 +171,7 @@ def build_manager(context: Any) -> VmManager:
         golden_records=config.home / "golden",
         central=functools.partial(role.current, context),
         warm_pool=functools.partial(warm_pool_of, context),
+        warm_pool_unreadable=functools.partial(warm_pool_unreadable_of, context),
     )
     env.session_room = room.checker(
         env,

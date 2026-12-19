@@ -147,7 +147,8 @@
 - names: `agent_runner.config:POOL_SIZE`, `agent_runner.config:Config.pool_size`, `agent_runner.config:Config.workvm_pool_size`, `agent_runner.config:Config.test_pool_empty`
 - kind: choose, schedule, local-state
 - decides: How many ready session VMs (fixed 1) and ready work VMs (0-16, default 1) the device keeps prepared without an order.
-- inputs: the constant `POOL_SIZE`, `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY` (test mode only), and the hub's `warm_pool` of the device state, which keeps both pools empty while the switch `warm_vm_pool` is off (ADR-1824).
+- inputs: the constant `POOL_SIZE`, `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY` (test mode only).
+- since ADR-1824 (2026-12-19): the hub's `warm_pool` of the device state keeps both pools empty while the switch `warm_vm_pool` is off.
 - hub knows today: The outcome (`pool_ready` in the capacity report).
 - two devices differ: Start times and held memory differ per device; the device spends resources on VMs nobody ordered.
 - verdict: moves

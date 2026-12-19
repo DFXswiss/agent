@@ -1393,7 +1393,10 @@ def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch,
     for desired, expected in (({"warm_pool": True}, True), ({"warm_pool": False}, False), ({}, False)):
         env.desired = desired
         assert workvms.deps.warm_pool() is expected
+        assert workvms.deps.warm_pool_unreadable() is False
         assert workvms.pool_target() == (1 if expected else 0)
+    env.desired = {"warm_pool": "on"}  # no boolean: kept off and reported (ADR-820 §5)
+    assert (workvms.deps.warm_pool(), workvms.deps.warm_pool_unreadable()) == (False, True)
 
 
 def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -68,7 +68,7 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.lima import LimaError, blocking
-from agent_runner.vm.pool import warm_pool_named
+from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
 from agent_runner.workvm import accounts, firewall, image, records, test_rule, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -966,6 +966,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         default_cpus=lambda: vm_size.default_cpus(service.env.desired),
         test_rule=lambda: test_rule.of(service.env.desired),
         warm_pool=lambda: warm_pool_named(service.env.desired),
+        warm_pool_unreadable=lambda: warm_pool_unreadable(service.env.desired),
         volume_ok=volume_check,
         volume_look=volume_check.fresh,
         volume_away_at=volume_check.last_away,

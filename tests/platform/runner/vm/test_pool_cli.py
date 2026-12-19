@@ -130,3 +130,4 @@ def test_refill_states() -> None:
     assert cli_pool.refill_state(1, 0, "g", 1, "off") == "off"
     assert cli_pool.refill_state(1, 0, "g", 1, "unknown") == "held"
     assert cli_pool.refill_state(0, 0, "g", 1, "off") == "disabled"
+    assert cli_pool.refill_state(1, 0, "g", 1, "unreadable") == "off"

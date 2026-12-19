@@ -168,6 +168,10 @@ def _no_warm_pool() -> bool | None:
     return False
 
 
+def _readable() -> bool:
+    return False
+
+
 WARM_POOL_FIELD = "warm_pool"
 """The field of the device state that names whether this device keeps warm reserve VMs (ADR-1824)."""
 WARM_POOL_KEY = "warm_pool"
@@ -186,11 +190,32 @@ def warm_pool_named(desired: Mapping[str, Any] | None) -> bool | None:
     """Whether the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824): True
     only for `true`; None while the daemon has no device state yet (after its start: the pool neither fills nor drains
     until the hub named it, so a restart never throws a warm VM away nor clones one); False for `false`, for a device
-    state without the field (an older hub) and for any other value - then the device creates VMs only on demand. The hub
-    decides (rule E-76); the device keeps no reserve of its own."""
+    state without the field (an older hub) and for any other value - then the device creates VMs only on demand; a value
+    that is no boolean is moreover reported (`warm_pool_unreadable`). The hub decides (rule E-76); the device keeps no
+    reserve of its own."""
     if desired is None:
         return None
     return desired.get(WARM_POOL_FIELD) is True
+
+
+def warm_pool_unreadable(desired: Mapping[str, Any] | None) -> bool:
+    """True when the device state names `warm_pool` with a value that is no boolean (ADR-1824, ADR-820 §4 and §5): the
+    device keeps no reserve, as for false, and says so visibly (`warm_pool_state` `unreadable`, logged with
+    `cause=decision_missing`), never as a silent off. An absent field (an older hub) is no such value."""
+    return desired is not None and WARM_POOL_FIELD in desired and not isinstance(desired[WARM_POOL_FIELD], bool)
+
+
+def warm_pool_state(warm: bool | None, unreadable: bool) -> str:
+    """The state of the hub's switch as the device applies it, logged and recorded (`WARM_POOL_KEY`): `on`, `off`,
+    `unknown` (no device state yet) or `unreadable` (a value that is no boolean, kept off; `warm_pool_unreadable`)."""
+    if unreadable:
+        return "unreadable"
+    return "on" if warm is True else "off" if warm is False else "unknown"
+
+
+def warm_pool_fields(state: str) -> dict[str, str | int]:
+    """The fields of the log line of a change of `state`: an unreadable value is a visible `decision_missing`."""
+    return {"state": state, "cause": "decision_missing"} if state == "unreadable" else {"state": state}
 
 
 async def _no_usage() -> Usage:
@@ -370,6 +395,9 @@ class VmEnv:
     """Whether the hub's device state names warm reserve VMs (`warm_pool_named` of the newest device state, ADR-1824):
     True keeps `VmSettings.pool_size`, False keeps none and gives back the ready ones, None (no device state yet) holds
     the pool as it is. Default: False, VMs only on demand."""
+    warm_pool_unreadable: Callable[[], bool] = _readable
+    """Whether the newest device state names `warm_pool` with a value that is no boolean (`warm_pool_unreadable`):
+    `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
 
     def pool_size(self) -> int:
         """The warm VMs to keep now: `VmSettings.pool_size` while the hub names warm reserve VMs (`warm_pool`), none

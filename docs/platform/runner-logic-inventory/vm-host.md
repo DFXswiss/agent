@@ -334,8 +334,9 @@
 - names: `agent_runner.config:POOL_SIZE`, `agent_runner.vm.pool:MAX_PARALLEL_FILLS`, `agent_runner.vm.pool:Pool.missing`, `agent_runner.vm.pool:Pool.refill`, `agent_runner.vm.pool:Pool.purge`, `agent_runner.vm.lifecycle:VmManager.refill`
 - kind: schedule, threshold, measure-decide
 - decides: that every device keeps one warm VM (0 with `TEST_POOL_EMPTY`), fills at most two at once, only on idle CPU and into room nobody waits for, and deletes pool VMs of another golden or size.
-- inputs: constant `POOL_SIZE`, CPU verdict, capacity, admission queue, and the hub's `warm_pool` of the device state, which keeps no warm VM at all while the switch `warm_vm_pool` is off (ADR-1824).
-- hub knows today: the outcome (`pool_ready`), and whether the device keeps a warm VM at all (the switch `warm_vm_pool`).
+- inputs: constant `POOL_SIZE`, CPU verdict, capacity, admission queue.
+- hub knows today: the outcome (`pool_ready`).
+- since ADR-1824 (2026-12-19): the hub decides whether the device keeps a warm VM at all; its `warm_pool` of the device state keeps none while the switch `warm_vm_pool` is off.
 - two devices differ: a large and a small device hold the same one warm VM; demand known to the hub plays no part.
 - verdict: moves
 - why: the hub sends the wanted pool size per device; the device fills it.

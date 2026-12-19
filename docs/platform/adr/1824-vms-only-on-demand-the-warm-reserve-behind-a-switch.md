@@ -42,6 +42,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 ### 2. The runner follows the device state
 
 - `agent_runner.vm.pool.warm_pool_named` reads the newest device state: `true` is on; `false`, a state without the field (an older hub) and any other value are off; no device state yet is unknown.
+- A present value that is no boolean is kept off as well, never silently: the change is logged as `state=unreadable cause=decision_missing` and recorded as `unreadable` (`warm_pool_unreadable`, ADR-820 §4 and §5, as `test_rule` of ADR-1594).
 - The session VM pool (`VmEnv.warm_pool`, `VmEnv.pool_size`):
   - on, it keeps `POOL_SIZE` warm VMs as before;
   - off, `refill` clones none, `take` hands none out (a session's VM is cloned on demand), and `purge` gives back every ready one;
@@ -50,7 +51,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
   - on, it keeps `WORKVM_POOL_SIZE` ready entries as before;
   - off, `pool_pass` starts none, `_from_pool` hands none out, and every entry is given back - not while the volume of the slot homes is away, where a deletion would count as done while its disk stays;
   - unknown, nothing is started and nothing is given back.
-- Each change of the state is logged once: `runner.vm.warm_pool state=on|off|unknown` and `runner.workvm warm_pool state=on|off|unknown`.
+- Each change of the state is logged once: `runner.vm.warm_pool state=on|off|unknown|unreadable` and `runner.workvm warm_pool state=on|off|unknown|unreadable`, `unreadable` with `cause=decision_missing`.
 - The seams default to off (`VmEnv.warm_pool`, `Deps.warm_pool`): a construction that names no switch keeps no reserve.
 - The device settings `POOL_SIZE` and `WORKVM_POOL_SIZE` stay as they are; the switch decides whether they are used.
 
@@ -106,6 +107,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
   - the default of the seam, zero entries at rest with a cold request, and concurrent cold requests;
   - the drain that keeps the work VM taken from the pool, and entries kept while the volume is away;
   - the pool held while the switch is unknown, an entry whose start ends after the switch went off, and on again.
-- `tests/platform/runner/vm/test_pool_cli.py` and `tests/platform/runner/doctor/test_doctor.py`: `pool status` and `status` report the size and the state of the switch the daemon applied last (`warm=on|off|unknown`).
+- `tests/platform/runner/vm/test_pool_cli.py` and `tests/platform/runner/doctor/test_doctor.py`: `pool status` and `status` report the size and the state of the switch the daemon applied last (`warm=on|off|unknown|unreadable`).
+- `tests/platform/runner/vm/test_warm_pool.py` and `tests/platform/runner/workvm/test_manager.py` also cover a value that is no boolean: kept off and logged as `decision_missing`.
 - `tests/platform/runner/workvm/test_service.py`: the wiring from the device state.
 - `tests/platform/hub/sessions/test_device_state.py`, `tests/platform/hub/device/test_state.py`, `tests/platform/hub/core/test_features.py`: the device state carries the switch off and on, and the feature is known.

@@ -104,7 +104,7 @@
         },
         "warm_pool": {
           "type": "boolean",
-          "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false"
+          "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"

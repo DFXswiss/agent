@@ -2127,6 +2127,7 @@ def test_the_warm_pool_is_off_without_the_hubs_word() -> None:
         log=print,
     )
     assert deps.warm_pool() is False
+    assert deps.warm_pool_unreadable() is False
     assert WorkVms(deps).pool_target() == 0
 
 
@@ -2239,6 +2240,20 @@ def test_switched_off_concurrent_requests_each_get_a_cold_vm(world: World) -> No
     assert first["workvm_id"] != second["workvm_id"]
     assert sorted(row["state"] for row in rows(world)) == ["running", "running"]
     assert pool_rows(world) == []
+
+
+def test_an_unreadable_switch_keeps_no_entry_and_is_reported(world: World) -> None:
+    """ADR-820 §5: a `warm_pool` that is no boolean is kept off - every entry goes - and logged as decision_missing."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> int:
+        await vms.pool_pass()
+        world.warm, world.unreadable = False, True
+        return await vms.pool_pass()
+
+    assert world.run(body) == 0
+    assert pool_rows(world) == []
+    assert "runner.workvm warm_pool state=unreadable cause=decision_missing" in world.logs
 
 
 def test_switching_on_again_restores_the_pool(world: World) -> None:

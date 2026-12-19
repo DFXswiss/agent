@@ -179,6 +179,7 @@ from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError, blocking
+from agent_runner.vm.pool import warm_pool_fields, warm_pool_state
 from agent_runner.workvm import (
     firewall,
     full_suite,
@@ -717,6 +718,13 @@ class Deps:
     """Whether the hub's device state names warm reserve VMs (`vm.pool.warm_pool_named`, ADR-1824): True keeps
     `Settings.pool_size` ready entries, False keeps none and gives back those there are, None (no device state yet)
     holds the pool as it is. Default: False, work VMs only on demand."""
+    warm_pool_unreadable: Callable[[], bool] = field(default_factory=lambda: _readable)
+    """Whether the device state names `warm_pool` with a value that is no boolean (`vm.pool.warm_pool_unreadable`):
+    `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
+
+
+def _readable() -> bool:
+    return False
 
 
 def _no_default_cpus() -> int | None:
@@ -2552,13 +2560,15 @@ class WorkVms:
 
     async def _warm_switch(self) -> int:
         """`pool_target` after carrying out the hub's `warm_pool` (ADR-1824): each change is logged once
-        (`runner.workvm warm_pool state=on|off|unknown`), and while it is off every entry is given back (`_drop`), not
+        (`runner.workvm warm_pool state=on|off|unknown`, a value that is no boolean as `state=unreadable
+        cause=decision_missing`), and while it is off every entry is given back (`_drop`), not
         while the volume of the slot homes is away (`volume_away`); unknown (no device state yet) touches nothing."""
         warm = self.deps.warm_pool()
-        state = "on" if warm is True else "off" if warm is False else "unknown"
+        state = warm_pool_state(warm, self.deps.warm_pool_unreadable())
         if state != self.warm_seen:
             self.warm_seen = state
-            self.deps.log(f"runner.workvm warm_pool state={state}")
+            line = " ".join(f"{key}={value}" for key, value in warm_pool_fields(state).items())
+            self.deps.log(f"runner.workvm warm_pool {line}")
         if warm is False and not await self.volume_away():
             for entry in await records.pool(self.deps.db):
                 await self._step("pool_pass", "pool_entry", self._drop(entry))

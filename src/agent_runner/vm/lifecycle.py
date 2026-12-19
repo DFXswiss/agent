@@ -154,7 +154,8 @@ Further rules:
   reconciliation); token files without a live row are removed.
 - `refill()` (task `vm-pool`, after every assignment and every 60 s): pool VMs of a retired golden or of an older
   size are deleted (a pool VM is free) - every ready one while the hub's device state names no warm reserve VMs
-  (`warm_pool` false, ADR-1824; logged once per change as `vm.warm_pool state=on|off|unknown`) -, then the pool is
+  (`warm_pool` false, ADR-1824; logged once per change as `vm.warm_pool state=on|off|unknown`, a value that is no
+  boolean as `state=unreadable cause=decision_missing`) -, then the pool is
   filled (`Pool.refill`, nothing while the pool keeps no VM); then `golden_switch.run_pass()` moves outdated workgroup
   VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
   uses `restart_for_switch`, `stop_for_switch` and `replacement`, which never stop another workgroup's VM for a slot).
@@ -198,6 +199,8 @@ from agent_runner.vm.pool import (
     VmEnv,
     failure_fields,
     has_size,
+    warm_pool_fields,
+    warm_pool_state,
 )
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import HOLD_S, Room
@@ -388,7 +391,7 @@ class VmManager:
         # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
         self.on_demand: OnDemand | None = None
         self.warm_seen: str | None = None
-        """The state of the hub's `warm_pool` (`on`, `off`, `unknown`) the last `refill` saw (ADR-1824), so each change
+        """The state of the hub's `warm_pool` (`vm.pool.warm_pool_state`) the last `refill` recorded (ADR-1824), so each change
         is logged once; None before the first `refill`."""
 
     # -- coordination ------------------------------------------------------------------------------------------
@@ -1702,8 +1705,7 @@ class VmManager:
     async def refill(self) -> int:
         """Delete pool VMs of a retired golden (every one while the hub names no warm reserve VMs, ADR-1824), then fill
         the pool (section 3.2)."""
-        warm = self.env.warm_pool()
-        state = "on" if warm is True else "off" if warm is False else "unknown"
+        state = warm_pool_state(self.env.warm_pool(), self.env.warm_pool_unreadable())
         if state != self.warm_seen:
             # what `pool status` and `status` report, which run without the device state (one row, at a change only);
             # the change counts as seen only once it is recorded, so a failed write is retried by the next pass
@@ -1714,7 +1716,7 @@ class VmManager:
                     (WARM_POOL_KEY, state),
                 )
             self.warm_seen = state
-            self.env.log("vm.warm_pool", {"state": state})
+            self.env.log("vm.warm_pool", warm_pool_fields(state))
         golden = await records.ready_golden(self.env.db)
         await self.pool.purge(golden)
         if self.env.pool_size() == 0:

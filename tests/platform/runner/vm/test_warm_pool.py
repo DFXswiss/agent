@@ -18,7 +18,17 @@ import pytest
 from agent_runner.model import gateways
 from agent_runner.vm import records, tasks
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import WARM_POOL_FIELD, WARM_POOL_KEY, VmEnv, VmSettings, warm_pool_named, warm_pool_size
+from agent_runner.vm.pool import (
+    WARM_POOL_FIELD,
+    WARM_POOL_KEY,
+    VmEnv,
+    VmSettings,
+    warm_pool_fields,
+    warm_pool_named,
+    warm_pool_size,
+    warm_pool_state,
+    warm_pool_unreadable,
+)
 from agent_runner.vm.records import TokenStore
 
 from .guests import GOLDEN, ORG, SETTINGS, WG_A, WG_B, Harness
@@ -53,6 +63,48 @@ def test_the_device_state_names_the_warm_pool(desired: dict[str, Any] | None, ex
     assert warm_pool_named(desired) is expected
 
 
+@pytest.mark.parametrize(
+    ("desired", "expected"),
+    [
+        (None, False),
+        ({}, False),  # an older hub: off, but no unreadable value
+        ({WARM_POOL_FIELD: True}, False),
+        ({WARM_POOL_FIELD: False}, False),
+        ({WARM_POOL_FIELD: "true"}, True),
+        ({WARM_POOL_FIELD: 1}, True),
+        ({WARM_POOL_FIELD: None}, True),
+        ({WARM_POOL_FIELD: {"on": True}}, True),
+    ],
+)
+def test_a_value_that_is_no_boolean_is_unreadable(desired: dict[str, Any] | None, expected: bool) -> None:
+    assert warm_pool_unreadable(desired) is expected
+
+
+def test_the_states_and_their_log_fields() -> None:
+    assert [warm_pool_state(warm, False) for warm in (True, False, None)] == ["on", "off", "unknown"]
+    assert warm_pool_state(False, True) == "unreadable"
+    assert warm_pool_fields("off") == {"state": "off"}
+    assert warm_pool_fields("unreadable") == {"state": "unreadable", "cause": "decision_missing"}
+
+
+def test_an_unreadable_value_keeps_no_reserve_and_is_reported(harness: Harness) -> None:
+    """ADR-820 §5: a `warm_pool` the runner cannot read is kept off - the ready warm VM goes, none is cloned - and is
+    reported visibly as `decision_missing`, never as a silent off; recorded for the status commands as well."""
+    harness.add_golden()
+
+    async def fill(manager: VmManager) -> int:
+        return await manager.refill()
+
+    assert harness.run(fill) == 1
+    harness.warm, harness.unreadable = False, True
+    assert harness.run(fill) == 0
+    assert pool_rows(harness) == []
+    assert ("vm.warm_pool", {"state": "unreadable", "cause": "decision_missing"}) in harness.logs
+    with psycopg.connect(harness.dsn, autocommit=True) as conn:
+        row = conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (WARM_POOL_KEY,)).fetchone()
+    assert row is not None and row[0] == "unreadable"
+
+
 def test_the_recorded_state_gives_the_size() -> None:
     assert [warm_pool_size(1, warm) for warm in ("on", "off", "unknown", None)] == [1, 0, 0, 0]
 
@@ -61,6 +113,7 @@ def test_without_the_hubs_word_the_env_keeps_no_warm_vm(tmp_path: Any) -> None:
     """The default of `VmEnv.warm_pool` is off: a construction that names no switch keeps no reserve."""
     env = VmEnv(lima=None, db=None, settings=SETTINGS, tokens=TokenStore(tmp_path), physical_mib=lambda: 0)  # type: ignore[arg-type]
     assert env.warm_pool() is False
+    assert env.warm_pool_unreadable() is False
     assert (env.pool_size(), env.pool_unknown()) == (0, False)
     env.warm_pool = lambda: True
     assert (env.pool_size(), env.pool_unknown()) == (SETTINGS.pool_size, False)
@@ -296,3 +349,8 @@ def test_the_daemon_reads_the_switch_from_its_device_state(monkeypatch: pytest.M
     assert tasks.warm_pool_of(object()) is False
     found[0].env.desired = {}
     assert tasks.warm_pool_of(object()) is False
+    assert tasks.warm_pool_unreadable_of(object()) is False
+    found[0].env.desired = {"warm_pool": "yes"}
+    assert (tasks.warm_pool_of(object()), tasks.warm_pool_unreadable_of(object())) == (False, True)
+    found[0] = None
+    assert tasks.warm_pool_unreadable_of(object()) is False

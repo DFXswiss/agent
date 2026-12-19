@@ -1073,6 +1073,7 @@ machine-id at first boot (cloud-init new instance-id).
   False, and a device state without the field, means no entry: none is started or handed out, every entry is deleted by the next pass while the volume of the slot homes is in place, and an entry whose start ends after the switch went off is deleted instead of becoming ready.
   Before the first device state after a start the switch starts and deletes nothing; the entries of the earlier daemon go with the restart as above.
   Log line `runner.workvm warm_pool state=on|off|unknown`, once per change.
+  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
   scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
   entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
