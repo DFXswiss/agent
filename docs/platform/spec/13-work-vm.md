@@ -503,12 +503,12 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   Do not carry the rule over to the golden "for uniformity".
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
   start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
-  `python3 --version`, `node --version`, `workvm-node selftest` (`image.NODE_RUNTIMES_CHECK`), the CI toolchains
-  (`image.TOOLCHAINS_CHECK`), every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
   `workvm-job selftest`, `workvm-job version` = the runner's `HELPER_VERSION` and `workvm-job list` = `[]`,
   `images/no-auto-updates-check.sh`, installed by the provisioning as `/usr/local/sbin/no-auto-updates-check`: the
   reboot empties `/tmp` with the bundle) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
   `runner.workvm_image` `ready`.
+  Between `node --version` and the write-through check the smoke test also runs `workvm-node selftest` (`image.NODE_RUNTIMES_CHECK`) and the check of the CI toolchains (`image.TOOLCHAINS_CHECK`).
   Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
