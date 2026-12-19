@@ -120,6 +120,53 @@ def test_the_glance_and_the_central_builds_read_through_the_one_app_once_the_key
         glance.STATE.loop.close()
 
 
+def test_a_branch_with_a_slash_is_read_through_the_one_app(
+    github: GitHub, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The central builds' head read and the coordinator's compares send a branch name with `/` percent-encoded
+    (`quote(branch, safe="")`); the reader turns exactly `%2F` after the repository back into `/`, which GitHub takes,
+    so these reads go on through the one App instead of a `path_refused`."""
+    from agent_hub.centralbuilds import jobs as central  # noqa: PLC0415
+
+    sha = "c" * 40
+    github.answers[("GET", "/repos/DFXswiss/agent/branches/release/1.2")] = (200, {"commit": {"sha": sha}}, {})
+    github.answers[("GET", f"/repos/DFXswiss/agent/compare/release/1.2...{sha}")] = (200, {"files": []}, {})
+    monkeypatch.setitem(central._state, "heads", None)
+    shared.configure(provider(github, key))
+    heads = central.heads_of(SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=None)))
+    try:
+        rule = SimpleNamespace(id="rule", field={"repo": "DFXswiss/agent", "branch": "release/1.2"}.__getitem__)
+        assert heads.read([rule])["rule"].head == sha  # type: ignore[list-item]
+        app = heads.app
+        assert isinstance(app, ReaderApp)
+        found = _run(app.rest(f"/repos/DFXswiss/agent/compare/release%2f1.2...{sha}", keep=False))
+        assert found.data == {"files": []}  # type: ignore[attr-defined]
+        sent = [call.path for call in github.requests()]
+        assert sent == [
+            "/repos/DFXswiss/agent/branches/release/1.2",
+            f"/repos/DFXswiss/agent/compare/release/1.2...{sha}",
+        ]
+    finally:
+        shared.configure(None)
+        heads.loop.close()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/repos/DFXswiss/agent/branches/release%201.2", id="other-escape"),
+        pytest.param("/repos/DFXswiss/agent/branches/a%2F%2Fb", id="empty-segment"),
+        pytest.param("/repos/DFXswiss/agent/branches/%2E%2E", id="dot-dot-escaped"),
+        pytest.param("/repos/DFXswiss%2Fother/branches/main", id="slash-in-repository"),
+    ],
+)
+def test_no_other_escape_and_no_other_repository_is_read(app: ReaderApp, github: GitHub, path: str) -> None:
+    with pytest.raises(GitHubAppError) as raised:
+        _run(app.rest(path))
+    assert raised.value.code == "forbidden"
+    assert not github.requests()
+
+
 def test_without_the_one_app_the_reader_keeps_its_own_app() -> None:
     credentials = SimpleNamespace(app_id=42, installation_id=77)
     found = reader.app_of(SimpleNamespace(dfx_app=None, github_app=credentials))

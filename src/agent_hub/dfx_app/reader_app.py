@@ -14,6 +14,9 @@ checks, statuses and actions at read, nothing else.
   as GitHub's message, which the reader records on the repository as it records every refused read). Which
   repositories the reader reads is its inventory (`core_repos.json`); which it may read is decided by the
   installation's selection on GitHub (ADR-1759 sections 1 and 3).
+- A branch name with `/` comes percent-encoded (`release%2F1.2`, the central builds' head read and the coordinator's
+  compares): exactly `%2F` after `/repos/{owner}/{name}` becomes `/` again, which GitHub takes; every other escape, an
+  empty segment and an encoded slash in the repository's name stay refused (`path_refused`).
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App.
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers; `keep` false keeps
   nothing, E-67); GraphQL keeps the reader's rules (`rateLimit` asked, never `markPullRequestReadyForReview`) and the
@@ -73,6 +76,7 @@ PASSED = frozenset(
 )
 """The provider's codes the reader knows as they are; every other one is `forbidden` with its code as the message."""
 _REPO_PATH_RE = re.compile(r"/repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(?:/.*)?")
+_ENCODED_SLASH_RE = re.compile(r"%2[Ff]")
 _T = TypeVar("_T")
 
 
@@ -164,12 +168,18 @@ class ReaderApp(GitHubApp):
         match = _REPO_PATH_RE.fullmatch(path)
         if match is None:
             raise GitHubAppError("forbidden", message="dfx_app path_refused")
+        # A branch name with `/` reaches the reader percent-encoded (`release%2F1.2`, the central builds' head read
+        # and the coordinator's compares); GitHub takes the literal slash there, and the provider refuses every `%`.
+        # Only `%2F` after the repository is turned back, so it never names another repository; any other escape
+        # stays and is refused by the provider (`path_refused`).
+        prefix = f"/repos/{match.group(1)}/{match.group(2)}"
+        sent = prefix + _ENCODED_SLASH_RE.sub("/", path[len(prefix) :])
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
         kept = self.etags.get(key) if keep else None
         etag = None if kept is None else kept[0]
         answer = await self._call(
             f"{match.group(1)}/{match.group(2)}",
-            lambda client: client.request("GET", path, params=params, etag=etag),
+            lambda client: client.request("GET", sent, params=params, etag=etag),
         )
         if answer.status == 304 and kept is not None:
             self.etags.move_to_end(key)
