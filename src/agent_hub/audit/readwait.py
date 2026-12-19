@@ -10,7 +10,7 @@ leaves. So no read leaves without a committed record, and no read waits for a wr
 `chain` appends waiting rows to the chain under the audit lock, oldest `id` first, at most `BATCH` per pass, and sets
 each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs
 `chain_all` without `wait` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass after pass while the
-lock is free, each taking it only when a row waits (`_WAITING`, a read of the partial index) and then with
+lock is free, each taking it only when a row waits (`_WAITING`, a read of the waiting rows by an index) and then with
 `pg_try_advisory_xact_lock`, so no request and no regular sweep waits for it, and the backlog does not grow while the
 lock is free. The read log's final flush at a stop and a sweep with more waiting windows than the read log's
 bound run `chain_all` with `wait=True` instead: passes that wait for the lock until every row that waited when they
@@ -216,7 +216,8 @@ def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, i
 
 def status(connection: Connection) -> dict[str, Any]:
     """`{waiting, oldest_at}`: the rows that wait for their place now and the read time of the oldest of them (null
-    when none waits); in the caller's transaction, over the partial index of the waiting rows."""
+    when none waits); in the caller's transaction, reading only the waiting rows by an index (`audit_read_wait_open`, or
+    the unique index of `chained_seq` by `IS NULL`, as the planner chooses), never the chained rows."""
     found = connection.execute(_STATUS).fetchone()
     assert found is not None
     return {"waiting": int(found[0]), "oldest_at": None if found[1] is None else format_time(found[1])}
