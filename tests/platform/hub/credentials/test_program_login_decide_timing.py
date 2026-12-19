@@ -15,9 +15,11 @@ import psycopg
 import pytest
 
 from agent_hub.agents import programs
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
     LIVE_PLACED,
+    PLACED_SEEDED,
     TRIES,
     placed,
     report,
@@ -27,13 +29,14 @@ from tests.platform.hub.credentials.login_timing import (
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_records as further
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], bound: None
+    desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase
 ) -> None:
     """The routes after whose write the hub decides the access of the owner's live sessions again - among them the
     session pinned to the second program's family (`placed`) - each through the hub's application from the request to
@@ -43,6 +46,7 @@ def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_100_ms_
     device in a new version or removed (`PUT`/`DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`)."""
     writer, device = desk.scene.writer, desk.scene.device
     _first, pinned = placed(desk, owner)
+    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     [(task,)] = desk.world.rows("SELECT task_id::text FROM hub.session WHERE id = %s", pinned)
     client, model = desk.client(device), programs.FAMILY_DEFAULTS[FAMILY]
     fallback = [False]  # the owner's fallback the hub holds

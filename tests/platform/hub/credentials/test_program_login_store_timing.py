@@ -14,9 +14,11 @@ import psycopg
 import pytest
 
 from agent_hub.models import limits
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
     KIND,
+    PLACED_SEEDED,
     TRIES,
     block,
     blocks,
@@ -30,13 +32,14 @@ from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_that_store_the_second_programs_subscription_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], bound: None
+    desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase
 ) -> None:
     """The owner's `PUT /v1/me/credentials/openai_subscription` and the device's
     `PUT /v1/device/credentials/{owner}/openai_subscription` while it answers the owner's `program.login`, each through
@@ -46,6 +49,7 @@ def test_the_routes_that_store_the_second_programs_subscription_answer_within_10
     session volume and the requests, records and notices of the other cases."""
     writer, device = desk.scene.writer, desk.scene.device
     first, _pinned = placed(desk, owner)
+    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     program_device(desk, device)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     key, client = limits.own_key(writer.id, FAMILY), desk.client(device)
