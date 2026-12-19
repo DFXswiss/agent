@@ -109,7 +109,8 @@ async def _echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 
 
 class FakePage:
-    viewport_size = {"width": 1, "height": 1}
+    def __init__(self) -> None:
+        self.viewport_size = {"width": 1, "height": 1}
 
 
 class FakeContext:
@@ -178,9 +179,9 @@ def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None
                 "req1",
                 workdir(tmp_path),
                 URL,
-                lambda: manager or FakeManager(),
-                5.0,
-                lines.append,
+                starter=lambda: manager or FakeManager(),
+                timeout=5.0,
+                log=lines.append,
                 run=docker,
                 machine="aarch64",
                 version=VERSION,
@@ -196,7 +197,8 @@ def start(docker: FakeDocker, tmp_path: Path, manager: FakeManager | None = None
 def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tmp_path: Path) -> None:
     argv = container.run_argv("agent-login-req1", "req1", IMAGE, tmp_path / "box")
     text = " ".join(argv)
-    assert argv[0] == "run" and argv[-1] == IMAGE
+    assert argv[0] == "run"
+    assert argv[-1] == IMAGE
     for flag in (
         "--network none",
         "--cap-drop ALL",
@@ -210,13 +212,16 @@ def test_the_container_has_no_network_no_privilege_and_only_its_own_directory(tm
     ):
         assert flag in text
     assert not container.CONTAINER_USER.startswith("0:")
-    assert argv.count("--mount") == 1 and f"type=bind,source={tmp_path / 'box'},target=/run/login" in argv
+    assert argv.count("--mount") == 1
+    assert f"type=bind,source={tmp_path / 'box'},target=/run/login" in argv
     for forbidden in ("--privileged", "--volume", "-v", "--env", "-e", "--cap-add", "docker.sock", "--network host"):
-        assert forbidden not in argv and forbidden not in text.replace("--network none", "")
-    assert "--memory" in argv and "--pids-limit" in argv and "--cpus" in argv
+        assert forbidden not in argv
+        assert forbidden not in text.replace("--network none", "")
+    assert "--memory" in argv
+    assert "--pids-limit" in argv
+    assert "--cpus" in argv
 
 
-@pytest.mark.parametrize("request_id", ["", "../x", "a b", "-x", "x" * 65, "a;rm"])
 def test_the_socket_paths_fit_a_unix_socket_address() -> None:
     home = Path("/home/runner-account/.local/share/agent-runner/tmp")
     request = "0193002d-0000-7000-8000-000000000042"
@@ -225,6 +230,7 @@ def test_the_socket_paths_fit_a_unix_socket_address() -> None:
     assert container.box_path(home / "login-a", "a") != container.box_path(home / "login-b", "b")
 
 
+@pytest.mark.parametrize("request_id", ["", "../x", "a b", "-x", "x" * 65, "a;rm"])
 def test_a_request_id_docker_cannot_name_is_refused(request_id: str) -> None:
     with pytest.raises(SandboxError) as caught:
         container.container_name(request_id)
@@ -368,7 +374,15 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
 
     async def go() -> None:
         sandbox = await container.start(
-            IMAGE, "req1", workdir(tmp_path), URL, lambda: manager, 5.0, lines.append, run=docker, machine="aarch64",
+            IMAGE,
+            "req1",
+            workdir(tmp_path),
+            URL,
+            starter=lambda: manager,
+            timeout=5.0,
+            log=lines.append,
+            run=docker,
+            machine="aarch64",
             version=VERSION,
         )
         seen["sandbox"] = sandbox
@@ -385,14 +399,16 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
     assert isinstance(docker_calls, list)
     assert [call[0] for call in docker_calls] == ["version", "info", "image", "ps", "run", "inspect"]
     run = next(call for call in docker.calls if call[0] == "run")
-    assert "agent-login-req1" in run and "--network" in run
+    assert "agent-login-req1" in run
+    assert "--network" in run
     assert manager.chromium.connected["endpoint"].startswith("ws://127.0.0.1:")
     options = json.loads(manager.chromium.connected["headers"]["x-playwright-launch-options"])
     assert options["proxy"] == {"server": container.PROXY_IN_CONTAINER}
     assert manager.chromium.browser.proxy == {"server": container.PROXY_IN_CONTAINER}
     assert "container_started" in lines
     assert docker.calls[-1] == ["rm", "--force", "agent-login-req1"]
-    assert manager.exited and manager.chromium.browser.context.closed
+    assert manager.exited
+    assert manager.chromium.browser.context.closed
     assert "agent-login-req1" not in container._live
     assert not container.box_path(tmp_path / "login-req1", "req1").exists()
 
@@ -490,7 +506,15 @@ def test_a_cancelled_login_removes_its_container(tmp_path: Path) -> None:
     async def go() -> None:
         task = asyncio.ensure_future(
             container.start(
-                IMAGE, "req1", workdir(tmp_path), URL, FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
+                IMAGE,
+                "req1",
+                workdir(tmp_path),
+                URL,
+                starter=FakeManager,
+                timeout=5.0,
+                log=lambda _: None,
+                run=docker,
+                machine="aarch64",
                 version=VERSION,
             )
         )
@@ -557,7 +581,7 @@ def proxy_exchange(tmp_path: Path, request: bytes, addresses: list[str], send: b
     return asyncio.run(go()), opened
 
 
-@pytest.mark.parametrize("host", sorted(container.SIGNIN_HOSTS) + ["Claude.AI"])
+@pytest.mark.parametrize("host", [*sorted(container.SIGNIN_HOSTS), "Claude.AI"])
 def test_the_proxy_tunnels_https_of_a_signin_host_to_the_public_address_it_checked(tmp_path: Path, host: str) -> None:
     head = f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode()
     answer, opened = proxy_exchange(tmp_path, head, [PUBLIC], b"hello")
@@ -649,7 +673,15 @@ def test_a_login_whose_authorize_url_is_no_signin_destination_gets_no_container(
 
     async def go() -> None:
         await container.start(
-            IMAGE, "req1", workdir(tmp_path), url, FakeManager, 5.0, lambda _: None, run=docker, machine="aarch64",
+            IMAGE,
+            "req1",
+            workdir(tmp_path),
+            url,
+            starter=FakeManager,
+            timeout=5.0,
+            log=lambda _: None,
+            run=docker,
+            machine="aarch64",
             version=VERSION,
         )
 

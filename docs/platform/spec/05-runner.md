@@ -382,7 +382,8 @@ CPU and disk.
   - Notes: `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device
 - Name: `LOGIN_SANDBOX`
   - Default: `vm`
-  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology); `container` – one container per login on the central executor's Linux aarch64 host, the only setting that admits a Linux host, refused on macOS (ADR-538 §2, central-executor.md §2)
+  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology)
+  - Container: `container` – one container per login on the central executor's Linux aarch64 host, the only setting that admits a Linux host, refused on macOS (ADR-538 §2, central-executor.md §2)
 - Name: `LOGIN_CONTAINER_IMAGE`
   - Default: unset
   - Notes: the local image ID `sha256:<64 hex>` of the login containers; required with `LOGIN_SANDBOX=container`, refused (`config_invalid`) without it

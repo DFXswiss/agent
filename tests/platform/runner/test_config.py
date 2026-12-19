@@ -213,7 +213,9 @@ def test_the_container_image_is_required_with_the_container_sandbox_and_refused_
     for image in ("", "sha256:" + "ab" * 31, "SHA256:" + "ab" * 32, "login:latest", "repo@sha256:" + "ab" * 32):
         refused_linux({**container_env(base), PREFIX + "LOGIN_CONTAINER_IMAGE": image}, "LOGIN_CONTAINER_IMAGE")
     refused({**base, PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}, "LOGIN_CONTAINER_IMAGE")
-    refused({**base, PREFIX + "LOGIN_SANDBOX": "process", PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}, "LOGIN_CONTAINER_IMAGE")
+    refused(
+        {**base, PREFIX + "LOGIN_SANDBOX": "process", PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}, "LOGIN_CONTAINER_IMAGE"
+    )
 
 
 @pytest.mark.parametrize("name", config_module.CONTAINER_HOST_REFUSED)

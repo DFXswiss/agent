@@ -36,8 +36,9 @@ Before a container starts, `ready` checks the engine (reachable within `DOCKER_T
 architecture, seccomp on, rootless) and the image; a failure refuses the sandbox with a short reason (`SandboxError`),
 and the login goes on as after any failed sandbox. Docker is called as `DOCKER` with an environment of its own
 (`docker_env`): no registry login of the executor's account is read, and a client that is not a file of root, or that
-another account may change, is refused (`trusted_client`). After the start the executor reads the running container back and removes it
-unless the engine applied every restriction above (`confinement_faults`, `container_unconfined`), before any page loads.
+another account may change, is refused (`trusted_client`). After the start the executor reads the running container
+back and removes it unless the engine applied every restriction above (`confinement_faults`, `container_unconfined`),
+before any page loads.
 """
 
 from __future__ import annotations
@@ -361,6 +362,15 @@ async def _join(
     await asyncio.gather(_pipe(one[0], two[1]), _pipe(two[0], one[1]))
 
 
+class _Refused(Exception):
+    """A proxy request that is refused with `status` (`reason` for the log)."""
+
+    def __init__(self, status: bytes, reason: str) -> None:
+        super().__init__(reason)
+        self.status = status
+        self.reason = reason
+
+
 Resolve = Callable[[str, int], Any]
 """`await resolve(host, port) -> [address, ...]` (tests replace the system's resolution)."""
 
@@ -400,37 +410,47 @@ class Proxy:
 
     async def _tunnel(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_S)
-        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
-            await self._refuse(writer, b"400 Bad Request", "head_invalid")
-            return
-        found = _CONNECT_RE.match(head) if len(head) <= HEAD_LIMIT else None
-        if found is None:
-            await self._refuse(writer, b"405 Method Not Allowed", "not_connect")
-            return
-        host, port = found.group(1).decode("ascii").strip("[]").lower(), int(found.group(2))
-        if port != HTTPS_PORT:
-            await self._refuse(writer, b"403 Forbidden", "port")
-            return
-        if host not in self.hosts:  # before any resolution: no other name is even looked up
-            await self._refuse(writer, b"403 Forbidden", "destination_not_allowed")
-            return
-        try:
-            addresses = await asyncio.wait_for(self.resolve(host, port), CONNECT_TIMEOUT_S)
-        except (TimeoutError, OSError):
-            await self._refuse(writer, b"502 Bad Gateway", "resolve_failed")
-            return
-        if not addresses or not all(_public(address) for address in addresses):
-            await self._refuse(writer, b"403 Forbidden", "address_not_public")
-            return
-        try:
-            upstream = await asyncio.wait_for(self.opener(addresses[0], port), CONNECT_TIMEOUT_S)
-        except (TimeoutError, OSError):
-            await self._refuse(writer, b"502 Bad Gateway", "connect_failed")
+            host = await self._destination(reader)
+            upstream = await self._upstream(host)
+        except _Refused as refused:
+            await self._refuse(writer, refused.status, refused.reason)
             return
         writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await writer.drain()
         await _join((reader, writer), upstream)
+
+    async def _destination(self, reader: asyncio.StreamReader) -> str:
+        """The host of a `CONNECT` to port 443 of one of `hosts` (`_Refused` otherwise), before any resolution."""
+        try:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_S)
+        except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+            raise _Refused(b"400 Bad Request", "head_invalid") from None
+        found = _CONNECT_RE.match(head) if len(head) <= HEAD_LIMIT else None
+        if found is None:
+            raise _Refused(b"405 Method Not Allowed", "not_connect")
+        host, port = found.group(1).decode("ascii").strip("[]").lower(), int(found.group(2))
+        if port != HTTPS_PORT:
+            raise _Refused(b"403 Forbidden", "port")
+        if host not in self.hosts:  # no other name is even looked up
+            raise _Refused(b"403 Forbidden", "destination_not_allowed")
+        return host
+
+    async def _upstream(self, host: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """The connection to the public address `host` resolves to (`_Refused` otherwise), without a second
+        resolution."""
+        try:
+            addresses = await asyncio.wait_for(self.resolve(host, HTTPS_PORT), CONNECT_TIMEOUT_S)
+        except (TimeoutError, OSError):
+            raise _Refused(b"502 Bad Gateway", "resolve_failed") from None
+        if not addresses or not all(_public(address) for address in addresses):
+            raise _Refused(b"403 Forbidden", "address_not_public")
+        try:
+            opened: tuple[asyncio.StreamReader, asyncio.StreamWriter] = await asyncio.wait_for(
+                self.opener(addresses[0], HTTPS_PORT), CONNECT_TIMEOUT_S
+            )
+        except (TimeoutError, OSError):
+            raise _Refused(b"502 Bad Gateway", "connect_failed") from None
+        return opened
 
     async def _refuse(self, writer: asyncio.StreamWriter, status: bytes, reason: str) -> None:
         self.log(f"proxy_refused reason={reason}")
@@ -529,8 +549,9 @@ def confinement_faults(found: object, box: Path) -> list[str]:
     item = found[0] if isinstance(found, list) and len(found) == 1 else None
     if not isinstance(item, dict):
         return ["inspect_invalid"]
-    host = item.get("HostConfig") if isinstance(item.get("HostConfig"), dict) else {}
-    config = item.get("Config") if isinstance(item.get("Config"), dict) else {}
+    found_host, found_config = item.get("HostConfig"), item.get("Config")
+    host: dict[str, Any] = found_host if isinstance(found_host, dict) else {}
+    config: dict[str, Any] = found_config if isinstance(found_config, dict) else {}
     faults: list[str] = []
     if host.get("Privileged") is not False:
         faults.append("privileged")
@@ -548,9 +569,12 @@ def confinement_faults(found: object, box: Path) -> list[str]:
         faults.append("host_access")
     mounts = item.get("Mounts")
     wanted = {"Type": "bind", "Source": str(box), "Destination": MOUNT}
-    if not isinstance(mounts, list) or len(mounts) != 1 or not isinstance(mounts[0], dict):
-        faults.append("mounts")
-    elif {key: mounts[0].get(key) for key in wanted} != wanted:
+    if (
+        not isinstance(mounts, list)
+        or len(mounts) != 1
+        or not isinstance(mounts[0], dict)
+        or {key: mounts[0].get(key) for key in wanted} != wanted
+    ):
         faults.append("mounts")
     if config.get("User") != CONTAINER_USER:
         faults.append("user")
@@ -572,7 +596,7 @@ async def check_confined(run: Runner, name: str, box: Path, log: Callable[[str],
 
 
 class ContainerSandbox(ProcessSandbox):
-    """The browser of one login in its own container (module docstring); the page calls are those of `ProcessSandbox`."""
+    """The browser of one login in its own container (module docstring); its page calls are `ProcessSandbox`'s."""
 
     def __init__(self, manager: Any, context: Any, page: Any, timeout: float, end: Callable[[], Any]) -> None:
         super().__init__(manager, context, page, timeout)
@@ -628,10 +652,10 @@ async def start(
     request_id: str,
     workdir: Path,
     url: str,
+    *,
     starter: Callable[[], Any],
     timeout: float,
     log: Callable[[str], None],
-    *,
     run: Runner | None = None,
     resolve: Resolve = system_resolve,
     machine: str | None = None,
@@ -677,7 +701,9 @@ async def start(
         raise
 
 
-async def _connect(starter: Callable[[], Any], endpoint: str, timeout: float, end: Callable[[], Any]) -> ContainerSandbox:
+async def _connect(
+    starter: Callable[[], Any], endpoint: str, timeout: float, end: Callable[[], Any]
+) -> ContainerSandbox:
     """Playwright's connection to the container's browser server, with the proxy of the container for every page."""
     manager = starter()
     proxy = {"server": PROXY_IN_CONTAINER}

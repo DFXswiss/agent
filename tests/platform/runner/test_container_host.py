@@ -6,6 +6,7 @@ behaviour. Synthetic configurations only."""
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -91,7 +92,8 @@ def test_the_host_never_announces_ci_or_a_devices_image_build(
     monkeypatch.setattr(ws, "_ci_area", lambda home: True)  # a CI area in the home would be announced elsewhere
     context: Any = SimpleNamespace(config=host_config, host=SimpleNamespace(env={}))
     found = ws.features(context)
-    assert ws.CI_CHECKS not in found and ws.CENTRAL_BUILD not in found
+    assert ws.CI_CHECKS not in found
+    assert ws.CENTRAL_BUILD not in found
     assert set(ws.CENTRAL_FEATURES) <= set(found)
 
 
@@ -125,14 +127,17 @@ def test_the_host_installs_a_system_unit_under_the_unprivileged_service_account(
     text = path.read_text(encoding="utf-8")
     assert path.name == "agent-runner.service"
     lines = text.splitlines()
-    assert "User=agentrun" in lines and "Group=1500" in lines
+    assert "User=agentrun" in lines
+    assert "Group=1500" in lines
     assert 'ExecStart="/opt/agent/bin/python" "-m" "agent_runner" "run"' in lines
     for bound in service.HARDENING:
         assert bound in lines
     assert f'Environment="XDG_RUNTIME_DIR={tmp_path / "run-user" / "1500"}"' in lines
     assert 'Environment="AGENT_RUNNER_LOGIN_SANDBOX=container"' in lines
     assert "After=network-online.target user@1500.service" in lines
-    assert "User=root" not in lines and "docker.sock" not in text and "sudo" not in text
+    assert "User=root" not in lines
+    assert "docker.sock" not in text
+    assert "sudo" not in text
     assert service.uninstall(config, host) is True
     assert not path.exists()
 
@@ -165,7 +170,7 @@ def test_the_unit_is_refused_for_a_privileged_or_unprepared_account(
 
 def test_the_platform_profile_puts_no_sudo_rule_and_no_browser_on_the_host() -> None:
     steps = login_profile.install_steps(Path("/h"), "agentrun", with_package=True, with_browser=False)
-    assert steps == [["sudo", "-u", "agentrun", "-H", login_profile.sys.executable, "-m", "pip", "install", "playwright>=1.65"]]
+    assert steps == [["sudo", "-u", "agentrun", "-H", sys.executable, "-m", "pip", "install", "playwright>=1.65"]]
 
 
 def test_the_doctor_accepts_the_host_only_with_the_container_sandbox(base: dict[str, str]) -> None:

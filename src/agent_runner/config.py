@@ -63,8 +63,8 @@ PRIVILEGED_GROUPS = frozenset(
 """Groups that give an account root or the system's Docker engine: the service account of the central executor's Linux
 host is in none of them (`service` refuses to install it, `login.container.check_account` refuses Docker to it)."""
 _CONTAINER_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-"""`LOGIN_CONTAINER_IMAGE`: the local image ID of the login container, `sha256:<64 hex>` (content-addressed: a name or tag
-could be moved to other content)."""
+"""`LOGIN_CONTAINER_IMAGE`: the local image ID of the login container, `sha256:<64 hex>` (content-addressed: a name or
+tag could be moved to other content)."""
 DEFAULT_CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 """Token endpoint and client ID the pinned Claude Code renews its login with (ADR-092 section 2)."""
@@ -576,6 +576,11 @@ def load_config(
     def raw(name: str) -> str:
         return env.get(PREFIX + name, "")
 
+    # first of all: the container sandbox refuses the VM and operator settings before any of them is read
+    sandbox = raw("LOGIN_SANDBOX") or "vm"
+    if sandbox not in LOGIN_SANDBOXES or (sandbox == CONTAINER_SANDBOX and platform != CONTAINER_PLATFORM):
+        raise RunnerError("config_invalid", "LOGIN_SANDBOX")
+    container_image = _container_image(raw, sandbox)
     test_mode = _flag(raw("TEST_MODE"), "TEST_MODE")
     test_pool_empty = _flag(raw("TEST_POOL_EMPTY"), "TEST_POOL_EMPTY")
     if test_pool_empty and not test_mode:
@@ -604,10 +609,6 @@ def load_config(
     automation_raw = raw("LOGIN_AUTOMATION") or ("on" if device_kind == "platform" else "off")
     if automation_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "LOGIN_AUTOMATION")
-    sandbox = raw("LOGIN_SANDBOX") or "vm"
-    if sandbox not in LOGIN_SANDBOXES or (sandbox == CONTAINER_SANDBOX and platform != CONTAINER_PLATFORM):
-        raise RunnerError("config_invalid", "LOGIN_SANDBOX")
-    container_image = _container_image(raw, sandbox)
     operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
     if operator_root_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
@@ -703,9 +704,9 @@ def load_config(
 
 
 def _container_image(raw: Callable[[str], str], sandbox: str) -> str | None:
-    """`LOGIN_CONTAINER_IMAGE` (ADR-538 section 2): required with `LOGIN_SANDBOX=container`, refused without it, the form
-    of `_CONTAINER_IMAGE_RE`. With the container sandbox every setting of `CONTAINER_HOST_REFUSED` is refused as well:
-    that host runs no VM and holds no operator secret file."""
+    """`LOGIN_CONTAINER_IMAGE` (ADR-538 section 2): required with `LOGIN_SANDBOX=container`, refused without it, the
+    form of `_CONTAINER_IMAGE_RE`. With the container sandbox every setting of `CONTAINER_HOST_REFUSED` is refused as
+    well: that host runs no VM and holds no operator secret file."""
     value = raw("LOGIN_CONTAINER_IMAGE")
     if sandbox != CONTAINER_SANDBOX:
         if value:

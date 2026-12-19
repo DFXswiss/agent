@@ -353,9 +353,9 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
             flow.id,
             workdir,
             url,
-            load_playwright(opts.playwright),
-            opts.page_timeout,
-            lambda text: _line(flow, text),
+            starter=load_playwright(opts.playwright),
+            timeout=opts.page_timeout,
+            log=lambda text: _line(flow, text),
         )
     workvms = workvms_for(flow.context)
     if workvms is None:
