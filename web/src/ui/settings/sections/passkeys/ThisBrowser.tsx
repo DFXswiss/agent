@@ -1,7 +1,8 @@
 // "Stay signed in" on this browser profile (06-web.md sections 3.3 and 3.4, rule E-40): with a device-key entry the
 // browser stays signed in and opens the data without a passkey – shown with its date and "Forget on this browser"
 // (deletes the IndexedDB entry; the session then simply ends, a reload asks for the passkey); without one "Stay signed
-// in on this browser" (a new non-extractable device key encrypts the identity in memory). Only the signed-in user's
+// in on this browser" (a new non-extractable device key encrypts the identity in memory; it also turns the choice of
+// `Prefs` back on, so the next sign-ins stay signed in too). Only the signed-in user's
 // entry is shown.
 import { useCallback, useEffect, useState } from 'react';
 import type { DeviceInfo, DeviceKeys } from '../../../../core/persist/device-key';
@@ -56,6 +57,8 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
     setBusy(true);
     if (!(await rememberBrowser(userId, identity!, keys))) setState({ step: 'failed' });
     else {
+      // the sign-in page has no switch any more: this choice also turns "Stay signed in" on for the next sign-ins
+      app.prefs.setStaySignedIn(true);
       app.noteRemembered(true);
       await load();
     }
