@@ -115,6 +115,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `mac` | `mac/reconcile.py` | execution:VM |
 | `vm_switch` | `vm/reconcile.py` | execution:VM |
 | `workvm` | `workvm/reconcile.py` | execution:VM |
+| `run_placements` | `runplace/reconcile.py` (the test runs the hub placed on this device, rule E-92, ADR-1776) | execution:VM |
 | `revoked` | `assignments/reconcile.py` | execution:support |
 | `assignments` | `assignments/reconcile.py` | execution:support |
 | `billing` | `billing/reconcile.py` | execution:support |

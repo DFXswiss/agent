@@ -280,6 +280,21 @@
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
       "quota_body": "MQ-54"
+    },
+    "agent_runner.runplace.source": {
+      "FOLLOW_POLL": "WV-49",
+      "QUEUE_POLL": "WV-49",
+      "RUN_MARGIN": "WV-49",
+      "STORED_SECONDS": "WV-49"
+    },
+    "agent_runner.runplace.stream": {
+      "OPEN_TIMEOUT_S": "WV-49",
+      "PAIR_SECONDS": "WV-49"
+    },
+    "agent_runner.runplace.target": {
+      "KEEP_SECONDS": "WV-49",
+      "REPORT_SECONDS": "WV-49",
+      "TRANSFER_SECONDS": "WV-49"
     }
   },
   "settings": {

@@ -72,6 +72,7 @@
     "release": "execution:session",
     "requests": "execution:support",
     "revoked": "execution:support",
+    "run_placements": "execution:VM",
     "sessions": "execution:session",
     "state": "execution:support",
     "subagents": "execution:session",
@@ -258,6 +259,16 @@
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
     },
+    "agent_runner.runplace.source": {
+      "/v1/device/run-placements/cancel": "execution:VM",
+      "/v1/device/work-start": "execution:VM"
+    },
+    "agent_runner.runplace.stream": {
+      "/v1/device/run-placements/{placement}/stream/{phase}/{role}": "execution:VM"
+    },
+    "agent_runner.runplace.target": {
+      "/v1/device/run-placements/report": "execution:VM"
+    },
     "agent_runner.sync.http": {
       "/v1/device/contexts/[^/?]+/chunks/": "execution:support",
       "/v1/device/state": "execution:support"
@@ -285,6 +296,7 @@
       "/v1/device/sessions/{session}/browser/live": "execution:session"
     },
     "agent_runner.workvm.service": {
+      "/v1/device/run-placements/cancel": "execution:VM",
       "/v1/device/work-start": "execution:VM"
     }
   },

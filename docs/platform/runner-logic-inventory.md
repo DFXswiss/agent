@@ -4504,6 +4504,14 @@ covers that.
   - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
     The callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm, the browser `timeout`, or a lost VM once that alarm is raised); a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
+- ID: WV-49
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `QUEUE_POLL`, `RUN_MARGIN`, `STORED_SECONDS`, `TRANSFERS`, `RESULT_WAIT`; `stream.py` `OPEN_TIMEOUT_S`, `PAIR_SECONDS`; `target.py` `REPORT_SECONDS`, `KEEP_SECONDS`, `TRANSFER_SECONDS`
+  - Decides: the device's own bounds of a placed test run (ADR-1776 section 6): how often each side polls and reports, how long it waits for its stream partner and a transfer, how often a transfer is begun again, how long past the run's time limit and for the result the session's device waits, and how long a target keeps a sealed result it could not hand over.
+    Where the run goes, whether it may start and when its attempt is lost the hub decides (placement, start token, lease of ADR-1776 sections 2 and 3); these bounds only end a wait of the device's own processes, sockets and files, like `MAX_PER_VM` of WV-47.
+  - Package: -
 
 ## Areas
 
@@ -6038,6 +6046,20 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
+- Module: `src/agent_runner/runplace/__init__.py`
+  - Items: none - the package of placed test runs (ADR-1776)
+- Module: `src/agent_runner/runplace/reconcile.py`
+  - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
+- Module: `src/agent_runner/runplace/seal.py`
+  - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
+- Module: `src/agent_runner/runplace/source.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/stream.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/target.py`
+  - Items: WV-49
+- Module: `src/agent_runner/runplace/wiring.py`
+  - Items: none - builds the source and the target from the runner's keys and hub client
 - Module: `src/agent_runner/sealfile.py`
   - Items: none - sealed scratch file format (crypto, format)
 - Module: `src/agent_runner/selfcheck/__init__.py`
