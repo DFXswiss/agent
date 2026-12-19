@@ -383,20 +383,24 @@ def requirement_names(requirements: list[str]) -> set[str]:
     return names
 
 
-def core_pyproject_problems(old: str, new: str) -> list[str]:
-    """The agent-core side of the united pyproject.toml: nothing the legacy hub needs went away."""
+def core_pyproject_problems(old: str, new: str, reviewed: str | None = None) -> list[str]:
+    """The agent-core side of the united pyproject.toml: nothing the legacy hub needs went away. A value the agent base
+    (`reviewed`, develop's reviewed state) already holds is no change of this branch: develop extended `agent_hub` of
+    the package data after the union, and `pyproject_problems` keeps that value against the agent base."""
     before, after = tomllib.loads(old), tomllib.loads(new)
+    base = tomllib.loads(reviewed) if reviewed is not None else {}
     found = []
     missing = requirement_names(dig(before, ("project",)).get("dependencies", [])) - requirement_names(
         dig(after, ("project",)).get("dependencies", [])
     )
     found += [f"pyproject.toml: agent-core dependency {name} missing" for name in sorted(missing)]
     for table in (("project", "scripts"), ("tool", "setuptools", "package-data")):
-        new_table = dig(after, table)
+        new_table, base_table = dig(after, table), dig(base, table)
         found += [
             f"pyproject.toml: agent-core {'.'.join(table)}.{key} changed"
             for key, value in dig(before, table).items()
-            if new_table.get(key) != value
+            if key not in new_table
+            or (new_table[key] != value and not (key in base_table and new_table[key] == base_table[key]))
         ]
     test_extra = dig(after, ("project", "optional-dependencies")).get("test", [])
     found += [
@@ -446,8 +450,9 @@ def united_problems(path: str, agent_base: str, core: str, root: Path) -> list[s
         return [f"{path}: D outside the platform areas"]
     text = current.read_text()
     if path == "pyproject.toml":
-        return pyproject_problems(git("show", f"{agent_base}:{path}", root=root), text) + core_pyproject_problems(
-            git("show", f"{core}:{path}", root=root), text
+        reviewed = git("show", f"{agent_base}:{path}", root=root)
+        return pyproject_problems(reviewed, text) + core_pyproject_problems(
+            git("show", f"{core}:{path}", root=root), text, reviewed
         )
     if path == ".gitignore":
         return gitignore_problems(git("show", f"{agent_base}:{path}", root=root), text) + gitignore_union_problems(
@@ -626,6 +631,23 @@ def test_forbidden_changes(repo: Path) -> None:
         "pyproject.toml: agent-core test extra pytest missing",
         "pyproject.toml: agent-core tool.setuptools.package-data.c changed",
         "pyproject.toml: project.scripts.x changed",
+    ]
+
+
+def test_an_agent_core_value_develop_extended_is_its_reviewed_state(repo: Path) -> None:
+    """Develop extended the package data of an agent-core package after the union (as `agent_hub` was): a later
+    branch that adds another key to that table does not report it, and one that changes the value again does."""
+    extended = UNITED_PYPROJECT.replace('c = ["static/*"]', 'c = ["static/*", "c.json"]')
+    (repo / "pyproject.toml").write_text(extended)
+    run(repo, "commit", "-q", "-am", "Develop extends the package data of c.")
+    run(repo, "push", "-q", "origin", "develop")
+    run(repo, "fetch", "-q", "origin")
+    (repo / "pyproject.toml").write_text(extended + '"c.sub" = ["sub.json"]\n')
+    assert problems(repo, CORE) == []
+    (repo / "pyproject.toml").write_text(extended.replace('"c.json"]', '"c.json", "d.json"]'))
+    assert sorted(problems(repo, CORE)) == [
+        "pyproject.toml: agent-core tool.setuptools.package-data.c changed",
+        "pyproject.toml: tool.setuptools.package-data.c changed",
     ]
 
 
