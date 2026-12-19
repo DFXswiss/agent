@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
-import { createTarget, prepareTarget } from '../../src/core/deploy/targets';
+import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
 import { fingerprint, skKeyBlob } from '../../src/core/deploy/sshsig';
 import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
@@ -33,22 +33,18 @@ async function setup(options: { keys?: number } = {}) {
   t.clock.now = NOW;
   const hub = new TargetsHub(t.client, t.wg, t.me.id);
   const by = await device();
-  const target = await createTarget(
-    t.context,
-    t.org,
-    t.wg,
-    await prepareTarget(
-      {
-        label: 'Hub',
-        repository: 'DFXswiss/agent',
-        target: 'agent-core/agent-hub',
-        deviceSig: by.line,
-        deviceKem: b64uEncode(by.kem.publicKey),
-        ask: [],
-      },
-      T0,
-    ),
+  const prepared = await prepareTarget(
+    {
+      label: 'Hub',
+      repository: 'DFXswiss/agent',
+      target: 'agent-core/agent-hub',
+      deviceSig: by.line,
+      deviceKem: b64uEncode(by.kem.publicKey),
+      ask: [],
+    },
+    T0,
   );
+  const target = await storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
   const auth = await approvalAuthenticator(RP, ORIGIN);
   const keys: { id: string; point: string }[] = [];
   for (let index = 0; index < (options.keys ?? 2); index += 1)

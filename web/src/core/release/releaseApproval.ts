@@ -32,7 +32,6 @@ import {
   parseRelease,
   RELEASE_LINE,
   RELEASE_REPOSITORY,
-  RELEASE_TARGET,
   type ReleaseRequest,
   type TextRefused,
 } from './releaseText';
@@ -83,16 +82,10 @@ export const isReleasePull = (pull: ReleasePull): boolean =>
   pull.head === 'staging' &&
   pull.state === 'open';
 
-/** The target of the one-step release among the workgroup's targets: opened, not retired, `agent-core/agent-hub` of
- *  DFXswiss/agent. */
+/** The target of the one-step release among the workgroup's targets: opened, not retired, and marked `release` in its
+ *  sealed record (which the record allows only for agent-core/agent-hub of DFXswiss/agent). */
 export const releaseTarget = (targets: readonly DeployTarget[]): DeployTarget | null =>
-  targets.find(
-    (target) =>
-      target.retiredAt === null &&
-      target.secret !== null &&
-      target.secret.target === RELEASE_TARGET &&
-      target.secret.repository === RELEASE_REPOSITORY,
-  ) ?? null;
+  targets.find((target) => target.retiredAt === null && target.secret?.release === true) ?? null;
 
 /** The proposal of the release of one pull request, verified. */
 export interface Proposal {

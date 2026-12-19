@@ -11,13 +11,16 @@
 // target string or the reader's private key. Every read and write goes through the Agent API.
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import {
-  createTarget,
+  changeAsk,
   type DeployTarget,
   listTargets,
   type PreparedTarget,
   prepareTarget,
   readerLine,
   retireTarget,
+  sealTarget,
+  storeTarget,
+  type TargetRequest,
 } from '../../core/deploy/targets';
 import { requestErrorCode } from '../../core/requests/client';
 import { deployTargetsOn } from '../../core/work/features';
@@ -102,15 +105,97 @@ function ReaderLine({ target }: { readonly target: Pick<DeployTarget, 'readerKem
   );
 }
 
+/** The people to ask of a target, changed at the version the page read (`changeAsk`). */
+function AskChange({
+  org,
+  target,
+  members,
+  onChanged,
+}: {
+  readonly org: string;
+  readonly target: DeployTarget;
+  readonly members: readonly string[];
+  readonly onChanged: (target: DeployTarget) => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [chosen, setChosen] = useState<readonly string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const save = async (ask: readonly string[]) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      onChanged(await changeAsk(app.tasks, org, target, ask));
+      setChosen(null);
+    } catch (caught) {
+      setFailed(requestErrorCode(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (chosen === null) {
+    return (
+      <button
+        type="button"
+        className={BUTTON}
+        onClick={() => setChosen(target.ask)}
+        data-testid="release.targets.ask.change"
+      >
+        {t('release.targets.ask.change')}
+      </button>
+    );
+  }
+  return (
+    <form
+      className="flex min-w-0 flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(chosen);
+      }}
+      data-testid="release.targets.ask.form"
+    >
+      <fieldset className="flex min-w-0 flex-col gap-1" disabled={busy}>
+        <legend className={TERM}>{t('release.targets.field.ask')}</legend>
+        {members.map((person) => (
+          <label key={person} className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={chosen.includes(person)}
+              onChange={(event) =>
+                setChosen(event.target.checked ? [...chosen, person] : chosen.filter((item) => item !== person))
+              }
+              data-testid="release.targets.ask.person"
+              data-person={person}
+            />
+            <PersonName org={org} id={person} testId="release.targets.ask.person.name" />
+          </label>
+        ))}
+      </fieldset>
+      <button type="submit" className={PRIMARY} disabled={busy} data-testid="release.targets.ask.save">
+        {t('release.targets.ask.save')}
+      </button>
+      {failed !== null && (
+        <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.targets.ask.failed" data-code={failed}>
+          {t(failed === 'version_conflict' ? 'release.targets.ask.conflict' : 'release.targets.ask.failed')}
+        </p>
+      )}
+    </form>
+  );
+}
+
 function TargetItem({
   org,
   target,
   writer,
+  members,
   onRetired,
 }: {
   readonly org: string;
   readonly target: DeployTarget;
   readonly writer: boolean;
+  readonly members: readonly string[];
   readonly onRetired: (target: DeployTarget) => void;
 }) {
   const { app } = useAppEnv();
@@ -188,6 +273,9 @@ function TargetItem({
           </ul>
         )}
       </div>
+      {writer && target.retiredAt === null && members.length > 0 && (
+        <AskChange org={org} target={target} members={members} onChanged={onRetired} />
+      )}
       {failed !== null && (
         <p
           role="alert"
@@ -235,11 +323,16 @@ function CreateForm({
       setFailed(requestErrorCode(caught));
     }
   };
+  // the sealed request of the prepared target: sealed once, sent again unchanged after a lost reply
+  const [sealed, setSealed] = useState<TargetRequest | null>(null);
   const store = async (value: PreparedTarget) => {
     setBusy(true);
     setFailed(null);
     try {
-      onCreated(await createTarget(app.tasks, org, wg, value));
+      const request = sealed ?? (await sealTarget(app.tasks, org, wg, value));
+      setSealed(request);
+      onCreated(await storeTarget(app.tasks, org, wg, request));
+      setSealed(null);
       setPrepared(null);
       setFields(EMPTY);
       setAsk([]);
@@ -321,7 +414,10 @@ function CreateForm({
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={() => setPrepared(null)}
+              onClick={() => {
+                setPrepared(null);
+                setSealed(null);
+              }}
               data-testid="release.targets.back"
             >
               {t('release.targets.back')}
@@ -414,7 +510,14 @@ function Section({ org, wg, writer, members }: SectionProps) {
       {load.kind === 'ready' && load.targets.length > 0 && (
         <ul className="m-0 flex min-w-0 list-none flex-col gap-4 p-0" data-testid="release.targets.list">
           {load.targets.map((target) => (
-            <TargetItem key={target.id} org={org} target={target} writer={writer} onRetired={replace} />
+            <TargetItem
+              key={target.id}
+              org={org}
+              target={target}
+              writer={writer}
+              members={members}
+              onRetired={replace}
+            />
           ))}
         </ul>
       )}

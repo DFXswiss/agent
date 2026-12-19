@@ -148,14 +148,60 @@ describe('the deploy targets section', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.targets.create.failed')).toHaveTextContent('was not stored'),
     );
+    // the hub stores it, but its reply is lost: the same sealed request is sent again and answers the same ID
+    t.client.on(route, (body, target) => {
+      stored(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeEnabled());
     t.client.on(route, stored);
     fireEvent.click(screen.getByTestId('release.targets.store'));
     await waitFor(() => expect(screen.getByTestId('release.targets.created_notice')).toBeVisible());
+    const bodies = t.client.of(route).map((call) => JSON.stringify(call.body));
+    expect(new Set(bodies).size).toBe(1);
+    expect(hub.rows).toHaveLength(1);
     // the list still says its failure; read again
-    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false }));
     fireEvent.click(screen.getByTestId('release.targets.retry'));
     await waitFor(() => expect(section()).toHaveAttribute('data-status', 'ready'));
     expect(screen.getAllByTestId('release.targets.item')).toHaveLength(1);
+  });
+
+  it('changes the people to ask, and says a change somebody made meanwhile', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.ask.change'));
+    const person = screen.getByTestId('release.targets.ask.person');
+    fireEvent.click(person);
+    fireEvent.click(person);
+    fireEvent.click(person);
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() => expect(screen.getAllByTestId('release.targets.person')).toHaveLength(1));
+    expect(hub.rows[0]!.ask).toEqual([t.me.id]);
+    expect(hub.rows[0]!.version).toBe(2);
+    // somebody else changed it meanwhile: the page read version 2, the hub holds 3
+    hub.rows[0]!.version = 3;
+    fireEvent.click(screen.getByTestId('release.targets.ask.change'));
+    fireEvent.click(screen.getByTestId('release.targets.ask.person'));
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('changed the people to ask meanwhile'),
+    );
+    hub.client.on(`PUT /v1/deploy-targets/${hub.rows[0]!.id}/ask`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('were not changed'),
+    );
   });
 
   it('lists a target whose record does not open and offers a reader no control', async () => {

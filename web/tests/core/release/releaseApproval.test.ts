@@ -67,6 +67,7 @@ async function targetOf(by: Device, changes: Partial<DeployTarget> = {}): Promis
     deviceKem: by.kem.publicKey,
     readerKem: reader.publicKey,
     ask: [],
+    version: 1,
     createdBy: ME,
     createdAt: '2026-12-19T09:00:00.000Z',
     retiredAt: null,
@@ -77,6 +78,7 @@ async function targetOf(by: Device, changes: Partial<DeployTarget> = {}): Promis
       environment: 'prd',
       branch: 'main',
       target: 'agent-core/agent-hub',
+      release: true,
     },
     code: null,
     reader,
@@ -139,8 +141,7 @@ describe('the release pull request', () => {
     for (const other of [
       { retiredAt: '2026-12-19T10:00:00.000Z' },
       { secret: null },
-      { secret: { ...secret, target: 'agent-core/other' } },
-      { secret: { ...secret, repository: 'DFXswiss/app' } },
+      { secret: { ...secret, release: false } },
     ]) {
       expect(releaseTarget([await targetOf(by, other)])).toBeNull();
     }
