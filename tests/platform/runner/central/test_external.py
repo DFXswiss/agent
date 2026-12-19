@@ -786,6 +786,33 @@ def test_the_fields_of_a_mount_spec() -> None:
         # the literal contract: an expansion in a cargo build's command cannot prove the lock, wherever it stands
         f"FROM rust{PIN}\nRUN cargo build --locked --release -j $(nproc)\n",
         f"FROM rust{PIN}\nRUN cargo build --locked -j $JOBS\n",
+        # Review 1 of #1798: a program running a split string runs cargo, and env is no cargo
+        f"FROM rust{PIN}\nRUN env --split-string=cargo build\n",
+        f"FROM rust{PIN}\nRUN env -Scargo build\n",
+        f"FROM rust{PIN}\nRUN env --split-string=cargo build --locked\n",
+        # Review 1 of #1798 at 8ffab58a: cargo glued into an option word of a wrapper
+        f"FROM rust{PIN}\nRUN env -vScargo build\n",
+        f"FROM rust{PIN}\nRUN env -Scargo\\\\_build\n",  # env -S reads `\_` as a blank
+        f"FROM rust{PIN}\nRUN su -ccargo\\ build\n",
+        f"FROM rust{PIN}\nRUN env -iScargo build\n",
+        f"FROM rust{PIN}\nRUN env -S/usr/local/cargo/bin/cargo\\\\_build\n",
+        f"FROM rust{PIN}\nRUN su -c/usr/local/cargo/bin/cargo\\ build\n",
+        # Review 1 of #1798 at 72ce9ee1: env -S turns `\_` into a blank
+        f"FROM rust{PIN}\nRUN env -S cargo\\\\_build\n",
+        f"FROM rust{PIN}\nRUN env -S cargo\\\\_b\n",
+        f"FROM rust{PIN}\nRUN env --split-string cargo\\\\_install\\\\_x\n",
+        # Review 2 of #1798: the shell puts the subcommand together after a literal cargo
+        f"FROM rust{PIN}\nRUN cargo bu''ild --release\n",
+        f"FROM rust{PIN}\nRUN cargo bu\\ild\n",
+        f'FROM rust{PIN}\nRUN cargo bui"l"d\n',
+        f"FROM rust{PIN}\nRUN cargo ${{X:-build}}\n",
+        f"FROM rust{PIN}\nRUN cargo ${{X-b}}\n",
+        f"FROM rust{PIN}\nARG SUB=build\nRUN cargo $SUB\n",
+        f"FROM rust{PIN}\nRUN cargo i''nstall foo\n",
+        f'FROM rust{PIN}\nRUN ["sh","-c","cargo bu\'\'ild"]\n',
+        # ... and so, fail closed, any non-literal character after cargo in its command, also without a build
+        f'FROM rust{PIN}\nRUN cargo fetch --manifest-path "$D/Cargo.toml"\n',
+        f'FROM rust{PIN}\nRUN echo "installing cargo"\n',
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -831,24 +858,31 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: s
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {locked or command + ' --locked'}\n".encode())
 
 
-@pytest.mark.parametrize("form", ["shell", "exec", "locked"])
+@pytest.mark.parametrize("form", ["shell", "exec", "locked", "late"])
 def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
     `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
     76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
-    about 90 times). One literal command of locked builds at the same size is read in linear time as well."""
+    about 90 times). One literal command of locked builds at the same size is read in linear time as well, and so is a
+    command whose only character the literal contract excludes stands at its end (Review 2 of #1798: refused)."""
     head = f"FROM rust{PIN}\nRUN "
     room = external.DOCKERFILE_BYTES - len(head) - 1
     if form == "shell":
         text = head + "cargo " * (room // 6) + "\n"
     elif form == "exec":
         text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
-    else:
+    elif form == "locked":
         text = head + "cargo build --locked " * (room // 21) + "\n"
+    else:
+        text = head + "cargo " * (room // 6 - 1) + "'\n"
     raw = text.encode()
     assert external.DOCKERFILE_BYTES - 32 <= len(raw) <= external.DOCKERFILE_BYTES
     start = time.perf_counter()
-    external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
+    if form == "late":
+        with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+            external.check_dockerfile(raw)
+    else:
+        external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
     assert time.perf_counter() - start < 1.0
 
 
@@ -904,6 +938,9 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "CARGO_HOME=/c cargo build --locked",
         '["cargo", "build", "--locked", "--release"]',
         "cargo build --locked --release | tee build.log",
+        "cargo build --out=build --locked",
+        "cargo build --locked --target-dir=/x/cargo-target",  # an option word with cargo in a proven build
+        "cargo install --locked cargo-chef",
         'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
     ],
 )
@@ -926,9 +963,114 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "cp -r /usr/local/cargo/bin /out/b",
         "cp -r ~/.cargo/registry build",  # a directory `cargo`, then a plain word `build`
         "cargo fetch --manifest-path /src/build/Cargo.toml",  # the program cargo, then a path part `build`
+        # Review 2 of #1771: a part of a longer word is no subcommand
+        "cargo run --locked --bin migrate -- --out=build",
+        "cargo test --no-run --locked --target-dir=build",
+        "cargo doc --no-deps --locked --target-dir build.docs",
+        "cargo fetch --locked && cargo metadata --format-version=1 --manifest-path=b.toml",
+        "apk add --virtual .cargo-deps cargo",  # cargo in a word that is no option
+        # Review 1 of #1798, pass 3: an option word whose `cargo` is part of a longer path or name names no cargo
+        "tar -xzf x.tgz --directory=/usr/local/cargo/bin",
+        "curl -L --output=/tmp/cargo-binstall.tgz https://example.com/x",
+        "curl -L --output=/tmp/cargo.tgz https://example.com/x",
+        "cp --target-directory=/usr/local/cargo/bin target/release/x",
+        "cargo fetch --target-dir=/x/cargo-target",
+        "cargo fetch --manifest-path=crates/cargo-x/Cargo.toml",
+        # Review 1 of #1798, pass 4: commands that name cargo, quoted or in a path, without a build
+        'rm -rf "$HOME/.cargo"',
+        'export PATH="$HOME/.cargo/bin:$PATH"',
+        '. "$HOME/.cargo/env"',
+        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . \"$HOME/.cargo/env\"",
+        "echo cargo",
+        "apt-get install -y cargo",
+        'rm -rf "/usr/local/cargo/registry"',
+        'chown -R "$USER" /usr/local/cargo',
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
     with pytest.raises(Refused, match=external.CARGO_UNLOCKED):  # the program cargo by its path still is one
         external.check_dockerfile(f"FROM rust{PIN}\nRUN /usr/local/cargo/bin/cargo build\n".encode())
+
+
+GLUED_PREFIXES = ("", "env -S", "env -vS", "env --split-string=", "env --split-string ", "su -c", "env -S ", "su -c ")
+GLUED_PROGRAMS = ("cargo", "/usr/local/cargo/bin/cargo")
+GLUED_SEPARATORS = (
+    "\\_", "\\t", "\\n", "\\v", "\\ ", "'", '"', "$", "${IFS}", "`", "*", "?", "[", "]", "{", "}", "(", ")", "!", "<",
+    ">", " ",
+)  # fmt: skip
+GLUED_SUBCOMMANDS = ("build", "b", "install")
+
+
+def test_every_glued_or_escaped_spelling_of_a_cargo_build_is_refused() -> None:
+    """Review 1 of #1798 at 72ce9ee1, closing the family instead of one spelling: cargo - by its name or path, alone, as
+    the glued argument of an option (`-S`, `-vS`, `--split-string=`, `-c`) or after it - followed by any character a
+    shell or a wrapper may turn into a blank or expand (backslash escapes, quotes, `$`, a backtick, globs, brackets,
+    redirections) or a blank, and then `build`, `b` or `install`, is refused in every combination."""
+    passed = []
+    for prefix in GLUED_PREFIXES:
+        for program in GLUED_PROGRAMS:
+            for separator in GLUED_SEPARATORS:
+                for subcommand in GLUED_SUBCOMMANDS:
+                    command = f"{prefix}{program}{separator}{subcommand}"
+                    try:
+                        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
+                    except Refused:
+                        continue
+                    passed.append(command)
+    combinations = len(GLUED_PREFIXES) * len(GLUED_PROGRAMS) * len(GLUED_SEPARATORS) * len(GLUED_SUBCOMMANDS)
+    assert combinations == 1056
+    assert passed == []
+
+
+@pytest.mark.parametrize(
+    "shell",
+    [
+        '["cargo", "build"]',  # the shell form's text becomes cargo's arguments
+        '["/bin/sh", "-c", "cargo build; true"]',  # a script of its own before the text
+        '["/bin/sh", "-e"]',  # no `-c` last
+        '["/bin/bash", "-o", "-c"]',  # `-o` without `pipefail`
+        '["/usr/local/bin/sh", "-c"]',  # not a shell of the system's bin directories
+        '["/bin/zsh", "-c"]',
+        "/bin/sh -c",  # the shell form, which BuildKit does not take for SHELL
+    ],
+)
+@pytest.mark.parametrize("instruction", ["SHELL", "shell"])
+def test_a_shell_that_may_not_run_the_text_as_given_is_no_recipe(instruction: str, shell: str) -> None:
+    """Review 2 of #1771: BuildKit runs a shell-form `RUN` as the `SHELL` words followed by its text."""
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(f"FROM rust{PIN}\n{instruction} {shell}\nRUN --release\nRUN x\n".encode())
+
+
+@pytest.mark.parametrize(
+    "shell",
+    ['["/bin/bash", "-o", "pipefail", "-c"]', '["/bin/sh", "-c"]', '["/usr/bin/dash", "-eux", "-c"]'],
+)
+def test_a_posix_shell_with_fixed_options_passes(shell: str) -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nSHELL {shell}\nRUN cargo build --locked --release\n".encode())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cargo build --target-dir ' --locked '",  # a quote
+        "cargo build --target-dir x\\ --locked",  # a backslash
+        "cargo build < --locked",
+        "cargo build --locked --target-dir t*",
+        "cargo build --locked --target-dir t?",
+        "cargo build --locked --target-dir t[1]",
+        "cargo build --locked --target-dir t{a,b}",
+        "cargo build --locked --target-dir t(",
+        "cargo build --locked --target-dir t)",
+        "cargo build --locked --target-dir !x",
+        "cargo build --target-dir x\v--locked",  # Python's split takes these for blanks, the shell does not
+        "cargo build --target-dir x\f--locked",
+        "cargo build --target-dir x\xa0--locked",
+        "a-b=c cargo build --locked",  # a word with `=` that is no assignment: another program runs cargo
+    ],
+)
+def test_each_character_class_the_contract_excludes_is_refused(command: str) -> None:
+    """Review 2 of #1771: one refusal per class `LITERAL_RE` excludes and for a word with `=` that `ASSIGNMENT_RE` does
+    not take; each passes when its class is allowed."""
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())

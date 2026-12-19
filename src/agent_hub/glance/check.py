@@ -34,9 +34,10 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
 3. **Frames**: every task linked to a pull request whose stages or revert changed gets its `task` frame (the task row)
    after the commit, so an open task page reads its glance again.
 
-The App: the hub's configuration names its credentials (`HubConfig.github_app`, which the pull reader of ADR-1137 adds
-to the configuration); without them the job checks no stage and every unchecked stage reads `reader_not_configured`
-(`agent_hub.glance.read`).
+The App: the job reads with the pull reader's client (`agent_hub.pulls.reader.app_of`): the one App's role `reader`
+with `AGENT_HUB_DFX_APP_*` once its key arrived (ADR-1759 section 7), else the reader App of ADR-1137
+(`HubConfig.github_app`); without a client the job checks no stage and every unchecked stage reads
+`reader_not_configured` (`agent_hub.glance.read`).
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from agent_hub.glance import stages
 from agent_hub.glance.github import AppSource, GraphQL
 from agent_hub.pulls import core_repos
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 
@@ -124,10 +126,12 @@ STATE = _State()
 
 
 def app_of(context: Any) -> GitHubApp | None:
-    """The App client of this process, made once from the configuration's credentials (module docstring)."""
-    if not STATE.made:
-        credentials = getattr(context.config, "github_app", None)
-        STATE.app = None if credentials is None else GitHubApp(credentials)
+    """The App client of this process, made once from the configuration as the pull reader makes its own
+    (`agent_hub.pulls.reader.app_of`: the one App's role `reader` with `AGENT_HUB_DFX_APP_*`, else the reader App of
+    ADR-1137); while the one App's key has not arrived from the secrets socket there is none yet, and the next pass
+    asks again (ADR-1759 section 7)."""
+    if not STATE.made or (STATE.app is None and getattr(context.config, "dfx_app", None) is not None):
+        STATE.app = reader_app_of(context.config)
         STATE.made = True
     return STATE.app
 

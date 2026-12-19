@@ -8,7 +8,8 @@ infrastructure's `secrets-socket`), so the same per-connection service serves th
 
 - **Socket**: `AGENT_HUB_DFX_APP_KEY_SOCKET`, an absolute path, a Unix socket - a regular file, a missing path or
   anything else is refused (`delivery_unavailable`), so no plaintext file can stand in for it.
-- **Answer** (as `fetch.js`): read until the service closes the connection, at most `MAX_BYTES` and `TIMEOUT_SECONDS`;
+- **Answer** (as `fetch.js`): read until the service closes the connection, at most `MAX_BYTES` and `TIMEOUT_SECONDS`
+  in total (one monotonic deadline across the connect and every read, so a trickled answer ends as well);
   valid only when it is UTF-8, not empty, ends with `\\n`, and every line is `NAME=value` with `NAME` of
   `[A-Z_][A-Z0-9_]*` and a value without `\\r`, `\\n` or NUL.
 - **Names** (as `start.sh` with `DFX_SECRETS_REQUIRED=AGENT_HUB_DFX_APP_KEY`): exactly one line, `NAME` the required
@@ -29,6 +30,7 @@ import os
 import re
 import socket
 import stat
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -62,7 +64,13 @@ def _connected(path: str, timeout: float) -> socket.socket:
     return conn
 
 
-def _answer(path: Path, timeout: float, connect: Callable[[str, float], socket.socket]) -> bytearray:
+def _answer(
+    path: Path, timeout: float, connect: Callable[[str, float], socket.socket], clock: Callable[[], float]
+) -> bytearray:
+    """The service's whole answer within one deadline of `timeout` seconds from the first step: the connect and every
+    read get only the time that remains, so a service that trickles its answer ends with `delivery_timeout` as one
+    that never answers (`TIMEOUT_SECONDS`, the bound of one answer)."""
+    deadline = clock() + timeout
     try:
         mode = os.stat(path).st_mode
     except OSError:
@@ -70,9 +78,16 @@ def _answer(path: Path, timeout: float, connect: Callable[[str, float], socket.s
     if not stat.S_ISSOCK(mode):
         raise DfxAppError("delivery_unavailable")
     buffer = bytearray()
-    conn = connect(str(path), timeout)
+    remaining = deadline - clock()
+    if remaining <= 0:
+        raise DfxAppError("delivery_timeout")
+    conn = connect(str(path), remaining)
     try:
         while True:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise TimeoutError
+            conn.settimeout(remaining)
             chunk = conn.recv(65536)
             if not chunk:
                 return buffer
@@ -120,10 +135,12 @@ def fetch(
     *,
     timeout: float = TIMEOUT_SECONDS,
     connect: Callable[[str, float], socket.socket] = _connected,
+    clock: Callable[[], float] = time.monotonic,
 ) -> rsa.RSAPrivateKey:
-    """The App's key from the socket at `path` (module docstring); `DfxAppError` with `delivery_unavailable`,
-    `delivery_timeout` or `delivery_invalid` otherwise, never with a value."""
-    buffer = _answer(path, timeout, connect)
+    """The App's key from the socket at `path` (module docstring), the whole answer within `timeout` seconds;
+    `DfxAppError` with `delivery_unavailable`, `delivery_timeout` or `delivery_invalid` otherwise, never with a
+    value."""
+    buffer = _answer(path, timeout, connect, clock)
     try:
         return _key(_value(buffer))
     finally:
