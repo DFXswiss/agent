@@ -492,7 +492,8 @@ def refresh(context: Any, connection: Any) -> Scope | None:
 TOKEN_RENEW_SECONDS = 1800
 """A token of the installation is used for at most half of GitHub's hour."""
 TOKEN_EXPIRY_MARGIN = 300
-"""A kept token is renewed at least this long before the `expires_at` GitHub named."""
+"""A writer token is exchanged again once less than this remains before the `expires_at` GitHub named, and one that
+expires within it is refused when it is minted (the shared provider's `RENEW_MARGIN_SECONDS`)."""
 
 
 class InstallationTokens(_AppHttp):
@@ -501,7 +502,8 @@ class InstallationTokens(_AppHttp):
     narrowed to exactly one repository of the scope and exactly the asked permissions, never installation-wide. A
     repository outside the scope is refused `repository_refused` before anything is sent; a refusal of GitHub (or the
     double), and an answer that is not exactly the asked token (`_minted`: a widened or missing permission, another or
-    a further repository, a selection other than `selected`, no valid expiry, no installation token), is
+    a further repository, a selection other than `selected`, no valid expiry or one within `TOKEN_EXPIRY_MARGIN`, no
+    installation token), is
     `scope_refused` and keeps nothing; no answer is `unreachable`. Used in the executor's job only, never in a
     request."""
 
@@ -551,8 +553,12 @@ class InstallationTokens(_AppHttp):
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
         token, until = minted
+        if until - TOKEN_EXPIRY_MARGIN <= now:
+            # a token that expires within the margin is no valid answer, as for the shared provider's `_token`
+            # (`invalid_answer` there): never used, nothing kept
+            raise TokenUnavailable("scope_refused")
         with self._lock:
-            # renewed after half of GitHub's hour, and in any case before the time GitHub names
+            # kept at most `TOKEN_RENEW_SECONDS` and exchanged again once less than `TOKEN_EXPIRY_MARGIN` remain
             self._tokens[key] = (token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN))
         return token
 

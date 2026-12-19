@@ -14,7 +14,7 @@ import asyncio
 import json
 import time
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -301,6 +301,55 @@ def _exchanging(case: str, calls: list[str]) -> httpx.MockTransport:
         return httpx.Response(200, json={"total_count": 1, "repositories": [{"full_name": "synthetic-org/alpha"}]})
 
     return httpx.MockTransport(github)
+
+
+def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> github_access.InstallationTokens:
+    """`InstallationTokens` on an exchange that answers exactly the asked token, expiring `lifetime` seconds after the
+    exchange (by the clock `now`)."""
+
+    def github(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        answer = _exchange("exact", json.loads(request.content))
+        answer["token"] = f"ghs_{len(calls):04d}" + "t" * 32
+        answer["expires_at"] = datetime.fromtimestamp(now[0] + lifetime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return httpx.Response(201, json=answer)
+
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    return github_access.InstallationTokens(found, scope, transport=httpx.MockTransport(github), clock=lambda: now[0])
+
+
+def test_a_writer_token_expiring_within_the_margin_is_never_used() -> None:
+    """As the shared provider refuses it (`invalid_answer` there): a token GitHub gives with less than
+    `TOKEN_EXPIRY_MARGIN` left is refused `scope_refused`, is not kept, and each request exchanges again."""
+    now, calls = [NOW_EPOCH], list[str]()
+    tokens = _writer_tokens(120.0, now, calls)
+    for _ in range(2):
+        with pytest.raises(TokenUnavailable) as refused:
+            tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+        assert refused.value.code == "scope_refused"
+    assert tokens._tokens == {}
+    assert len(calls) == 2
+    tokens.close()
+
+
+def test_a_writer_token_is_exchanged_again_once_less_than_the_margin_remains() -> None:
+    """A token valid for 20 minutes is used and kept until `TOKEN_EXPIRY_MARGIN` before its expiry (not
+    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again."""
+    now, calls = [NOW_EPOCH], list[str]()
+    tokens = _writer_tokens(1200.0, now, calls)
+    first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1  # just over the margin left: still the kept one
+    assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
+    assert len(calls) == 1
+    now[0] += 2  # less than the margin left: exchanged again
+    second = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    assert second != first
+    assert len(calls) == 2
+    tokens.close()
 
 
 @pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])
