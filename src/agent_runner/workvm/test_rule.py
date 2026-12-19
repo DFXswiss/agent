@@ -245,6 +245,8 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
         elif (substituted := _past_substitution(command, index)) is not None:
             if substituted < 0:
                 break
+            # its command is read here as well: the tokenizer takes `<(...)` and `>(...)` only at the start of a word
+            found.append(command[index + 2 : substituted - 1])
             index, word_start = substituted, False
         elif char == "#" and word_start:
             newline = command.find("\n", index)
@@ -265,9 +267,10 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
 def _past_substitution(command: str, index: int) -> int | None:
     """Where `hidden` goes on after a command or process substitution outside double quotes that starts at `index`
     (`$(...)`, `<(...)`, `>(...)`, not the arithmetic `$((...))`): after its matching parenthesis, as a part of the
-    word around it, so a `#` right after it is no comment (`echo $(true)#x` is one word). `resources._tokens` hands
-    its command to `program` on its own, which reads it with `hidden` again. None for anything else, -1 for one that
-    does not close."""
+    word around it, so a `#` right after it is no comment (`echo $(true)#x` is one word). `hidden` hands its command to
+    `program`: `resources._tokens` does so for a `$(...)` anywhere, but for `<(...)` and `>(...)` only at the start of a
+    word, while bash runs them inside a word too (`echo a<(echo x)`). None for anything else, -1 for one that does not
+    close."""
     if command.startswith("$((", index):
         return None
     if not (command.startswith("$(", index) or command.startswith("<(", index) or command.startswith(">(", index)):

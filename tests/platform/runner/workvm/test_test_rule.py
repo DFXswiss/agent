@@ -139,6 +139,10 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         # Review 2 of #1606: a `#` right after a substitution or a line continuation inside a word is no comment
         ("echo $(true)#`pytest`", "pytest"),
         ("echo a\\\nb#`pytest`", "pytest"),
+        # Review 1 of #1848: a process substitution inside a word runs as well
+        ("echo a<(echo `pytest`)", "pytest"),
+        ("x=<(echo `npm test`)", "npm test"),
+        ("echo a<(true)#`pytest`", "pytest"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
 )
