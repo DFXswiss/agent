@@ -519,7 +519,8 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     assert ended not in vms
     own = {item["device_id"]: item for item in found["devices"]}[watch.own.id]
     assert (own["group_counts"]["test_run"], own["group_counts"]["ci"]) == (1, 0)
-    assert own["active"] == {"sessions": 0, "vms": 2, "tests": 1}  # the running work VMs and the running test VM
+    # the agent VM with its session and the two running ordinary work VMs; the running test VM apart
+    assert own["active"] == {"sessions": 1, "vms": 3, "tests": 1}
     summary = found["summary"]
     assert summary["vms"] == len(found["vms"])
     assert summary["test_vms"] == {"ci": 1, "test_run": 1}

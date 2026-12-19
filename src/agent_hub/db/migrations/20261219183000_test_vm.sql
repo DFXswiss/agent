@@ -32,7 +32,7 @@ CREATE INDEX test_vm_recorded ON hub.test_vm (recorded_at);
 CREATE INDEX test_vm_session ON hub.test_vm (session_id, vm_id);
 
 REVOKE ALL ON hub.test_vm FROM PUBLIC;
-GRANT SELECT, INSERT ON hub.test_vm TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.test_vm TO {writer};
 
 ALTER TABLE hub.runner_usage_hour DROP CONSTRAINT runner_usage_hour_kind_check;
 ALTER TABLE hub.runner_usage_hour ADD CONSTRAINT runner_usage_hour_kind_check

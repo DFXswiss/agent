@@ -55,10 +55,11 @@ def test_each_work_vm_names_its_purpose_while_the_hub_takes_it(world: World) -> 
 
     work, test, check, quiet, named = world.run(body)
     assert {entry.purpose for entry in quiet} == {None}  # an older hub never gets the field
-    assert by_id(named) == {
-        work: ("running", "work", 1),
-        test: ("running", "test_run", 4),
-        check: ("running", "ci", 2),
+    # the purpose holds whatever the state (the kit's two slots park the idle task VM for the third VM)
+    assert {vm_id: found[1:] for vm_id, found in by_id(named).items()} == {
+        work: ("work", 1),
+        test: ("test_run", 4),
+        check: ("ci", 2),
     }
 
 
