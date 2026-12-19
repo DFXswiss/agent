@@ -30,7 +30,7 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
-- `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
+- `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`, `ci`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
     workgroup yet); `state` as the device reported it (`vm_state`); `broken` when its newest sample carries the state
@@ -354,11 +354,13 @@ def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, i
 
 
 def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[list[dict[str, Any]], bool]:
-    """The workgroup, pool and work VMs of `devices` (module docstring), without samples, and whether a list was cut.
+    """The workgroup, pool, work and CI VMs of `devices` (module docstring), without samples, and whether a list was
+    cut.
 
     Both reads are bounded (ADR-086 section 2): each returns at most `VMS_MAX + 1` rows in the order of the answer
-    (newest enrolment first, then agent VMs before pool VMs, then the VM ID), so what is cut is always the end of the
-    answer's own order."""
+    (newest enrolment first, then agent VMs before pool VMs, then the VM ID; the work and CI VMs by device and VM ID),
+    so what is cut is always the end of the read's own order; the answer orders the work VMs before the CI VMs of a
+    device (`KIND_ORDER`)."""
     found: list[dict[str, Any]] = []
     rows = connection.execute(
         "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
@@ -445,12 +447,6 @@ def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[
         )
     ]
     return found, len(named) > ORGS_MAX
-
-
-def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`GET /v1/platform/fleet` (module docstring) for `user`: `403 forbidden` unless a platform admin."""
-    require_admin(connection, user)
-    return overview(connection, now, online_seconds)
 
 
 def overview(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:

@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import weakref
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -274,8 +273,15 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
     return {}
 
 
-_FLEET_RUNNING: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task[bytes]] = weakref.WeakKeyDictionary()
-"""The computation of the fleet's answer that runs now, per event loop (`get_fleet`)."""
+_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[bytes]] = {}
+"""The computation of the fleet's answer that runs now, per event loop (`get_fleet`); an entry leaves when its
+computation ends (`_fleet_ended`), so neither the answer nor the loop is kept after it."""
+
+
+def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> None:
+    """Forget the computation of `loop` once it ended, unless a newer one took its place already."""
+    if _FLEET_RUNNING.get(loop) is task:
+        del _FLEET_RUNNING[loop]
 
 
 async def _fleet_answer(context: HubContext) -> bytes:
@@ -305,6 +311,7 @@ async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
     running = _FLEET_RUNNING.get(loop)
     if running is None or running.done():
         running = _FLEET_RUNNING[loop] = loop.create_task(_fleet_answer(context))
+        running.add_done_callback(lambda task: _fleet_ended(loop, task))
     # shielded: a caller that leaves does not cancel the answer the others wait for
     return Response(await asyncio.shield(running), media_type="application/json")
 

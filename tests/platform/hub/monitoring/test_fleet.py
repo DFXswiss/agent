@@ -6,16 +6,21 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_hub.device.features import LOG_POLICY
+from agent_hub.errors import HubError
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, routes
 from agent_hub.scheduler.core import LOAD_KEYS
+from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -196,7 +201,7 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
     assert "cpus" not in vms[OTHER_WVM]["latest"]  # a sample without them names none
     assert (vms[STOPPED_WVM]["state"], vms[STOPPED_WVM]["size"]["cpus"]) == ("stopped", 2)
     assert vms[OTHER_WVM]["org_id"] == watch.other.id
-    # device order (newest enrolment first), then agent, pool, work, then ID
+    # device order (newest enrolment first), then agent, pool, work, ci, then ID
     order = [devices_index(found, item["device_id"]) for item in found["vms"]]
     assert order == sorted(order)
     own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
@@ -496,6 +501,115 @@ def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> 
         counted = fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)
     assert found["summary"] == counted == fleet.summary_of(found["devices"], found["vms"])
     assert (counted["memory_alarms"], counted["paused"], counted["groups"]["ci"]) == (1, 1, 1)
+
+
+class HeldOverview:
+    """`fleet.overview` held open until `release`: counts its calls, signals each start and raises `fail` once."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.started = threading.Event()
+        self.released = threading.Event()
+        self.fail: Exception | None = None
+        self.real = fleet.overview
+
+    def __call__(self, connection: Any, now: Any, online: int) -> dict[str, Any]:
+        self.calls += 1
+        self.started.set()
+        assert self.released.wait(30), "the held overview was never released"
+        if self.fail is not None:
+            failure, self.fail = self.fail, None
+            raise failure
+        return self.real(connection, now, online)
+
+
+def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
+    found: list[Any] = []
+    thread = threading.Thread(target=lambda: found.append(call()))
+    thread.start()
+    return thread, found
+
+
+def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 section 7: a platform admin who reads while the answer is computed waits for that computation instead
+    of starting another; a caller without the right is refused at once, also while one runs; nothing is kept after the
+    computation, so the next read computes again."""
+    first, second = admin(watch), admin(watch, "inviter")
+    scene(watch)
+    held = HeldOverview()
+    monkeypatch.setattr(fleet, "overview", held)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    refused(watch.member)  # no right: refused while the computation runs, never handed its answer
+    time.sleep(0.2)  # the second read is waiting for the running computation
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [200, 200]
+    assert answers[0].content == joined[0].content
+    assert held.calls == 1
+    assert not routes._FLEET_RUNNING  # nothing kept after the computation
+    assert read(first)["devices"]
+    assert held.calls == 2
+
+
+def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_again(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = admin(watch), admin(watch, "inviter")
+    held = HeldOverview()
+    held.fail = HubError("unavailable")
+    monkeypatch.setattr(fleet, "overview", held)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    time.sleep(0.2)
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [503, 503]
+    assert (held.calls, routes._FLEET_RUNNING) == (1, {})
+    assert read(second)["devices"]
+    assert held.calls == 2
+
+
+def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watch) -> None:
+    """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
+    it ends (`_fleet_ended`)."""
+
+    async def scenario() -> tuple[bytes, bool]:
+        loop = asyncio.get_running_loop()
+        gate = asyncio.Event()
+
+        async def compute() -> bytes:
+            await gate.wait()
+            return b"answer"
+
+        task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
+        task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
+        leaving, staying = asyncio.shield(task), asyncio.shield(task)
+        await asyncio.sleep(0)
+        leaving.cancel()
+        gate.set()
+        answer = await staying
+        await asyncio.sleep(0)
+        return answer, loop in routes._FLEET_RUNNING
+
+    assert asyncio.run(scenario()) == (b"answer", False)
+
+
+MIGRATIONS = Path(__file__).parents[4] / "src/agent_hub/db/migrations"
+
+
+def test_the_index_of_the_occupying_sessions_names_the_states_the_reads_write() -> None:
+    """The partial index `session_vm_occupying` serves the counts of `fleet.SESSIONS_SQL` only while its predicate
+    names exactly the states of `OCCUPYING`, as literals."""
+    text = (MIGRATIONS / "20261219172651_session_vm_occupying.sql").read_text()
+    predicate = text.split("WHERE vm_id IS NOT NULL AND state IN (", 1)[1].split(")", 1)[0]
+    states = [part.strip().strip("'") for part in predicate.replace("\n", " ").split(",")]
+    assert states == list(OCCUPYING)
+    assert f"s.state IN ({fleet.OCCUPYING_SQL})" in fleet.SESSIONS_SQL
 
 
 def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
