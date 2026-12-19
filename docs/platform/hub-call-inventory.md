@@ -1170,7 +1170,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - `requests.store device check`: `POST /v1/device-requests`, not measured; `failover.outdated.due` and `failover.outdated.monitor_work`: the failover job, no API call.
 - `GET /v1/device/state` ([V1](#v1)) is measured there for the record only, not bounded.
 - So the overrun may be one of the three routes or a statement behind them; none of them can be excluded, and every other route behind the set is a violation already or not measured.
-- Repair: none yet; the three calls stay violations until a run of CI measures each within the bound.
+- Repair: #1832 repairs `GET /v1/platform/fleet`; the three calls stay violations until a run of CI measures each within the bound.
+- `GET /v1/platform/fleet` at 302 online devices, 600 agent VMs with two occupying sessions each, 150 pool VMs, 1,200 work and 300 CI VMs sampled every 15 s, 7 h of device and VM samples, 6,000 ended work VMs, 50,000 past CI VMs, 500,000 reservation counters, 100,000 tasks and 520,000 sessions (`tests/platform/hub/monitoring/test_fleet_timing.py`), measured at the hub on a work VM with 4 cores and PostgreSQL 16, 2026-12-19.
+- Before #1832 (develop 6be6841): the count of the occupying sessions of each VM read the whole session history, one statement over 20 s (the run was stopped); with that repaired alone, cold 156.7 ms, warm 131.5 to 156.0 ms (20 of 20 over 100 ms), 8 clients at once up to 714.1 ms (40 of 40 over), the work-VM reads 107 to 119 ms per statement.
+- With #1832 (head b89c35a): cold 69.0 ms, warm 56.3 to 61.6 ms, 8 clients at once 71.2 to 95.6 ms; 0 of 61 requests over 100 ms; the slowest statement 14.1 ms, 21 statements per request.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
