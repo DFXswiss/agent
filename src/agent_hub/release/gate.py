@@ -37,14 +37,19 @@ Connection = psycopg.Connection[Any]
 REQUIRED = 2
 """Approvals of distinct allowlisted key fingerprints that order the merge (ADR-1821 section 4)."""
 _ORDERED = (
-    "SELECT id, text, target FROM hub.release_request WHERE merge_request_id = %s AND org_id = %s AND wg_id = %s"
-    " AND state = 'ordered'"
+    "SELECT id, text, target, created_at FROM hub.release_request WHERE merge_request_id = %s AND org_id = %s"
+    " AND wg_id = %s AND state = 'ordered'"
 )
 _PROOFS = (
-    "SELECT a.fingerprint, a.signature, p.public_key FROM hub.release_approval a JOIN hub.approval_passkey p"
+    "SELECT a.fingerprint, a.signature, p.public_key FROM hub.release_approval a JOIN hub.release_request q"
+    " ON q.id = a.release_id JOIN hub.approval_passkey p"
     " ON p.credential_id = a.credential_id AND p.user_id = a.person_id AND p.retired_at IS NULL"
-    " WHERE a.release_id = %s ORDER BY a.at, a.id"
+    " WHERE a.release_id = %s AND EXISTS (SELECT 1 FROM hub.deploy_entry e WHERE e.target_id = q.target"
+    " AND e.kind = 'signature' AND e.request = q.request_id AND e.fingerprint = a.fingerprint)"
+    " ORDER BY a.at, a.id"
 )
+"""The stored approvals of a request whose sealed signature entry is in the device's mailbox (device first): an
+approval without it never counts for the write."""
 
 
 @dataclass(frozen=True)
@@ -162,6 +167,5 @@ def check_merge(connection: Connection, row: tuple[Any, ...], now: datetime) -> 
         return "release_expired"
     if _verified(connection.execute(_PROOFS, (found[0],)).fetchall(), release.text, rp) < REQUIRED:
         return "release_unapproved"
-    if facts.check(connection, org, release, now) is not None:
-        return "release_stale"
-    return None
+    moved = facts.check(connection, org, release, now) or facts.moved_since(connection, org, release, found[3])
+    return None if moved is None else "release_stale"  # the facts of now, or a change observed since (also reverted)

@@ -1,10 +1,11 @@
 """The jobs of the release gate (ADR-1821):
 
 - `release.facts` every 30 seconds, first after 20 seconds, runs one pass of `facts.read_facts` with the hub's shared
-  credential provider of DFX Agent's one App (`merging.jobs.tokens_of`) (section 9), then `stale.sweep` (section 6:
-  every open request whose observed facts moved, whose pull request closed or that expired becomes `void`). While the
-  feature `merge_requests` is off it does nothing; without a provider it reads nothing, every release approval is
-  refused `facts_missing`, and the sweep still voids what expired or closed.
+  credential provider of DFX Agent's one App (`merging.jobs.tokens_of`) (section 9), each kept read with
+  `stale.sweep_pull` in its transaction, then `stale.sweep` (section 6: every open request whose observed facts moved
+  since its creation, whose pull request closed or that expired becomes `void`). While the feature `merge_requests` is
+  off, or without a provider, it reads nothing and every release approval is refused (`facts_missing`, or the routes
+  are gone); the sweep runs anyway, so the reader's recorded changes void a request also then.
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files. A failed read leaves no
   trust in memory (fail-closed) and is logged with its code only.
@@ -31,13 +32,13 @@ def collect(context: Any) -> int:
     """One pass: read the facts (with a provider), then void every open request whose kept observation moved or that
     expired (`stale.sweep`, ADR-1821 section 6, also without a provider); the number of release pull requests read
     with facts, 0 while the feature is off or no provider."""
-    if not context.config.features.enabled(MERGE_REQUESTS):
-        return 0
-    tokens = tokens_of(context)
-    read = 0 if tokens is None else facts.read_facts(context.pool, context.clock, tokens)
+    tokens = tokens_of(context) if context.config.features.enabled(MERGE_REQUESTS) else None
+    read = 0
+    if tokens is not None:
+        read = facts.read_facts(context.pool, context.clock, tokens, after_keep=stale.sweep_pull)
     if read:
         LOG.info("release.facts read=%d", read)
-    voided = stale.sweep(context.pool, context.clock)
+    voided = stale.sweep(context.pool, context.clock)  # also while the switch is off: nothing collects meanwhile
     if voided:
         LOG.info("release.facts voided=%d", len(voided))
     return read

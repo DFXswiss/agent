@@ -114,6 +114,29 @@ def check(connection: Connection, org: UUID, release: Release, now: datetime) ->
     return next((reason for reason, differs in checks if differs), None)
 
 
+HISTORY = (
+    "SELECT CASE WHEN EXISTS (SELECT 1 FROM hub.core_pull_change c WHERE c.repo_id = r.id AND c.number = %(number)s"
+    " AND c.kind IN ('closed', 'merged') AND c.at > %(since)s) THEN 'not_open'"
+    " WHEN EXISTS (SELECT 1 FROM hub.core_pull_change c WHERE c.repo_id = r.id AND c.number = %(number)s"
+    " AND c.kind = 'head' AND c.at > %(since)s AND c.to_value IS DISTINCT FROM %(head)s) THEN 'stale_head' END"
+    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
+)
+"""What the reader observed of the pull request since `since` (`hub.core_pull_change`, append-only): a closure or merge
+(`not_open`) or another head (`stale_head`), also when the pull request is open again or back on the old head now.
+Two indexed probes (`core_pull_change_pull`, `core_pull_change_head`)."""
+
+
+def moved_since(connection: Connection, org: UUID, release: Release, since: datetime) -> str | None:
+    """`HISTORY` for a release request created at `since` (ADR-1821 section 6): an observed change voids it for good,
+    whatever the current facts say; None when nothing moved (or the repository is no listed, coordinated one, which
+    `check` refuses anyway)."""
+    row = connection.execute(
+        HISTORY, {"org": org, "repo": REPO, "number": release.pull, "head": release.head, "since": since}
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def _node(value: Any, *names: str) -> Any:
     for name in names:
         value = value.get(name) if isinstance(value, dict) else None
@@ -232,9 +255,22 @@ def keep(connection: Connection, org: UUID, number: int, found: Read, now: datet
     )
 
 
-def read_facts(pool: Any, clock: Callable[[], datetime], tokens: TokenSource, *, reader: Reader | None = None) -> int:
+Kept = Callable[[Connection, UUID, int, datetime], object]
+"""What runs in the transaction of each kept read, after it (`stale.sweep_pull`): a difference the hub observed is
+acted on in the same commit, so a value that changes back before the next pass cannot hide it."""
+
+
+def read_facts(
+    pool: Any,
+    clock: Callable[[], datetime],
+    tokens: TokenSource,
+    *,
+    reader: Reader | None = None,
+    after_keep: Kept | None = None,
+) -> int:
     """One pass of the job: read and keep the facts of every open release pull request of the organizations a token
-    can be given for (module docstring); the number of pull requests read with facts."""
+    can be given for (module docstring), each with `after_keep` in its transaction; the number of pull requests read
+    with facts."""
     orgs = tokens.organizations()
     if not tokens.ready() or not orgs:
         return 0
@@ -254,7 +290,10 @@ def read_facts(pool: Any, clock: Callable[[], datetime], tokens: TokenSource, *,
                 LOG.warning("release.facts read failed number=%d code=%s", number, error.code)
                 continue
             with pool.connection() as connection, connection.transaction():
-                keep(connection, org, number, found, clock())
+                now = clock()
+                keep(connection, org, number, found, now)
+                if after_keep is not None:
+                    after_keep(connection, org, number, now)
             read += 1
     finally:
         if reader is None:

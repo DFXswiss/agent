@@ -23,6 +23,7 @@ from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import sshsig
+from agent_hub.errors import HubError
 from agent_hub.release import text, trust
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import repo_id
@@ -107,6 +108,24 @@ class Device:
             parsed.not_after,
         )
         return self.seq, sshsig.sign_ed25519(self.key, release.encode("ascii"), sshsig.NS_PROPOSAL)
+
+    def deliver(self, release: str, fingerprint: str) -> int:
+        """Put the sealed signature entry of the key `fingerprint` over `release` into the mailbox, as the browser does
+        before it gives the approval to the hub (`POST .../signatures`, device first); its seq."""
+        self.seq += 1
+        self.desk.execute(
+            "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint, by_user,"
+            " entry, received_at) VALUES (%s, %s, %s, %s, %s, 'signature', %s, %s, %s, '{}', now())",
+            self.target,
+            self.seq,
+            uuid7(),
+            self.desk.org,
+            self.wg,
+            text.parse(release).request_id,
+            fingerprint,
+            self.desk.scene.admin.id,
+        )
+        return self.seq
 
 
 class Authenticator:
@@ -318,11 +337,15 @@ def approve(
     proposal_sig: str | None = None,
     signature: str | None = None,
     wg: Any = None,
+    deliver: bool = True,
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
-    `release` first unless `seq` and `proposal_sig` are given."""
+    `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
+    device's mailbox first unless `deliver` is false (the order of the web client, device first)."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
+    if deliver and _parses(release):
+        device.deliver(release, fingerprint_of(authenticator))
     body = {
         "target": str(device.target),
         "seq": seq,
@@ -333,6 +356,14 @@ def approve(
     }
     client = getattr(actor, "browser", actor)
     return error(client.post(path(checkpoints, wg), json=body))
+
+
+def _parses(release: str) -> bool:
+    try:
+        text.parse(release)
+    except HubError:
+        return False
+    return True
 
 
 def configure_mailbox(checkpoints: Checkpoints) -> tuple[Any, Device]:

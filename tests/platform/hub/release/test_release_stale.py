@@ -11,13 +11,17 @@ Red on the old state: the request stayed `open` with one approval until somebody
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.release import approvals, jobs, stale
+from agent_hub.crypto.ids import uuid7
+from agent_hub.merging import requests
+from agent_hub.release import approvals, gate, jobs, stale
+from agent_hub.release import facts as facts_module
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import grant
+from tests.platform.hub.merging.support import grant, repo_id
 from tests.platform.hub.release.support import (
     BASE,
     HEAD,
@@ -34,6 +38,7 @@ from tests.platform.hub.release.support import (
     release_text,
     scene_release,
 )
+from tests.platform.hub.release.test_release_facts import Tokens, answer, reader
 from tests.platform.hub.tasks.support import audit_rows
 
 OTHER = "1" * 40
@@ -158,7 +163,7 @@ def test_the_job_runs_the_sweep_also_without_a_token_provider(checkpoints: Check
     assert _events(checkpoints)[-1] == ("void", "void", "expired")
 
 
-def test_the_executor_still_refuses_a_request_the_sweep_has_not_seen(checkpoints: Checkpoints) -> None:
+def test_the_approval_route_voids_a_moved_request_itself_before_any_sweep(checkpoints: Checkpoints) -> None:
     """Defence in depth: the approval route voids and refuses a moved request itself, before any sweep."""
     writer, device, _first, release = _collecting(checkpoints)
     facts(checkpoints, main=OTHER)
@@ -182,3 +187,172 @@ def test_the_sweep_skips_requests_of_another_state(checkpoints: Checkpoints) -> 
     assert _sweep(checkpoints) == []
     [shown] = _listed(checkpoints)
     assert shown["state"] == "ordered"
+
+
+# --- what the hub observed and that was reverted before the next pass (Review 1 of 2e71cdb8) ---
+
+
+def _recorded(checkpoints: Checkpoints, kind: str, old: str | None = None, new: str | None = None) -> None:
+    """A change the reader recorded for the release pull request (`hub.core_pull_change`), one second later."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    hub.clock.advance(1)
+    desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'read')",
+        uuid7(),
+        desk.org,
+        repo_id(checkpoints),
+        NUMBER,
+        hub.clock(),
+        kind,
+        old,
+        new,
+    )
+
+
+def _head_and_back(checkpoints: Checkpoints) -> None:
+    """The reader saw the head move H -> X and back X -> H; its row and the kept facts show H again."""
+    _recorded(checkpoints, "head", HEAD, OTHER)
+    _recorded(checkpoints, "head", OTHER, HEAD)
+
+
+def _closed_and_reopened(checkpoints: Checkpoints) -> None:
+    _recorded(checkpoints, "closed", "open", "closed")
+    _recorded(checkpoints, "reopened", "closed", "open")
+
+
+@pytest.mark.parametrize(
+    ("revert", "reason"),
+    [
+        pytest.param(_head_and_back, "stale_head", id="head-and-back"),
+        pytest.param(_closed_and_reopened, "not_open", id="closed-and-reopened"),
+    ],
+)
+def test_a_reverted_change_the_reader_recorded_voids_the_request(
+    checkpoints: Checkpoints, revert: Any, reason: str
+) -> None:
+    _collecting(checkpoints)
+    revert(checkpoints)
+    assert len(_sweep(checkpoints)) == 1
+    [shown] = _listed(checkpoints)
+    assert (shown["state"], shown["reason"]) == ("void", reason)
+
+
+def _read(checkpoints: Checkpoints, *, main: str = BASE, tree: str = TREE) -> int:
+    """One pass of the facts job's read (`facts.read_facts` with `stale.sweep_pull`, as the job runs it) against an
+    answer of GitHub with these values."""
+    hub = checkpoints.outbox.hub
+    tokens = Tokens(str(checkpoints.outbox.desk.org))
+    body = answer(merge={"oid": "c" * 40, "tree": {"oid": tree}, "parents": {"nodes": [{"oid": BASE}, {"oid": HEAD}]}})
+    body["data"]["repository"]["ref"]["target"]["oid"] = main
+    return facts_module.read_facts(
+        hub.pool, hub.clock, tokens, reader=reader(tokens, body), after_keep=stale.sweep_pull
+    )
+
+
+@pytest.mark.parametrize(
+    ("moved", "reason"),
+    [
+        pytest.param({"main": OTHER}, "stale_base", id="base-and-back"),
+        pytest.param({"tree": OTHER}, "stale_tree", id="tree-and-back"),
+    ],
+)
+def test_a_base_or_tree_the_facts_job_kept_voids_in_the_same_commit(
+    checkpoints: Checkpoints, moved: dict[str, str], reason: str
+) -> None:
+    """The facts job voids in the transaction that keeps the moved value: the value back on the next read changes
+    nothing, and no sweep is needed in between."""
+    _collecting(checkpoints)
+    assert _read(checkpoints, **moved) == 1
+    assert _read(checkpoints) == 1  # back to the request's values
+    [shown] = _listed(checkpoints)
+    assert (shown["state"], shown["reason"]) == ("void", reason)
+    assert [event for event, _state, _reason in _events(checkpoints)] == ["approved", "void"]
+
+
+def test_a_second_approval_right_after_a_revert_is_refused_and_not_counted(checkpoints: Checkpoints) -> None:
+    writer, device, _first, release = _collecting(checkpoints)
+    _head_and_back(checkpoints)
+    second = enroll(checkpoints, writer.id)
+    status, refused = approve(checkpoints, writer, device, second, release)
+    assert (status, refused["detail"]["reason"]) == (409, "stale_head")
+    [shown] = _listed(checkpoints)
+    assert (shown["state"], shown["reason"], shown["count"]) == ("void", "stale_head", 1)
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(1,)]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+
+
+def test_a_change_while_the_switch_is_off_voids_once_the_job_runs(checkpoints: Checkpoints) -> None:
+    _collecting(checkpoints)
+    context = checkpoints.outbox.hub.app.state.hub
+    off = SimpleNamespace(
+        config=SimpleNamespace(features=SimpleNamespace(enabled=lambda _name: False)),
+        pool=context.pool,
+        clock=context.clock,
+    )
+    _head_and_back(checkpoints)
+    assert jobs.collect(off) == 0  # reads nothing while the switch is off, but voids what the reader recorded
+    [shown] = _listed(checkpoints)
+    assert (shown["state"], shown["reason"]) == ("void", "stale_head")
+    assert jobs.collect(context) == 0  # on again: nothing left to void, the request stays void
+    assert [event for event, _state, _reason in _events(checkpoints)] == ["approved", "void"]
+
+
+def test_the_executor_refuses_a_change_recorded_after_the_order(checkpoints: Checkpoints) -> None:
+    """The executor's check applies the same history: a head the reader recorded after the order, now back, is
+    `release_stale` right before the write."""
+    writer, device, _first, release = _collecting(checkpoints)
+    second = enroll(checkpoints, writer.id)
+    status, two = approve(checkpoints, writer, device, second, release)
+    assert (status, two["state"]) == (200, "ordered")
+    _head_and_back(checkpoints)
+    assert _check_merge(checkpoints) == "release_stale"
+
+
+# --- device first: no approval counts before its sealed signature is in the device's mailbox ---
+
+
+def test_an_approval_without_its_delivered_signature_entry_is_refused(checkpoints: Checkpoints) -> None:
+    writer, device, _first, release = _collecting(checkpoints)
+    second = enroll(checkpoints, writer.id)
+    status, refused = approve(checkpoints, writer, device, second, release, deliver=False)
+    assert (status, refused["detail"]["reason"]) == (409, "signature_undelivered")
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(1,)]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    # once the browser put the entry into the mailbox, the same approval orders the merge
+    status, two = approve(checkpoints, writer, device, second, release)
+    assert (status, two["state"], two["count"]) == (200, "ordered", 2)
+
+
+def test_a_first_approval_without_its_entry_stores_no_request(checkpoints: Checkpoints) -> None:
+    scene_release(checkpoints)
+    writer = checkpoints.scene.writer
+    assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
+    _desk, device = configure_mailbox(checkpoints)
+    first = enroll(checkpoints, writer.id)
+    release = release_text(checkpoints.outbox.hub.clock())
+    status, refused = approve(checkpoints, writer, device, first, release, deliver=False)
+    assert (status, refused["detail"]["reason"]) == (409, "signature_undelivered")
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_request") == [(0,)]
+
+
+def test_the_executor_counts_only_approvals_with_their_delivered_entries(checkpoints: Checkpoints) -> None:
+    """Defence in depth before the write: an ordered request whose stored approvals have no signature entry of the
+    request in the device's mailbox is `release_unapproved`."""
+    writer, device, _first, release = _collecting(checkpoints)
+    second = enroll(checkpoints, writer.id)
+    assert approve(checkpoints, writer, device, second, release)[1]["state"] == "ordered"
+    assert _check_merge(checkpoints) is None
+    # the mailbox holds the entries of this request only: under another request ID none of them is delivered
+    checkpoints.outbox.desk.execute("UPDATE hub.release_request SET request_id = %s", "0" * 64)
+    assert _check_merge(checkpoints) == "release_unapproved"
+
+
+def _check_merge(checkpoints: Checkpoints) -> str | None:
+    hub = checkpoints.outbox.hub
+    gate.relying(hub.config)
+    with hub.pool.connection() as connection:
+        [row] = connection.execute(
+            f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE origin = 'release' AND state = 'queued'"
+        ).fetchall()
+        return gate.check_merge(connection, row, hub.clock())

@@ -20,13 +20,18 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
 5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`);
 6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
    head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
-   GitHub's merge with exactly the text's parents and tree (`stale_tree`);
+   GitHub's merge with exactly the text's parents and tree (`stale_tree`); and for a stored request what the reader
+   recorded since its creation (`facts.moved_since`): a closure or merge (`not_open`) or another head (`stale_head`),
+   also when it is reverted now;
 7. the request is still open, not ordered (`request_ordered`);
 8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
    over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
    (`401 signature_invalid`, `gate.verify_approval`);
 9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
-   approval of the request has it yet (`key_used`).
+   approval of the request has it yet (`key_used`);
+10. the device's mailbox of `target` holds the sealed signature entry of this key over this request (`409 conflict`,
+    `signature_undelivered`, `delivered`): the device has its approval before the hub counts it, so no merge is ordered
+    unless both approvals were delivered (the owner's order, device first).
 
 A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
 same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
@@ -144,6 +149,20 @@ def _counts(fingerprint: str, active: bool) -> bool:
     return bool(active) and gate.allowlisted(fingerprint)
 
 
+DELIVERED = (
+    "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND kind = 'signature' AND request = %s AND fingerprint = %s"
+    " LIMIT 1"
+)
+"""The sealed signature entry of one key over one request in the device's mailbox (ADR-849 section 3.4): one probe of
+the partial index `deploy_entry_signature`."""
+
+
+def delivered(connection: Connection, target: UUID, request_id: str, fingerprint: str) -> bool:
+    """The device's mailbox of `target` holds the sealed signature of the key `fingerprint` over the request: the
+    device can fetch it before the hub orders anything (the owner's order: no merge unless delivery has happened)."""
+    return connection.execute(DELIVERED, (target, request_id, fingerprint)).fetchone() is not None
+
+
 def counting(connection: Connection, ids: list[UUID]) -> dict[UUID, int]:
     """The number of stored approvals of each request that count now (`_counts`), one indexed statement."""
     found: dict[UUID, int] = dict.fromkeys(ids, 0)
@@ -241,6 +260,36 @@ def _proposal(connection: Connection, wg: UUID, body: Approval, release: Release
         failed = True
     if failed:
         raise HubError("conflict", detail={"reason": "proposal_mismatch"})
+
+
+def _moved(
+    connection: Connection, org: UUID, release: Release, row: tuple[Any, ...] | None, now: datetime
+) -> str | None:
+    """Steps 5 and 6: the expiry, the facts of now, and for a stored request what the reader observed since its
+    creation, also when reverted now (`facts.moved_since`); None when nothing moved."""
+    if now >= release.not_after:
+        return "expired"
+    moved = facts.check(connection, org, release, now)
+    if moved is None and row is not None:
+        moved = facts.moved_since(connection, org, release, cast(datetime, row[8]))
+    return moved
+
+
+def _given(
+    connection: Connection, row: tuple[Any, ...] | None, body: Approval, release: Release, fingerprint: str
+) -> list[tuple[Any, ...]]:
+    """Steps 9 and 10 after the key's checks: the request's stored approvals, refusing the same key with another
+    signature (`key_used`; a repetition was answered before every other check), a request no longer open
+    (`request_ordered`) and an approval whose sealed signature entry the device's mailbox does not hold yet
+    (`signature_undelivered`, device first)."""
+    given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
+    if any(item[1] == fingerprint for item in given):
+        raise HubError("conflict", detail={"reason": "key_used"})
+    if row is not None and row[5] != "open":
+        raise HubError("conflict", detail={"reason": "request_ordered"})
+    if not delivered(connection, body.target, release.request_id, fingerprint):
+        raise HubError("conflict", detail={"reason": "signature_undelivered"})
+    return list(given)
 
 
 def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Approval) -> bool:
@@ -347,7 +396,7 @@ def approve(
     if row is not None and row[5] == "void":
         raise HubError("conflict", detail={"reason": "request_void"})
     _proposal(connection, wg, body, release)
-    moved = "expired" if now >= release.not_after else facts.check(connection, org, release, now)
+    moved = _moved(connection, org, release, row, now)
     if moved is not None:
         if row is not None and moved in VOIDING:
             _void(connection, row, moved, user=user, now=now)
@@ -358,11 +407,7 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
-    if any(item[1] == fingerprint for item in given):  # the same key with another signature (a repetition answered
-        raise HubError("conflict", detail={"reason": "key_used"})  # above, before every other check)
-    if row is not None and row[5] != "open":
-        raise HubError("conflict", detail={"reason": "request_ordered"})
+    given = _given(connection, row, body, release, fingerprint)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
     connection.execute(

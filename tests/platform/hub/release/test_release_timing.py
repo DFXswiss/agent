@@ -26,13 +26,14 @@ from agent_hub.release import gate, stale, text
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
-from tests.platform.hub.merging.support import grant
+from tests.platform.hub.merging.support import grant, repo_id
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.release.support import (
     NUMBER,
     configure_mailbox,
     enroll,
+    fingerprint_of,
     path,
     release_text,
     scene_release,
@@ -52,9 +53,16 @@ SELECT {V7}, r.id, r.org_id, r.wg_id, %(user)s, '\\x01'::bytea,
   'SHA256:' || rpad(k::text, 43, 'A'), 's', %(now)s FROM hub.release_request r, generate_series(1, 2) k;
 INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, read_at)
 SELECT {V7}, n, repeat('a', 40), repeat('b', 40), %(now)s FROM generate_series(1, %(facts)s) n;
-ANALYZE hub.release_request, hub.release_approval, hub.release_fact
+INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)
+SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE 2000 + n %% 500 END,
+  %(now)s - interval '1 day' - n * interval '1 second', CASE WHEN n %% 3 = 0 THEN 'closed' ELSE 'head' END,
+  repeat('a', 40), repeat('b', 40), 'read' FROM generate_series(1, %(changes)s) n;
+ANALYZE hub.release_request, hub.release_approval, hub.release_fact, hub.core_pull_change
 """
-SEEDED = ("hub.release_request", "hub.release_approval", "hub.release_fact")
+SEEDED = ("hub.release_request", "hub.release_approval", "hub.release_fact", "hub.core_pull_change")
+CHANGES = 100_000
+"""Recorded changes of the reader (`hub.core_pull_change`) of the repository, a tenth of them of the release pull
+request, all before the measured request was created: the history probes of ADR-1821 section 6 read past them."""
 
 
 def _measure(timer: Timer, call: Any, reset: Any = None) -> list[float]:
@@ -88,13 +96,16 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
             owner.execute(
                 statement,
                 {"wg": str(scene.wg), "number": NUMBER, "now": hub.clock(), "user": writer.id}
-                | {"requests": REQUESTS, "facts": FACTS},
+                | {"requests": REQUESTS, "facts": FACTS, "changes": CHANGES}
+                | {"org": checkpoints.outbox.desk.org, "repo": repo_id(checkpoints)},
             )
     quiet(migrated_db, *SEEDED)
     first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
     one, two = first.approve(release), second.approve(release)
+    for key in (first, second):  # the sealed signature entries are in the device's mailbox first (device first)
+        device.deliver(release, fingerprint_of(key))
 
     def body(key: Any, signature: str) -> dict[str, Any]:
         return {

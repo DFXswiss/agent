@@ -69,6 +69,8 @@ CREATE TABLE hub.deploy_entry (
 );
 -- the rate limits of ADR-849 section 3.5: the entries of one kind of a target in the last hour
 CREATE INDEX deploy_entry_kind ON hub.deploy_entry (target_id, kind, received_at);
+-- the release gate's check that a key's sealed signature over a request is in the mailbox before it counts (ADR-1821)
+CREATE INDEX deploy_entry_signature ON hub.deploy_entry (target_id, request, fingerprint) WHERE kind = 'signature';
 
 REVOKE ALL ON hub.deploy_entry FROM PUBLIC;
 GRANT SELECT, INSERT ON hub.deploy_entry TO {writer};
