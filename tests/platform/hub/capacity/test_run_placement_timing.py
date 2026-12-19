@@ -27,9 +27,12 @@ import time
 import uuid
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.runplace import store
+from agent_hub.runplace import stream as runstream
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_work_start_timing import (
     _CLOSED,
@@ -179,6 +182,27 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 
+def _directly(
+    hub: Any, figures: dict[str, list[float]], answers: dict[str, list[str]], placed: list[dict[str, Any]]
+) -> None:
+    """`stream end opened (admitted)` and `run attempts counted`: the functions the device socket and the admission
+    call, each in a transaction of its own, timed from its start to its end (`TRIES` each)."""
+    for name in ("stream end opened (admitted)", "run attempts counted"):
+        figures[name], answers[name] = [], []
+    for answer in placed[:TRIES]:
+        placement, target = UUID(answer["placement_id"]), UUID(answer["device_id"])
+        started = time.perf_counter()
+        with hub.pool.connection() as connection, connection.transaction():
+            found = runstream.admitted(connection, target, placement, phase="workspace", role="target", now=hub.clock())
+        figures["stream end opened (admitted)"].append(time.perf_counter() - started)
+        answers["stream end opened (admitted)"].append(found.state)
+        started = time.perf_counter()
+        with hub.pool.connection() as connection, connection.transaction():
+            count = store.failed_attempts(connection, found.work_start)
+        figures["run attempts counted"].append(time.perf_counter() - started)
+        answers["run attempts counted"].append(str(count))
+
+
 def _report(figures: dict[str, list[float]], answers: dict[str, list[str]]) -> None:
     print(
         "\n".join(
@@ -213,6 +237,10 @@ def _measure(
     at_hub("run admission, placed", admit)
     assert all(answer["state"] == "placed" for answer in placed), placed
     at_hub("run poll, live attempt", lambda index: str(poll(mains[index], 1000 + index)["placement_state"]))
+    # what the stream adds to the device socket (ADR-1776 section 4): the check of an end when it opens, in a worker
+    # thread of the socket (`agent_hub.stream.service._admit_run_end`), and the count of a ticket's failed attempts
+    # behind a poll - each single one timed with its statements at this volume
+    _directly(hub, figures, answers, placed)
 
     for answer in placed:  # the measured attempts end (unmeasured): their grants leave the devices
         caller.post(CANCEL, json={"placement_id": answer["placement_id"], "reason": "operation_ended"})
