@@ -62,7 +62,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
-    # what an item left for a transaction of its own (a decision of the model access made again locks task rows,
-    # which nobody may do after the lock of the audit chain the push held)
+    # what an item left for a transaction of its own (the log counts of `handlers_audit`; a decision of the model
+    # access made again is an open row of `hub.access_pending` that the notification worker decides)
     await asyncio.to_thread(outcome.follow, context)
     return outcome.answer()

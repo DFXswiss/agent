@@ -49,7 +49,11 @@ function ManagerMenu({ item }: { readonly item: ManagerItem }) {
   const { org, manager, busy, onEnd } = item;
   const { t } = useI18n();
   const directory = useDirectory(org, true);
-  const person = knownPersonName(t, directory, manager.person_id) ?? t('names.person.unknown');
+  // the menu and the question name the person; one without a known name by the words and the ID, so two such
+  // managers are never mistaken for each other
+  const person =
+    knownPersonName(t, directory, manager.person_id) ??
+    `${t('names.person.unknown')} · ${t('names.id.value', { id: manager.person_id })}`;
   return (
     <ConfirmDanger
       label={t('merge.managers.end')}
@@ -232,8 +236,15 @@ export function MergeManagersSection({
       setBusy(false);
     }
   };
-  const live = managers.kind === 'ready' ? managers.value.managers.filter((item) => item.ended_at === null) : [];
-  const free = candidates.filter((candidate) => !live.some((item) => item.person_id === candidate));
+  // the persons who are no live merge manager yet, known only once the list is read: while it loads or after its
+  // read failed, the form offers nobody
+  const free =
+    managers.kind === 'ready'
+      ? candidates.filter(
+          (candidate) =>
+            !managers.value.managers.some((item) => item.ended_at === null && item.person_id === candidate),
+        )
+      : [];
   const count = managers.kind === 'ready' && managers.value.managers.length > 0 ? managers.value.managers.length : null;
   return (
     <section

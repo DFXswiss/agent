@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-15; rule E-88 of the owner).
 D-2 to D-6 of section 9 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), and the owner may reverse each of them.
 D-1 is open: it touches a secret, which that mandate left out, so it waits for the owner's decision, and so do the work packages P6, P10 and P11a that need it.
+Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub writes with the one existing App "DFX Agent" (6080269) through a private key of its own, delivered through the per-device age/YubiKey process, with no further App and no copy of an existing key.
+The statements below that D-1 is open, and the exception to E-62 and KM-36 it names, are carried by the single-App work.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
 The loop of the image builds - the heads of the build rules' branches, their queue and the placement of the build VM - is the part of P11b for image builds and runs on the hub; the central executor carries out only the calls with a credential, on the hub's order.
 

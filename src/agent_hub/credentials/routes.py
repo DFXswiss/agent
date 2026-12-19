@@ -43,7 +43,9 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
-ADR-079; the attempts are created in the same transaction and announced after the commit).
+ADR-079; the attempts are created in the same transaction and announced after the commit). A stored or removed record
+of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
+after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4).
 
 The owner's `claude_subscription` write may name the account behind the sealed token (`account_ref`, HOT-39, ADR-081
 section 8; any other kind with it is `400 params_invalid`): when that account is already a subscription of one of the
@@ -85,7 +87,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -101,7 +102,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import occasions
+from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
@@ -239,7 +240,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects, datetime]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         same = False
@@ -277,15 +278,16 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
-        return change, account, effects, now
+        # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
+        # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
+        # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
+        pending.credential(connection, effects, user, found_kind, now)
+        return change, account, effects
 
-    change, account, effects, written = await _in_transaction(context, work, once_more=True)
+    change, account, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()
-    # ADR-818 section 6: the hub decides the access of the owner's live sessions again - after the commit of the
-    # record, in a transaction that locks the task rows before any audit row (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, written)
     return {"version": change.version}
 
 
@@ -293,20 +295,22 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 async def delete_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
     user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     owner = records.Author(id=user, kind="user", sig_public=b"")
+    effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
+        # right after the answer (`agent_hub.models.pending`)
+        pending.credential(connection, effects, user, found_kind, now, removed=True)
         return change, account
 
     change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
-    # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9), after
-    # the commit of the removal (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now, removed=True)
+    effects.flush()
     return {}
 
 
@@ -396,7 +400,7 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def work(connection: Any) -> tuple[records.Change, Effects, datetime]:
+    def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         if not is_eligible(connection, device, owner_id) or not allowed(connection):
@@ -432,14 +436,14 @@ async def put_device_credential(
         )
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, written, effects)
-        return change, effects, written
+        # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
+        # after the answer (`agent_hub.models.pending`), at the time of the write
+        pending.credential(connection, effects, owner_id, kind, written)
+        return change, effects
 
-    change, effects, written = await _in_transaction(context, work, once_more=True)
+    change, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
-    # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), after the
-    # commit of the record (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, written)
     return {"version": change.version}
 
 

@@ -413,14 +413,23 @@ def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, famil
     return int(connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, own_key(owner, family), at)).rowcount)
 
 
-def renewed(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> list[UUID]:
+def renewed(
+    connection: Connection,
+    owner: UUID | str,
+    at: datetime,
+    family: str | None = None,
+    *,
+    stored: datetime | None = None,
+) -> list[UUID]:
     """The owner's own subscription record changed (a new version, a new record or its removal): the blocks of it
     end (module docstring; nothing is deleted, E-66) - of the first program's record, or with `family` of that
-    further program's record only (`own_key`). The sessions whose refusals made them, by ID."""
+    further program's record only (`own_key`). With `stored`, the time of the record's write, only the blocks the hub
+    kept by then: a block a refusal of the new record made after it holds (a decision made again later,
+    `agent_hub.models.pending`). The sessions whose refusals made them, by ID."""
     rows = connection.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
-        " RETURNING session_id",
-        (at, own_key(owner, family)),
+        " AND created_at <= COALESCE(%s::timestamptz, created_at) RETURNING session_id",
+        (at, own_key(owner, family), stored),
     ).fetchall()
     return sorted({UUID(str(row[0])) for row in rows})
 
