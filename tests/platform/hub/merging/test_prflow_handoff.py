@@ -1,6 +1,6 @@
 """U-HUB-merging prflow handoff (ADR-1661 step 4, ADR-1660 section 3): the shadow job of the hub's pull request
 orchestration hands a merge request it has just recorded to the hub's merge queue, end to end against a real
-PostgreSQL with the merge suites' scene (a pull request of a repository of the mandate, linked to a task of the
+PostgreSQL with the merge suites' scene (a pull request of a repository the organization keeps, linked to a task of the
 scene's workgroup).
 
 Covered: the handoff enqueues once with the origin `coordinator` and the intent's key; a repeated pass enqueues nothing

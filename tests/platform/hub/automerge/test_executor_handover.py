@@ -1,10 +1,10 @@
 """U-HUB-automerge (ADR-1660 section 3, ADR-695 section 10): while the hub's merge executor runs with the shared
 provider of DFX Agent's one GitHub App and the workgroups' kept constraints (`merging.policy.hands_over`), an
-attempt auto-merge orders for a pull request of the executor's mandate goes into the executor's queue instead of to
-the device: the answer and the assignment name no attempt, and the executor's outcome settles the link at its next
-report. A freeze, another side's live request and a busy pull request order nothing that round; another refusal of
-the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside the
-mandate keeps the device's way."""
+attempt auto-merge orders for a pull request of its organization's authorized scope goes into the executor's queue
+instead of to the device: the answer and the assignment name no attempt, and the executor's outcome settles the link
+at its next report. A freeze, another side's live request and a busy pull request order nothing that round; another
+refusal of the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside
+the organization's authorized scope keeps the device's way."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def handing_over() -> Iterator[None]:
 
 
 def core_repo(checkpoints: Checkpoints, name: str = "dfxswiss/agent") -> None:
-    """The link's core repository under the name of a repository of the executor's mandate: a first report that orders
+    """The link's core repository renamed to `name`, kept for the organization: a first report that orders
     nothing (the guard pending) maps the link to it, then it is renamed."""
     assert decided(checkpoints, merge_item(facts(guard="pending")))[0]["reason"] == "guard"
     policy.set_hand_over(True)  # after the hub's start, which sets it from its configuration
