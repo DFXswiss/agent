@@ -8,8 +8,9 @@ session users (and Claude Code) can neither read the key nor start the tool.
 
 * ``keys(session_id, data)`` (``POST /v1/sessions/{id}/orchestrator/keys``): only for an active main session in a
   running state (``working``/``idle``, or resumed and waiting in its terminal, ``WAITING_STATE``) while no other
-  session of the VM is the orchestrator (``state_conflict``). The tool draws the keys (``agent-platform pair --session``) and the public part ``{pairing_id, pub, pop, fp}`` is
-  recorded (``guest_meta`` key ``orchestrator``) and returned; a repeat for the same session before the handover draws
+  session of the VM is the orchestrator (``state_conflict``). The tool draws the keys (``agent-platform pair
+  --session``) and the public part ``{pairing_id, pub, pop, fp}`` is recorded (``guest_meta`` key ``orchestrator``)
+  and returned; a repeat for the same session before the handover draws
   fresh keys that replace the pending pairing (the runner asks only while the hub has no live pairing of the session:
   an expired one, or a handover not claimed in time).
 * ``handover(session_id, data)`` (``POST /v1/sessions/{id}/orchestrator/handover``): the handover the runner checked
@@ -126,9 +127,9 @@ PAUSED_STATES = frozenset({"suspended", "resuming"})
 WAITING_STATE = "prompt_delivering"
 """The state of a session whose agent is up and waits in its terminal for a prompt. A main session that resumed its
 conversation and waits there without a prompt of its own (``sessions.SessionManager.waits_resumed``: a wake without
-input - ``terminal_wake``, ``telegram_wake``, ``platform_wake`` -, also after a move to another VM) is between turns like
-an ``idle`` one and counts as running (``Orchestrator._runs``: keys, handover, import, reload, MCP socket, Telegram); a
-true start waiting for its first prompt never does."""
+input - ``terminal_wake``, ``telegram_wake``, ``platform_wake`` -, also after a move to another VM) is between turns
+like an ``idle`` one and counts as running (``Orchestrator._runs``: keys, handover, import, reload, MCP socket,
+Telegram); a true start waiting for its first prompt never does."""
 SERVED_STATES = RUNNING_STATES | {"agent_starting"}
 """States in which the claimed orchestrator's session reaches the tool's MCP server (``mcp_socket``): its agent connects
 its MCP servers while it starts, so a launch with the second server after a resume in this VM (``launch_configs``)

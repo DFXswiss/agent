@@ -6,6 +6,7 @@ for a running main session, never over another running orchestrator, never with 
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 import subprocess
@@ -460,7 +461,7 @@ def test_a_fresh_vm_without_the_state_directory_takes_root_level_files(tmp_path:
 
 
 def test_a_fresh_import_never_creates_the_accounts_home(tmp_path: Path) -> None:
-    with pytest.raises(OSError):
+    with pytest.raises(FileNotFoundError):
         _fresh_tool(tmp_path / "missing" / "state", []).import_state({"state.json": "e30"})
     assert not (tmp_path / "missing").exists()
 
@@ -547,8 +548,9 @@ def test_a_link_or_another_kind_inside_the_state_directory_fails_the_import(
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", planting_open)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="symbolic links") as refused:
         _fresh_tool(linked, []).import_state({"agent.key": "a2V5"})
+    assert refused.value.errno == errno.ELOOP  # O_NOFOLLOW refused the link
     monkeypatch.setattr(os, "open", real_open)
     assert (elsewhere / "agent.key").read_bytes() == b"root's"
 

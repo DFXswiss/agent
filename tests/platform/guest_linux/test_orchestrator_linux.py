@@ -145,8 +145,8 @@ def test_the_end_deletes_the_key(accounts: Accounts) -> None:
 
 def test_a_fresh_import_creates_the_state_directory_of_the_account(accounts: Accounts) -> None:
     """A fresh VM: the account's directory (tmpfiles.d) exists without ``state`` below it (its tool never paired).
-    The import of a restored orchestrator creates it, owned by the account and ``0700``, with its files ``0600``; the session user
-    reads none of it, the account reads its key."""
+    The import of a restored orchestrator creates it, owned by the account and ``0700``, with its files ``0600``; the
+    session user reads none of it, the account reads its key."""
     state = accounts.state / "state"
     assert not state.exists()
     tool = LinuxTool(
