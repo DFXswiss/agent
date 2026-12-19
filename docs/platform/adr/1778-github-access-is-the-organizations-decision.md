@@ -78,6 +78,10 @@ This replaces the first version of this ADR in the same pull request, which keye
 ### 5. DEV and STG
 
 - A DEV or STG hub has its own organizations, its own `AGENT_HUB_CORE_REPOS_ORG` and its own installation of a test GitHub account or of the GitHub double (`agent_doubles.github`, `AGENT_HUB_GITHUB_API_URL`) on synthetic data, or none.
+- The double serves that installation: `agent_doubles.github.hubseed` writes its seed (an App with the public key of a key pair generated for that hub, installed for a synthetic account on synthetic repositories with `contents` and `pull_requests` at write), and the double answers the hub reader's queries `Reconcile` and `Pull`, the token exchange narrowed to one repository and the merge.
+- The merge executor's token source there is the organization's own installation (`github_access.InstallationTokens`): without a shared provider (`context.github_tokens`, #1759) `merging.jobs.wire` wires the writer on it once the installation answers that it holds `contents` and `pull_requests` at write, and asks again every five minutes until then.
+  A read-only installation, as the PRD reader App is, wires nothing, so PRD stays as it is.
+- The auto-merge hand-over (`app._merging_started`) still needs the shared provider at the start, so on DEV and STG auto-merge orders stay with the device until #1759 provides it; merge requests of the routes go to the executor.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
 - No credential is shared across environments: each hub's credential carries the record of its own environment and organization.
 
@@ -91,13 +95,14 @@ This replaces the first version of this ADR in the same pull request, which keye
 ### 7. Tests
 
 `tests/platform/hub/test_github_access.py`, `tests/platform/hub/pulls/test_pull_config.py` and `tests/platform/runner/test_hub_binding.py` run the same code under different organization permissions on synthetic data only: invented organizations, repositories and hosts, generated keys, the pull reader's GitHub double behind a mock transport.
+`tests/platform/hub/test_github_double_e2e.py` runs the networked double seeded by `hubseed`: the same reader and the executor's writer on the organization's own token source read and merge in DEV, STG, PRD and local, and a read-only installation wires no writer.
 They cover organization A on its scope, A outside it, organization B on A's repositories, a workgroup restriction and a person without a grant, a hub without an installation, every misconfiguration of section 3, the device's hub mismatch, parity of the reader in DEV, STG, PRD and local, no request to any other host, and the scope's statement within 100 ms on every run.
 
 ### 8. Operator steps
 
 1. Remove every real DFX credential from the DEV and STG hosts and devices.
 2. Provision each hub's installation for its own organization: set `AGENT_HUB_GITHUB_APP_*`, `AGENT_HUB_CORE_REPOS_ORG` and `AGENT_HUB_GITHUB_APP_PROVISIONED` together (runbook [hub-operation.md](../runbooks/hub-operation.md) section 2.1).
-3. On DEV and STG use a test GitHub account's App or the double, with `AGENT_HUB_GITHUB_API_URL` pointing to it, and the DEV or STG organization's own ID.
+3. On DEV and STG use a test GitHub account's App or the double, with `AGENT_HUB_GITHUB_API_URL` pointing to it, and the DEV or STG organization's own ID (runbook section 2.3).
 4. After each deploy, check the start log: no line `github.credential_not_loaded` where an installation is expected, and that line where none is.
 
 ## Consequences

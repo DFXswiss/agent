@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -258,6 +259,103 @@ def refresh(context: Any, connection: Any) -> Scope | None:
     if found is not None:
         found.refresh(connection)
     return found
+
+
+TOKEN_RENEW_SECONDS = 1800
+"""A token of the installation is used for at most half of GitHub's hour."""
+WRITES = {"contents": "write", "pull_requests": "write"}
+"""The installation permissions without which the executor's writer is not wired (`InstallationTokens.writes`)."""
+
+
+class InstallationTokens:
+    """The merge executor's token source (`merging.policy.TokenSource`) from the organization's own installation
+    (ADR-1778): a token narrowed to exactly one repository of the scope and exactly the asked permissions, exchanged
+    with the App's JWT at the installation's endpoint, never installation-wide. A repository outside the scope is
+    refused `repository_refused` before anything is sent; a refusal of GitHub (or the double) is `scope_refused`, no
+    answer `unreachable`. `writes` asks the installation once whether it holds `WRITES`: a read-only installation
+    (the PRD reader App) wires no writer, so nothing changes there; a DEV or STG organization's installation on the
+    GitHub double (`agent_doubles.github.hubseed`) does. Used in the executor's job only, never in a request."""
+
+    def __init__(
+        self,
+        installation: Installation,
+        scope: Scope,
+        *,
+        transport: Any = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        import httpx  # noqa: PLC0415 - the client library of the hub's GitHub calls
+
+        self._installation = installation
+        self._scope = scope
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, float]] = {}
+        self._client = httpx.Client(
+            base_url=installation.api_url,
+            timeout=10.0,
+            transport=transport,
+            follow_redirects=False,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-tokens"},
+        )
+
+    def __repr__(self) -> str:
+        return f"InstallationTokens(org={self._installation.org_id})"
+
+    def _jwt(self) -> str:
+        from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
+
+        return app_jwt(self._installation.credentials, self._clock())
+
+    def writes(self) -> bool:
+        """Whether the installation holds `WRITES`; False when it does not or does not answer."""
+        import httpx  # noqa: PLC0415
+
+        path = f"/app/installations/{self._installation.credentials.installation_id}"
+        try:
+            answer = self._client.get(path, headers={"Authorization": f"Bearer {self._jwt()}"})
+        except httpx.HTTPError:
+            return False
+        found = answer.json() if answer.status_code == 200 else {}
+        permissions = found.get("permissions") if isinstance(found, dict) else None
+        return isinstance(permissions, dict) and all(permissions.get(key) == level for key, level in WRITES.items())
+
+    def token(self, repo: str, permissions: Mapping[str, str]) -> str:
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
+
+        if not self._scope.covers(repo):
+            raise TokenUnavailable("repository_refused")
+        key = (repo.lower(), tuple(sorted(permissions.items())))
+        now = self._clock()
+        with self._lock:
+            kept = self._tokens.get(key)
+            if kept is not None and kept[1] > now:
+                return kept[0]
+        path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
+        body = {"repositories": [repo.split("/", 1)[1]], "permissions": dict(permissions)}
+        try:
+            answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
+        except httpx.HTTPError:
+            raise TokenUnavailable("unreachable") from None
+        found = answer.json() if answer.status_code == 201 else {}
+        token = found.get("token") if isinstance(found, dict) else None
+        if not isinstance(token, str) or not token:
+            raise TokenUnavailable("scope_refused")
+        with self._lock:
+            self._tokens[key] = (token, now + TOKEN_RENEW_SECONDS)
+        return token
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None:
+        key = (repo.lower(), tuple(sorted(permissions.items())))
+        with self._lock:
+            if self._tokens.get(key, ("", 0.0))[0] == token:
+                del self._tokens[key]
+
+    def close(self) -> None:
+        """Close the connections (a source that is not wired, and a hub's stop)."""
+        self._client.close()
 
 
 def reset() -> None:

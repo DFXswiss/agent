@@ -116,6 +116,13 @@ class AppWriter:
     def __repr__(self) -> str:
         return "AppWriter(shared provider)"
 
+    def close(self) -> None:
+        """Close the writer's connections, and those of its token source when it has its own (ADR-1778)."""
+        self._client.close()
+        closing = getattr(self._tokens, "close", None)
+        if callable(closing):
+            closing()
+
     def available(self) -> bool:
         return True
 

@@ -164,6 +164,20 @@ Without the shared provider the executor's writer stays fail-closed: it claims n
 Emergency stop: a merge manager (step 7) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
 Taking the shared provider away (task #2218) stops every write within the life of the last token it gave.
 
+### 2.3 A DEV or STG organization's installation on the GitHub double (ADR-1778 section 5)
+
+A DEV or STG hub never holds a real DFX credential; its organization gets an installation of its own on the GitHub double, on synthetic data, so the reader, the merge executor and every other GitHub path run the same code as on PRD.
+The double serves the App's JWT, installation tokens narrowed to one repository, the hub reader's queries and the merge; it runs on the hub's host and is reached only on the loopback.
+
+1. **Key pair** for this hub only: `openssl genrsa -out app.pem 2048` and `openssl pkey -in app.pem -pubout -out app.pub`; never a key of a real App.
+2. **Seed**: `python -m agent_doubles.github.hubseed --public-key app.pub --account <account> --repo <account>/<name> [--repo ...] > github-double.json` (App 4242, installation 77, `contents` and `pull_requests` at write; `--app-id` and `--installation-id` change them).
+   The repository names are labels of synthetic data on the double: names of `core_repos.json` (for example the account `DFXswiss`) are listed by the organization's core list and admitted by the merge grants of the mandate; any other name the organization adds through its repository overview setting.
+3. **The double** as a service of the host: `python -m agent_doubles.github --seed github-double.json --host 127.0.0.1 --port 8790`; its state lives in memory and is seeded anew at every start.
+4. **The hub's service environment**: `AGENT_HUB_GITHUB_APP_ID=4242`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID=77`, `AGENT_HUB_GITHUB_APP_KEY` the base64 of `app.pem`, `AGENT_HUB_CORE_REPOS_ORG` the DEV or STG organization's own ID, `AGENT_HUB_GITHUB_API_URL=http://127.0.0.1:8790` and `AGENT_HUB_GITHUB_APP_PROVISIONED=<dev|stg>:<organization ID>:<SHA-256 of app.pub in DER>` (§2.1 step 4).
+5. Restart the hub: no line `github.credential_not_loaded`; the summary route shows the organization's repositories with `read_at`, and with `merge_executor` on the log line `merging.execute wired the organization's installation` says the executor merges there.
+
+Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

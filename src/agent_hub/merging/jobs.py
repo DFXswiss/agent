@@ -14,6 +14,7 @@ request of another organization or of a repository outside the scope is refused 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, cast
 
 from agent_hub import github_access
@@ -32,7 +33,12 @@ class _Wired:
     """Whether this process wired the executor's writer already (one wiring per process), and the scope it wired."""
 
     done = False
+    tried_at: float | None = None
     scope: github_access.Scope | None = None
+
+
+REWIRE_SECONDS = 300.0
+"""How often a process without a writer asks again (`execute`)."""
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
@@ -44,26 +50,37 @@ def wire(context: Any) -> bool:
     """Set the writer on the shared credential provider (module docstring), keeping the assessor in place; whether the
     hub has one. The writer acts only for the organization whose installation this hub holds and only on the
     repositories it authorized (`agent_hub.github_access`, ADR-1778): without an installation it is not wired."""
-    tokens = tokens_of(context)
     installation = github_access.installation_of(context.config)
     scope = github_access.scope_of(context)
-    if tokens is None or installation is None or scope is None:
+    if installation is None or scope is None:
         return False
+    tokens = tokens_of(context)
+    source = "the shared provider"
+    if tokens is None:
+        # no shared provider: the organization's own installation, when it may write (ADR-1778 section 5)
+        own = github_access.InstallationTokens(installation, scope)
+        if not own.writes():
+            own.close()
+            return False
+        tokens, source = own, "the organization's installation"
     writer = AppWriter(tokens, access=scope.permits, api_url=installation.api_url)
     policy.configure(assessor=policy.current(), writer_=writer)
     _Wired.scope = scope
-    LOG.info("merging.execute wired the shared provider")
+    LOG.info("merging.execute wired %s", source)
     return True
 
 
 def execute(context: Any) -> int:
-    """One pass; the number of requests moved (logged when there were some), 0 while the feature is off. With a wired
-    writer the pass first reads the organization's scope again (one keyed statement, ADR-1778)."""
+    """One pass; the number of requests moved (logged when there were some), 0 while the feature is off. A process
+    that has no writer yet tries to wire one at most every `REWIRE_SECONDS` (an installation that did not answer is
+    asked again); one that has one keeps it. With a wired writer the pass first reads the organization's scope again
+    (one keyed statement, ADR-1778)."""
     if not context.config.features.enabled(MERGE_EXECUTOR):
         return 0
-    if not _Wired.done:
-        wire(context)
-        _Wired.done = True
+    now = time.monotonic()
+    if not _Wired.done and (_Wired.tried_at is None or now - _Wired.tried_at >= REWIRE_SECONDS):
+        _Wired.tried_at = now
+        _Wired.done = wire(context)
     if _Wired.scope is not None:
         with transaction(context.pool) as connection:
             _Wired.scope.refresh(connection)
