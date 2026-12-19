@@ -25,9 +25,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 96 rows (recounted by #1732 from the route table) - 30 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 66 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
+- Measured per request: 97 rows (recounted by #1732 from the route table, one more since #1733) - 30 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 67 held (three of them, `GET /v1/device/pull`, `GET /{rest:path}` and `PUT /v1/subscriptions/{id}`, also open calls; section [Held](#held)).
 - Partly measured: 25 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; since #1680 two more of [P5](#p5)).
-- Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1733: `GET /v1/platform/ui-health` holds as [M50](#m50) with `POST /v1/telemetry/ui`, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2; up to 8 reports at once no longer wait for each other's commit.
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) hold as [M51](#m51) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
@@ -1019,7 +1020,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M50
 
-- Call: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`).
+- Calls: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`) and, since #1733, its read by platform operators `GET /v1/platform/ui-health` (`store.rows`).
 - Before #1668 (`develop` ae979f4): every report of a day took the advisory lock of that day before its upserts, so it waited for every other holder until its commit.
 - #1656 measured `pg_advisory_xact_lock` of the route at 502.8 ms behind a lock held for 0.5 s, and a report beside a lock held for 5 s still waited when the test gave up (`test_a_report_waits_for_no_lock_of_its_day` fails on `develop`, three of three runs).
 - Since #1668: one upsert of all views of the report in their sorted order, no lock of the day; a report waits only for the row locks of another report's single statement until its commit.
@@ -1027,6 +1028,23 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Beside a held lock of the former key, the day's first report (insert) and the next (update): slowest 3.7, 3.9 and 4.3 ms in three runs; `develop` ae979f4 waits for the whole hold (the test fails, two of two runs).
 - 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 15.4, 17.2 and 17.9 ms in three runs, median 10.6 to 11.2 ms, 0 of 240 over 100 ms and no `hub.statement` line; `develop` ae979f4 in the same test: slowest 18.5 and 18.7 ms.
 - Measured: 2026-12-18 by #1668 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 on 127.0.0.1:55432, on a work VM with 4 cores; the ID is M50 since #1660 took M49 first.
+- Over the bound on GitHub's runners after #1668: in the timing job of develop e326b1f2 (run 50420114762, part 13/20) 16 of the 80 reports at once took 169.3 to 215.4 ms.
+- The cause: each report waited for the row locks of every report before it until that one's commit had flushed, and with the 4 connections of the test hub's pool the others waited for a connection meanwhile.
+- A work VM reproduces it on a disk that delays each write by 5 ms (dm-delay under PostgreSQL 16's data directory): with the test hub's pool of 4 slowest 150.9 ms, median 78.4 ms, one upsert 235.9 ms in the statement log (`hub.statement`).
+- With a pool of the hub's own size (10, `open_pool`) the same code took up to 246.6 ms, median 59.3 ms, 17 of 80 requests over 100 ms.
+- Since #1733: a report adds to one of 8 slots of its day, version and view (`hub.ui_health_slot`, migration `20261219013056_ui_health_slot`), the first whose transaction-scoped advisory lock it gets without waiting; the read sums the slots with the rows of `hub.ui_health_daily`.
+- So up to 8 reports at once never touch the same row; a report beyond them adds to the slot of its backend's process ID and waits for that slot's holders until their commits.
+- Every report still waits for the flush of its own commit, which no change of this entry removes (every durability setting stays).
+- Volume of #1733 in the same test: `hub.ui_health_slot` seeded with every slot of every view of the 1,095 days beside `hub.ui_health_daily` (928,560 and 116,070 rows).
+- The figures of #1733 are the slowest and the median request in ms; a p99 of these samples would be extrapolated.
+- The telemetry tests of #1733 run the hub with a pool of the hub's own size, 10 connections (`tests/platform/hub/telemetry/conftest.py`), so all 8 slots and the slot of the process are reached through the route.
+- #1733 on the delayed disk, two runs of the whole file: 8 reporters at once (80 requests) 35.9 and 39.1, median 22.2 and 20.4 (before 246.6, median 59.3).
+- #1733 on the delayed disk: 10 reporters at once, as many as the pool has connections (100 requests) 50.7 and 51.0, median 26.6 and 26.5; 8 reporters at once while a session holds every slot's lock, so each report takes the slot of its process (80 requests) 44.0 and 41.0, median 18.1 and 18.2.
+- #1733 on the delayed disk, 2 requests each: beside the former lock 24.5 and 24.3, median 18.7 and 17.9; beside another report's open transaction 25.1 and 24.1, median 18.5 and 17.7.
+- #1733 on the delayed disk, `GET /v1/platform/ui-health` (20 requests each): 7 days 14.9 and 15.6, median 3.8 and 3.9; 90 days 39.6 and 42.6, median 28.1 and 28.8; no `hub.statement` line.
+- #1733 on the same VM without the delay: 8 at once 17.2, median 9.2; 10 at once 16.6, median 9.8; every slot taken 16.3, median 8.5; beside the former lock 5.0, median 3.4; beside an open report 4.5, median 3.2; the read 7 days 5.6, median 3.9, 90 days 30.1, median 28.0.
+- In an earlier run with the pool of 4, single requests of the first test of a pytest session took up to 169.1 ms (median 20.0) while autovacuum worked on the catalog of the fresh template database: the sampled backends waited for the WAL flush (`WALSync`, `WALWrite`), none for a row or an advisory lock.
+- Measured by #1733: 2026-12-19 at the hub with the same timer, PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk, `fdatasync` 10.0 ms in `pg_test_fsync`), on a work VM with 4 cores; 16 slots read 90 days in up to 69.7 ms there, so the table has 8.
 
 ### M52
 
@@ -1742,7 +1760,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/log` | browser | plain | not measured |
 | POST | `/v1/platform/log` | root | plain | holds [M3](#m3) |
 | PUT | `/v1/platform/support/{user}` | root | plain | not measured |
-| GET | `/v1/platform/ui-health` | browser | plain | not measured |
+| GET | `/v1/platform/ui-health` | browser | plain | holds [M50](#m50) |
 | GET | `/v1/platform/users/{user}` | root | plain | not measured |
 | GET | `/v1/platform/waiting` | root | plain | not measured |
 | GET | `/v1/public/vm-offers` | anon | plain | not measured |
