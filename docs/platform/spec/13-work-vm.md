@@ -1362,6 +1362,33 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes=`.
 
+### 12.2b Hard lifetime of a test or CI VM (ADR-1849)
+- The hub names the bound in the device state (`run_vm_lifetime_seconds`, `agent_hub.sessions.run_lifetime`): 5400
+  while the switch `run_vm_lifetime` is on, else null; absent (an older hub) or null: nothing of this section applies.
+  The runner applies it (`workvm/lifetime.py`); a value in another form or outside 180..5400 applies 5400
+  (`runner.workvm decision_invalid field=run_vm_lifetime_seconds`), never a longer life.
+- It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
+  once per run or check before its VM is obtained.
+- The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
+  inserted with a slot, or a ready pool entry assigned): the wait in the queue before does not count; the start, the
+  transfer of the workspace or head archive, vault items and every setup step do.
+  The guest's clock, a retry, a joined duplicate, a lost contact, a cancellation or a slow log never move it.
+- Setup and job run as one task the host cancels at the deadline minus 120 s (`Lifetime.work_until`), also while the
+  guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
+  until then when that is shorter, given to the guest's helper too.
+  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
+  start its job.
+- The tail and the memory timeline take at most 60 s and never past the deadline minus 60 s; what is not read by then
+  comes from the host's mirror of the output (§12.2) or is left out.
+  The complete output stays kept nowhere (§12.3).
+- The VM is deleted at once (no idle delay); the deletion is confirmed from its row.
+  A deletion that did not go through is not reported as done: the result's `lifetime.cleanup` is `pending`, the log
+  line `runner.alert run_vm_cleanup_pending` is written and the sweep of `deleting` rows repeats it.
+- The result of a `test.run` names `lifetime` (`limit_seconds`, `deadline_at`, `reached`, `cleanup`) while the bound
+  applies; the operation's answer is the only way a session reads it (no route of its own).
+- After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
+  volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
+
 ### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
 A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
 It is never handed to another device:

@@ -1,0 +1,48 @@
+# ADR-1849: A test or CI VM lives at most 90 minutes from its allocation
+
+Status: Proposed (2026-12-19); behind the switch `run_vm_lifetime`, off in every environment; amends [ADR-080](080-test-runs-as-operations.md) and the CI VMs of 16-ci-runners.md.
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-90](../KONZEPT.md#e-90)
+- Deviates from DESIGN.md: no
+- Summary: While the switch `run_vm_lifetime` is on, the hub names one hard lifetime of 5400 s for the VM of one `test.run` and of one CI check or central build in the device state (`run_vm_lifetime_seconds`).
+  The runner counts it on the host's monotonic clock from the VM's allocation, ends setup and job 120 s before it, bounds the collection of the output to 60 s and deletes the VM at once, and confirms the deletion before it reports it.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The order
+
+The owner fixed a maximum of 90 minutes for every disposable test and CI VM: one job each, torn down at once, with the clock starting at allocation and never extended.
+In the 24 hours to 2026-12-19 19:15 Zurich time all 213 test-run VMs of production were deleted after their run (end to deletion 1.35 s median, 9.9 s at most): the teardown is prompt already.
+The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its clock, like the one of a CI check, started only once the job ran, after start, transfer and setup.
+
+## Decision
+
+1. **One hub policy.**
+   The switch `run_vm_lifetime` of `src/agent_hub/features.json` is the policy; on, the device state names 5400 (`agent_hub.sessions.run_lifetime`), off null.
+   It is a constant: the device state reads no table for it (ADR-1191).
+2. **Which VMs.**
+   The scopes `run` (`agent_runner.workvm.testrun`) and `ci` (`agent_runner.ci.area`: checks and central builds), set by the runner's own executors.
+   Ordinary work VMs, browser and login VMs are not touched; their one-core rule is ADR-1836's.
+3. **The clock.**
+   The host's monotonic clock, from the moment the VM is allocated (`WorkVms.allocated_at`: its row inserted with a slot, or a ready pool entry assigned).
+   The wait in the device's queue before does not count; the start, the transfer and every setup step do.
+   The value is read once per run before its VM is obtained; a retry is a new run with a new VM, a joined duplicate shares the run, and nothing moves a deadline once set.
+4. **The phases** (`agent_runner.workvm.lifetime`):
+   - setup and job until the deadline minus 120 s: one task the host cancels then (`bounded`), whatever the guest answers; the job's own limit is the requested one (the default 3600 s and every shorter limit stay) or what is left, whichever is shorter; the end is `timed_out` with the reason `lifetime`;
+   - finalization: the output tail and the memory timeline at most 60 s, else the tail from the host's mirror; the complete output stays kept nowhere and the hub stores no full log;
+   - teardown: deletion at once, confirmed from the VM's row; a deletion that did not go through is `cleanup: pending` in the result and `runner.alert run_vm_cleanup_pending` in the log, and the sweep of `deleting` rows repeats it.
+5. **A value the runner cannot read** (no integer, or outside 180..5400) applies 5400 and is logged (`decision_invalid`): never a longer life, never none.
+6. **One command per VM** stays: no second command, no attach, no follow-up job, no fallback to a work VM.
+
+## Activation, compatibility and rollback
+
+- Activation: once every device of the environment runs a runner of this release (the runner version does not rise, so a device with an older runner would ignore the field), one line of the switch for the environment in `src/agent_hub/features.json`, released like any change.
+  The switch ships off in DEV, STG, PRD and local.
+- Compatibility: an older hub names no field, so a new runner keeps its behaviour of before; the result's `lifetime` and the reason `lifetime` appear only while the bound applies.
+- Rollback: the switch off; the runs that started with a bound keep it, the next ones have none.
+
+## Limits
+
+- After a restart of the runner, runs still `running` end `error` (`restart`) and their VMs go as before; while the volume of the slot homes is away that reconciliation is held (HOT-25), and such a VM stays until the volume is back.
+- The bound needs the runner process: a device that is off stops its VMs with it.
+- The one-core rule of the ordinary work VMs and the routing of tests to test VMs are ADR-1836 and ADR-1594 with their own switches (`work_vm_one_core`, `tests_in_run_vm`); this decision neither needs nor changes them.

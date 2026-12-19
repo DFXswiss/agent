@@ -67,6 +67,7 @@ ALL = frozenset(
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "run_vm_lifetime",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -151,6 +152,7 @@ def test_the_features_the_hub_knows() -> None:
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "run_vm_lifetime",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -181,6 +183,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
     assert features.TESTS_IN_RUN_VM == "tests_in_run_vm"
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
+    assert features.RUN_VM_LIFETIME == "run_vm_lifetime"
+    assert features.RUN_VM_LIFETIME not in features.KIND_FEATURES.values()
     assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
     assert features.MERGE_EXECUTOR not in features.KIND_FEATURES.values()
     assert features.HUB_PR_ORCHESTRATION == "hub_pr_orchestration"
@@ -256,7 +260,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " pull_supervision,"
-            " pulls_stale_by_person, referral, repo_overview,"
+            " pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
             " vm_classes, work_management, workspace_usage",
         ),
@@ -422,6 +426,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pr_merge_handoff",
                 "hub_pr_live",
                 "merge_criteria_hub",
+                "run_vm_lifetime",
             }
         ),
     )
