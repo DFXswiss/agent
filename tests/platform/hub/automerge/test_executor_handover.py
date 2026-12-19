@@ -313,9 +313,9 @@ def test_a_report_that_waited_once_hands_nothing_else_over(
 
 
 def test_a_report_tries_at_most_its_hand_overs(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A report tries at most `HAND_OVERS_PER_REPORT` hand-overs, whatever their end (`Prefetched.tried`): during a
-    freeze every ordered item of a report would run the queue's checks to the freeze, so the first frozen refusal uses
-    up the budget and the report's later items order nothing; the report's own `Prefetched` is only observed."""
+    """During a freeze a report tries no hand-over at all: it reads the organization's freeze once
+    (`Prefetched.frozen`), takes the first order back without a try, and the link it took back is not decided again
+    while the freeze holds; the report's own `Prefetched` is only observed."""
     ready(checkpoints)
     core_repo(checkpoints)
     desk = checkpoints.outbox.desk
@@ -335,16 +335,16 @@ def test_a_report_tries_at_most_its_hand_overs(checkpoints: Checkpoints, monkeyp
     items = automerge_store.HAND_OVERS_PER_REPORT + 2
     found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
     assert [entry["attempt"] for entry in found] == [None] * items
-    # one try, refused by the freeze, which fills the budget at once
-    assert [len(entry.tried) for entry in seen] == [1 + automerge_store.HAND_OVERS_PER_REPORT]
+    # no try at all, and the freeze read once for the report
+    assert [(len(entry.tried), list(entry.frozen.values())) for entry in seen] == [(0, [True])]
     assert desk.rows("SELECT 1 FROM hub.merge_request") == []
     desk.execute("UPDATE hub.merge_freeze SET frozen = false")
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
 
 
-def test_a_report_stops_at_its_budget_of_hand_overs(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Another live request on the pull request refuses every try (`duplicate`) without filling the budget: the report
-    tries exactly `HAND_OVERS_PER_REPORT` hand-overs and its later items order nothing."""
+def test_a_held_pull_request_gives_its_turn_back(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another live request on the pull request refuses every try (`duplicate`), and each refused try gives its turn
+    back, so held pull requests at the front of a report never use up the budget of its later links."""
     ready(checkpoints)
     core_repo(checkpoints)
     desk = checkpoints.outbox.desk
@@ -369,7 +369,23 @@ def test_a_report_stops_at_its_budget_of_hand_overs(checkpoints: Checkpoints, mo
     items = automerge_store.HAND_OVERS_PER_REPORT + 2
     found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
     assert [entry["attempt"] for entry in found] == [None] * items
-    assert [len(entry.tried) for entry in seen] == [automerge_store.HAND_OVERS_PER_REPORT]
+    assert [len(entry.tried) for entry in seen] == [0]  # every refused try gave its turn back
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A report whose budget of hand-overs is used up (here none for the report) takes its ordered links back without a
+    try; the next report with room hands the attempt over."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "HAND_OVERS_PER_REPORT", 0)
+        assert decided(checkpoints, merge_item(facts())) == [
+            {"state": "waiting", "reason": "outdated", "attempt": None}
+        ]
+    assert desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
