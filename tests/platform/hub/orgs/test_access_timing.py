@@ -86,7 +86,8 @@ def _count_in_bounded_steps(world: World, org: UUID) -> None:
             break
     assert len(steps) == MEMBERS // access_totals.STEP_MEMBERS + 1
     ordered = sorted(steps)
-    print("ms max/median step of orgs.access_totals", round(ordered[-1] * 1000, 1), round(ordered[len(steps) // 2] * 1000, 1))
+    slowest, median = round(ordered[-1] * 1000, 1), round(ordered[len(steps) // 2] * 1000, 1)
+    print("ms max/median step of orgs.access_totals", slowest, median)
     assert ordered[-1] < BOUND_SECONDS, [round(value * 1000, 1) for value in steps]
 
 
