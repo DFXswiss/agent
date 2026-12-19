@@ -62,6 +62,7 @@ class Call:
     path: str
     body: Any
     authorization: str
+    if_none_match: str = ""
 
 
 @dataclass
@@ -108,7 +109,15 @@ class GitHub:
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
         path = request.url.path
-        self.calls.append(Call(request.method, path, body, request.headers.get("authorization", "")))
+        self.calls.append(
+            Call(
+                request.method,
+                path,
+                body,
+                request.headers.get("authorization", ""),
+                request.headers.get("if-none-match", ""),
+            )
+        )
         if request.method == "GET" and path == "/app":
             return httpx.Response(200, json=self.app)
         if request.method == "GET" and path == f"/app/installations/{INSTALLATION}":

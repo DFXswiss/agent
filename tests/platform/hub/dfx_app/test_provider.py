@@ -300,6 +300,8 @@ def test_a_401_drops_the_token_of_its_key_only(made: DfxAppProvider, github: Git
         ("/installation/repositories", "path_refused"),
         ("/orgs/DFXswiss/members", "path_refused"),
         ("/repos/DFXswiss/agent/../app/pulls/1", "path_refused"),
+        ("/repos/DFXswiss/agent/./pulls/1", "path_refused"),
+        ("/repos/DFXswiss/agent/pulls/1%2F..", "path_refused"),
         ("/repos/DFXswiss/agent/pulls/1?x=1", "path_refused"),
         ("https://api.github.com/repos/DFXswiss/agent", "path_refused"),
     ],
@@ -336,6 +338,17 @@ def test_a_write_outside_the_operations_paths_is_refused(
         client.request(method, path, json={"sha": HEAD})
     assert raised.value.code == "path_refused"
     assert not github.requests()
+
+
+def test_a_get_may_be_conditional_and_a_comparison_is_no_path_step(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT)
+    path = "/repos/DFXswiss/agent/compare/a...b"
+    github.answers[("GET", path)] = (200, {"files": []}, {"etag": 'W/"9"', "link": '<x>; rel="next"'})
+    answer = client.request("GET", path, etag='W/"8"')
+    assert (answer.etag, answer.link, answer.json) == ('W/"9"', '<x>; rel="next"', True)
+    assert github.requests()[-1].if_none_match == 'W/"8"'
+    github.answers[("GET", path)] = (304, None, {})
+    assert client.request("GET", path, etag='W/"9"').status == 304
 
 
 def test_a_merge_needs_an_authorization_of_exactly_its_repository(made: DfxAppProvider, github: GitHub) -> None:

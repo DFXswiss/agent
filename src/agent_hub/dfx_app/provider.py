@@ -533,7 +533,12 @@ class ScopedClient:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
     def _rest_path(self, path: str) -> str:
-        if not path.startswith("/") or "?" in path or "#" in path or ".." in path or "//" in path or "%" in path:
+        if (
+            not path.startswith("/")
+            or any(mark in path for mark in ("?", "#", "//", "%", "\\"))
+            or any(segment in (".", "..") for segment in path.split("/"))
+        ):
+            # a segment `.` or `..` is refused; `base...head` of a comparison is a name, not a step
             raise DfxAppError("path_refused")
         prefix = f"/repos/{self.repo}".lower()
         lowered = path.lower()
