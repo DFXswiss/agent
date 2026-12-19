@@ -26,7 +26,7 @@ system's (`complete_if_done`): the global audit lock serialises these writers, s
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -123,12 +123,20 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
 
     Inside an unlocked read (`agent_hub.db.unlocked`) the rows are read without a lock: the read decides whether the
     request changes anything, and one that does runs again with this lock."""
+    return lock_tasks_sent(connection, task_ids, key=key)()
+
+
+def lock_tasks_sent(
+    connection: Connection, task_ids: Sequence[UUID], *, key: bool = False
+) -> Callable[[], dict[UUID, TaskRow]]:
+    """`lock_tasks`, its statement sent now and its rows read by the returned function: in a pipeline the statements
+    sent after it run with the tasks locked, and their answers and its own cost one wait (ADR-1191)."""
     lock = "" if unlocked.active() else f" {KEY_LOCK if key else ROW_LOCK}"
-    found = connection.execute(
+    sent = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id{lock}",
         (list(task_ids),),
-    ).fetchall()
-    return {row[0]: _task(row) for row in found}
+    )
+    return lambda: {row[0]: _task(row) for row in sent.fetchall()}
 
 
 def audit(

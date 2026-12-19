@@ -8,8 +8,8 @@ at 417.4 ms (platform-runner run 50440132617, inventory entry V9). The merge req
 repetition from an unlocked read (#1729, #1741); this module does the same for a route whose decision runs through
 much shared code, by running that code once in a read:
 
-- The caller opens a transaction with `READ` as its first statement (`REPEATABLE READ, READ ONLY`): every statement
-  of it sees one snapshot, and PostgreSQL refuses every write in it before the write touches a row.
+- The caller opens the read's transaction with `begin_read` (`REPEATABLE READ READ ONLY`): every statement of it
+  sees one snapshot, and PostgreSQL refuses every write in it before the write touches a row.
 - Inside `unlocked()` the locking reads of the path read the same rows without their lock
   (`agent_hub.sessions.taskstate.lock_tasks`, `agent_hub.attention.store`), and the writers call `changes()` before
   their first write: it raises `WouldChange` there.
@@ -25,13 +25,27 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
 import psycopg
 from psycopg import errors
 
-READ = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
-"""The first statement of the transaction of an unlocked read (module docstring)."""
 _ACTIVE: ContextVar[bool] = ContextVar("agent_hub_unlocked_read", default=False)
+
+
+@contextmanager
+def begin_read(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """The transaction of an unlocked read on `connection` (module docstring): it begins with
+    `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, one statement, and is rolled back when the block raises; the
+    connection's settings are as before afterwards, so a transaction after it on the same connection runs as every
+    other."""
+    before = (connection.read_only, connection.isolation_level)
+    connection.read_only, connection.isolation_level = True, psycopg.IsolationLevel.REPEATABLE_READ
+    try:
+        with connection.transaction():
+            yield
+    finally:
+        connection.read_only, connection.isolation_level = before
 
 
 class WouldChange(Exception):

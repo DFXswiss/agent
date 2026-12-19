@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import psycopg
 import pytest
 from psycopg import errors
@@ -17,6 +19,23 @@ def test_a_writer_ends_only_an_unlocked_read() -> None:
         with pytest.raises(unlocked.WouldChange):
             unlocked.changes()
     assert not unlocked.active()
+
+
+SETTINGS = "SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation')"
+
+
+def test_the_read_is_one_snapshot_read_only_and_leaves_the_connection_as_it_was(
+    writer: psycopg.Connection[Any],
+) -> None:
+    with unlocked.begin_read(writer):
+        assert writer.execute(SETTINGS).fetchone() == ("on", "repeatable read")
+        with pytest.raises(errors.ReadOnlySqlTransaction):
+            writer.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (gen_random_uuid(), 'user', now())")
+    with pytest.raises(unlocked.WouldChange), unlocked.begin_read(writer):
+        raise unlocked.WouldChange
+    assert (writer.read_only, writer.isolation_level) == (None, None)
+    with writer.transaction():  # the next transaction of the connection runs as every other
+        assert writer.execute(SETTINGS).fetchone() == ("off", "read committed")
 
 
 def chained(error: BaseException, cause: BaseException) -> BaseException:

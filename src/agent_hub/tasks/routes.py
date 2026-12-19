@@ -54,7 +54,7 @@ from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db import unlocked
-from agent_hub.device.access import device_view
+from agent_hub.device.access import DeviceView, device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
@@ -734,19 +734,36 @@ async def close_task(context: Context, principal: CurrentPrincipal, task: str, b
     return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
 
 
-def _unchanged(context: HubContext, device: UUID, items: list[completion.Item], now: datetime) -> dict[str, Any] | None:
-    """The answer of a report that changes nothing, from an unlocked read (`agent_hub.db.unlocked`, `completion`
-    module docstring, "A report that changes nothing"); None when the report changes something - its read is rolled
-    back then. The read holds no row lock and gets no transaction ID."""
+@dataclass
+class _Read:
+    """What the unlocked read of a report keeps for the request's run with the locks: the device's view and the items'
+    links (`completion.Scoped`), which no report locks (`_outcomes`)."""
+
+    view: DeviceView | None = None
+    scoped: completion.Scoped = dataclasses.field(default_factory=completion.Scoped)
+
+
+def _unchanged(
+    connection: Any, context: HubContext, device: UUID, items: list[completion.Item], *, now: datetime, read: _Read
+) -> dict[str, Any] | None:
+    """The answer of a report that changes nothing, from an unlocked read on `connection` (`agent_hub.db.unlocked`,
+    `completion` module docstring, "A report that changes nothing"); None when the report changes something - its read
+    is rolled back then, and `read` keeps what it read of the device and the links. The read holds no row lock and gets
+    no transaction ID; its transaction begins `REPEATABLE READ READ ONLY` in one statement (`unlocked.begin_read`)."""
     effects = Effects()
     try:
-        with context.pool.connection() as connection, connection.transaction():
-            connection.execute(unlocked.READ)
-            with unlocked.unlocked():
-                view = device_view(connection, device, context.config.platform_root_key)
-                body = completion.report(
-                    connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key
-                )
+        with unlocked.begin_read(connection), unlocked.unlocked():
+            read.view = read.view or device_view(connection, device, context.config.platform_root_key)
+            body = completion.report(
+                connection,
+                read.view,
+                device,
+                items,
+                now=now,
+                effects=effects,
+                root_key=context.config.platform_root_key,
+                scoped=read.scoped,
+            )
     except Exception as error:
         if unlocked.would_change(error):
             return None
@@ -756,21 +773,43 @@ def _unchanged(context: HubContext, device: UUID, items: list[completion.Item], 
 
 
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes`: first as an unlocked read, which answers a report that changes nothing
-    (`_unchanged`); any other report in one transaction with its locks, decided again under them, its effects after
-    the commit (`agent_hub.tasks.completion`)."""
+    """`POST /v1/device/pr-outcomes` on one connection of the pool (`agent_hub.tasks.completion`, module docstring, "A
+    report that changes nothing"): first, without a transaction, the device's view, the items' links and their kept
+    outcomes (`completion.changes_an_outcome`) - a report that changes an outcome runs with its locks at once. Any
+    other report is first an unlocked read, which answers it when it changes nothing (`_unchanged`). The run with the
+    locks is one transaction, decided again under them, its effects after the commit; it takes the device's view and
+    the items' links from the first step (`_Read`): they are no locked state - develop read them before any lock
+    too -, so the request reads them once, and a report that changes something pays one read of its kept outcomes
+    more than on develop (ADR-1191 section 6)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
-    now = context.clock()
-    answer = _unchanged(context, device, items, now)
-    if answer is not None:
-        return answer
-    effects = Effects()
-    with context.pool.connection() as connection, connection.transaction():
-        view = device_view(connection, device, context.config.platform_root_key)
-        body = completion.report(
-            connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key
-        )
+    now, read, root = context.clock(), _Read(), context.config.platform_root_key
+    with context.pool.connection() as connection:
+        # the first step without a transaction: a report that changes an outcome runs with its locks at once
+        connection.autocommit = True
+        try:
+            read.view = device_view(connection, device, root)
+            changes = completion.changes_an_outcome(
+                connection, read.view, device, items, now=now, root_key=root, scoped=read.scoped
+            )
+        finally:
+            connection.autocommit = False
+        answer = None if changes else _unchanged(connection, context, device, items, now=now, read=read)
+        if answer is not None:
+            return answer
+        effects = Effects()
+        with connection.transaction():
+            view = read.view or device_view(connection, device, context.config.platform_root_key)
+            body = completion.report(
+                connection,
+                view,
+                device,
+                items,
+                now=now,
+                effects=effects,
+                root_key=context.config.platform_root_key,
+                scoped=read.scoped,
+            )
     effects.flush()
     return body
 

@@ -285,6 +285,8 @@ def test_an_error_of_the_unlocked_read_is_the_requests_error(
     with it and runs no second time with the locks."""
     task, session = checkpoints.outbox.session()
     assert link(checkpoints, session)[0] == 200
+    waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert report(checkpoints, item(session)) == waiting  # stored: the same report again reaches the unlocked read
     runs: list[bool] = []
 
     def failing(*_args: Any, **_kwargs: Any) -> Any:
@@ -295,36 +297,55 @@ def test_an_error_of_the_unlocked_read_is_the_requests_error(
     status, _body = report(checkpoints, item(session))
     assert status == 503
     assert runs == [True]  # the unlocked read alone
-    assert audit_rows(checkpoints.outbox.desk, "pr.outcome") == []
-    assert UUID(task)
+    assert len(audit_rows(checkpoints.outbox.desk, "pr.outcome")) == 1
 
 
-def test_a_change_after_the_unlocked_read_is_decided_again_under_the_locks(
+def another_report(checkpoints: Checkpoints, device: UUID, items: list[completion.Item], now: Any) -> None:
+    """The same report, made and committed by another request (with its locks)."""
+    hub = checkpoints.outbox.hub
+    root = hub.config.platform_root_key
+    with hub.pool.connection() as other, other.transaction():
+        view = device_view(other, device, root)
+        completion.report(other, view, device, items, now=now, effects=Effects(), root_key=root)
+
+
+def test_a_change_after_the_first_reads_is_decided_again_under_the_locks(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 4: a report whose unlocked read finds a change runs again with its locks and decides again
-    there. When another report stored the same outcome between the read and the locks, the locked run finds it stored
-    and changes nothing more: one audit row of the outcome, and the same answer."""
-    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    """ADR-1191 section 4: a report whose first reads find a change runs with its locks and decides again there. When
+    another report stored the same change between those reads and the locks - the outcome, after the first step
+    (`completion.changes_an_outcome`); the close, after the unlocked read - the run with the locks finds it stored and
+    changes nothing more: one audit row of the outcome, one close, and the answer of a report that came second."""
+    desk = checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     assert link(checkpoints, session)[0] == 200
-    read = task_routes._unchanged
-    raced: list[bool] = []
+    decide, read = completion.changes_an_outcome, task_routes._unchanged
+    raced: list[str] = []
 
-    def racing(context: Any, device: UUID, items: list[completion.Item], now: Any) -> Any:
-        found = read(context, device, items, now)
-        if found is None and not raced:  # another report of the same outcome commits between the read and the locks
-            raced.append(True)
-            root = context.config.platform_root_key
-            with hub.pool.connection() as connection, connection.transaction():
-                view = device_view(connection, device, root)
-                completion.report(connection, view, device, items, now=now, effects=Effects(), root_key=root)
+    def outcome_raced(connection: Any, view: Any, device: UUID, items: Any, **kept: Any) -> bool:
+        found = decide(connection, view, device, items, **kept)
+        if found and "outcome" not in raced:
+            raced.append("outcome")
+            another_report(checkpoints, device, list(items), kept["now"])
         return found
 
-    monkeypatch.setattr(task_routes, "_unchanged", racing)
+    def close_raced(connection: Any, context: Any, device: UUID, items: Any, **kept: Any) -> Any:
+        found = read(connection, context, device, items, **kept)
+        if found is None and "close" not in raced:
+            raced.append("close")
+            another_report(checkpoints, device, list(items), kept["now"])
+        return found
+
+    monkeypatch.setattr(completion, "changes_an_outcome", outcome_raced)
+    monkeypatch.setattr(task_routes, "_unchanged", close_raced)
     assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
-    assert raced == [True]
+    assert raced == ["outcome"]
     assert len(audit_rows(desk, "pr.outcome")) == 1
+    idle(checkpoints, task, session)
+    # the read finds the close; the other report closes the task first: this one finds it closed
+    assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
+    assert raced == ["outcome", "close"]
+    assert len(audit_rows(desk, "task.close")) == 1
 
 
 def test_an_open_outcome_on_an_open_link_changes_nothing(checkpoints: Checkpoints) -> None:
