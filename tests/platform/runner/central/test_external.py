@@ -684,3 +684,70 @@ def test_the_default_escape_and_a_comment_like_it_pass() -> None:
 def test_an_index_is_no_image_of_a_from_even_after_a_stage() -> None:
     with pytest.raises(Refused, match=external.FROM_UNPINNED):
         external.check_dockerfile(f"FROM rust{PIN}\nFROM 0\n".encode())  # `0` names the first stage
+
+
+# -- Review 2 of #1632 at c5e13e30 ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # D1: BuildKit v0.29.0 reads each of these as a mount `from=alpine:latest` (`csvvalue.Fields`)
+        f"FROM rust{PIN}\nRUN --mount='type=bind,\"from=alpine:latest\",target=/x' true\n",
+        f'FROM rust{PIN}\nRUN --mount=type=bind,\\"from=alpine:latest\\",target=/x true\n',
+        f'FROM rust{PIN}\nRUN --mount=\'"type=bind","from=alpine","target=/x"\' true\n',
+        f'FROM rust{PIN}\nRUN --mount=\'type=bind,"from=a""b",target=/x\' true\n',  # `""`: `from=a"b`
+        # BuildKit lower-cases the key of a mount field
+        f"FROM rust{PIN}\nRUN --mount=type=bind,FROM=alpine:latest,target=/x true\n",
+        f"FROM rust{PIN}\nRUN --mount=type=bind,From=alpine:latest,target=/x true\n",
+    ],
+)
+def test_a_mount_is_read_as_buildkits_csv_and_its_key_in_any_case(text: str) -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        'type=bind,from="alpine",target=/x',  # a `"` inside an unquoted field: BuildKit's bare quote
+        '"from=alpine"x,target=/x',  # text after a closing `"`
+        '"from=alpine,target=/x',  # a quote that never closes
+        ' "from=alpine",target=/x',  # a quote after a blank (no leading space is trimmed)
+    ],
+)
+def test_a_mount_spec_buildkit_cannot_read_is_no_recipe(spec: str) -> None:
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN --mount='{spec}' true\n".encode())
+
+
+def test_the_fields_of_a_mount_spec() -> None:
+    assert external.mount_fields('a,"b,c","""",d') == ["a", "b,c", '"', "d"]
+    assert external.mount_fields("a,") == ["a", ""]
+    assert external.mount_fields('"",x') == ["", "x"]
+    assert external.mount_fields("") == [""]
+    pinned = f"FROM rust{PIN}\nRUN --mount='type=bind,\"from=busybox{PIN}\",target=/x' true\n"
+    external.check_dockerfile(pinned.encode())
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN --mount=\'"type=cache","target=/a,b"\' true\n'.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # D3: the exec form runs cargo as well
+        f'FROM rust{PIN}\nRUN ["cargo", "build", "--release"]\n',
+        f'FROM rust{PIN}\nRUN ["carg\\u006f", "install", "x"]\n',  # an escape of JSON
+        f'FROM rust{PIN}\nRUN --mount=type=cache,target=/r ["cargo","build"]\n',
+        f'FROM rust{PIN}\nRUN ["sh", "-c", "cargo build --locked && cargo b"]\n',
+    ],
+)
+def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(text.encode())
+
+
+def test_a_locked_cargo_build_of_the_exec_form_passes() -> None:
+    external.check_dockerfile(f'FROM rust{PIN}\nRUN ["cargo", "build", "--locked", "--release"]\n'.encode())
+    assert external.exec_words(' ["a", "b"]') == ["a", "b"]
+    for arguments in ('["a", 1]', "[a", "echo [x]", '{"a": 1}'):
+        assert external.exec_words(arguments) is None

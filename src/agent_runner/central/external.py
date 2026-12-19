@@ -12,9 +12,10 @@ checks everything before it builds and after the build, and every check fails cl
 - **The Dockerfile** (`check_dockerfile`): every `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and
   the frontend a syntax directive names - found as BuildKit v0.29.0 finds it (`syntax_of`: after a BOM and a `#!`
   line, `#` and `//` directives, a JSON object's `syntax`) - names its image by digest (`@sha256:<64 hex>`, no
-  variable) or an earlier stage (`from_unpinned`); a JSON object or a Dockerfile without `FROM` is refused
-  (`build_conf_invalid`); every `cargo build` or `cargo install` passes `--locked` or `--frozen`
-  (`cargo_unlocked`).
+  variable) or an earlier stage (`from_unpinned`); a mount spec is read as BuildKit's CSV (`mount_fields`, its keys in
+  any case), and one BuildKit could not read is refused; a JSON object or a Dockerfile without `FROM` is refused
+  (`build_conf_invalid`); every `cargo build` or `cargo install`, in a `RUN` of the shell or the exec form, passes
+  `--locked` or `--frozen` (`cargo_unlocked`).
 - **The source** (`Git`): the tag `TAG` on the source remote resolves - peeled, as `git ls-remote` names an annotated
   tag's commit - to exactly `COMMIT` (`source_tag_moved`; a tag that does not exist is `source_tag_missing`); the source
   is fetched at `COMMIT` and its checked-out head must be `COMMIT` (`source_commit_mismatch`). The fetch is anonymous
@@ -264,9 +265,48 @@ def _check_source(image: str, stages: set[str], *, index: bool = True) -> None:
         raise Refused(FROM_UNPINNED)
 
 
-def _check_mount(spec: str, stages: set[str]) -> None:
-    """`RUN --mount=...,from=<image>`: the image a mount takes its files from (`_check_source`)."""
-    for option in spec.split(","):
+def mount_fields(spec: str) -> list[str]:
+    """The fields of a `RUN --mount=` spec as BuildKit v0.29.0 reads them (`instructions.ParseMount`:
+    `csvvalue.Fields`, Go's `encoding/csv` rules with the comma `,`): a field that starts with `"` is quoted up to the
+    `"` before a `,` or the end, `""` inside it is one `"`; a `"` anywhere else, or text after a closing `"`, is
+    BuildKit's parse error, refused here (`build_conf_invalid`, fail closed: Review 2 of #1632, D1)."""
+    fields: list[str] = []
+    pos, end = 0, len(spec)
+    while True:
+        if spec.startswith('"', pos):
+            field, pos = "", pos + 1
+            while True:
+                close = spec.find('"', pos)
+                if close < 0:
+                    raise Refused(CONF_INVALID)
+                field += spec[pos:close]
+                pos = close + 1
+                if spec.startswith('"', pos):  # `""`: one `"`
+                    field += '"'
+                    pos += 1
+                    continue
+                if pos != end and spec[pos] != ",":
+                    raise Refused(CONF_INVALID)
+                break
+        else:
+            comma = spec.find(",", pos)
+            field = spec[pos : end if comma < 0 else comma]
+            if '"' in field:
+                raise Refused(CONF_INVALID)
+            pos = end if comma < 0 else comma
+        fields.append(field)
+        if pos == end:
+            return fields
+        pos += 1  # the `,`
+
+
+def _check_mount(spec: str, stages: set[str], *, flag: bool = True) -> None:
+    """`RUN --mount=...,from=<image>`: the image a mount takes its files from (`_check_source`), each field as BuildKit
+    reads it (`mount_fields`) and its key in any case, as BuildKit lower-cases it. A word of the line that is no flag to
+    BuildKit (`flag` false, the stricter reading of `_check_instruction`) still holds the shell's quotes: its fields are
+    split at every `,` with every quote dropped, and never refused as unreadable."""
+    fields = mount_fields(spec) if flag else [field.replace('"', "").replace("'", "") for field in spec.split(",")]
+    for option in fields:
         key, sign, value = option.partition("=")
         if sign and key.strip().casefold() == "from":
             _check_source(value.strip(), stages)
@@ -386,16 +426,35 @@ def _check_from(rest: str, stages: set[str], count: int) -> None:
 def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     """Every other instruction (`check_dockerfile`): the images `COPY --from`, `ADD --from` and `RUN --mount=...,from=`
     take files from - each flag as BuildKit reads it (`builder_flags`) and, stricter, every word of the arguments that
-    looks like such a flag - and the cargo builds of a `RUN`."""
-    for flag in builder_flags(rest)[1] + rest.split():
+    looks like such a flag - and the cargo builds of a `RUN`, in the shell form and in the exec form (`exec_words`)."""
+    remaining, flags = builder_flags(rest)
+    for index, flag in enumerate(flags + rest.split()):
         if word in ("COPY", "ADD") and flag.startswith("--from="):
             _check_source(flag.removeprefix("--from="), stages)
         if word == "RUN" and flag.startswith("--mount="):
-            _check_mount(flag.removeprefix("--mount="), stages)
-    if word == "RUN" and CARGO_RE.search(rest) is not None:
-        for command in re.split(r"&&|;|\|\|", rest):
-            if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
-                raise Refused(CARGO_UNLOCKED)
+            _check_mount(flag.removeprefix("--mount="), stages, flag=index < len(flags))
+    if word != "RUN":
+        return
+    words = exec_words(remaining)
+    for text in (rest,) if words is None else (rest, " ".join(words)):
+        if CARGO_RE.search(text) is not None:
+            for command in re.split(r"&&|;|\|\|", text):
+                if CARGO_RE.search(command) is not None and LOCKED_RE.search(command) is None:
+                    raise Refused(CARGO_UNLOCKED)
+
+
+def exec_words(arguments: str) -> list[str] | None:
+    """The words of a `RUN` in the exec form, a JSON array of strings (BuildKit v0.29.0, `parseMaybeJSON`), None for
+    the shell form: `RUN ["cargo", "build"]` runs cargo as well (Review 2 of #1632, D3)."""
+    if not arguments.lstrip(GO_SPACE).startswith("["):
+        return None
+    try:
+        found = json.loads(arguments)
+    except ValueError:
+        return None
+    if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
+        return None
+    return [str(item) for item in found]
 
 
 def check_recipe(conf_raw: bytes | None, dockerfile_raw: bytes | None, rule: Mapping[str, Any]) -> Conf:
