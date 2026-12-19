@@ -4,12 +4,12 @@
 // hub's points as they are - a partial or missing slot as a gap (null), never a zero - and says honestly when there is
 // no snapshot yet, only one, or none complete, how fresh the newest is and how many slots are gaps. The core read
 // refuses an answer outside the contract.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { historyChartData, historyTarget, loadOpenHistory, type OpenHistory } from '../../src/core/repos/openHistory';
 import { isolatedIndices } from '../../src/ui/charts/Sparkline';
-import { personOf } from '../../src/ui/screens/open-pulls/OpenPullHistory';
+import { personOf, wholeCounts } from '../../src/ui/screens/open-pulls/OpenPullHistory';
 import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -183,6 +183,57 @@ describe('the chart of the open pull requests over time', () => {
     expect(screen.getByTestId('open-pulls.history.gaps')).toHaveTextContent('2 of 3 slots');
   });
 
+  it('takes the default window for an unknown one and writes no window for the default', async () => {
+    const t = await taskWorld();
+    const queries = serve(t, (query) => ({ ...SERIES, days: Number(query.get('days')) }));
+    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls?history=90d`);
+    await screen.findByTestId('monitoring.chart');
+    expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-days', '30');
+    expect(queries.at(-1)!.get('days')).toBe('30');
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.7d'));
+    await waitFor(() => expect(router.state.location.search).toContain('history=7d'));
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.30d'));
+    await waitFor(() => expect(router.state.location.search).not.toContain('history='));
+    expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-days', '30');
+  });
+
+  it('drops an older answer or failure, and every answer after the page closed', async () => {
+    const t = await taskWorld();
+    const pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+    t.client.on(
+      `GET /v1/orgs/${t.org}/pulls/open-history`,
+      () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    );
+    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    // a second read (another window) starts before the first ends
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.7d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // the newer one answers; the older answer and an older failure that come later change nothing
+    act(() => pending[1]!.resolve({ ...SERIES, days: 7 }));
+    await screen.findByTestId('monitoring.chart');
+    act(() => pending[0]!.resolve(answer([])));
+    act(() => pending[0]!.reject(new HubError('unavailable', 503)));
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.24h'));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.7d'));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    act(() => pending[3]!.resolve({ ...SERIES, days: 7 }));
+    act(() => pending[2]!.reject(new HubError('unavailable', 503)));
+    await screen.findByTestId('monitoring.chart');
+    expect(screen.queryByTestId('open-pulls.history.failed')).toBeNull();
+    expect(screen.queryByTestId('open-pulls.history.empty')).toBeNull();
+    // the page closes while two reads run: neither answer nor failure is set afterwards
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.24h'));
+    await waitFor(() => expect(pending).toHaveLength(5));
+    fireEvent.click(screen.getByTestId('open-pulls.history.range.30d'));
+    await waitFor(() => expect(pending).toHaveLength(6));
+    cleanup();
+    act(() => pending[5]!.resolve(SERIES));
+    act(() => pending[4]!.reject(new HubError('unavailable', 503)));
+  });
+
   it('shows a failed read with Reload and no figure', async () => {
     const t = await taskWorld();
     let fail = true;
@@ -230,6 +281,8 @@ describe('the core read of the history', () => {
       { ...SERIES, points: [{ at: slot(0), open: null, state: 'complete' }] },
       { ...SERIES, points: [{ at: slot(0), open: 1, state: 'interpolated' }] },
       { ...SERIES, points: [[slot(0), 1, 'complete']] },
+      { ...SERIES, first_at: 5 },
+      { ...SERIES, slot_seconds: 0 },
       { ...SERIES, days: 90 },
     ]) {
       const other = await taskWorld();
@@ -244,6 +297,9 @@ describe('the core read of the history', () => {
     expect(personOf(PERSON.toUpperCase())).toBe(PERSON);
     expect(personOf('')).toBeNull();
     expect(personOf('alice')).toBeNull();
+    // the value axis names whole, non-negative counts only
+    const axis = wholeCounts((value) => `#${value}`);
+    expect([axis(0), axis(3), axis(2.5), axis(-1)]).toEqual(['#0', '#3', '', '']);
     expect(isolatedIndices([1, null, 2, 3, null, 4])).toEqual([0, 5]);
     expect(isolatedIndices([null, 7, null])).toEqual([1]);
     expect(isolatedIndices([1, 2])).toEqual([]);

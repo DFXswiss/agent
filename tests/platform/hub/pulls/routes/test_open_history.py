@@ -278,6 +278,51 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
     assert [value for value, _ in values(get(desk, "?days=1&person=mine", actor=desk.scene.writer))] == [1, 2]
 
 
+def test_the_attribution_reads_page_by_page_and_counts_each_pull_request_once(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = scene_of(desk)
+    # pages of two: app's three open pull requests take two pages, docs' one a page of its own
+    monkeypatch.setattr(history, "PAGE", 2)
+    assert run(desk) == 1
+    assert rows(desk) == [(history.slot_of(now(desk)), True, 4, 0, 1)]
+    assert sorted((person, count) for person, _, count in persons(desk)) == sorted(
+        [(scene.writer, 1), (scene.writer, 1), (scene.reader, 1)]
+    )
+
+
+def test_a_snapshot_whose_reads_disagree_with_the_count_is_refused(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene_of(desk)
+    real = history._attribute
+
+    def twice(connection: Any, org_id: UUID, repo_id: UUID, persons: dict[tuple[UUID, UUID], int]) -> int:
+        # a pull request read twice: more read than the count holds
+        return real(connection, org_id, repo_id, persons) + 1
+
+    monkeypatch.setattr(history, "_attribute", twice)
+    assert run(desk) == 0
+    assert rows(desk) == []
+    assert persons(desk) == []
+    # the direct call names the disagreement
+    with (
+        desk.hub.pool.connection() as connection,
+        connection.transaction(),
+        pytest.raises(RuntimeError, match=r"read, .* attributed, 4 counted"),
+    ):
+        history.snapshot(connection, UUID(str(desk.scene.org)), now(desk))
+
+
+def test_a_reader_of_no_workgroup_sees_no_persons_count(desk: Desk) -> None:
+    scene = scene_of(desk)
+    assert run(desk) == 1
+    nobody = UUID(scene.seed.id())  # reads no workgroup of the organization
+    with desk.hub.pool.connection() as connection:
+        answer = history.history(
+            connection, UUID(str(desk.scene.org)), nobody, days=1, person=UUID(scene.writer), now=now(desk)
+        )
+    assert values(answer) == [(0, "complete")]
+
+
 def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     scene_of(desk)
     # another organization with a setting, first in the job's order, whose snapshot fails

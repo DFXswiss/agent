@@ -125,13 +125,14 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
         raise RuntimeError(f"open history of {org_id}: {seen} read, {attributed} attributed, {total} counted")
     snapshot_id = uuid7(int(now.timestamp() * 1000))
     unattributed = total - attributed if complete else None
-    written = connection.execute(
+    # a pass of another hub process that wrote the slot meanwhile makes this insert fail (the unique key, or a
+    # serialization failure of REPEATABLE READ): the transaction rolls back and `run_job` logs it; the slot keeps the
+    # other pass's row
+    connection.execute(
         "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
-        " unattributed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, slot) DO NOTHING RETURNING id",
+        " unattributed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (snapshot_id, org_id, slot, now, setting, total, uncounted, complete, unattributed),
-    ).fetchone()
-    if written is None:
-        return False
+    )
     if persons:
         with connection.cursor() as cursor:
             cursor.executemany(
@@ -194,12 +195,12 @@ def history(
     start, newest = _window(days, now)
     # the first and the newest row by the two ends of the unique index (org_id, slot): one row per slot, so the newest
     # slot holds the newest snapshot; never a scan of the organization's whole history
-    bounds = connection.execute(
+    # a select of two scalar subqueries always answers one row
+    first, latest = connection.execute(
         "SELECT (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot LIMIT 1),"
         " (SELECT s.at FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1)",
         {"org": org_id},
-    ).fetchone()
-    first, latest = (None, None) if bounds is None else bounds
+    ).fetchone() or (None, None)
     answer: dict[str, Any] = {
         "slot_seconds": SLOT_SECONDS,
         "days": days,
@@ -219,18 +220,18 @@ def history(
     found = {row[0]: (bool(row[1]), row[2]) for row in rows}
     mine: dict[datetime, int] = {}
     if person is not None:
+        # a reader of no workgroup reads no person's row (an empty list matches none): zero on a complete slot
         wgs = [row[0] for row in connection.execute(READABLE, (org_id, user)).fetchall()]
-        if wgs:
-            mine = {
-                row[0]: int(row[1])
-                for row in connection.execute(
-                    "SELECT slot, sum(open) FROM hub.core_pull_open_person WHERE org_id = %s"
-                    " AND person_id = ANY(ARRAY(SELECT %s::uuid UNION"
-                    " SELECT g.id FROM hub.agent g WHERE g.user_id = %s))"
-                    " AND slot >= %s AND slot <= %s AND wg_id = ANY(%s) GROUP BY slot",
-                    (org_id, person, person, begin, newest, wgs),
-                ).fetchall()
-            }
+        mine = {
+            row[0]: int(row[1])
+            for row in connection.execute(
+                "SELECT slot, sum(open) FROM hub.core_pull_open_person WHERE org_id = %s"
+                " AND person_id = ANY(ARRAY(SELECT %s::uuid UNION"
+                " SELECT g.id FROM hub.agent g WHERE g.user_id = %s))"
+                " AND slot >= %s AND slot <= %s AND wg_id = ANY(%s::uuid[]) GROUP BY slot",
+                (org_id, person, person, begin, newest, wgs),
+            ).fetchall()
+        }
     answer["points"] = points(begin, newest, found, mine, person is not None)
     return answer
 

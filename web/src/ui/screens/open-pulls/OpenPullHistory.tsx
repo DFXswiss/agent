@@ -64,6 +64,13 @@ export function personOf(value: string): string | null {
   return UUID_RE.test(value) ? value.toLowerCase() : null;
 }
 
+/** A label of the value axis: whole pull requests only, so the axis names no fraction between two counts and no
+ *  value below zero. */
+export const wholeCounts =
+  (format: (value: number) => string) =>
+  (value: number): string =>
+    Number.isInteger(value) && value >= 0 ? format(value) : '';
+
 interface HistoryRead {
   readonly answer: OpenHistory | null;
   /** When the answer arrived (Unix milliseconds): the "now" of its freshness, null without an answer. */
@@ -143,7 +150,7 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <RangeSwitch
           ranges={RANGES}
-          value={RANGES.find((item) => item.id === RANGE_OF[days]) ?? null}
+          value={{ id: RANGE_OF[days] }}
           onChange={(id) => setRange(daysOf(id) === DEFAULT_HISTORY_DAYS ? null : id)}
           label={t('repos.open.history.range')}
           testId="open-pulls.history.range"
@@ -205,8 +212,7 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
           data={data}
           labels={[t('repos.open.history.series')]}
           format={count}
-          // whole pull requests only: the axis names no fraction between two counts
-          formatAxis={(value) => (Number.isInteger(value) && value >= 0 ? count(value) : '')}
+          formatAxis={wholeCounts(count)}
           formatTime={(seconds) => units.time(seconds * 1000)}
           formatTick={units.tick}
           // a count between two gaps is a dot, never invisible

@@ -1,4 +1,4 @@
--- 20261219191842_core_pull_open_history:durable snapshots of the open pull requests of an organization's overview setting, the history of the chart on the Pull Requests page
+-- 20261219191842_core_pull_open_history: durable snapshots of the open pull requests of an organization's overview setting, the history of the chart on the Pull Requests page
 -- requires: 20261214110324_core_pulls
 --
 -- The Pull Requests page draws how many pull requests were open at each time (the owner's order of 2026-12-19): an
