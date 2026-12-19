@@ -1926,6 +1926,7 @@
   "tool/test_session.py": 34.8,
   "tool/test_session_binding.py": 1.4,
   "tool/test_session_decision_text.py": 5.3,
+  "tool/test_session_files.py": 0.4,
   "tool/test_session_subscriptions.py": 10.8,
   "tool/test_sessions.py": 27.2,
   "tool/test_setup.py": 127.3,
