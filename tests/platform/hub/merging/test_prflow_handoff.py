@@ -24,8 +24,8 @@ from agent_hub.prflow.plan import Assessment, intent_key
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
 
-BOTH = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF}))
-SHADOW_ONLY = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION}))
+BOTH = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF}))
+SHADOW_ONLY = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION}))
 
 
 class Clean:

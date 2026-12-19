@@ -1824,6 +1824,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
   - Status: offen
   - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-92
+  - Ref: [E-92](../KONZEPT.md#e-92)
+  - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
+    no shared host path, implicit access, runner-local state, location or local credential; the same workspace with uncommitted changes, exactly once, no code copy at the hub.
+  - Status: offen
+  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V9 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
