@@ -582,6 +582,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/members (explicit and inherited access, ADR-058)
   - Command: `member list`
   - State: done
+- Action: members-access
+  - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
+  - Command: `member access --org`
+  - State: done
 - Action: members-invite
   - Screen: screens/members
   - Command: `org invite --role admin|member --name`
@@ -1684,6 +1688,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: members-invite-revoke
 - Route: `GET /v1/orgs/{org}/log`
   - Actions: org-list, members-list
+- Route: `GET /v1/orgs/{org}/access`
+  - Actions: members-access
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`

@@ -34,7 +34,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.batch import Built, build_batch
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of
+from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import crypto_refusal, find_org, now_text, require_head, with_retry
 from agent_runner.crypto.errors import CryptoError
@@ -257,6 +257,40 @@ def member_list(account: Account, org: str) -> dict[str, Any]:
     return {"org_id": org, "members": rows, "can_manage": state.is_admin(account.user_id), "rotation_pending": pending}
 
 
+ACCESS_PAGE = 200
+"""The page size `member access` asks for (the hub's most, `agent_hub.orgs.access.PAGE_MAX`)."""
+ACCESS_PAGES = 50
+"""The most pages `member access` reads in one run (10 000 members); more is `truncated`."""
+
+
+def member_access(account: Account, org: str) -> dict[str, Any]:
+    """`member access --org` (admins; twin of the web's accounts and access of the members page): the hub's answer of
+    `GET /v1/orgs/{org}/access`, every page, each member with the verified name of this computer (`name`, null when
+    unknown). The figures are the hub's, never added up here; the details the hub withheld stay null and are named in
+    the member's `restricted`."""
+    path = f"/v1/orgs/{segment(uuid_argument(org))}/access"
+    names = account.names(org).members
+    members: list[dict[str, Any]] = []
+    first: dict[str, Any] = {}
+    after: str | None = None
+    truncated = True
+    for number in range(ACCESS_PAGES):
+        query = f"?limit={ACCESS_PAGE}" + ("" if after is None else f"&after={after}")
+        answer = account.call("GET", path + query)
+        if number == 0:
+            first = answer
+        members.extend({**row, "name": names.get(str(row.get("user_id")))} for row in rows_of(answer, "members"))
+        found = answer.get("next_after")
+        if found is None:
+            truncated = False
+            break
+        if not isinstance(found, str) or not is_uuid7(found):
+            raise unverified("response_invalid")
+        after = found
+    fields = ("org_id", "as_of", "accounts", "access", "inactive", "devices")
+    return {**{name: first.get(name) for name in fields}, "members": members, "truncated": truncated}
+
+
 def _require_user(state: OrgState, subject: str) -> None:
     found = state.member(subject)
     if found is None or found.kind != USER:
@@ -429,6 +463,10 @@ def _member_list(account: Account, args: argparse.Namespace, context: Context) -
     return member_list(account, args.org)
 
 
+def _member_access(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return member_access(account, args.org)
+
+
 def _member_role(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return member_role(account, args.org, args.user, args.role)
 
@@ -466,6 +504,19 @@ def register(tree: Tree) -> None:
         "members with role and workgroup access (verified log)",
         example="agent-platform member list --org <org_id>",
         words="mitglieder rolle zugriff personen leute members people access",
+        trim="first",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "access",
+        _member_access,
+        "accounts and access of the members: passkeys, agent pairings, valid browser sessions (admins, read only)",
+        example="agent-platform member access --org <org_id>",
+        words=(
+            "konten zugänge zugang passkeys agenten kopplungen sitzungen browser anmeldung geräte"
+            " accounts access passkeys agents pairings sessions sign-in devices security"
+        ),
         trim="first",
     )
     sub.add_argument("--org", required=True)

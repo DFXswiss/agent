@@ -1,6 +1,8 @@
 """Routes of the orgs area (03-api.md section 4.3).
 
-`POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log` and `POST /v1/orgs/{org}/log`.
+`POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log`, `POST /v1/orgs/{org}/log` and, for admins,
+`GET /v1/orgs/{org}/access` (the accounts and access of the members, `agent_hub.orgs.access`, read-logged as
+`read.org.access`).
 
 A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
 the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
@@ -31,7 +33,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import logs, rights
+from agent_hub.orgs import access, logs, rights
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -265,6 +267,34 @@ async def get_log(
     after_seq = _page(after, -1, 0, 2**53 - 1)
     size = _page(limit, LOG_PAGE_DEFAULT, 1, LOG_PAGE_MAX)
     return await asyncio.to_thread(log_page, context, org_id, user_id(principal), after_seq, size)
+
+
+def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | None, limit: int) -> dict[str, Any]:
+    """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
+    so a member removed or demoted meanwhile is either read with the right or refused, never half."""
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
+        return access.overview(connection, org_id, user, context.clock(), after=after, limit=limit)
+
+
+def _after(text: str | None) -> UUID | None:
+    if text is None:
+        return None
+    found = parse_id(text)
+    if found is None:
+        raise HubError("request_invalid", detail={"pointers": ["/after"]})
+    return found
+
+
+@router.get("/v1/orgs/{org}/access", auth="browser", right="org:admin", read_resource="org.access")
+async def get_access(
+    context: Context, principal: CurrentPrincipal, org: str, after: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    org_id = _org_id(org)
+    start = _after(after)
+    size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
+    return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
 
 
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:

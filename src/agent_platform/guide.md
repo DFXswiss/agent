@@ -1570,6 +1570,7 @@ In a chat program the tool `send_direct_message` does the same as
 
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
+agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted

@@ -3047,6 +3047,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitors": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
+    "read.org.access": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
     "read.org.attention.summary": {"properties": {}, "required": []},
     "read.org.audit": {"properties": {}, "required": []},
