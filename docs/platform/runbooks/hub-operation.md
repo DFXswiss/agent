@@ -90,7 +90,7 @@ An operator registers for a new environment:
   - Per environment: a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`;
     the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin
   - Since the owner's rule of 2026-12-19 ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md#production-only)) no App of DEV or STG is installed on a DFX repository or holds any real access to one, not even read-only; the App "DFX Agent" and every real DFX credential exist only in production.
-    DEV and STG test against isolated synthetic fixtures only, with their features on as before.
+    DEV and STG test against isolated synthetic fixtures only, with their features kept on, the approval gate excepted while its open point in ADR-871 waits for the owner.
 - What: model access
   - Per environment: model provider keys, management key and operator subscriptions of its own; never those of production
 - What: runner devices
