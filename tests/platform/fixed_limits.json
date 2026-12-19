@@ -2399,7 +2399,8 @@
    "MAX_OPEN": "open"
   },
   "src/agent_hub/pulls/overview.py": {
-   "MAX_REPOS": "setting"
+   "MAX_REPOS": "setting",
+   "OPEN_LIST_MAX": "answer"
   },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
@@ -4794,6 +4795,9 @@
   },
   "contracts/api/pulls-open-counts.response.json": {
    "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/pulls-open-list.response.json": {
+   "/properties/pulls/maxItems": "answer"
   },
   "contracts/audit/org.pull_overview.json": {
    "/properties/before_count/maximum": "setting",

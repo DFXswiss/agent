@@ -1,6 +1,6 @@
 // Every responsible person of the open pull requests older than 24 hours of a workgroup (calm pages C4,
-// contracts/changes/PR-STALE-BY-PERSON.md): `/o/:org/pulls/people` (the default workgroup) and
-// `/o/:org/w/:wg/pulls/people`, the sub-page "Show all {n}" of "By responsible person" on the landing page leads to. In
+// contracts/changes/PR-STALE-BY-PERSON.md): `/o/:org/w/:wg/pulls/people` (the default workgroup's former
+// `/o/:org/pulls/people` leads here, ADR-1516 section 6), the sub-page "Show all {n}" of "By responsible person" on the landing page leads to. In
 // the shared sub-page shell (`FullListPage`): the way back to the landing page, the heading with the workgroup's name, a
 // search over the names, the order ("Most first", the hub's order and the default, or "By name") and every person of
 // the hub's `stale_people` in the shared windowed list (list `pulls.people`), each with the hub's number and a link to

@@ -20,6 +20,25 @@
   #1560): `total`, the sum of the counts that are not null (null while no repository has one, never a false zero), and
   `uncounted`, the number of repositories whose count is null. The page computes neither (E-58).
 
+- `open_list(connection, org, user, name, after, now)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the
+  organization, owner decision of 2026-12-19 on the one entry "Pull Requests"), one statement: the open pull requests
+  of one repository of the setting, exactly the rows its count of `counts` counts (the same rows, the same condition of
+  a current read), newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
+  page before. The repository must be an entry of the setting (any case), else `404 not_found`: the read is scoped to
+  the setting and never names a repository of the organization the setting does not name. Each row holds GitHub's facts
+  only - number, title, author, draft, base, release, created and updated time - and whether the caller ignores it; no
+  task, workgroup or review, so the read widens neither the access to a workgroup nor to coordination. While its count
+  is null the read answers `open` null and no row, never a row that looks current and is not.
+
+The responsible person (owner's decision of 2026-12-19, ADR-1516 section 6): both reads take an optional `person`, and
+then count, sum and list only the open pull requests of that person. A pull request's person is the responsible person
+of its responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6) - the task's person, else its
+owner, an agent read as its user (`agent_hub.tasks.people.PERSON_SQL`), the rule a workgroup's pull request pages fall
+back to when no person was set on a link by hand. The workgroup's links themselves (`hub.pr_link`, with that hand-set
+person) are sealed and name no repository the hub could count (ADR-014), so the hub filters by the task; only a task
+in a workgroup the caller reads (`readable`) names a person, so the filter reveals nothing of another workgroup. Every
+count without `person` stays as it is.
+
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
 """
@@ -28,7 +47,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -38,6 +59,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.pulls.ignores import IGNORED
 
 Connection = psycopg.Connection[Any]
 AUDIT = "org.pull_overview"
@@ -48,17 +70,136 @@ STALE_SECONDS = 600
 """A read older than this is no current count: twice the reconciliation interval while the bucket runs low (300 s,
 ADR-1137 section 3), so a reader that reads keeps every count, and one that stopped shows a dash within ten minutes."""
 
-COUNTS: LiteralString = (
-    "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
-    " OR r.read_failure IS NOT NULL OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
-    " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
+CURRENT: LiteralString = (
+    "r.id IS NOT NULL AND r.read_at IS NOT NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
+    " AND r.read_at >= %(now)s - make_interval(secs => %(stale)s)"
+)
+"""Whether the count of the listed row `r` is current: the negation of the condition of `_counts` that makes it null."""
+
+ENTRIES: LiteralString = (
+    "entries AS MATERIALIZED (SELECT s.name, s.position, r.id AS repo_id, (" + CURRENT + ") AS current"
     " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
     " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
-    " WHERE o.org_id = %(org)s ORDER BY s.position"
+    " WHERE o.org_id = %(org)s {where})"
 )
-"""The counts of the page (module docstring): the setting's names in order, each with the open pull requests of the
-organization's listed row of that name (the unique index `core_repo_listed_name`, the partial index of the open pull
-requests of a repository)."""
+"""The entries of the setting with their listed row and whether its count is current (`{where}`: one more condition)."""
+
+
+@cache
+def _mine() -> LiteralString:
+    """The open pull requests of the person (module docstring, "The responsible person") in the current entries: those
+    whose responsible task is one of the person's tasks `%(tasks)s` (`candidates`). The rule runs once over the open
+    pull requests it can name a task for: a `claimed` one by its rows in one grouped pass (`tasks.RESPONSIBLE_BY_ROWS`,
+    the task links joined once), an unclaimed one only by its title's task prefix, and only where that prefix is one of
+    the person's tasks' (`%(prefixes)s`), through `tasks.responsible_join`. Every other open pull request costs one look
+    at its row. The rule's module is imported here, not with this one: it would close an import cycle through the
+    readers of auto-merge."""
+    from agent_hub.pulls import tasks  # noqa: PLC0415 - see the docstring
+
+    return (
+        "mine_tasks AS MATERIALIZED (SELECT unnest(%(tasks)s::uuid[]) AS id),"
+        " open_pulls AS MATERIALIZED (SELECT p.repo_id, p.number, p.claimed, p.title FROM hub.core_pull p"
+        " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current) AND p.state = 'open'"
+        " AND (p.claimed OR p.title ~ '^[0-9a-f]{8} - ')),"
+        " by_rows AS (SELECT x.repo_id, x.number FROM open_pulls o JOIN hub.core_pull_task x ON x.repo_id = o.repo_id"
+        " AND x.number = o.number AND x.org_id = %(org)s JOIN hub.task xt ON xt.id = x.task_id WHERE o.claimed"
+        " GROUP BY x.repo_id, x.number HAVING " + tasks.RESPONSIBLE_BY_ROWS + " IN (SELECT m.id FROM mine_tasks m)),"
+        " by_title AS (SELECT o.repo_id, o.number FROM open_pulls o"
+        + tasks.responsible_join(repo="o.repo_id", number="o.number", title="o.title")
+        + " WHERE NOT o.claimed AND substr(o.title, 1, 8) IN (SELECT unnest(%(prefixes)s::text[]))"
+        " AND t.id IN (SELECT m.id FROM mine_tasks m)),"
+        " mine AS (SELECT repo_id, number FROM by_rows UNION ALL SELECT repo_id, number FROM by_title)"
+    )
+
+
+def candidates(connection: Connection, org_id: UUID, person: UUID, wgs: Sequence[UUID]) -> list[UUID]:
+    """The tasks whose responsible person is `person` (`agent_hub.tasks.people.PERSON_SQL`: the task's person, else its
+    owner, an agent read as its user) in the workgroups `wgs` the caller reads: the person's own subject or one of the
+    person's agents as the task's person, or as its owner while it has no person (the indexes `task_wg_assignee` and
+    `task_owner`)."""
+    rows = connection.execute(
+        "WITH s AS (SELECT ARRAY(SELECT %(person)s::uuid UNION SELECT g.id FROM hub.agent g"
+        " WHERE g.user_id = %(person)s) AS ids)"
+        " SELECT t.id FROM hub.task t, s WHERE t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s::uuid[])"
+        " AND (t.assignee_id = ANY(s.ids) OR (t.assignee_id IS NULL AND t.owner_id = ANY(s.ids)))",
+        {"org": org_id, "person": person, "wgs": list(wgs)},
+    ).fetchall()
+    return [UUID(str(row[0])) for row in rows]
+
+
+@cache
+def _counts(person: bool) -> LiteralString:
+    """The counts of the page (module docstring): the setting's names in order, each with the open pull requests of the
+    organization's listed row of that name (the unique index `core_repo_listed_name`, the partial index of the open pull
+    requests of a repository); with `person` only those of the person (`_mine`), counted per repository in one pass."""
+    if person:
+        return (
+            "WITH " + ENTRIES.replace("{where}", "") + ", " + _mine() + " SELECT e.name, CASE WHEN e.current THEN"
+            " coalesce(c.n, 0) END FROM entries e LEFT JOIN (SELECT m.repo_id, count(*) AS n FROM mine m"
+            " GROUP BY m.repo_id) c ON c.repo_id = e.repo_id ORDER BY e.position"
+        )
+    return (
+        "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
+        " OR r.read_failure IS NOT NULL OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
+        " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
+        " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
+        " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
+        " WHERE o.org_id = %(org)s ORDER BY s.position"
+    )
+
+
+OPEN_LIST_MAX = 50
+"""The rows of one page of `open_list`."""
+AFTER_NONE = 2**31
+"""`after` of the first page: above every number a pull request can have (`agent_hub.pulls.routes.NUMBER_MAX`)."""
+
+
+@cache
+def _open_list(person: bool) -> LiteralString:
+    """One repository of the setting (module docstring): its name as the setting holds it, whether its count is current
+    (the negation of the condition of `_counts` that makes a count null), the count, and one page of its open pull
+    requests by the unique index `(repo_id, number)` or the partial index of the open ones; with `person` the count and
+    the page hold only the person's (`_mine`), as `_counts` does."""
+    page: LiteralString = (
+        " (SELECT coalesce(jsonb_agg(jsonb_build_object('number', x.number, 'title', x.title,"
+        " 'author', x.author, 'draft', x.draft, 'base', x.base, 'release', x.release, 'created_at', x.created_at,"
+        " 'updated_at', x.updated_at, 'ignored', x.ignored) ORDER BY x.number DESC), '[]'::jsonb)"
+        " FROM (SELECT p.number, p.title, p.author, p.draft, p.base, p.release, p.created_at, p.updated_at, "
+        + IGNORED
+        + " AS ignored FROM hub.core_pull p {join} WHERE p.repo_id = {repo} AND p.state = 'open'"
+        " AND p.number < %(after)s ORDER BY p.number DESC LIMIT %(limit)s) x)"
+    )
+    if person:
+        return (
+            "WITH " + ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s") + ", " + _mine() + " SELECT e.name,"
+            " e.current, CASE WHEN e.current THEN (SELECT count(*) FROM mine) END, CASE WHEN e.current THEN"
+            + page.replace("{join}", "JOIN mine m ON m.repo_id = p.repo_id AND m.number = p.number").replace(
+                "{repo}", "e.repo_id"
+            )
+            + " END FROM entries e"
+        )
+    return (
+        "SELECT s.name, c.current,"
+        " CASE WHEN c.current THEN (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open')"
+        " END, CASE WHEN c.current THEN" + page.replace("{join}", "").replace("{repo}", "r.id") + " END"
+        " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+        " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
+        " CROSS JOIN LATERAL (SELECT " + CURRENT + " AS current) c"
+        " WHERE o.org_id = %(org)s AND lower(s.name) = %(name)s"
+    )
+
+
+WORKGROUPS: LiteralString = "SELECT id FROM hub.wg WHERE org_id = %s"
+
+
+def readable(connection: Connection, org_id: UUID, user: UUID) -> list[UUID]:
+    """The workgroups of the organization the caller reads (`rights.readable_wgs`, the right `wg:read` of every
+    workgroup page): only their tasks name a person for the filter, so no pull request is attributed through a
+    workgroup the caller cannot read."""
+    from agent_hub.orgs import rights  # noqa: PLC0415 - the rights module imports the areas' readers
+
+    ids = [UUID(str(row[0])) for row in connection.execute(WORKGROUPS, (org_id,)).fetchall()]
+    return sorted(rights.readable_wgs(connection, user, ids))
 
 
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:
@@ -124,9 +265,81 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
     return True
 
 
-def counts(connection: Connection, org_id: UUID, now: datetime) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`."""
-    rows = connection.execute(COUNTS, {"org": org_id, "stale": STALE_SECONDS, "now": now}).fetchall()
+@dataclass(frozen=True)
+class Person:
+    """The filter by responsible person (module docstring): the person's tasks in the workgroups the caller reads
+    (`candidates`)."""
+
+    tasks: Sequence[UUID]
+
+
+def _person_params(person: Person | None) -> dict[str, Any]:
+    if person is None:
+        return {}
+    return {"tasks": list(person.tasks), "prefixes": sorted({str(task)[:8] for task in person.tasks})}
+
+
+def counts(connection: Connection, org_id: UUID, now: datetime, person: Person | None = None) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`, with `person`
+    only the person's open pull requests."""
+    rows = connection.execute(
+        _counts(person is not None), {"org": org_id, "stale": STALE_SECONDS, "now": now, **_person_params(person)}
+    ).fetchall()
     repos = [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]
     counted = [repo["open"] for repo in repos if repo["open"] is not None]
     return {"repos": repos, "total": sum(counted) if counted else None, "uncounted": len(repos) - len(counted)}
+
+
+def _json_time(value: str | None) -> str | None:
+    """A time as `jsonb_build_object` writes a `timestamptz`, in the format of the API."""
+    return None if value is None else format_time(datetime.fromisoformat(value))
+
+
+def open_list(
+    connection: Connection,
+    org_id: UUID,
+    user: UUID,
+    name: str,
+    *,
+    after: int | None,
+    now: datetime,
+    person: Person | None = None,
+) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/pulls/open-list` (module docstring) for the repository `name` (`owner/name`
+    in lower case) at the hub's time `now`, with `person` only the person's; `not_found` when the setting does not
+    name it."""
+    row = connection.execute(
+        _open_list(person is not None),
+        {
+            **_person_params(person),
+            "org": org_id,
+            "user": user,
+            "name": name,
+            "after": AFTER_NONE if after is None else after,
+            "limit": OPEN_LIST_MAX + 1,
+            "stale": STALE_SECONDS,
+            "now": now,
+        },
+    ).fetchone()
+    if row is None:
+        raise HubError("not_found")
+    repo, current, count, items = row
+    if not current:
+        return {"repo": repo, "open": None, "pulls": [], "more": False, "next": None}
+    page = [
+        {
+            **item,
+            "number": int(item["number"]),
+            "created_at": _json_time(item["created_at"]),
+            "updated_at": _json_time(item["updated_at"]),
+        }
+        for item in items[:OPEN_LIST_MAX]
+    ]
+    more = len(items) > OPEN_LIST_MAX
+    return {
+        "repo": repo,
+        "open": int(count),
+        "pulls": page,
+        "more": more,
+        "next": page[-1]["number"] if more else None,
+    }

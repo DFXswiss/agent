@@ -4199,6 +4199,15 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repos:[{repo, open}], total, uncounted}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, or its newest read is older than 600 seconds.
   - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
+  - Query `person` (optional, a user ID; ADR-1516 section 6): every count, `total` and `uncounted` hold only the open pull requests whose responsible task lies in a workgroup the caller reads and whose responsible person is that person; a malformed ID is `400 request_invalid` at `/person`.
+- Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
+  - Auth, right: browser, `org:member`
+  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `person` (optional, the filter of `open-counts`)
+  - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next}` (read resource `org.pull_open_list`; histogram label `open_list`)
+  - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
+  - `open` is that count, null while no current read holds it, and then `pulls` is empty.
+  - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
+  - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)

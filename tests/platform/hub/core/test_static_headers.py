@@ -295,8 +295,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # pull request and its sub-page of every link (PR-DEEP-LINK, 06-web.md section 5.6b); and the open pull request
     # overview with its setting (ADR-1516) and the sub-page of its full table (owner decision of 2026-12-18); and every
     # device with central work starts of the platform overview (WORK-DISK, 06-web.md section 7.6); and the full list of
-    # a task's children (WM-08, a route of work management: the web client shows not-found while it is off)
-    assert len(SPA_ROUTES) == 102
+    # a task's children (WM-08, a route of work management: the web client shows not-found while it is off); and the
+    # one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's open pull
+    # requests
+    assert len(SPA_ROUTES) == 104
+    assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)

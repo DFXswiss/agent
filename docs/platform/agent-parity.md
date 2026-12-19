@@ -1264,8 +1264,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: open-pulls
-  - Screen: screens/open-pulls (the open pull request overview, a calm page: the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 section 4)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests, ADR-1516 section 5; a calm page: the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 section 4)
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1649,6 +1649,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-list`
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting

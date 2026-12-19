@@ -1,6 +1,6 @@
 // The merged pull requests of a workgroup whose merge left reviews or fixes owed (ADR-1153 decision 8: a merge never
-// waives Review 2 or its fixes; calm pages, ADR-796): `/o/:org/pulls/obligations` (the default workgroup) and
-// `/o/:org/w/:wg/pulls/obligations`, the sub-page the landing page's "Merged, reviews or fixes pending" leads to. A
+// waives Review 2 or its fixes; calm pages, ADR-796): `/o/:org/w/:wg/pulls/obligations` (the default workgroup's
+// former `/o/:org/pulls/obligations` leads here, ADR-1516 section 6), the sub-page the landing page's "Merged, reviews or fixes pending" leads to. A
 // merged pull request is no open pull request, so the landing page and its full list (`state=open`) never show it;
 // this page reads exactly the links whose obligation the hub keeps as open (`state=obligation`) and shows each as the
 // other lists do (`PullRow`, with its line "Merged, review pending" or "Merged, fix pending"). In the shared sub-page

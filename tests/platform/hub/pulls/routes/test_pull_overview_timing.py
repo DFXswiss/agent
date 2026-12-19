@@ -1,9 +1,10 @@
 """U-HUB-pull-overview (timing, ADR-1516, rule E-87): 50 repositories with 1,000 open pull requests each and the
-organization's setting at its 50 entries; 200 calls of each route of the open pull request overview - the counts, the
-setting, an unchanged save and a save that changes the list of the core organization (which writes the reader's list
-in its transaction) - through the hub app as a member's or an admin's signed request, on a real PostgreSQL. Each
-request is measured whole (signature, rights, audit, statement, encoding); the p95 stays below 100 ms in the hub's
-process, and the maximum per request is printed as the figure of ADR-1191 section 6."""
+organization's setting at its 50 entries; 200 calls of each route of the open pull request overview - the counts, a page
+of one repository's open pull requests, the setting, an unchanged save and a save that changes the list of the core
+organization (which writes the reader's list in its transaction) - through the hub app as a member's or an admin's
+signed request, on a real PostgreSQL. Each request is measured whole (signature, rights, audit, statement, encoding);
+the p95 stays below 100 ms in the hub's process, and the maximum per request is printed as the figure of ADR-1191
+section 6."""
 
 from __future__ import annotations
 
@@ -38,7 +39,27 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), n %% 5 = 0,
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
 ANALYZE hub.core_repo, hub.core_pull;
 """
-SEEDED = ("hub.core_repo", "hub.core_pull")
+HISTORY = 3000
+"""The person's closed tasks beside the working one: a person's tasks of years, every one a task of the filter."""
+CLAIMED = 10
+"""The repositories whose every open pull request has a task link (`claimed`): 9,000 pull requests the filter by
+responsible person looks at, half of them each person's."""
+CLAIMS = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+VALUES (%(mine)s, %(org)s, %(wg)s, %(reader)s, 'working', %(now)s, %(now)s, %(now)s),
+  (%(theirs)s, %(org)s, %(wg)s, %(writer)s, 'working', %(now)s, %(now)s, %(now)s);
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)
+SELECT {V7}, %(org)s, %(wg)s, %(reader)s, 'closed', %(now)s, %(now)s, %(now)s, %(now)s
+FROM generate_series(1, {HISTORY});
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, CASE WHEN p.number %% 2 = 0 THEN %(mine)s ELSE %(theirs)s END::uuid,
+  {V7}, 'created', 'operation', %(now)s
+FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id
+WHERE r.org_id = %(org)s AND p.state = 'open' AND r.full_name IN (SELECT 'example-org/repo-' || n FROM
+  generate_series(1, {CLAIMED}) n);
+ANALYZE hub.task, hub.core_pull_task, hub.core_pull;
+"""
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task")
 """The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -59,9 +80,16 @@ def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
     now = desk.hub.clock()
-    for statement in SEED.split(";"):
+    tasks = {
+        "mine": "abcdef01-0000-7000-8000-000000000001",
+        "theirs": "abcdef02-0000-7000-8000-000000000002",
+        "wg": desk.scene.wg,
+        "reader": str(desk.scene.reader.id),
+        "writer": str(desk.scene.writer.id),
+    }
+    for statement in (SEED + CLAIMS).split(";"):
         if statement.strip():
-            owner.execute(statement, {"org": desk.scene.org, "now": now})
+            owner.execute(statement, {"org": desk.scene.org, "now": now, **tasks})
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     org = desk.scene.org
     setting, counts = f"/v1/orgs/{org}/pull-overview", f"/v1/orgs/{org}/pulls/open-counts"
@@ -79,8 +107,23 @@ def test_every_route_of_the_overview_stays_below_100_ms_at_the_95th_percentile(
         step = 1 + next(flip) % (REPOS - 1)
         return admin.put(setting, json={"repos": SETTING[step:] + SETTING[:step]})
 
+    listed = f"/v1/orgs/{org}/pulls/open-list"
+    first = reader.get(listed, params={"repo": "example-org/repo-1"}).json()
+    assert (first["open"], len(first["pulls"]), first["more"]) == (PULLS - PULLS // 10, overview.OPEN_LIST_MAX, True)
+    mine = {"person": tasks["reader"]}
+    by_person = {row["repo"]: row["open"] for row in reader.get(counts, params=mine).json()["repos"]}
+    half = PULLS // 2 - PULLS // 10  # the even numbers (the reader's task) that are open (no tenth is)
+    assert [by_person[f"example-org/repo-{r}"] for r in range(1, REPOS + 1)] == [half] * CLAIMED + [0] * (
+        REPOS - CLAIMED
+    )
     durations: dict[str, list[float]] = {
         "open-counts": measure(lambda: reader.get(counts)),
+        # the filter by responsible person over 9,000 claimed open pull requests (ADR-1516 section 6)
+        "open-counts by person": measure(lambda: reader.get(counts, params=mine)),
+        "open-list by person": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **mine})),
+        # the first page of a repository and a page deep in it (the owner's decision of 2026-12-19)
+        "open-list": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1"})),
+        "open-list deep": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-50", "after": "101"})),
         "setting": measure(lambda: reader.get(setting)),
         "unchanged save": measure(lambda: admin.put(setting, json={"repos": SETTING})),
     }
