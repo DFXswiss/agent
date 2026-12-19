@@ -21,7 +21,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub import features
+from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.orgs import routes as org_routes
 from agent_hub.stepconfirm import gate
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
@@ -234,6 +236,41 @@ def test_with_the_switch_off_the_gate_is_as_before(checkpoints: Checkpoints) -> 
     gone = owner.browser.get("/v1/me/step-confirmations", extensions=NO_CONTRACT)
     assert gone.status_code == 404
     assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+TRUST = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}
+"""A batch of the org log with the person's confirmation of an organization (`org catch-up --trust`)."""
+
+
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_the_trust_of_an_organization_needs_the_persons_confirmation(
+    checkpoints: Checkpoints, side: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/orgs/{org}/log` with a `trust` entry (`agent_hub.orgs.routes.post_log`): refused for both sides until
+    the person confirmed exactly that batch, then admitted to the append once; a batch without one is not gated."""
+    appended: list[object] = []
+
+    def recorded(_context: Any, _org: Any, _appender: Any, body: Any) -> Any:
+        appended.append(body)
+        raise HubError("conflict")
+
+    monkeypatch.setattr(org_routes, "_append", recorded)
+    owner = person(checkpoints)
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    path = f"/v1/orgs/{checkpoints.scene.org}/log"
+    ident = required(agent.post(path, json=TRUST, extensions=NOT_CONTRACT))
+    assert appended == []
+    listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
+    assert [(item["route"], item["target"]) for item in listed] == [("/v1/orgs/{org}/log", path)]
+    other = dict(TRUST, entries=[{"body": {"type": "wg_rename"}}])
+    agent.post(path, json=other, extensions=NOT_CONTRACT)
+    assert len(appended) == 1  # no trust entry: the batch goes on to the append without a confirmation
+    appended.clear()
+    assert owner.confirm(ident).status_code == 200
+    admitted = agent.post(path, json=TRUST, extensions=NOT_CONTRACT)
+    assert (admitted.status_code, admitted.json()["error"]) == (409, "conflict")  # the recorded append's answer
+    assert len(appended) == 1
+    assert required(agent.post(path, json=TRUST, extensions=NOT_CONTRACT)) != ident
 
 
 def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:
