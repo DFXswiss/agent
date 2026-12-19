@@ -1,8 +1,9 @@
 """The session's side of a placed run (`agent_runner.runplace.source.Source`) against a scripted hub and scripted
-streams: every wait ends, every refusal of the hub answers apart, and a result counts only once verified and opened.
+streams: every refusal of the hub answers apart, every wait follows the hub's states (rule E-76: the device keeps no
+count or time limit of its own over the run), and a result counts only once verified and opened.
 
 The hub is a list of answers of `POST /v1/device/work-start` (and the cancels and closes it was sent); the streams are
-the fake sockets of `test_stream_wiring`. The clock moves only by the source's own sleeps.
+scripted ends of a phase. The clock moves only by the source's own sleeps.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -22,7 +23,6 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, source, stream
 from agent_runner.runplace.source import Keys, Order, Source
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from tests.platform.runner.runplace.test_stream_wiring import CLIENT, Socket
 
 SESSION, TASK, OPERATION, PLACEMENT, TARGET, OWN = (f"0193002d-0000-7000-8000-00000000000{n}" for n in range(1, 7))
 ORDER = Order(
@@ -71,13 +71,36 @@ class Hub:
         return ["cancel:" + body["reason"] if path == source.CANCEL else body["action"] for path, body in self.sent]
 
 
-def streams(*sockets: Socket) -> Any:
-    """A connect that opens the next socket for each stream."""
-    queue = list(sockets)
+class End:
+    """A scripted end of a phase: `recv` gives the next item (an exception is raised), then the stream ends."""
 
-    def connect(url: str, headers: Any) -> Any:
+    def __init__(self, incoming: list[Any], *, fail_send: Exception | None = None) -> None:
+        self.incoming, self.fail_send = list(incoming), fail_send
+        self.sent: list[bytes | str] = []
+
+    async def send(self, message: bytes | str) -> None:
+        if self.fail_send is not None:
+            raise self.fail_send
+        self.sent.append(message)
+
+    async def recv(self) -> bytes | str:
+        if not self.incoming:
+            raise stream.StreamBroken("socket_closed")
+        item = self.incoming.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return cast(bytes | str, item)
+
+
+def streams(*ends: End) -> Any:
+    """A connect that opens the next end for each phase (and records what it was asked for)."""
+    queue = list(ends)
+
+    def connect(placement: str, phase: str, role: str) -> Any:
+        assert (placement, role) == (PLACEMENT, "source")
+
         @contextlib.asynccontextmanager
-        async def opened() -> AsyncIterator[Socket]:
+        async def opened() -> AsyncIterator[End]:
             yield queue.pop(0)
 
         return opened()
@@ -95,7 +118,7 @@ def make(hub: Hub, *, keys: Keys | None = TARGET_KEYS, connect: Any = None, **ex
     made = Source(
         device=OWN,
         post=hub.post,
-        client=CLIENT,
+        client=None,
         peer_keys=lambda _device: keys,
         kem=OWN_KEM,
         signing=Ed25519PrivateKey.generate(),
@@ -115,8 +138,8 @@ def exported(tmp_path: Path, data: bytes = b"tar of the workspace") -> Path:
     return path
 
 
-def go(made: Source, path: Path, *, stopped: Any = None, record: Any = None) -> Any:
-    return asyncio.run(made.run("run-1", ORDER, path, stopped=stopped or (lambda: None), record=record))
+def go(made: Source, path: Path, *, stopped: Any = None, record: Any = None, order: Order = ORDER) -> Any:
+    return asyncio.run(made.run("run-1", order, path, stopped=stopped or (lambda: None), record=record))
 
 
 def result_record(made: Source, result: Mapping[str, object], *, signer: Ed25519PrivateKey = TARGET_SIG) -> bytes:
@@ -134,6 +157,22 @@ def test_a_run_nobody_can_take_in_time_fails_retryable_and_closes_its_start(tmp_
     assert "(busy)" in str(failed.value.message)
     assert hub.actions()[-1] == "close"
     assert logs == ["runner.runplace close_failed error=HubTransportError"]
+
+
+def test_the_work_start_names_the_operation_and_the_declaration() -> None:
+    hub = Hub([{"state": "closed"}])
+    made, _logs = make(hub)
+    declared = {"cpus": 4, "memory_mib": None, "disk_gib": 60}
+    order = Order(**{**ORDER.__dict__, "cpus": 4, "declared": declared})
+    with pytest.raises(OperationFailed):
+        go(made, Path("unused"), order=order)
+    ((_path, body),) = hub.sent
+    assert {key: body[key] for key in ("kind", "cpus", "operation_id", "declared")} == {
+        "kind": "run",
+        "cpus": 4,
+        "operation_id": OPERATION,
+        "declared": declared,
+    }
 
 
 def test_a_start_the_hub_closed_ends_the_run() -> None:
@@ -199,13 +238,16 @@ def test_a_duplicate_start_never_runs_twice() -> None:
     assert (failed.value.code, "does not run twice" in str(failed.value.message)) == ("upstream_error", True)
 
 
-def test_a_target_without_verified_keys_gets_no_order_and_the_transfer_ends(tmp_path: Path) -> None:
-    hub = Hub([placed("accepted")])
+def test_a_target_without_verified_keys_gets_no_order_and_the_hub_decides_the_end(tmp_path: Path) -> None:
+    """The source sends nothing to a device it cannot verify and keeps no count of its own: the hub's transfer window
+    ends the attempt (`lost`), and the run ends `vm_lost` without a cancel of the source."""
+    hub = Hub([placed("accepted"), placed("accepted"), placed("accepted"), placed("lost")])
     made, logs = make(hub, keys=None)
     ended = go(made, exported(tmp_path))
-    assert (ended["state"], ended["reason"]) == ("error", "transfer_failed")
-    assert hub.actions() == ["poll"] * (source.TRANSFERS + 1) + ["cancel:operation_ended"]
-    assert logs == [f"runner.runplace target_unverified placement_id={PLACEMENT} device_id={TARGET}"] * source.TRANSFERS
+    assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
+    assert hub.actions() == ["poll"] * 4
+    unverified = f"runner.runplace target_unverified placement_id={PLACEMENT} device_id={TARGET}"
+    assert logs == [unverified] * 3 + [f"runner.runplace lost placement_id={PLACEMENT} device_id={TARGET}"]
 
 
 def test_an_empty_workspace_is_never_sent(tmp_path: Path) -> None:
@@ -215,14 +257,15 @@ def test_an_empty_workspace_is_never_sent(tmp_path: Path) -> None:
     assert (failed.value.code, failed.value.message) == ("upstream_error", "The exported workspace is empty.")
 
 
-def test_an_attempt_running_past_its_time_and_margin_is_lost(tmp_path: Path) -> None:
-    hub = Hub([placed("running")])
+def test_a_running_attempt_is_followed_until_the_hub_ends_it(tmp_path: Path) -> None:
+    """However long the attempt runs, the source keeps following it - the target's own time limit and the hub's lease
+    end it - and cancels nothing by a clock of its own."""
+    hub = Hub([placed("running")] * 500 + [placed("lost")])
     made, _logs = make(hub)
     ended = go(made, exported(tmp_path))
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
-    assert hub.actions()[-1] == "cancel:operation_ended"
-    polls = hub.actions().count("poll")
-    assert polls * source.FOLLOW_POLL > ORDER.timeout_seconds + source.RUN_MARGIN
+    assert "cancel:operation_ended" not in hub.actions()
+    assert hub.actions().count("poll") == 501
 
 
 def test_an_attempt_lost_at_the_hub_ends_the_run() -> None:
@@ -232,23 +275,24 @@ def test_an_attempt_lost_at_the_hub_ends_the_run() -> None:
     assert logs == [f"runner.runplace lost placement_id={PLACEMENT} device_id={TARGET}"]
 
 
-def test_a_transfer_the_target_refuses_or_breaks_is_begun_again_and_bounded(tmp_path: Path) -> None:
-    sockets = [
-        Socket([stream.PAIRED, stream.REFUSED + b'{"code":"peer text"}']),
-        Socket([stream.PAIRED, b"Z"]),
-        Socket([stream.PAIRED], fail_send=ConnectionError("gone")),
-        Socket([stream.PAIRED, stream.REFUSED]),
-        Socket([stream.PAIRED, stream.REFUSED]),
+def test_a_transfer_the_target_refuses_or_breaks_is_begun_again_while_the_hub_keeps_the_attempt(
+    tmp_path: Path,
+) -> None:
+    ends = [
+        End([stream.REFUSED + b'{"code":"peer text"}']),
+        End([b"Z"]),
+        End([], fail_send=ConnectionError("gone")),
+        End([stream.REFUSED]),
     ]
-    hub = Hub([placed("accepted")])
-    made, logs = make(hub, connect=streams(*sockets))
+    hub = Hub([placed("accepted")] * 4 + [placed("lost")])
+    made, logs = make(hub, connect=streams(*ends))
     ended = go(made, exported(tmp_path))
-    assert (ended["state"], ended["reason"]) == ("error", "transfer_failed")
+    assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
     head = f"runner.runplace transfer_refused placement_id={PLACEMENT}"
     assert logs[:2] == [f"{head} record=refused", f"{head} record=other"]
     assert logs[2].startswith(f"runner.runplace transfer_broken placement_id={PLACEMENT} cause=")
     assert not any("peer text" in line for line in logs)
-    assert hub.actions()[-1] == "cancel:operation_ended"
+    assert "cancel:operation_ended" not in hub.actions()
 
 
 def test_a_transfer_and_its_result_in_order_are_recorded_before_the_target_learns_it(tmp_path: Path) -> None:
@@ -259,8 +303,8 @@ def test_a_transfer_and_its_result_in_order_are_recorded_before_the_target_learn
         seen.append(("placed", run_id, placement))
 
     made, logs = make(hub, placed=placed_at)
-    transfer = Socket([stream.PAIRED, stream.STORED])
-    result = Socket([stream.PAIRED, result_record(made, {"state": "passed", "exit_code": 0})])
+    transfer = End([stream.STORED])
+    result = End([result_record(made, {"state": "passed", "exit_code": 0})])
     made.connect = streams(transfer, result)
 
     async def record(found: Mapping[str, Any]) -> None:
@@ -284,28 +328,30 @@ def test_a_result_of_a_target_without_verified_keys_is_not_taken() -> None:
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
 
 
-def test_a_result_stream_with_another_record_is_asked_again_until_the_result_is_lost() -> None:
-    sockets = [Socket([stream.PAIRED, stream.STORED]) for _ in range(400)]
-    made, logs = make(Hub([placed("ended")]), connect=streams(*sockets))
+def test_a_result_stream_with_another_record_is_asked_again_until_the_hub_says_the_result_expired() -> None:
+    ends = [End([stream.STORED]) for _ in range(4)]
+    hub = Hub([placed("ended")] * 3 + [placed("ended", reason=source.RESULT_EXPIRED)])
+    made, logs = make(hub, connect=streams(*ends))
     ended = go(made, Path("unused"))
     assert (ended["state"], ended["reason"]) == ("error", "result_lost")
     assert logs[0] == f"runner.runplace result_broken placement_id={PLACEMENT} cause=record_invalid"
     assert logs[-1] == f"runner.runplace result_lost placement_id={PLACEMENT}"
+    assert hub.actions().count("poll") == 4
 
 
 def test_a_result_signed_by_another_device_is_refused() -> None:
     made, logs = make(Hub([placed("ended")]))
-    socket = Socket([stream.PAIRED, result_record(made, {"state": "passed"}, signer=Ed25519PrivateKey.generate())])
-    made.connect = streams(socket)
+    end = End([result_record(made, {"state": "passed"}, signer=Ed25519PrivateKey.generate())])
+    made.connect = streams(end)
     ended = go(made, Path("unused"))
     assert (ended["state"], ended["reason"]) == ("error", "vm_lost")
     assert logs == [f"runner.runplace result_refused placement_id={PLACEMENT} code=signature_invalid"]
-    assert socket.sent == []
+    assert end.sent == []
 
 
 def test_a_verified_result_without_a_store_is_taken_and_acknowledged() -> None:
     made, _logs = make(Hub([placed("ended")]))
-    socket = Socket([stream.PAIRED, result_record(made, {"state": "passed", "exit_code": 0})])
-    made.connect = streams(socket)
+    end = End([result_record(made, {"state": "passed", "exit_code": 0})])
+    made.connect = streams(end)
     assert go(made, Path("unused")) == {"state": "passed", "exit_code": 0}
-    assert socket.sent == [stream.TAKEN]
+    assert end.sent == [stream.TAKEN]

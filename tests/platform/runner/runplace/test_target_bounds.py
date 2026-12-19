@@ -25,7 +25,7 @@ from agent_runner.runplace import seal, stream, target
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import Target
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from tests.platform.runner.runplace.test_stream_wiring import CLIENT, Socket
+from tests.platform.runner.runplace.test_source_bounds import End as Socket
 
 SESSION, TASK, OPERATION, PLACEMENT, SOURCE, OWN, ORG, WG = (
     f"0193002d-0000-7000-8000-00000000001{n}" for n in range(8)
@@ -98,7 +98,7 @@ class Db:
 def streams(*sockets: Socket) -> Any:
     queue = list(sockets)
 
-    def connect(url: str, headers: Any) -> Any:
+    def connect(placement: str, phase: str, role: str) -> Any:
         @contextlib.asynccontextmanager
         async def opened() -> AsyncIterator[Socket]:
             yield queue.pop(0)
@@ -131,7 +131,7 @@ def make(tmp_path: Path, hub: Hub, *, keys: Keys | None = SOURCE_KEYS, **extra: 
         device=OWN,
         runs=extra.pop("runs", None) or Runs(tmp_path),
         post=hub.post,
-        client=CLIENT,
+        client=None,
         peer_keys=lambda _device: keys,
         kem=OWN_KEM,
         signing=Ed25519PrivateKey.generate(),
@@ -216,8 +216,11 @@ def test_an_unexpected_error_of_an_attempt_is_logged_and_the_attempt_forgotten(t
     assert made.stops == {}
 
 
-def test_an_attempt_the_hub_no_longer_holds_after_the_admission_deletes_the_vm(tmp_path: Path) -> None:
-    hub = Hub([{"state": "cancelled"}])
+@pytest.mark.parametrize("state", ["cancelled", "running"])
+def test_an_attempt_the_hub_no_longer_holds_after_the_admission_deletes_the_vm(tmp_path: Path, state: str) -> None:
+    """Only `accepted` lets the target go on: an attempt that ended meanwhile, or one that runs under an earlier daemon
+    of this device (a restart, logic-a D1), gets nothing transferred and nothing started, and its new VM goes."""
+    hub = Hub([{"state": state}])
     runs = Runs(tmp_path)
     made, _logs = make(tmp_path, hub, runs=runs)
     carry(made)
@@ -286,7 +289,7 @@ def test_an_order_from_an_unverified_source_is_not_received(tmp_path: Path) -> N
 
 
 def test_a_workspace_stream_without_an_order_is_joined_again_until_its_time_passed(tmp_path: Path) -> None:
-    sockets = [Socket([stream.PAIRED, stream.DONE]) for _ in range(int(target.TRANSFER_SECONDS // 60) + 2)]
+    sockets = [Socket([stream.DONE]) for _ in range(int(target.TRANSFER_SECONDS // 60) + 2)]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert logs[0] == f"runner.runplace receive_broken placement_id={PLACEMENT} cause=record_invalid"
@@ -295,7 +298,7 @@ def test_a_workspace_stream_without_an_order_is_joined_again_until_its_time_pass
 
 def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key(), signer=Ed25519PrivateKey.generate())
-    socket = Socket([stream.PAIRED, record])
+    socket = Socket([record])
     made, logs = make(tmp_path, Hub([{}]), connect=streams(socket))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert socket.sent == [stream.REFUSED + b"signature_invalid"]
@@ -304,9 +307,7 @@ def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
 
 def test_a_part_of_another_form_breaks_the_stream(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key())
-    sockets = [Socket([stream.PAIRED, record, stream.STORED])] + [
-        Socket([stream.PAIRED, stream.DONE]) for _ in range(80)
-    ]
+    sockets = [Socket([record, stream.STORED])] + [Socket([stream.DONE]) for _ in range(80)]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert logs[0] == f"runner.runplace receive_broken placement_id={PLACEMENT} cause=record_invalid"
@@ -314,7 +315,7 @@ def test_a_part_of_another_form_breaks_the_stream(tmp_path: Path) -> None:
 
 def test_a_part_that_does_not_open_is_refused(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key())
-    socket = Socket([stream.PAIRED, record, stream.part_record(0, b"\x00" * 64)])
+    socket = Socket([record, stream.part_record(0, b"\x00" * 64)])
     made, _logs = make(tmp_path, Hub([{}]), connect=streams(socket))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert socket.sent[0][:1] == stream.REFUSED
@@ -322,17 +323,17 @@ def test_a_part_that_does_not_open_is_refused(tmp_path: Path) -> None:
 
 def test_a_transfer_that_ends_before_its_last_part_is_refused(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key())
-    socket = Socket([stream.PAIRED, record, stream.DONE])
+    socket = Socket([record, stream.DONE])
     made, _logs = make(tmp_path, Hub([{}]), connect=streams(socket))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert socket.sent == [stream.REFUSED + b"header_invalid"]
 
 
 def test_a_result_nobody_takes_is_offered_until_its_time_passed_and_then_dropped(tmp_path: Path) -> None:
-    sockets = [Socket([stream.PAIRED, stream.STORED]), Socket([stream.PAIRED], fail_send=ConnectionError("gone"))]
+    sockets = [Socket([stream.STORED]), Socket([], fail_send=ConnectionError("gone"))]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
     made.kept.add(PLACEMENT)
-    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=150.0))
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=150.0, outcome="passed", confirmed=True))
     assert logs == [f"runner.runplace result_expired placement_id={PLACEMENT}"]
     assert made.kept == set()
     assert made.runs.store.db.statements == ["DELETE"]
@@ -356,3 +357,36 @@ def test_the_cancel_watch_ends_with_a_job_cancelled_otherwise() -> None:
     active = SimpleNamespace(cancel="timeout")
     asyncio.run(target._watch({PLACEMENT: "withdrawn"}, PLACEMENT, active, 0.0))
     assert active.cancel == "timeout"
+
+
+def test_a_restarted_target_never_takes_up_an_attempt_that_runs(tmp_path: Path) -> None:
+    """After a restart of the daemon the hub may still list an attempt `running` (its lease has not run out): the
+    target never carries it again - no VM, no report - so the lease ends it `lost` and the run never starts twice;
+    an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
+    made, _logs = make(tmp_path, Hub([{"state": "cancelled"}]))
+
+    async def body() -> list[str]:
+        made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
+        made.resumed.set_result(None)
+        made.follow([{**ORDER, "state": "running"}])
+        other = {**ORDER, "placement_id": OWN, "state": "accepted"}
+        made.follow([{**ORDER, "state": "running"}, other])
+        names = sorted(made.tasks)
+        for task in made.tasks.values():
+            with contextlib.suppress(Exception):
+                await task
+        return names
+
+    assert asyncio.run(body()) == [OWN]
+
+
+def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_path: Path) -> None:
+    """The hub was away when the target reported `ended` (logic-a D6): the report goes again before every offer of the
+    result until the hub answers it, so the source learns the end and takes the result instead of `vm_lost`."""
+    hub = Hub([{"state": "unknown", "go": False}, {"state": "ended", "go": False}])
+    sockets = [Socket([stream.STORED]), Socket([stream.STORED]), Socket([stream.TAKEN])]
+    made, _logs = make(tmp_path, hub, connect=streams(*sockets))
+    made.kept.add(PLACEMENT)
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", seconds=600.0, outcome="passed", confirmed=False))
+    assert hub.events == ["ended", "ended"]
+    assert made.kept == set()

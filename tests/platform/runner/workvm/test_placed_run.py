@@ -106,6 +106,8 @@ class FakeHub:
     """Break this many workspace streams after their third record (a dropped connection)."""
     lose_results: bool = False
     """Hand no result record on (a result that never reaches the source)."""
+    result_asks: int = 3
+    """With `lose_results`: the asks after the end before the hub answers `result_expired`."""
     on_taken: Callable[[], None] | None = None
     """Called when the source's `T` passes (the test checks what the source recorded by then)."""
     cancels: list[str] = field(default_factory=list)
@@ -146,13 +148,19 @@ class FakeHub:
             self.by_operation[operation] = placement
             current = placement
         attempt = self.attempts[current]
+        reason = attempt.get("reason")
+        if attempt["state"] == "ended" and self.lose_results:
+            # the hub keeps a result open for `RESULT_KEEP`: here it has passed after a few asks
+            attempt["asked"] = attempt.get("asked", 0) + 1
+            if attempt["asked"] > self.result_asks:
+                reason = "result_expired"
         return {
             "state": "placed",
             "placement_id": current,
             "device_id": attempt["target"],
             "placement_state": attempt["state"],
             "duplicate": False,
-            "reason": attempt.get("reason"),
+            "reason": reason,
             "outcome": attempt.get("outcome"),
         }
 
@@ -193,9 +201,9 @@ class FakeHub:
             if attempt["target"] == device and attempt["state"] in ("placed", "accepted", "running")
         ]
 
-    def connect(self, url: str, headers: Mapping[str, str]) -> Any:
-        parts = url.split("/")
-        placement, phase, role = parts[-4], parts[-2], parts[-1]
+    def connect(self, placement: str, phase: str, role: str) -> Any:
+        """A phase's end, paired (`agent_runner.runplace.stream.Channel.connect` over the device socket in production);
+        the records pass through in-memory queues, one end per role."""
         hub = self
 
         @contextlib.asynccontextmanager
@@ -213,7 +221,6 @@ class FakeHub:
                 raise stream.StreamBroken("unpaired") from None
 
             class End:
-                first = True
                 sent = 0
 
                 async def send(self, message: bytes | str) -> None:
@@ -232,9 +239,6 @@ class FakeHub:
                     await ends.queues[other].put(message)
 
                 async def recv(self) -> bytes | str:
-                    if self.first:
-                        self.first = False
-                        return stream.PAIRED
                     return await ends.queues[role].get()
 
             try:
@@ -247,10 +251,8 @@ class FakeHub:
         return opened()
 
 
-CLIENT = SimpleNamespace(
-    signer=SimpleNamespace(sign=lambda *_args: SimpleNamespace(headers={})),
-    origin=SimpleNamespace(ws_base_url="ws://hub"),
-)
+CLIENT = None
+"""The channel of a device: unused, every end comes from the in-memory hub's `connect`."""
 
 
 @pytest.fixture
@@ -571,11 +573,8 @@ def test_a_cancel_while_the_run_runs_on_b_stops_it_there(scene: dict[str, Device
 def test_a_result_that_never_arrives_ends_the_run_visibly(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The result never reaches A: after `RESULT_WAIT` the run ends `error`/`result_lost`, never a wait without end;
-    the command ran once."""
-    from agent_runner.runplace import source as source_module  # noqa: PLC0415
-
-    monkeypatch.setattr(source_module, "RESULT_WAIT", 0.5)
+    """The result never reaches A: once the hub answers that the result expired (`result_expired`, the hub's keep, rule
+    E-76) the run ends `error`/`result_lost`, never a wait without end; the command ran once."""
     monkeypatch.setattr(stream, "PAIR_SECONDS", 0.5)
     hub = FakeHub(choose=lambda refused: DEVICE_B, lose_results=True)
     result = play(scene, hub)
