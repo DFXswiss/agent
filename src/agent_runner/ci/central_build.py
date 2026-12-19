@@ -10,9 +10,11 @@ newest desired state (`device_step`, reconcile step 75):
   channel (`seams.fetch_head`, kind `ci_head`), and runs the platform's fixed build command
   (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci` with the order's cores, time limit and size limit
   (`seams.run_build`) - no credential enters the VM. It reports `built` with the size and SHA-256 of the image archive,
-  or `failed` with `exit`, `timeout` or `oversized`, or `error` when the head's download or the VM failed, and writes
-  the `ci.job` row `ended`. A build runs in a task of its own, so the pass never waits for it; its outcome is kept and
-  reported again every pass until the hub's state of the placement moved past `building`.
+  or `failed` with `exit`, `timeout` or `oversized`, or `refused` with its placement when the device provably refused
+  the VM before it existed (`refused_before_start`: the work VMs' own cause of a refused placed VM, no VM, no job; only
+  to a hub whose order names `replace_refused`, ADR-1774 section 1.4), or `error` when the head's download or the VM
+  failed otherwise, and writes the `ci.job` row `ended`. A build runs in a task of its own, so the pass never waits for
+  it; its outcome is kept and reported again every pass until the hub's state of the placement moved past `building`.
 - **upload**: the device sends the image archive to the executor over its archive channel (`seams.upload_image`, kind
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
@@ -30,10 +32,17 @@ The order names the task with its organization, workgroup and main session, the 
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
 `agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
 credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
-The seams are wired (`agent_runner.central.buildseams`) and the build is built; only the archive channel's reads and
-writes (`fetch_head`, `upload_image`) are missing: they come with the archive channel's transport, the executor's TLS
-front of D-538-6 (task #1589 on agent.dfx.swiss), which is not built; until then the device announces no
-`ci.central_build`, so the hub places no build on it.
+The seams are wired (`agent_runner.central.buildseams`): the build, and the archive channel's reads and writes
+(`fetch_head`, `upload_image`) over the executor's archive channel. A device with a CI area announces
+`ci.central_build` (`agent_runner.sync.ws`); the hub places a build on it only while a central executor serves the
+builds and reported its archive channel.
+
+**A refused VM** (ADR-1774 section 1.4): `refused` says that nothing ran on this device - no VM, no command - so the
+hub may give just that VM to another eligible device without repeating a started command. The device reports it only
+for the one refusal it can prove and only with the placement it was ordered, so a late or repeated copy never moves a
+later placement. A refusal for the organization's credit, rights or size, a failed download of the head, a lost VM, a
+failed transfer or start of the command and every end after the VM existed stay `error` or their own reason and end
+the build: no other device would admit it either, or something may have run.
 """
 
 from __future__ import annotations
@@ -54,6 +63,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
+from agent_runner.workvm.manager import PLACED_REFUSED
 from agent_runner.workvm.service import workvms_for
 
 FEATURE = "ci.central_build"
@@ -62,6 +72,13 @@ EXTERNAL = "external"
 (`build.external_command`; the hub decides it, rule E-76); every other order runs the root `Dockerfile`'s."""
 ERROR = "error"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
+REFUSED = "refused"
+"""The reason of a build whose VM this device provably refused before it existed (`refused_before_start`): the hub
+places just that VM on another eligible device (ADR-1774 section 1.4); reported only to a hub whose order offers it
+(`REPLACES`), else `error` as before."""
+REPLACES = "replace_refused"
+"""The field of an order by which the hub says it takes `refused` with the placement (`agent_hub.centralbuilds.store
+.device_orders`): an older hub sends none and would refuse the reason, so the device reports `error` to it."""
 OVERSIZED = "oversized"
 """The reason of a build whose image archive is larger than the order's `max_bytes`."""
 WITHDRAWN = "withdrawn"
@@ -98,8 +115,24 @@ class Withdrawn(asyncio.CancelledError):
 
 REASONS = {"failed": "exit", "timed_out": "timeout"}
 """The report's reason of a build that ended in its VM without its archive, by the check's state; an archive above the
-order's `max_bytes` is `oversized` (`IMAGE_TOO_LARGE`), every other end `error` - also a refused VM (no credit) and the
-credit's cancel. The `ci.job` row of a build `_forget` cancelled ends with `withdrawn` (`WITHDRAWN`), never reported."""
+order's `max_bytes` is `oversized` (`IMAGE_TOO_LARGE`), a VM the device provably refused before it existed `refused`
+(`refused_before_start`), every other end `error` - also a VM refused for the organization's credit, which no other
+device could admit either, and the credit's cancel. The `ci.job` row of a build `_forget` cancelled ends with
+`withdrawn` (`WITHDRAWN`), never reported."""
+
+
+def refused_before_start(found: Any) -> bool:
+    """The device refused the build's VM before it existed (ADR-1774 section 1.4): the check ended `error` with the work
+    VMs' own cause of a refused placed VM (`manager.PLACED_REFUSED`, the device's one physical check found no room),
+    without a VM and without a job. Never inferred from another `error`: a refusal for credit, rights or size, a lost
+    VM, a failed transfer or start of the command and every state after the VM existed stay `error`."""
+    return (
+        found.state == "error"
+        and found.reason == PLACED_REFUSED
+        and found.workvm_id is None
+        and found.job_id is None
+        and found.started is None
+    )
 
 
 def owner_of(order: Mapping[str, Any]) -> Owner:
@@ -135,6 +168,8 @@ async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
     if found.image is not None and found.image_target is not None:
         size, digest = int(found.image["bytes"]), str(found.image["sha256"])
         return Built("built", found.image_target, size, digest, workvm_id=found.workvm_id)
+    if refused_before_start(found):  # no VM, no command: the hub may place just this VM elsewhere (`carry`)
+        return Built("failed", reason=REFUSED)
     reason = OVERSIZED if found.reason == IMAGE_TOO_LARGE else REASONS.get(found.state, ERROR)
     return Built("failed", reason=reason, workvm_id=found.workvm_id)
 
@@ -236,12 +271,16 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
         took = int((clock() - begun) * 1000)
         await audit(context, job_item(order, stage="ended", built=withdrawn, duration_ms=took))
         raise
-    except Exception:  # every failure is reported, never a silent wait (rule E-76)
+    except Exception:  # every failure is reported, never a silent wait (rule E-76); never a refusal (`REFUSED`)
         built = Built("failed", reason=ERROR)
     finally:
         await bulkio.run(head.unlink, missing_ok=True)
+    if built.reason == REFUSED and order.get(REPLACES) is not True:  # an older hub: `error`, final as before
+        built = Built("failed", reason=ERROR)
     if built.outcome == "built":
-        body = {"build_id": build_id, "outcome": "built", "size": built.size, "sha256": built.sha256}
+        body: dict[str, Any] = {"build_id": build_id, "outcome": "built", "size": built.size, "sha256": built.sha256}
+    elif built.reason == REFUSED:  # bound to this placement: a late copy never moves a later one (`loop.on_device`)
+        body = {"build_id": build_id, "outcome": "failed", "reason": REFUSED, "placement": int(order["placement"])}
     else:
         body = {"build_id": build_id, "outcome": "failed", "reason": built.reason}
     kept.outcomes[(build_id, int(order["placement"]))] = body

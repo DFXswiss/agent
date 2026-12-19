@@ -1,0 +1,19 @@
+# ADR-1774 section 1.4: a central build's VM the device refused is placed on another device
+
+Pull request #1847 (rule E-92). It closes the refusal path of the build VM's placement for central image builds; it changes no executor selection, no central record, no credential and no build policy, and gap V7 (the build's executor and its credentials come from one device's secrets socket) stays open.
+
+## Changed
+
+- `POST /v1/device/central-builds/reports`: `reason` also takes `refused`, and the new optional field `placement` (1 to 4) comes with `refused` and only with it (`device-central-builds-reports-post.request.json`).
+  `refused` says that the device refused the build's VM before it existed (`agent_runner.workvm.manager.PLACED_REFUSED`, the device's one physical check of a VM the hub placed found no room): no VM, no command.
+  The hub puts the build back to `placing` with the reason `refused`, keeps the refusing device in the row and leaves that device out of the next placement until it reported again (`agent_hub.centralbuilds.store.still_refused`, the refusal rule of `agent_hub.scheduler.load`); after the fourth placement the build ends `error` with `refused`.
+  A `refused` of another placement than the build's current one (late, repeated, sent again after a lost answer) changes nothing and answers the build's state.
+- `GET /v1/device/state`: every order of `central_builds` names `replace_refused: true` (optional in the schema).
+  A runner reports `refused` only for an order that names it; for an order without it (an older hub, which refuses the reason) it reports `error` as before.
+- The audit details `central_build.state` and `ci.job` name the reason `refused` in their descriptions; their patterns are unchanged.
+
+## Compatibility
+
+- Additive in both directions: an older runner never reports `refused` and ignores the new field; a newer runner reports `error` to an older hub.
+  No minimum runner version changes.
+- A refusal for the organization's credit, rights or size, a failed head download, a lost VM, a failed transfer or start of the command and every end after the VM existed stay `error` or their own reason and end the build as before.

@@ -22,7 +22,12 @@ and what happened, without a database, so every rule of the section is one funct
   times per head; the report after the last one ends the build `error` with `unreachable`.
 - `place` - a build `placing` is placed on a runner device (`building`), at most `MAX_PLACEMENTS` times per head.
 - `on_device` - the device reported `built` (with the archive's size and SHA-256: `upload`, the executor takes the
-  archive) or `failed` with its reason (`exit`, `timeout`, `oversized`).
+  archive) or `failed` with its reason (`exit`, `timeout`, `oversized`, `error`), which ends the build. `refused` with
+  the placement it was ordered (ADR-1774 section 1.4: the device provably refused the build's VM before it existed, so
+  nothing ran) gives just that VM to another device: the build is `placing` again with the reason `refused` and keeps
+  the refusing device in the row, which the next placement leaves out until that device reported again
+  (`agent_hub.centralbuilds.store`); after the fourth placement it ends `error` with `refused`. A refusal of another
+  placement (late, repeated, of an earlier device) changes nothing.
 - `on_device_lost` - the device went offline before it reported `failed` or before the executor confirmed the complete
   upload (`building`, `upload`): the build is `lost` and placed again (`placing`), after the fourth placement it ends
   `error` with the reason `lost`.
@@ -79,9 +84,11 @@ ON_DEVICE = frozenset({BUILDING, UPLOAD})
 MAX_RETRIES = 5
 MAX_PLACEMENTS = 4
 HEAD_MOVED, UNREACHABLE, LOST, EXECUTOR_LOST = "head_moved", "unreachable", "lost", "executor_lost"
+REFUSED = "refused"
+"""The device refused the build's VM before it existed (`on_device`): placed again elsewhere, never ended `failed`."""
 DEVICE_REASONS = frozenset({"exit", "timeout", "oversized", "error"})
 """Why a device ends a build `failed` (the build's own exit, its time limit, the rule's `max_bytes`, or `error`: the
-head's download or the VM failed outside the build's command)."""
+head's download or the VM failed outside the build's command). `REFUSED` is none of them: it ends nothing."""
 NEXT = {
     ("judge", "build"): FETCH,
     ("judge", "unchanged"): UNCHANGED,
@@ -230,15 +237,36 @@ def on_device(
     reason: str | None = None,
     size: int | None = None,
     sha256: str | None = None,
+    placement: int | None = None,
 ) -> Build | None:
-    """The device's report (module docstring); None when it does not fit (another device, another state)."""
+    """The device's report (module docstring); None when it does not fit (another device, another state, a refusal of
+    another placement)."""
     if build.device != device or build.state != BUILDING:
         return None
     if outcome == "built" and size is not None and sha256 is not None:
         return replace(build, state=UPLOAD, size=size, sha256=sha256, reason=None)
+    if outcome == "failed" and reason == REFUSED:
+        return on_refused(build, placement)
     if outcome == "failed" and reason in DEVICE_REASONS:
         return ended(build, FAILED, reason)
     return None
+
+
+def on_refused(build: Build, placement: int | None) -> Build | None:
+    """The build's device refused its VM before it existed, for the placement `placement` (module docstring): `placing`
+    again with the refusing device kept in the row, or after the fourth placement `error` with `refused`; None for a
+    refusal of another placement or without one."""
+    if build.state != BUILDING or placement is None or placement != build.placements:
+        return None
+    if build.placements >= MAX_PLACEMENTS:
+        return ended(build, ERROR, REFUSED)
+    return replace(build, state=PLACING, size=None, sha256=None, reason=REFUSED)
+
+
+def refused_by(build: Build) -> str | None:
+    """The device a placing build was refused by, which its next placement leaves out (module docstring); None for every
+    other build."""
+    return build.device if build.state == PLACING and build.reason == REFUSED else None
 
 
 def on_device_lost(build: Build) -> Build | None:
