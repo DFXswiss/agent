@@ -684,7 +684,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
 
 ### 4.3 The central work starts that wait for a device (WORK-DISK)
 
-- The hub's central admission of work starts (`POST /v1/device/work-start`, `contracts/changes/WORK-DISK.md`) holds tickets without a grant; `GET /v1/platform/fleet` gives every device `work_starts`: how many wait, since when and how long the oldest waits by the hub's clock, and how many wait for each reason (`turn`, `busy`, `disk`, `moving`, `refused`, `ineligible` for a placed test run no device may take now (ADR-1776), `new`), or null when none waits.
+- The hub's central admission of work starts (`POST /v1/device/work-start`, `contracts/changes/WORK-DISK.md`) holds tickets without a grant; `GET /v1/platform/fleet` gives every device `work_starts`: how many wait, since when and how long the oldest waits by the hub's clock, and how many wait for each reason, or null when none waits.
+  The reasons are `turn`, `busy`, `disk`, `moving`, `refused`, `ineligible` and `new`; `ineligible` is a placed test run that no device of its workgroup may take now (ADR-1776).
 - Each start counts once, for the device that asked; it is never part of the device's own queue (`capacity.vms_queued`, §4.2), which the runner reports.
 - These waits are scheduling, not device monitoring (§1.2): they never set a device's notice, badge, bar, state, "needs attention", order or filter, and never add to the device's capacity figures.
 - The display (`06-web.md` §7.6, `web/src/ui/screens/platform-fleet/WorkStarts.tsx`): a section "Scheduling: central work starts waiting" of its own on the platform overview, after the devices, its sub-page `/platform/fleet/work-starts`, and a block of its own on the page of one device, after its host values.
