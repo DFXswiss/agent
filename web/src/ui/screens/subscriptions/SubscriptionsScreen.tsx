@@ -459,6 +459,7 @@ function Charts({
       <NetFreeChart
         variant={variant}
         ready={state.read.range === rangeId}
+        status={state.read.summary?.course ?? null}
         rangeId={rangeId}
         onRange={onRange}
         foresee={foresee}

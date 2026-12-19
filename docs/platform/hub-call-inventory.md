@@ -362,6 +362,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - After #1654 (same VM, runs on 2fd75332 with the change): the first request with the course 13.2, 15.2 and 15.4 ms, the slowest of its 20 requests 18.7, 15.5 and 16.7 ms; the hub's first summary request 22.5, 20.5 and 29.5 ms, the next 9.3, 14.0 and 16.9 ms.
 - The hub's first summary request is slower because the pool connection runs each of its about 25 statements for the first time (each 2 to 5 times slower once, 11.8 ms of reads against 4.9 ms) and the read log writes the key's first row; it stays measured, and on the slower CI runners it has not been measured yet.
 - State: the call of this test was not over 100 ms at the hub in any run of #1654; the entry stays a violation for the case of 200 subscriptions over 90 days above.
+- #1656's run of `tests/platform/hub/models/test_subscription_summary*.py` showed the course's read of the caller's samples (`history.OWN_SAMPLES`) at 312 to 361 ms on CI for 200 subscriptions with a sample every 6 hours over 90 days (72,000 rows).
+- #1742 reproduced it on a work VM with 4 cores and 8 GiB (PostgreSQL 16): 275 to 303 ms for the statement through psycopg, 151 to 161 ms only to send those rows with their jsonb, whatever the plan (typed columns instead of jsonb: 131 to 148 ms), and 1.6 to 2.6 s with a sample every 15 minutes (1.73 million rows).
+- Repair in #1742 (ADR-091 §3c as amended 2026-12-19, owner's confirmation pending): the job `subscriptions.courses` computes the course outside the request from one subscription per statement and stores it; the route gives the stored course of a range (`range`) with its time and status (`course`), and a read whose course is not current asks the job for it.
+- After #1742, same work VM, `tests/platform/hub/models/test_subscription_course_timing.py` (200 sealed records with readings, every range of the page, 266 requests per volume, the hub's own measure, first calls included): the slowest request 49.6 ms with a sample every 6 hours and 50.6 ms with one every 15 minutes, written in time order; the slowest statement of a request 1.2 ms; the slowest statement of the job 1.5 ms and 3.9 ms (one record's samples of 90 days, on the primary key alone, `history.ONE_SAMPLES`).
+- State: still a violation until CI shows that the call holds at this volume.
 
 ### V14
 

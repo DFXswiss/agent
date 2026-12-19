@@ -3,15 +3,18 @@
 // percent, 0 to 100 %; x the time), the legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline of every line on a phone, and
 // the accessible data table; a step without a measurement is a gap. Course and previews are the hub's (`history`,
 // `ahead` and `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d) in the variant of
-// the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
-// again when the range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the
-// chosen range is there.
+// the switch "Fable" of the page; the page reads the summary with the chosen range, again when the range changes and
+// every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the chosen range is there. The hub
+// computes the course outside the request and stores it (SUB-COURSE, ADR-091 section 3c as amended 2026-12-19): the
+// chart says when none is stored yet ("being computed") and below it the time of the stored course it shows, and that a
+// newer one is computed while it is not current.
 import '../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import type { ChartData } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import {
   centred,
+  type CourseStatus,
   HISTORY_RANGES,
   type HistoryRange,
   lineParts,
@@ -137,6 +140,7 @@ export function FreeChart({
   foresee,
   fable,
   now,
+  status = null,
   compact = false,
 }: {
   /** The summary's figures in the variant of the switch "Fable". */
@@ -146,15 +150,25 @@ export function FreeChart({
   readonly foresee: boolean;
   readonly fable: boolean;
   readonly now: number;
+  /** The status of the stored course of the range (the hub's `course`, SUB-COURSE): its time and whether it is
+   *  current; null while the range is read or from an older hub. */
+  readonly status?: CourseStatus | null;
   /** The form of the start page of net free (`ChartWithPreview.compact`). */
   readonly compact?: boolean;
 }) {
-  const { t } = useTexts();
+  const { t, clock } = useTexts();
   const { data, ahead, axis } = course;
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
+  // the hub computes the course outside the request: none stored yet for this range, or the time of the stored one
+  const pending = status !== null && status.range === range.id && status.asOf === null;
+  const asOf = status !== null && status.range === range.id ? status.asOf : null;
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
-      {data === null ? (
+      {pending ? (
+        <p className="text-sm text-gray-600" data-testid="subscriptions.history.pending">
+          {t('subscriptions.history.pending')}
+        </p>
+      ) : data === null ? (
         // the loading text of the monitoring charts (`EntityCharts`)
         <p className="text-sm text-gray-600" data-testid="subscriptions.history.loading">
           {t('monitoring.chart.loading')}
@@ -179,6 +193,13 @@ export function FreeChart({
             return `${t(`subscriptions.section.${category}`)} · ${providerName(provider)}`;
           })}
         />
+      )}
+      {!pending && data !== null && asOf !== null && status !== null && (
+        <p className="text-xs text-gray-600" data-testid="subscriptions.history.asof" data-current={status.current}>
+          {t(status.current ? 'subscriptions.history.asof' : 'subscriptions.history.asof.updating', {
+            at: clock(asOf),
+          })}
+        </p>
       )}
     </section>
   );

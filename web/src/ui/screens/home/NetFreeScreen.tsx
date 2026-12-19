@@ -116,6 +116,7 @@ export function HomeNetFreeScreen() {
             lead={figure}
             variant={page.variant}
             ready={state.read.range === rangeId}
+            status={state.read.summary?.course ?? null}
             rangeId={rangeId}
             onRange={setRangeId}
             foresee={foresee}

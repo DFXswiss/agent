@@ -21,6 +21,7 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
+Amended 2026-12-19 (§3c, SUB-COURSE, by the Priority 1 owner rule; the owner's confirmation is pending): a hub job computes the course of each range outside the request and stores it; the summary gives the stored course with its time and whether it is current.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -334,6 +335,16 @@ subscriptions of the operator, records measured by the central executor, and end
      provider; the hub's course, §3e).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
+   - **The course is computed outside the request and stored** (amendment of 2026-12-19, SUB-COURSE; it needs the
+     owner's confirmation, named in the pull request that brings it).
+     Reason: the Priority 1 owner rule (CONTRIBUTING.md, "Every hub call within 100 ms", [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)) - every request and every statement within 100 ms, longer work out of the request path with its status shown through the Agent API.
+     Computed inside the request, the course of 200 subscriptions over 90 days read 72,000 raw samples with three jsonb values each: the statement took 312 to 361 ms on CI and 275 to 303 ms on a work VM with 4 cores (151 to 161 ms only to send those rows, whatever the plan), 1.6 to 2.6 s with samples every 15 minutes as the devices measure, and the computation 0.45 to 0.53 s (violation V11 of `docs/platform/hub-call-inventory.md`).
+     Decision: the job `subscriptions.courses` computes the course of a range of the page (1, 5 and 24 hours, 7, 30 and 90 days, each with its lead step) with the rule above (`summary.course_charts`), from the samples of one subscription per statement in short transactions, and stores it per user and range (`hub.subscription_course`); `GET /v1/me/subscriptions/summary` with `range` gives the stored course as it is with its time (`as_of`) and whether it is current - the window that holds now and the rows of the answer (their keys, sources, categories, providers, verdicts, name keys and the time of each newest reading).
+     A read whose course is missing or not current asks the job for it (`hub.subscription_course_ask`, with the keys of the names that read sent, §3e), so a later read gives the new one; the page reads it again after 15 seconds while it waits and says that the course is being computed, and below the chart names the time of the course it shows.
+     For the same rows, samples and time the stored course is the course the request computed before (a test compares both for every range).
+     What changes: the course is that of the job's time, at most one job pass and one read old while it is current; the point of the step that holds now is the figure of that time, not of the answer's.
+     "No figure is stored" above now holds for the samples: the stored course is derived from them and computed again, so a change of the rule applies to every course at its next computation.
+     The preview (§3d), the list and every other figure stay computed at the request.
      3d.
      **Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
      2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich

@@ -34,6 +34,7 @@ import {
   iso,
   listedReading,
   preview,
+  storedWindow,
   SUMMARY,
   variant,
 } from '../core/subscriptions/answer';
@@ -114,14 +115,14 @@ const SHOWN: Readonly<Record<string, string>> = {
   done: '11',
 };
 
-/** The course the hub gives for the window asked for: every step, the newest two measured; without a figure (`null`, a
- *  subscription without a reading) every step without a value, as the hub keeps no sample without a reading. */
+/** The course the hub stored for the range asked for (`storedWindow`, SUB-COURSE): every step, the newest two measured;
+ *  without a figure (`null`, a subscription without a reading) every step without a value, as the hub keeps no sample
+ *  without a reading. */
 const course = (target: string, free: number | null) => {
   const query = new URLSearchParams(target.split('?')[1]);
-  if (!query.has('since')) return null;
-  const since = Date.parse(query.get('since')!);
-  const until = Date.parse(query.get('until')!);
-  const step = Number(query.get('step')) * 1000;
+  if (!query.has('range')) return null;
+  const window = storedWindow(query.get('range')!, T0);
+  const [since, until, step] = [window.from, window.to, window.step * 1000];
   const x = Array.from({ length: (until - since) / step }, (_, index) => since + index * step);
   return {
     since: iso(since),

@@ -15,7 +15,13 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';
 import type { OverviewCounts } from '../../core/subscriptions/overview-view';
-import { entries, type HistoryRange, historyRange, type Variant } from '../../core/subscriptions/summary';
+import {
+  type CourseStatus,
+  entries,
+  type HistoryRange,
+  historyRange,
+  type Variant,
+} from '../../core/subscriptions/summary';
 import type { Figure } from '../calm/Overview';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
@@ -25,8 +31,8 @@ import { ChartControls, type Course, FreeChart, useCourse } from './FreeChart';
 import { TICK_MS, useTexts } from './texts';
 import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
 
-/** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the window of
- *  the chart's range `rangeId` (null: no course). */
+/** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the chart's
+ *  range `rangeId` (null: no course; the hub gives the course it stored for the range, SUB-COURSE). */
 export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const { app } = useAppEnv();
   const location = useLocation();
@@ -100,10 +106,13 @@ export function NetFreeChart({
   testId,
   below,
   lead,
+  status = null,
   compact = false,
 }: {
   readonly variant: Variant;
   readonly ready: boolean;
+  /** The status of the stored course of the range (`Summary.course`, SUB-COURSE). */
+  readonly status?: CourseStatus | null;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
   /** The switch "Preview" (ADR-091 section 3d), kept by the page beside the range: it stays while a switched variant
@@ -143,6 +152,7 @@ export function NetFreeChart({
         foresee={foresee}
         fable={fable}
         now={now}
+        status={ready ? status : null}
         compact={compact}
       />
       {below?.(course, range)}
