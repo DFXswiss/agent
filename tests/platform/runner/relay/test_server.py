@@ -475,8 +475,12 @@ def test_connections_over_the_cap_are_refused_at_once() -> None:
         assert refused_at_once(found.port)
         assert found.http.refused == 1
         release.set()
-        assert first.getresponse().status == 401  # the held one is answered; its slot is free again
+        assert first.getresponse().status == 401  # the held one is answered
         first.close()
+        # its slot is free once its thread has ended, which can be after the client read the answer: the cap counts
+        # threads, and a loaded runner let the next connection meet it (`503`, develop 82805c81, run 50408601991)
+        assert found.http.slots.acquire(timeout=10)
+        found.http.slots.release()
         third = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
         third.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
         assert third.getresponse().status == 401
