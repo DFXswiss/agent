@@ -29,7 +29,7 @@ from tests.platform.hub.quiet import quiet
 
 OPEN, CLOSED = 6000, 12000
 """Two closed tasks for every open one: the smallest production-like share measured with a margin (module docstring)."""
-SEEDED = ("hub.task", "hub.session", "hub.task_attention", "hub.event")
+SEEDED = ("hub.wg", "hub.wg_access", "hub.task", "hub.session", "hub.task_attention", "hub.event")
 """The tables `_estate` fills, quieted before the first read (`tests/platform/hub/quiet.py`)."""
 PEOPLE = 300
 WORKGROUPS = 50

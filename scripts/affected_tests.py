@@ -118,8 +118,10 @@ may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run
 holds the seconds of a serial run on a 4-CPU machine times 1.9, the ratio of the runner's seconds to that machine's in
 the parts of run 49736944530 that named theirs (develop f2d1c1e4: 2136 s in 43 files, the longest file 159 s). A part
 of 180 seconds plus the longest setup seen for the same steps (144 s) stays below 6 minutes (`TIMING_PART_MINUTES`),
-three minutes short of the job's limit of 9: today's table takes sixteen parts of 155 to 167 s. The route tests of the
-second program's login measured 409 s in one file on 16 December; each now stands in a file of its own
+three minutes short of the job's limit of 9. No constant names the count of parts: `timing_parts` computes it from the
+committed table on every run (the table of develop f25cb661, 69 files of 3,519 s, took 21 parts of 165 to 174 s). The
+route tests of the second program's login measured 409 s in one file on 16 December; each now stands in a file of its
+own
 (`tests/platform/hub/credentials/login_timing.py`). In run 49664884862
 three parts dealt by the shard table (seconds of whole files, not of their timing tests) each collected a third of the
 suite and two ran out of their 9 minutes before their last test; in run 49736944530 two of seven parts dealt by a table
