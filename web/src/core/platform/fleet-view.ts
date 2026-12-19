@@ -3,7 +3,14 @@
 // key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
 // (rule E-58).
 import { vmMemory } from '../monitoring/memory';
-import { type Fleet, type FleetDevice, type FleetVm, runnerOutdated, type TestCounts, type VmGroupEntry } from './fleet';
+import {
+  type Fleet,
+  type FleetDevice,
+  type FleetVm,
+  runnerOutdated,
+  type TestCounts,
+  type VmGroupEntry,
+} from './fleet';
 
 /** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
  *  never shown as its code. */
