@@ -310,6 +310,11 @@ def test_the_failure_reason_and_detail_are_kept_with_the_session(rig: Rig) -> No
             "The device had no disk space for this subagent (capacity_exhausted, disk)"
         )
         assert retries.cause_of("agent_exited", None, waiting=False) == "The subagent failed (agent_exited)."
+        # a first child that waits since its registration for another reason (rule E-92): that reason, no device room
+        assert retries.cause_of("device_offline", None, waiting=True) == (
+            "No eligible device can take this subagent now (device_offline); the platform starts it on another device"
+            " as soon as one has room."
+        )
         assert retries.cause_of("capacity_exhausted", "disk", waiting=True, undecided=True) == (
             "The device had no disk space for this subagent (capacity_exhausted, disk); the hub has not decided yet"
             " whether another device takes it."
