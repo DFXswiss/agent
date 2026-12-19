@@ -8,8 +8,8 @@ the mode `live` within `LIVE_WINDOW` and without any row in `hub.core_pull_inten
 `LIVE_LIMIT` after the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT`
 intents got an outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve
 newer ones. An intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while
-`hub_pr_live` is on and the writer is available (`jobs.sweep`), so a head planned before keeps its shadow record and
-is written from its next change. Each one at most once:
+`hub_pr_live` is on, the hub is PRD's and the writer is available (`jobs.sweep`), so a head planned before keeps its
+shadow record and is written from its next change. Each one at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
    holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the

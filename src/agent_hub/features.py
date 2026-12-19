@@ -185,7 +185,7 @@ HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 writes nothing. One read-only route is behind it, `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`), which
 shows the recorded intents and their runs; off, it does not exist. The job runs only on PRD's hub and a local one
 (`prflow.live.ORCHESTRATED_ENVIRONMENTS`): DEV and STG have no real access to the DFX repositories (the owner's rule of
-2026-12-19), so the switch stays off there and their hub plans nothing even if it were on."""
+2026-12-19), so a hub there plans nothing, whatever the switch says."""
 HUB_PR_MERGE_HANDOFF = "hub_pr_merge_handoff"
 """Step 4 of ADR-1661 (`agent_hub.prflow.handoff`): while `hub_pr_orchestration` is on too, the job `prflow.shadow`
 hands each merge request it has just recorded for a linked feature pull request to the hub's merge queue of ADR-1660
