@@ -992,7 +992,8 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
-On every run `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier, tsc, ruff and mypy); for the E2E harness this is their only CI run, since no workflow runs `make platform-e2e`.
+For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
+On a release branch push `platform-static` runs those commands, while `platform-pr-check` runs the platform consistency tests and web release build checks.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
@@ -1016,12 +1017,12 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-pr-check.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks, plus web and E2E static checks outside push runs within the default CI budget of `CONTRIBUTING.md`.
+  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks, with web consistency, UI and E2E static checks delegated to `static` on pushes within the default CI budget of `CONTRIBUTING.md`.
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Jobs: `static` runs `make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install.
-    On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web`.
+    On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web` and the web and UI tests.
     The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites`, which a person starts by hand ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) sections 8 and 9 as amended 2026-12-19)

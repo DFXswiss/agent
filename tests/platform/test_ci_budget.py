@@ -37,24 +37,17 @@ def automatic_minutes(name: str, job: dict[str, Any], *, event: str) -> int:
     value = job["timeout-minutes"]
     if name in (CHECK, STATIC):
         prefix = r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
+        push = event in {"develop", "staging", "main"}
         if name == CHECK:
-            match = re.fullmatch(prefix + r"github.event_name == 'push' && (\d+) \|\| (\d+) \}\}", str(value))
-            assert match, value
-            extended, push, ordinary = map(int, match.groups())
-            assert 0 < extended <= 9
-            assert min(push, ordinary) > 0
-            return push if event in {"develop", "staging", "main"} else ordinary
-        match = re.fullmatch(
-            prefix
-            + r"github.ref == 'refs/heads/develop' && (\d+) \|\| github.ref == 'refs/heads/main' && (\d+) \|\| "
-            + r"(\d+) \}\}",
-            str(value),
-        )
+            prefix += r"github.ref == 'refs/heads/staging' && (\d+) \|\| "
+        match = re.fullmatch(prefix + r"github.event_name == 'push' && (\d+) \|\| (\d+) \}\}", str(value))
         assert match, value
-        extended, develop, main, ordinary = map(int, match.groups())
+        extended, *staging, on_push, ordinary = map(int, match.groups())
         assert 0 < extended <= 9
-        assert min(develop, main, ordinary) > 0
-        return {"develop": develop, "main": main}.get(event, ordinary)
+        assert min(*staging, on_push, ordinary) > 0
+        if staging and event == "staging":
+            return staging[0]
+        return on_push if push else ordinary
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
         return 1  # Only the pull_request event belongs to this push.

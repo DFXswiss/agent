@@ -4,7 +4,7 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
-# (tests/platform/light-consistency.json: test files that check repository files and need no PostgreSQL, browser,
+# (on pushes platform-static takes the web tests of tests/platform/light-consistency.json; no PostgreSQL, browser,
 # Docker or internet), in a few minutes; lint, format and types of the platform's Python are platform-static.yml (its
 # paths). Web and E2E static checks run here for PRs and in platform-static on long-lived pushes. When
 # the change touches what the release build of the web client reads, it also runs the release build checks
@@ -80,7 +80,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && 5 || 7 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -144,16 +144,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
-      - run: npm ci --prefix web
-      - name: The fast consistency tests of the web client
-        run: python3 -I scripts/light_consistency.py web
-      - name: Fast UI checks for changed screens and the combined release
-        run: python3 -I scripts/light_consistency.py ui
       # A feature PR may have no static job, so its check always includes the web and E2E static checks.
       # Every long-lived push runs both jobs. Use the other runner for this work on that event only.
       - name: The static checks of the web client and the E2E harness
         run: |
           if [ "$GITHUB_EVENT_NAME" != push ]; then
+            npm ci --prefix web
+            python3 -I scripts/light_consistency.py web
+            python3 -I scripts/light_consistency.py ui
             make -j4 --output-sync=target PYTHON=python3 platform-static-web
           fi
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A

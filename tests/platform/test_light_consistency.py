@@ -2,7 +2,7 @@
 
 A test file that checks repository files - alone, together with the code they describe or through a double on the
 loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process runs in
-the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
+the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
@@ -268,23 +268,25 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Both suites run in the required job `check`, after its fail-closed first step and without a condition of their
-    own, before the checks of a release build; the platform tests run before `npm ci`, whose node_modules the hygiene
-    scan would walk."""
+    """Every feature gets both suites in check. On push, static takes the web and UI commands."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
-    web = step_index(steps, run=RUN["web"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
     install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
-    npm = step_index(steps, run="npm ci --prefix web")
+    web = step_index(steps, name="The static checks of the web client and the E2E harness")
     build = step_index(steps, name=BUILD_CHECK)
-    ui = step_index(steps, run="python3 -I scripts/light_consistency.py ui")
-    assert 0 < python < install < platform < node < npm < web < ui < build
+    assert 0 < python < install < platform < node < web < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, npm, web, ui):
+    for index in (python, install, platform, node, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
+    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"][-1]
+    for step in (steps[web], static):
+        assert set(step) == {"name", "run"}
+        lines = [line.strip() for line in step["run"].splitlines()]
+        start = lines.index("npm ci --prefix web")
+        assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
 
 
 def test_the_light_job_stays_light() -> None:
@@ -293,7 +295,7 @@ def test_the_light_job_stays_light() -> None:
     job = check_job()
     assert job["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
-        "github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
     )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}

@@ -164,7 +164,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "dd39b8a6b8f47e6d42868698b57e734d86a5fee9d78d9af860ae97a6f891a0f9",
+    f"{WF}ci-after-review-1.yml": "c4839067240781c07d888eb762fe943cc17e955d1bd435d417340eb1d204d03a",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
@@ -6519,7 +6519,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
-        "github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
     )
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -6598,7 +6598,13 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     step = _web_static_step()
     assert step == {
         "name": WEB_STATIC_STEP,
-        "run": 'if [ "$GITHUB_EVENT_NAME" != push ]; then\n  ' + WEB_STATIC_STEP_RUN + "\nfi\n",
+        "run": (
+            'if [ "$GITHUB_EVENT_NAME" != push ]; then\n'
+            "  npm ci --prefix web\n"
+            "  python3 -I scripts/light_consistency.py web\n"
+            "  python3 -I scripts/light_consistency.py ui\n"
+            f"  {WEB_STATIC_STEP_RUN}\nfi\n"
+        ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
     assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
@@ -6609,6 +6615,8 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
             'case "$GITHUB_REF" in\n'
             "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
             "    npm ci --prefix web\n"
+            "    python3 -I scripts/light_consistency.py web\n"
+            "    python3 -I scripts/light_consistency.py ui\n"
             "    targets+=(platform-static-web)\n"
             "    ;;\n"
             "esac\n"
@@ -6616,7 +6624,7 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     index = steps.index(step)
-    assert {"run": "npm ci --prefix web"} in steps[:index]
+    assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert _make_rule(makefile, "platform-static-web") == (" ".join(WEB_STATIC_RECIPES), ())

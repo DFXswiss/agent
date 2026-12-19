@@ -545,7 +545,7 @@ A dispatch on develop, staging or main always runs them, since on develop that c
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 The static checks of the web client and the E2E harness (`make platform-static-web`: `npm run lint` and `npm run typecheck` of `web/`, eslint, prettier, tsc, ruff and mypy of `e2e/platform`) are light as well.
 On feature PRs and merge groups `check` runs them unconditionally.
-On every push to develop, staging or main the second required job `static` runs them alongside the Python checks.
+On every push to develop, staging or main the second required job `static` runs them with the web consistency and UI tests alongside the Python checks.
 A manual retry on a release branch includes them in either light job.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
@@ -594,7 +594,7 @@ The following allocations are upper bounds in runner-minutes, including the upda
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
 - Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
 - Push to `main` — 5 for `check` and 3 for `static`.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.

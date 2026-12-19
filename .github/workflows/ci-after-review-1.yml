@@ -26,6 +26,10 @@
 # (compared without case). Then it dispatches each missing light workflow on the head branch with the pull request and the head
 # (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job whose head is no longer the branch's
 # tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race).
+# Only in repositories that still install the example guard (this repository removed it in ADR-871 phase 3):
+# The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch
+# starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's
+# run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the race.
 # A coordinator can already have dispatched the same checks on push (ADR-1478). Keep each existing run of the
 # workflow on the same branch and commit, even if it failed. A retry needs a manual start. Before each dispatch it reads
 # the light workflow's file at the head SHA and dispatches only a file that declares the input `head` (so its first step
