@@ -4068,8 +4068,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
   3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
-     Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
-     Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
+  Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
+  Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
 - **Wortlaut:** „Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
   Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota).“
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
@@ -4128,11 +4128,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Keine VM hängt an gemeinsamen Pfaden des Hosts, an stillem Zugriff auf den Host oder eine Nachbar-VM, an lokalem Zustand des Runners, am Ort einer anderen VM oder an Zugangsdaten, die zufällig auf ihrem Host liegen.
   6. **Dasselbe Arbeitsverzeichnis, genau einmal.**
      Eine VM, die am Arbeitsverzeichnis einer Session arbeitet, sieht es auf einem anderen Gerät genau wie auf demselben, auch mit nicht committeten Änderungen; nichts läuft doppelt, nichts geht verloren, und keine Platzierung verlangt eine Handlung der Person (keinen Push, keinen Commit).
-     Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
-     die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
-     das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
-     Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
-     Die Regel wählt keine Technik.
+  Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
+  die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
+  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
+  Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
+  Die Regel wählt keine Technik.
 - **Wortlaut:** „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
   Zur Reihenfolge: „erst die regeln als pr, danach die umsetzung“.
   (Entscheid des Auftraggebers vom 2026-12-19, über den Agenten erteilt.)
