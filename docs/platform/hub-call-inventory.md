@@ -26,10 +26,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1745 from the route table on `develop` d5b9c6cc), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 112 rows - 77 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
-- Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V50](#v50), until then held in [M52](#m52), so the 112 rows measured per request are 79 with a violation and 33 held (two rows more with a violation and two fewer held than the line above says).
+- Measured per request: 113 rows - 78 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V51](#v51), until then held in [M52](#m52), so the 113 rows measured per request are 80 with a violation and 33 held (two rows more with a violation and two fewer held than the line above says).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
-- Not measured: 320 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 319 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Since #1673: `GET /v1/me` and `POST /v1/tasks/{task}/model-consent` hold as [M58](#m58), measured in the tests of [V25](#v25) (two rows more held and two fewer not measured than the counts above say); #1673 repairs V25 on a work VM, and V25 stays a violation until a run of CI measures it within the bound.
@@ -47,6 +47,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
+- Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -1086,6 +1087,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms on GitHub's runners: staging run 50103289851, approval finish 296.8 ms, first registration 236.4 ms, recovery registration 120.5 ms; release suites run 50334678209 (staging, job timing 18/19, 2026-12-18), approval begin 149.7 and 210.0 ms, approval finish 130.7 and 240.6 ms, a further passkey's finish 128.6 ms, first registration 239.7 ms.
 - Repair: none measured on CI; #1680 removed a flush from the begins (work VM figures in [P5](#p5)), and the seed is quieted since #1505.
 - Measured: by the runs above; until #1734 partly measured as [P5](#p5); the routes of P5 without such a request stay partly measured there.
+- Cause, shown by #1825 on a work VM: a successful approval begin and finish each waited for two flushes of the write-ahead log (the consumed ceremony's own commit, then the commit of the work).
+- Their time is almost all that wait (`db_ms` of the hub's slow-request line within 3 ms of the request's time); on the runners a single commit waited 116 to 366 ms (the comment of the job `timing` in `.github/workflows/platform-runner.yml`).
+- Repair of the two approval routes: #1825 commits the consumed ceremony and the work in one transaction (`agent_hub.auth.ceremonies.consumed`; the work in a savepoint, so a failed assertion or registration still consumes its challenge), one flush per successful request; figures before and after in [P5](#p5).
+- The approval begin and finish stay a violation until a run of CI measures them within the bound; `POST /v1/passkeys/register/finish` (a further passkey, a first registration, a recovery) is not changed by #1825 and stays a violation.
 
 ### V39
 
@@ -1342,6 +1347,21 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V50
 
+- Call: `POST /v1/github/webhooks` (GitHub's deliveries, ADR-798 A1), measured as ADR-1191 section 2 defines it, in the hub's process from uvicorn's hand-over to the last body sent; the record and its scripts are [measurements/github-webhooks.md](measurements/github-webhooks.md).
+- Volume: 20 active hooks of 400 (the signing one compared last), 2,000,000 deliveries, 10,000,000 audit rows, the core pull tables of the read timing seed (50 repositories, 50,000 pull requests), 5 platform devices, a certified platform key; bodies of 4 KiB to 1 MiB and bursts of 16 x 4 KiB and 4 x 1 MiB.
+- Cells over 100 ms, a first run on develop 6be68415 with the read timing seed unchanged (all 1,000 pull requests of a repository on one head, so a check recomputes 1,000) and the app built without the frozen start heap.
+  It had 77 of 160 requests of the 4 KiB burst over 100 ms (slowest 180.0 ms), 7 of 40 of the 1 MiB burst (133.1 ms), and two single requests of 117.0 ms (push 4 KiB) and 362.4 ms (check_run 4 KiB).
+- Cause: every stored delivery holds the advisory lock `hub.github_delivery` (`webhooks.store.LOCK`) until its commit, and the hand-off to the pull reader runs in that transaction, so deliveries that arrive together wait for each other's hand-off.
+  Over a burst of that run `pg_advisory_xact_lock` took 30.5 ms on average and up to 70.4 ms per request, and most of the lock's holding was `handoff.recompute_head`.
+- With a head of its own per pull request and the hub started as `agent-hub serve` starts it, two runs of 2,160 requests: 0 over 100 ms, slowest 96.7 ms and 81.3 ms (both in a burst), every request sent one at a time at most 49.3 ms.
+- Measured: 2026-12-19 by #1844 on a work VM with 1 CPU and 2 GiB and PostgreSQL 16.
+- Repair: #1866, `handoff.recompute_head` reads and locks only the pull requests whose rollup changes, so a check that leaves the rollup as it is holds the delivery lock no longer for a read of every pull request of its head.
+  Before (develop 6be68415) and after (#1866), the hub started as `agent-hub serve`, all pull requests of a repository on one head, 2,160 requests each: 78 and 0 over 100 ms, slowest 291.2 and 97.4 ms, the 4 KiB burst at a median of 97.0 and 63.6 ms.
+  After, with a head of its own per pull request: 0 of 2,160 over 100 ms, slowest 90.0 ms (2026-12-19, the same work VM).
+- The repair is measured on a work VM only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
+### V51
+
 - Call: `POST /v1/orgs/{org}/merge-managers/{manager}/end` and `POST /v1/orgs/{org}/merge-managers` (until #1762 held in [M52](#m52)).
 - Cells over 100 ms: in a run of `test_merge_managers_timing.py` at 2,000,000 audit rows on a work VM (#1755), the hub's statement log named one `COMMIT` of the end at 115.5 ms, right after the seed's 3 GB of WAL.
 - Five more runs of the test on the same VM did not repeat it: every `COMMIT` of both routes at most 0.5 ms, every call at most 11.9 ms.
@@ -1569,10 +1589,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M52
 
-- Since #1762 the appointment and the end of a merge manager are the violation [V50](#v50) (a commit of 115.5 ms in a run of #1755, and over 100 ms behind the audit lock on a delayed disk); `GET /v1/orgs/{org}/merge-managers` holds.
+- Since #1762 the appointment and the end of a merge manager are the violation [V51](#v51) (a commit of 115.5 ms in a run of #1755, and over 100 ms behind the audit lock on a delayed disk); `GET /v1/orgs/{org}/merge-managers` holds.
 - #1762 measures the end of an ended manager as well, 200 calls after 20 warm ones at 2,000,000 audit rows: 7.7 / 7.6 / 4.2 and 4.4 / 4.3 / 2.6 in two runs.
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
-- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for `GET /v1/orgs/{org}/merge-managers` only, the appointment and the end are the violation [V50](#v50) since #1762.
+- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for `GET /v1/orgs/{org}/merge-managers` only, the appointment and the end are the violation [V51](#v51) since #1762.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
@@ -1737,6 +1757,15 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The WAL bytes per request are the same before and after within the runs' spread (the same rows; a commit record fewer).
 - The timing test measures both calls since #1680 (`POST /v1/passkeys/register/begin (add)`, `POST /v1/recovery/finish`); its run on the work VM's own disk at #1680's head: 8.0, 6.7, 5.6 and 7.9, 7.9, 7.0 ms, every other route of the test below 25 ms; a run of the test on GitHub's runners decides whether they hold there, as for the other calls of this entry.
 - On the own disk a flush takes well under 1 ms, so the times there are the same within the spread: two more runs, before and after in turn, gave slowest 10.0 and 8.2 ms before, 6.6 and 9.4 ms after for the approval begin, 8.4 and 8.9 ms before, 7.3 and 7.8 ms after for the add begin (16.4 ms in the first run after) and 10.6 and 8.5 ms before, 8.4 and 7.2 ms after for the recovery finish.
+- One commit per approval begin and finish (#1825, [V38](#v38)): the consumed ceremony and the work commit together (`agent_hub.auth.ceremonies.consumed`).
+- The work runs in a savepoint, so a failed assertion or registration still consumes its challenge and leaves nothing else, and the ceremony is locked with `SKIP LOCKED` after the caller's principal row (the lock order of `agent_hub.auth.jobs._release`).
+- Measured by #1825 at the hub with this test's scene and timer (200 calls per route after 20), on a 4-core work VM with PostgreSQL 16 in Docker; before is develop 6be6841, after the head of #1825; slowest, p99 and median in ms of the approval begin, then the approval finish.
+- Own disk (`fdatasync` 36 µs): begin 9.6, 9.1, 6.2 before and 8.6, 8.0, 4.7 after; finish 8.4, 8.3, 5.3 before and 9.4, 9.3, 5.8 after (the same within the spread).
+- A device-mapper `delay` device of 3 ms per write and 10 ms per flush (`fdatasync` 13 ms): begin 45.5, 45.5, 32.2 before and 34.8, 32.5, 17.9 after; finish 44.7, 44.0, 32.3 before and 30.0, 29.5, 17.8 after.
+- The same device with 25 ms per flush: begin 90.7, 90.1, 62.6 before and 63.5, 63.5, 35.6 after; finish 91.6, 89.1, 61.9 before and 62.6, 62.1, 35.8 after.
+- The same device with 50 ms per flush, where a single `COMMIT` took about 60 ms and up to 125 ms: begin 227.3, 194.9, 127.4 and finish 195.2, 194.8, 128.4 before, every call over 100 ms, which reproduces V38; after: begin 131.5, 125.2, 68.0 and finish 131.3, 129.6, 68.0, 12 and 18 of 200 calls over 100 ms.
+- Each of these remaining calls over 100 ms is the one durable `COMMIT` of the request (`consumed`), which alone took 100.5 to 121.5 ms: a statement over the bound that no rebuild of these two routes removes while the ceremony, the passkey and the audit row stay durable at the answer, so the routes stay a violation where a single commit of the disk takes longer than 100 ms.
+- In every run the other routes of this test were unchanged within the spread; on the 25 ms device the first registration (111.1 ms), the add begin (111.5 ms) and the recovery's registration (114.7 ms) went over 100 ms before and stayed below it in the run after only by chance of the spread, since #1825 does not change them.
 
 ### P8
 
@@ -2113,7 +2142,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/github-identities/{id}/installation` | browser | plain | holds [M59](#m59) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
-| POST | `/v1/github/webhooks` | anon | plain | not measured |
+| POST | `/v1/github/webhooks` | anon | plain | violation [V50](#v50) |
 | GET | `/v1/health` | anon | plain | not measured |
 | GET | `/v1/health/backup` | anon | plain | not measured |
 | GET | `/v1/health/subscriptions` | anon | plain | holds [M46](#m46) |
@@ -2220,8 +2249,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/merge-freeze` | browser | plain | holds [M49](#m49) |
 | PUT | `/v1/orgs/{org}/merge-freeze` | browser | plain | holds [M49](#m49) |
 | GET | `/v1/orgs/{org}/merge-managers` | browser | plain | holds [M52](#m52) |
-| POST | `/v1/orgs/{org}/merge-managers` | browser | plain | violation [V50](#v50) |
-| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | violation [V50](#v50) |
+| POST | `/v1/orgs/{org}/merge-managers` | browser | plain | violation [V51](#v51) |
+| POST | `/v1/orgs/{org}/merge-managers/{manager}/end` | browser | plain | violation [V51](#v51) |
 | GET | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/milestones/{milestone}` | browser | plain | not measured |
