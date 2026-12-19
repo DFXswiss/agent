@@ -107,7 +107,7 @@ repeats at no cost of GitHub.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -139,6 +139,7 @@ from agent_hub.sessions.taskstate import (
     close_tasks,
     lock_task,
     lock_tasks,
+    lock_tasks_sent,
 )
 from agent_hub.tasks import obligations
 
@@ -288,22 +289,38 @@ _STORE_ALL = (
 )
 
 
+KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
+"""The kept outcome of each link `(wg, epoch, tag)`: `(outcome, outcome_at, outcome_seen_at)` (`_OUTCOMES`)."""
+
+
+def _outcomes_sent(
+    connection: Connection, found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]
+) -> Callable[[], KeptOutcomes]:
+    """The kept outcomes of the links of `found` (`_OUTCOMES`), its statement sent now and read by the returned
+    function: in the pipeline of a report it goes out with the lock of the tasks and the other reads under it, one wait
+    for all of them (`_report`, ADR-1191)."""
+    keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
+    sent = connection.execute(_OUTCOMES, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]))
+    return lambda: {(row[0], int(row[1]), str(row[2])): (row[3], row[4], row[5]) for row in sent.fetchall()}
+
+
 def _record(
-    connection: Connection, device: UUID, found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]], now: datetime
+    connection: Connection,
+    device: UUID,
+    found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]],
+    now: datetime,
+    current: KeptOutcomes | None = None,
 ) -> list[AuditRow]:
     """Store the outcome of each item on its link, in the order given, as `_store` stores one after the other (their
     tasks are locked): the audit row of each change (module docstring). Two statements for the whole page (ADR-1191):
-    the kept outcomes are read once, each item changes its link when its outcome differs from the one before it, and
-    the last change of each link is written. The same final outcome at another time - the hub booked it from the watch
-    at its own time of the read (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not
-    change) and keeping the time the hub first saw it (`outcome_seen_at`)."""
+    the kept outcomes are read once (`current`, read here when the caller has not read them, `_outcomes_sent`), each
+    item changes its link when its outcome differs from the one before it, and the last change of each link is written.
+    The same final outcome at another time - the hub booked it from the watch at its own time of the read
+    (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not change) and keeping the time
+    the hub first saw it (`outcome_seen_at`)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
-    arrays = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
-    current: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {
-        (row[0], int(row[1]), str(row[2])): (row[3], row[4], row[5])
-        for row in connection.execute(_OUTCOMES, arrays).fetchall()
-    }
-    written: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {}
+    current = _outcomes_sent(connection, found)() if current is None else dict(current)
+    written: KeptOutcomes = {}
     audited = []
     for (item, scope), key in zip(found, keys, strict=True):
         final = item.outcome in FINAL_OUTCOMES
@@ -453,6 +470,7 @@ def complete_all(
     effects: Effects,
     *,
     held: Mapping[UUID, str | None] | None = None,
+    locked: Mapping[UUID, TaskRow] | None = None,
 ) -> dict[UUID, Verdict]:
     """Apply the rule to each task and book those for which it holds as completed (module docstring), by task; `held`
     is what of a merge keeps each task of a report open (`obligations.holds_all`), read once for all of them. The work
@@ -460,9 +478,11 @@ def complete_all(
     locked in the order of their IDs (`lock_tasks`), the attention records of the open ones refreshed together
     (`attention_store.refresh_all`), their pull requests, whether an agent works on them and when they were reopened
     read in one query each, sent together (`_before_close`), and the close of every task the rule books
-    (`_close_all`)."""
+    (`_close_all`). `locked`: the rows of every task of `task_ids`, which the caller locked in this transaction and
+    has not changed since (`_report`): they are not locked and read a second time."""
     ids = sorted(set(task_ids))
-    tasks = lock_tasks(connection, ids)  # every task of a link exists (foreign key)
+    # every task of a link exists (foreign key)
+    tasks = lock_tasks(connection, ids) if locked is None else {task_id: locked[task_id] for task_id in ids}
     unclosed = [task_id for task_id in ids if tasks[task_id].state != CLOSED]
     # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
@@ -665,13 +685,18 @@ def _report(
     scopes = _links(connection, view, device, items, executor=executor)
     tasks = sorted({scope[2] for scope in scopes if scope is not None})
     repos: dict[tuple[UUID, str], UUID | None] = {}
-    lock_tasks(connection, tasks)  # one lock order for every request: by task ID
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
-    # what is known of the links of every found item, read once for all of them under their tasks' locks (ADR-1191:
-    # set queries, not one per item) and kept current by the writes below
-    kept = obligations.known(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
-    changed = _record(connection, device, ordered, now)
+    # one lock order for every request: by task ID. What is known of the links of every found item and their kept
+    # outcomes are read once for all of them under their tasks' locks (ADR-1191: set queries, not one per item) and
+    # kept current by the writes below; the lock and these reads go out together, and the server runs the reads after
+    # the lock is held, so they cost one wait
+    locking = lock_tasks_sent(connection, tasks)
+    knowing = obligations.known_sent(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
+    outcomes = _outcomes_sent(connection, ordered)
+    locked = locking()
+    kept = knowing()
+    changed = _record(connection, device, ordered, now, outcomes())
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
@@ -683,22 +708,24 @@ def _report(
     current = {obligation.id: obligation for each in settled.values() for obligation in each}
     kept.obligations.update({key: current.get(owed.id, owed) for key, owed in kept.obligations.items()})
     held = obligations.holds_all(connection, settled)
-    verdicts = complete_all(connection, tasks, now, effects, held=held)
+    verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked)
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
     mark_frames(connection, effects, [task_id for task_id in sorted(moved) if verdicts[task_id].state != COMPLETED])
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
-    sessions = obligations.main_sessions(connection, tasks, device)
+    # the core repositories of every organization of the device, whatever organizations this page's items are of: every
+    # answer names the whole list, so the device may take the newest one; read in one wait with the main sessions
+    orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for scope in scopes if scope is not None}
+    sessions_read = obligations.main_sessions_sent(connection, tasks, device)
+    core_read = obligations.core_repos_sent(connection, orgs)
+    sessions = sessions_read()
+    core = core_read()
     answers = [
         _answer(connection, device, item, scope, verdicts=verdicts, kept=kept, sessions=sessions)
         for item, scope in zip(items, scopes, strict=True)
     ]
     for index in _facts_asked(kept, items, scopes):
         answers[index]["read_reviews"] = True
-    # the core repositories of every organization of the device, whatever organizations this page's items are of: every
-    # answer names the whole list, so the device may take the newest one
-    orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for scope in scopes if scope is not None}
-    core = obligations.core_repos(connection, orgs)
     return {"items": answers, **({"core_repos": core} if core else {})}
 
 

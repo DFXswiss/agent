@@ -449,12 +449,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_sprint",
             ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
-            # every overwrite is kept (20261216091853_work_dates)
+            # every overwrite is kept (20261216091853_work_dates); the trigger fires only for an update that changed
+            # one of them (20261219004512_task_close_triggers, ADR-1191)
             Kept(
                 (("task", "id"),),
                 ("id",),
                 watched=("start_date", "due_date"),
                 events="UPDATE",
+                changed=True,
                 suffix="history_dates",
             ),
         ),

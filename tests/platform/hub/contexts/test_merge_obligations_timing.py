@@ -41,6 +41,7 @@ import psycopg
 import pytest
 
 from agent_hub.tasks import completion
+from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.quiet import quiet
@@ -432,14 +433,17 @@ COMPLETING_PAGES = 4
 
 @pytest.mark.timing
 def test_a_page_whose_tasks_complete_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
     at the merged head (`reviews` ok and clean, no obligation) or an older runner without `reviews`. Each task is
     closed and its idle session stopped (a stop hint to its device), with every row, frame, signal and audit row of a
     close - for 5, 25 and 50 tasks per page, in a workgroup of production's volume (`VOLUME`) and with each task's own
     history (`OWN`). One page of 50 tasks is sent first as the warm-up and not measured; every other page is measured
-    once, and every one of them must hold the bound."""
+    once, and every one of them must hold the bound. The bound holds the client's time of each page (module
+    docstring); the time of each page as ADR-1191 section 2 measures it - a timer around the hub app's whole stack
+    (`Timer` of `tests/platform/hub/autofix/test_autofix_timing.py`), within the client's - is printed beside it, the
+    figures of violation V9 of `docs/platform/hub-call-inventory.md`."""
     scene = checkpoints.scene
     cases = [(tasks, reviews) for tasks in COMPLETING for reviews in (True, False)]
     sizes = [COMPLETING[-1]] + [tasks for tasks, _reviews in cases for _ in range(COMPLETING_PAGES)]
@@ -484,11 +488,19 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
         assert states == dict.fromkeys({task for _session, _tag, task in page}, "completed")
         return took
 
-    post(pages[0], True)  # the warm-up, not measured
+    post(pages[0], True)  # the warm-up, not measured; it also builds the app's stack, which the timer wraps
+    hub = checkpoints.outbox.hub
+    timer = Timer(hub.app.middleware_stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
     found: dict[tuple[int, bool], list[float]] = {}
+    at_hub: dict[tuple[int, bool], list[float]] = {}
     remaining = iter(pages[1:])
     for tasks, reviews in cases:
         found[(tasks, reviews)] = [post(next(remaining), reviews) for _ in range(COMPLETING_PAGES)]
+        at_hub[(tasks, reviews)] = [seconds * 1000 for seconds in timer.seen[-COMPLETING_PAGES:]]
+    assert len(timer.seen) == len(cases) * COMPLETING_PAGES  # one request of the hub per page
+    # the figures of a pull request's text: the client's time and the hub's (ADR-1191 section 2) of each page
+    print(f"completing pages, ms (tasks per page, reviews): client {found}, hub {at_hub}")
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"
 
