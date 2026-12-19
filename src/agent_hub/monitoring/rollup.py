@@ -114,6 +114,18 @@ GAUGES = (
     *MEMORY_GAUGES,
 )
 LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds", "cpu_psi_some_total_usec", "oom_kills")
+DISK_PEAKS = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems kept as their peak in a bucket (DISK-SERIES, #1865, migration `20261219200000_disk_series`):
+the most a job wrote never disappears in an average."""
+DISK_LOWS = ("guest_root_avail_bytes", "guest_task_avail_bytes", "guest_root_inodes_free", "guest_task_inodes_free")
+"""Kept as their lowest value in a bucket: the least room a job had (its low watermark)."""
+DISK_MEASURED_KIND = "s.entity_kind IN ('device', 'vm', 'workvm')"
+"""The entities whose disk is measured: a device (its volume) and every VM (its guest); a session is none."""
+DISK_PROBED = "coalesce(s.disk_guest_probe = 'ok' OR (s.entity_kind = 'device' AND s.disk_host_probe = 'ok'), false)"
+"""A sample with the disk (the bucket's `disk_probed`): a VM whose guest was read, a device whose volume was read. Every
+other sample of a measured entity - also one of a runner before DISK-SERIES, which sends no status - counts as missing
+(`disk_missing`): a gap is counted, never left out - `coalesce`, so a sample without any status (NULL) is missing
+rather than neither."""
 # Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the CPU health (CPU-HEALTH: busy
 # shares, CPU pressure, load) and the memory pressure inside a VM are `real` columns.
 _REAL_AVERAGES = frozenset(
@@ -171,6 +183,17 @@ def _aggregates() -> tuple[list[str], list[str]]:
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")
+    for name in DISK_PEAKS:
+        columns.append(f"{name}_max")
+        values.append(f"max(s.{name})")
+    for name in DISK_LOWS:
+        columns.append(f"{name}_min")
+        values.append(f"min(s.{name})")
+    columns += ["disk_probed", "disk_missing"]
+    values += [
+        f"count(*) FILTER (WHERE {DISK_PROBED})",
+        f"count(*) FILTER (WHERE {DISK_MEASURED_KIND} AND NOT {DISK_PROBED})",
+    ]
     return columns, values
 
 

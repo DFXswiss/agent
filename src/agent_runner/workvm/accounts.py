@@ -237,14 +237,24 @@ an older installation passes the word to `limactl`, which refuses it: the deleti
 next `workvm install`."""
 PARTIAL_REMOVED = "removed"
 PARTIAL_ABSENT = "absent"
+DISK_VERB = "--agent-disk-blocks"
+"""First argument of the wrapper that reads the allocated blocks and the size of one work VM's disk file in the slot's
+own Lima home, as the slot account (#1865): the runner account may not traverse a slot home (0700), and a read from the
+host never weakens that. A fixed metadata read only: the instance name checked by Lima's rule, the fixed path
+`<home>/lima/<name>/disk`, no symbolic link and nothing but a regular file, then one `stat -f '%b %z'` (allocated
+512-byte blocks and size); no file content, no other path, no other command. It answers `<blocks> <bytes>` or
+`DISK_ABSENT` on stdout (exit 0); anything else is refused (exit 1). A wrapper of an older installation passes the word
+to `limactl`, which refuses it: the read fails and works after the next `workvm install`."""
+DISK_ABSENT = "absent"
 
 
 def wrapper_script(
     accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
-    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, and removes
-    the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
-    remove nothing the account could not remove itself)."""
+    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes the
+    leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
+    remove nothing the account could not remove itself), and reads the allocated blocks of one work VM's disk file
+    there (`DISK_VERB`, a fixed metadata read)."""
     if not accounts:
         raise _invalid("accounts")
     names = "|".join(_account(a) for a in accounts)
@@ -282,6 +292,25 @@ if [ "${{1-}}" = '{PARTIAL_VERB}' ]; then
   /bin/rm -rf -- "$dir"
   echo {PARTIAL_REMOVED}
   exit 0
+fi
+if [ "${{1-}}" = '{DISK_VERB}' ]; then
+  refuse() {{ echo "agent-runner-workvm-limactl: disk NOT read: $1" >&2; exit 1; }}
+  [ "$#" -eq 2 ] || refuse usage
+  name=$2
+  case "$name" in
+    [a-z0-9]*) ;;
+    *) refuse name ;;
+  esac
+  case "$name" in
+    *[!a-z0-9._-]*|*[._-]|*[._-][._-]*) refuse name ;;
+  esac
+  dir="$home/lima/$name"
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then echo {DISK_ABSENT}; exit 0; fi
+  if [ -L "$dir" ] || [ ! -d "$dir" ]; then refuse not_a_directory; fi
+  disk="$dir/disk"
+  if [ ! -e "$disk" ] && [ ! -L "$disk" ]; then echo {DISK_ABSENT}; exit 0; fi
+  if [ -L "$disk" ] || [ ! -f "$disk" ]; then refuse not_a_file; fi
+  exec /usr/bin/stat -f '%b %z' -- "$disk"
 fi
 exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin:/bin' '{limactl}' "$@"
 """

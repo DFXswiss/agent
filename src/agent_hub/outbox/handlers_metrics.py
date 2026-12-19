@@ -34,7 +34,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
-from agent_hub.monitoring.read import MEMORY_COLUMNS
+from agent_hub.monitoring.read import DISK_COLUMNS, MEMORY_COLUMNS
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
@@ -59,6 +59,7 @@ COLUMNS = (
     "cpu_psi_some_total_usec",
     "load1",
     "cpu_probe",
+    *DISK_COLUMNS,
 )
 
 INSERT = (

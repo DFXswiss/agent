@@ -201,9 +201,22 @@ def test_host_values_when_the_probes_fail(tmp_path: Path) -> None:
 
     run = FakeRun({"lsof": (2, ""), "ps": (1, "garbage"), "top-mem": (0, "garbage"), "nettop": (1, "")})
     found = asyncio.run(vm.host_values(tools(run, stat=failing_stat), [one]))
-    assert found["wp-test-arp-1"] == vm.HostVm(None, 92989, None, None, None, None, None, None)
+    assert found["wp-test-arp-1"] == vm.HostVm(None, 92989, None, None, None, None, None, None, "failed")
     # ps and top still run for the hostagent; nettop for its bytes
     assert [call[0] for call in run.calls] == ["/usr/sbin/lsof", "/bin/ps", "/usr/bin/top", "/usr/bin/nettop"]
+
+
+def test_a_disk_file_the_runner_may_not_read_is_named_so(tmp_path: Path) -> None:
+    """#1865: a disk file in a slot account's home (0700) is never read by the runner: the read says
+    `no_permission`, not a silent null (the slot's wrapper reads it instead, `SlotCommand.disk_blocks`)."""
+    one = instance(tmp_path, "wp-test-arp-1")
+
+    def denied(path: str) -> os.stat_result:
+        raise PermissionError(path)
+
+    run = FakeRun({"lsof": (2, ""), "ps": (1, ""), "top-mem": (0, ""), "nettop": (1, "")})
+    found = asyncio.run(vm.host_values(tools(run, stat=denied), [one]))
+    assert (found["wp-test-arp-1"].disk_used_bytes, found["wp-test-arp-1"].disk_host_probe) == (None, "no_permission")
 
 
 def test_host_values_without_hostagent_pid(tmp_path: Path) -> None:

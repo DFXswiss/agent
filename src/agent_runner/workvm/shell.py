@@ -72,7 +72,14 @@ from agent_runner.vm.lima import (
     LimaTimeout,
     PartialRemover,
 )
-from agent_runner.workvm.accounts import HOME_ROOT, PARTIAL_ABSENT, PARTIAL_REMOVED, PARTIAL_VERB
+from agent_runner.workvm.accounts import (
+    DISK_ABSENT,
+    DISK_VERB,
+    HOME_ROOT,
+    PARTIAL_ABSENT,
+    PARTIAL_REMOVED,
+    PARTIAL_VERB,
+)
 from agent_runner.workvm.jobs import ShellResult
 
 WRAPPER = "/usr/local/libexec/agent-runner-workvm-limactl"
@@ -97,6 +104,30 @@ def lingering(slot: int, lima_name: str) -> tuple[tuple[str, ...], ...]:
     """The argv of the calls to the VM that still wait for the end of their output, in the running event loop (module
     docstring)."""
     return tuple(_held().get((slot, lima_name), ()))
+
+
+DISK_OK, DISK_ABSENT_STATUS, DISK_NO_HOME, DISK_FAILED = "ok", "absent", "no_home", "failed"
+BLOCK = 512
+
+
+@dataclass(frozen=True)
+class DiskBlocks:
+    """One read of a work VM's disk file through the slot's wrapper (`SlotCommand.disk_blocks`)."""
+
+    allocated_bytes: int | None
+    size_bytes: int | None
+    status: str
+
+
+def parse_disk_blocks(returncode: int, stdout: str) -> DiskBlocks:
+    """The wrapper's answer to `DISK_VERB`: `<blocks> <bytes>` (allocated 512-byte blocks and size) or `absent`."""
+    text = stdout.strip()
+    if returncode == 0 and text == DISK_ABSENT:
+        return DiskBlocks(None, None, DISK_ABSENT_STATUS)
+    parts = text.split(" ")
+    if returncode != 0 or len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return DiskBlocks(None, None, DISK_FAILED)
+    return DiskBlocks(int(parts[0]) * BLOCK, int(parts[1]), DISK_OK)
 
 
 @dataclass(frozen=True)
@@ -162,6 +193,25 @@ class SlotCommand:
             raise LimaError("lima_failed", "delete", returncode=done.returncode, detail=detail)
 
         return remove
+
+    def disk_blocks(self, slot: int, name: str, timeout: float) -> DiskBlocks:
+        """The allocated bytes and the size of the work VM `name`'s disk file in the slot's Lima home, read as the slot
+        account through the wrapper (`accounts.DISK_VERB`, #1865): the runner never reads into a slot home itself.
+        `ok` with both figures, `absent` when the instance or its disk is not there, `no_home` without the slot's
+        home, `failed` for a refusal, a timeout or an answer outside the form (an older wrapper, a symbolic link).
+        None in self mode: the runner's own stat reads it (`metrics.vm.host_values`)."""
+        if not self.accounts:
+            raise ValueError("self mode reads the disk itself")
+        if not self.has_home(f"{self.home_root}/{self.accounts[slot]}"):
+            return DiskBlocks(None, None, DISK_NO_HOME)
+        command = [*self.prefix(slot), DISK_VERB, name]
+        try:
+            done: subprocess.CompletedProcess[str] = spawner.run(
+                command, capture_output=True, text=True, timeout=timeout, check=False
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return DiskBlocks(None, None, DISK_FAILED)
+        return parse_disk_blocks(done.returncode, done.stdout)
 
     def lima(self, slot: int, prefix: str) -> Lima:
         """The `Lima` of one slot: its `limactl` and its remover of interrupted clones go the same way."""

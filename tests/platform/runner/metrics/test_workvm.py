@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import cpu, outbox
+from agent_runner.metrics import cpu, guestdisk, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.memory import Watch
@@ -29,7 +29,7 @@ from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
-from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
+from ..workvm.kit import CHILD, GUEST_DISK_TEXT, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
@@ -107,8 +107,13 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         cpus=first.cpus,
         cpu_reading=cpu.parse_proc(FILES),
         probed=True,
+        disk=guestdisk.Reading(guestdisk.OK, guestdisk.parse(GUEST_DISK_TEXT.decode())),
+        disk_host_probe="ok",
     )
     assert first.cpus is not None
+    # the guest's disk is read inside every running work VM, independent of the host probes (DISK-SERIES, #1865)
+    assert second.disk == first.disk
+    assert second.disk_host_probe == "not_running"  # no host values reached it in self mode
     assert second.cpus is not None
     assert second.cpus >= first.cpus >= 1
     # the CPU is read inside every running work VM, also where the host probes do not reach (slot accounts)
@@ -356,12 +361,13 @@ fi
 case "$1" in
     cat) exec cat "{proc}" ;;
     tail) exec cat "{cpu}" ;;
+    stat) exec cat "{disk}" ;;
 esac
 exit 2
 """
 
 
-def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_vms(
+def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_vms(  # noqa: PLR0915 - one scene
     world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Seen 2026-12-17: two guests did not answer the SSH banner, every metrics round waited in the cleanup of their
@@ -375,9 +381,10 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         return {}
 
     monkeypatch.setattr(metrics_vm, "host_values", host_values)
-    files = {name: tmp_path / name for name in ("starts", "blocked", "orphans", "proc", "cpu")}
+    files = {name: tmp_path / name for name in ("starts", "blocked", "orphans", "proc", "cpu", "disk")}
     files["proc"].write_text(PROC, encoding="ascii")
     files["cpu"].write_bytes(PROC_TEXT)
+    files["disk"].write_bytes(GUEST_DISK_TEXT)
     limactl = tmp_path / "limactl"
     limactl.write_text(LIMACTL.format(**files), encoding="utf-8")
     limactl.chmod(0o755)
@@ -426,10 +433,14 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         assert fresh.cpu_reading == cpu.parse_proc(FILES)
         assert (silent.probed, silent.cpu_reading) == (True, None)
         assert silent.memory is None or silent.memory.memory is None
+        # DISK-SERIES: the healthy guest's file systems every round; the silent one's read says why it has none
+        assert fresh.disk == guestdisk.Reading(guestdisk.OK, guestdisk.parse(GUEST_DISK_TEXT.decode()))
+        assert silent.disk.status in (guestdisk.TIMEOUT, guestdisk.FAILED)
+        assert silent.disk.disk is None
     starts = [line.split() for line in lines("starts")]
-    # two rounds of two probes reach `LINGER_LIMIT` (4): the third round starts none
-    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "tail", "tail"]
-    assert len([name for name, _probe in starts if name != blocked_name]) == 6  # two probes per round
+    # the probes of the first round (three) and one of the second reach `LINGER_LIMIT` (4): no further one starts
+    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "stat", "tail"]
+    assert len([name for name, _probe in starts if name != blocked_name]) == 9  # three probes per round
     assert cleared
 
 

@@ -276,6 +276,14 @@ class FakeBrowser:
         return ShellResult(0, json.dumps(step).encode() + b"\n", False)
 
 
+GUEST_DISK_TEXT = (
+    b"a1b2c3d4e5f60718 4096 2621440 1310720 1048576 655360 600000 /\n"
+    b"0f0e0d0c0b0a0908 4096 9175040 8912896 8388608 2293760 2293000 /workspace\n"
+)
+"""`stat -f -c '%i %S %b %f %a %c %d %n' / /workspace` of a work VM: a 10 GiB root with 5 GiB free (4 GiB available to
+the workload) and a 35 GiB task volume of its own with 34 GiB free (32 GiB available)."""
+
+
 class FakeHelper:
     """`workvm-job` of every fake VM (one job table for the whole world)."""
 
@@ -301,6 +309,8 @@ class FakeHelper:
             return await self.world.browser(vm, argv, stdin=stdin)
         if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
             return self.world.proc_answer
+        if argv[0] == "stat":  # the guest's file systems (DISK-SERIES, `metrics.guestdisk`)
+            return self.world.disk_answer
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -615,6 +625,9 @@ class World:
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
+    disk_answer: ShellResult = field(default_factory=lambda: ShellResult(0, GUEST_DISK_TEXT, False))
+    """What the guest disk probe (`guestdisk.ARGV`) prints in every fake VM: a root file system and a task volume of
+    its own (DISK-SERIES)."""
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
