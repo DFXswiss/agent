@@ -9,6 +9,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - Summary: The hub's merge executor takes its decision from the merge assessment of ADR-1658 through the executor's seam `Assessor`, instead of the fail-closed placeholder that passed nothing.
   The hub's reader keeps, beside auto-merge's facts of a head, the trusted profile of the repository and the state of the release gate the hub declares for the base, such as `release gate` of `main`, and of every check its rulesets require, so a release waits until its gate passed.
   The writer stays fail-closed until the owner decides the hub's write credential (ADR-1316 D-1), so nothing is merged by this change alone.
+  Amended by ADR-1660 sections 5 and 7 (pull request #1682): the owner decided D-1 for the merge on 2026-12-18, so the executor's job sets the writer on the hub's shared provider of DFX Agent's App, and the assessor refuses every request with `merge_criteria` until the owner's switch `merge_criteria_hub` is on and the hub keeps the workgroup's own merge constraints (ADR-1316 D-7).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -33,8 +34,9 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 ### 2. The hub's start puts it in place
 
 - A hub that runs its jobs with the switch `merge_executor` on installs the assessor at its start (`engine.install`, `agent_hub.app`) and restores the fail-closed one at its stop.
-- The writer is left as it is: `policy.Unconfigured` until ADR-1316 D-1, so the executor still claims nothing.
+- The writer is left as it is: `policy.Unconfigured` until the executor's job wires the writer on the hub's shared provider (ADR-1660 section 7), so without it the executor still claims nothing.
 - Requests created before an install are pinned to no version and refused `policy_changed`, as ADR-1660 refuses every request of another version.
+  Amended by ADR-1660 (pull request #1682): a request created before an install is pinned to `VERSION` all the same (`requests._insert`), so it is decided under these rules, not refused.
 
 ### 3. The release gate is a fact of the hub (closes ADR-1658 D-6)
 
@@ -55,7 +57,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 
 ## Consequences
 
-- The executor of ADR-1660 is complete on the decision side; the only missing piece of an actual merge is the hub's write credential (ADR-1316 D-1), which the owner decides.
+- The executor of ADR-1660 is complete on the decision side; the pieces of an actual merge are the hub's shared provider of the one App of DFX Agent (task #2218) and the decision D-7 behind the switch `merge_criteria_hub` with the workgroup's own constraints kept on the hub (ADR-1660 section 5).
 - ADR-1658 D-6 is closed: a release waits until its declared gate and every check its base's rulesets require passed.
 - Open for a person with admin rights: the ruleset of `main` of this repository does not require `release gate` as ADR-1065 says, so GitHub itself would not refuse a write without it; the hub's assessment holds such a release anyway.
 - A new release gate of a repository is a change of `inputs.DECLARED_GATES`, a protected path, reviewed like every rule of the gate.

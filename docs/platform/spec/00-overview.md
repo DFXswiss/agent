@@ -186,6 +186,7 @@ fixture or commit names internal host names, IP addresses or secrets.
     Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1).
     Exception ([ADR-775](../adr/775-production-logs-through-the-hub.md)): towards the log store of the production logs the hub is the inner side, with its own read login, Basic authentication over TLS and no other path than `query_range`.
     Second exception ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](../KONZEPT.md#e-83)): towards GitHub the hub is the inner side for reading the pull requests of the core repositories, with a read-only GitHub App of its own and GraphQL reads only.
+    Since the owner's decision of 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)) the single-App work replaces that App by "DFX Agent" with read-only tokens; no new reader App is created.
 - Boundary: B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`)
   - Trusted side: agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser)
   - Untrusted side: hub
