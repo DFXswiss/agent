@@ -106,6 +106,7 @@ packages that add them.
   - Class: `technical`
   - Why it is needed: a cargo build of the recipe's Dockerfile, in a `RUN` of the shell or the exec form, does not prove `--locked` literally (a plain command `[NAME=value ...] cargo [options] build|install|b ... --locked ...` without quotes, `$`, redirections, backticks, globs, comments or a shell running cargo), so the build may not be reproducible (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner adds `--locked`; the next head is built
+    A command naming `cargo` with a quote, `$` or another character the contract excludes after it counts as a cargo build even without one (fail closed); the owner writes it without them.
   - Started by: operator
 - Code: `context_overflow`
   - Where: session failure
