@@ -1292,14 +1292,20 @@ def untold_scan(
 
 
 _LAST_AUDITED = (
-    "SELECT task_id, target_id, (detail ->> 'epoch')::int, detail ->> 'reason', max(at) FROM hub.audit"
-    " WHERE task_id = ANY(%s::uuid[]) AND target_id = ANY(%s::text[])"
-    f" AND action = '{AUDIT}' AND detail ->> 'event' = '{UNTOLD_EVENT}' GROUP BY 1, 2, 3, 4"
+    "SELECT l.task_id, l.target_id, (a.detail ->> 'epoch')::int, a.detail ->> 'reason', max(a.at)"
+    " FROM unnest(%s::uuid[], %s::text[]) AS l(task_id, target_id)"
+    " CROSS JOIN LATERAL (SELECT detail, at FROM hub.audit WHERE task_id = l.task_id AND target_id = l.target_id"
+    f" AND action = '{AUDIT}' AND detail ->> 'event' = '{UNTOLD_EVENT}' OFFSET 0) a GROUP BY 1, 2, 3, 4"
 )
-"""The newest `untold` audit of each link and reason of the scan's links (`_audited`): one read of the partial index
-`audit_untold` (migration `20261219012054_audit_untold`, by task and link, only `pr.conflict` rows of the event
-`untold`; the action and the event are literals, so every plan can take it), grouped. So its time grows with the untold
-audits of the scanned links alone. Without that index the read went through every audit row of the scanned tasks
+"""The newest `untold` audit of each link and reason of the scan's links (`_audited`), grouped: for each scanned pair of
+task and link one lookup of both columns in the partial index `audit_untold` (migration `20261219012054_audit_untold`,
+only `pr.conflict` rows of the event `untold`; the action and the event are literals, so every plan can take it). The
+lateral subquery with `OFFSET 0` is not pulled up into a join, so the plan stays one lookup per pair whatever the
+planner estimates and in a custom and a generic plan alike, and the time grows with the scanned links and their untold
+audits alone. A join of the pairs with the index scanned the whole index once its estimate was off (1.9 to 6.0 s with
+1,500,000 untold audits of other tasks); `task_id = ANY(...) AND target_id = ANY(...)` left the links to a filter
+that a generic plan compares element by element (Review 2 of #1725: 153.5 to 157.4 ms over 2,001 links from the
+eleventh execution of a connection on). Without that index the read went through every audit row of the scanned tasks
 (164.8 to 176.6 ms with 741,202 rows on one task) or of their organization (880 to 1,563 ms with 3,000,000 rows of
 other tasks of it), and one `_AUDITED` for all candidates could run as a nested loop of candidates times audits (100.1
 and 103.8 ms over 2,001 links): the reviews of #1725."""
@@ -1310,8 +1316,8 @@ def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dic
     count from - the decision of `_AUDITED`, from `_LAST_AUDITED`; none for no candidate."""
     if not candidates:
         return set()
-    tasks = sorted({str(row[14]) for row, _shown in candidates})
-    tags = sorted({row[2] for row, _shown in candidates})
+    links = sorted({(str(row[14]), row[2]) for row, _shown in candidates})
+    tasks, tags = [task for task, _tag in links], [tag for _task, tag in links]
     newest = {
         (str(task), tag, epoch, reason): at
         for task, tag, epoch, reason, at in connection.execute(_LAST_AUDITED, (tasks, tags))
