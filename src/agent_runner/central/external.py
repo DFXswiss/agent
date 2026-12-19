@@ -465,7 +465,7 @@ def exec_words(arguments: str) -> list[str] | None:
         return None
     try:
         found = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):  # nested too deep: BuildKit's decoder gives up too, the shell form is checked
         return None
     if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
         return None
@@ -697,7 +697,8 @@ def _json(data: bytes | None) -> Any:
         return None
     try:
         return json.loads(data)
-    except ValueError:
+    # no JSON, or nested deeper than the parser goes: no document (Review 1 of #1771)
+    except (ValueError, RecursionError):
         return None
 
 

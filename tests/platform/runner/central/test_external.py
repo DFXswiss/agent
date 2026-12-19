@@ -798,5 +798,20 @@ def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form
     assert time.perf_counter() - start < 1.0
 
 
+@pytest.mark.parametrize("depth", [20_000, 100_000])
+@pytest.mark.parametrize("form", ["run", "document"])
+def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, depth: int) -> None:
+    """Review 1 of #1771 at c05e7e14: brackets nested deeper than the JSON parser goes raised `RecursionError` out of
+    `check_dockerfile`, which no step catches, so the executor's whole reconcile run stopped. As a `RUN` it is the shell
+    form and passes (no cargo build); as the whole document it is no JSON document and has no `FROM`."""
+    text = f"FROM rust{PIN}\nRUN " + "[" * depth + "\n" if form == "run" else "[" * depth
+    assert external.exec_words("[" * depth) is None
+    if form == "run":
+        external.check_dockerfile(text.encode())
+    else:
+        with pytest.raises(Refused, match=external.CONF_INVALID):
+            external.check_dockerfile(text.encode())
+
+
 def test_a_cargo_command_without_a_build_passes() -> None:
     external.check_dockerfile(f"FROM rust{PIN}\nRUN cargo fetch && cargo-build-helper x && echo build\n".encode())
