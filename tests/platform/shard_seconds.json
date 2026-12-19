@@ -227,6 +227,7 @@
   "hub/agents/test_hosted_one_per_user_migration.py": 3.3,
   "hub/agents/test_hosted_rule.py": 7.4,
   "hub/agents/test_lifecycle.py": 6.5,
+  "hub/agents/test_local_hosted_parity.py": 2.3,
   "hub/agents/test_orchestrator.py": 30.0,
   "hub/agents/test_orchestrator_profile_hosted_only.py": 1.6,
   "hub/agents/test_orchestrator_read_only_lookups.py": 1.7,
