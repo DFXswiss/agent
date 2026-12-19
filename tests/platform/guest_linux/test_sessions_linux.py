@@ -353,6 +353,7 @@ def test_the_hosted_orchestrators_unit_has_no_lifetime_and_still_stops(
     rig = make_rig(sleeper, guest.exec_paths)
     sid = new_id()
     create(rig, sid, limits={**LIMITS, "runtime_unbounded": True})
+    assert sessions.credential_provisioned(rig.context, sid)  # the credential starts the agent (GST-04)
     wait_active(rig, sid)
     assert unit_property(sid, "RuntimeMaxUSec") == "infinity"
     assert unit_property(sid, "MemoryMax") == "1073741824"  # every other bound stays
