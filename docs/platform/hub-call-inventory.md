@@ -46,6 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
+- Since #1845: `PUT /v1/tasks/{task}/placement` is partly measured as [P9](#p9) (one row more partly measured and one fewer not measured than the counts above say).
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -159,6 +160,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With 20 rules and a running build of each (four times production's rules): executor 39.8 ms and runner 34.5 ms, one statement more each; `tests/platform/hub/centralbuilds/test_device_state_timing.py`.
 - Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
 - The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
+- P1, recorded by #1845 (rule E-92, ADR-1774 V5): the parent's device of a task that holds 200,000 ended main sessions of its own (a first scene of `tests/platform/hub/operations/test_child_placement_timing.py`, 300 devices, 1-core work VM, PostgreSQL 16) answered every one of 20 requests over 100 ms.
+  762.6 to 816.2 ms (median 774.3) on `develop` 6be6841, 762.9 to 809.5 ms on the head of #1845, with 20 hub statements over 100 ms on each side; the statements were not traced.
+  It follows the task's own session count, not #1845; no production task is known to hold that many sessions, which is not proven.
+- With the same 200,000 ended sessions spread over 20,000 other tasks (the scene the test keeps, held to the bound there), three alternating rounds at the final code of #1845: slowest 23.9, 24.2 and 25.6 ms on `develop` 6be6841 against 20.4, 19.6 and 19.2 ms with #1845, no statement over 100 ms.
 
 ### V2
 
@@ -1014,6 +1019,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 | light repetition (base: without `light`) | base | 5.1 / 6.1 / 7.0 / 8.0 | 4.9 / 5.9 / 6.3 / 6.4 | 4.7 / 5.5 / 5.8 / 5.8 | 5.0 / 5.8 / 5.9 / 6.1 | 5.0 / 5.7 / 6.1 / 6.4 | 4.8 / 5.4 / 5.7 / 5.7 | 4.9 / 5.7 / 6.3 / 8.0 |
 | light repetition | head | 5.8 / 6.3 / 6.7 / 7.1 | 5.0 / 5.6 / 5.8 / 5.9 | 4.8 / 5.6 / 5.8 / 5.9 | 5.1 / 5.9 / 6.0 / 6.1 | 4.7 / 5.0 / 5.1 / 5.9 | 5.0 / 5.8 / 6.0 / 6.3 | 5.0 / 6.0 / 6.3 / 7.1 |
 
+- #1845 (rule E-92) changes the child placement of a `subagent.request` registration (`placement.device_for`, a waiting child without a device); measured with `tests/platform/hub/operations/test_child_placement_timing.py`.
+  Scene: 300 devices, 200,000 ended sessions over 20,000 tasks, 1-core work VM and PostgreSQL 16, 20 requests per case, three alternating rounds on `develop` 6be6841 and #1845, at the hub as `HubTime` takes them.
+- Slowest per round, `develop` 6be6841 / #1845: a child placed 26.0, 25.8, 30.6 / 26.9, 25.0, 31.4 ms; with no device with room (on `develop` placed on the parent's device, with #1845 waiting) 37.4, 38.7, 46.2 / 39.5, 39.2, 41.2 ms; no statement over 100 ms.
+
 ### V34
 
 - Call: `GET /v1/monitoring/runner-usage` (until #1734 M32).
@@ -1756,6 +1765,15 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - 0 of the 900 requests of this entry over 100 ms.
 - Partly measured because only these cases are: the other modes, the monitor's other changes, the link's conditions, every other batch of the org log and the bridge's paths for the personal agent tool are not.
 
+### P9
+
+- Call: `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the task's workgroup inside the request (`agent_hub.placement.routes._put_task`).
+- Since #1845 (rule E-92, ADR-1774 V5) it re-runs it for main sessions only (`reschedule(..., children=False)`, `agent_hub.scheduler.reschedule.MAINS`): the waiting children of the workgroup - attempts after a refusal and first children that wait without a device - are the 15 s job's and the scheduler's signal thread's, so the request does not grow with them (Review 2 of #1845).
+- Volume: 300 devices of the workgroup, 200,000 ended sessions over 20,000 tasks; on the head 20 first children of the task wait without a device, on `develop` 6be6841 none can (it placed them on the parent's device).
+- 20 requests (the writer releases the task's chosen device), slowest per round in three alternating rounds: `develop` 4.5, 4.2 and 5.3 ms, head 4.2, 4.2 and 5.0 ms; no statement over 100 ms.
+- Measured: 2026-12-19 by #1845 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/operations/test_child_placement_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Partly measured, because the scene has no waiting main session: the request still re-runs the scheduler for every waiting main session of the workgroup, each reading every candidate, so its time grows with them, on `develop` and with #1845 alike (Review 2 of #1845); that case is not measured, and the route is not held until it is.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -2359,7 +2377,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |
 | DELETE | `/v1/tasks/{task}/pin` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/pin` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/placement` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/placement` | browser | plain | partly measured [P9](#p9) |
 | POST | `/v1/tasks/{task}/prompts` | browser | plain | violation [V6](#v6) |
 | POST | `/v1/tasks/{task}/prompts/{event}/withdraw` | browser | plain | violation [V8](#v8) |
 | GET | `/v1/tasks/{task}/queue` | browser | plain | violation [V3](#v3) |

@@ -1591,7 +1591,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

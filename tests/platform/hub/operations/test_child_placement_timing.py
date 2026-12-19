@@ -1,0 +1,253 @@
+"""U-HUB-operations (timing, rule E-87, ADR-1191 sections 2 and 6): the paths rule E-92 changes for a child's device
+(ADR-1774 gap V5), each single call measured at a volume like production's.
+
+The estate: the scene's two devices and `DEVICES` copies of the parent's device, all assigned to the workgroup, online,
+with a fresh load score and room for children, so the order of a child's candidates (`placement.order`) judges every
+one of them; `SESSIONS` ended main sessions spread over the devices, as the occupancy count reads them.
+
+Measured (each of `TRIES` calls on its own, the slowest held to the bound):
+
+- `placement.device_for`, the first placement of a child (the registration's transaction calls it);
+- `child_retry.device_for`, the placement of the attempt after a refusal;
+- `POST /v1/device/operations` registering a `subagent.request`, at the hub (`HubTime`: from the request handed to the
+  application to the last byte of its answer). The route is violation V33 of `docs/platform/hub-call-inventory.md`
+  (single registrations over 100 ms on other operation types, before this change): measured here for the record of
+  the child's registration and held to the bound as well;
+- then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, the
+  registration of a waiting child, the sweep's filter of a waiting child (`child_retry.candidates`), the parent's
+  `remote_children` (`remote.listing`, whose statement now reads the reason of a waiting child), the parent's
+  `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the
+  request while `TRIES` children wait - every one held to the bound.
+
+The file runs unchanged on the base of the pull request (`develop`): both functions keep their signatures, so the
+figures before and after come from the same scene.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.operations import placement, remote
+from agent_hub.scheduler import load
+from agent_hub.sessions import child_retry
+from agent_hub.sessions.taskstate import TaskRow, lock_task
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import _TASK_VALUES, _TASKS, V7, HubTime, _copied
+
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+DEVICES = 300
+SESSIONS = 200_000
+SUBAGENT = "subagent.request"
+_DEVICES = f"""
+WITH made AS (SELECT {V7} AS id FROM generate_series(1, %(count)s))
+, principals AS (INSERT INTO hub.principal (id, kind, created_at) SELECT id, 'device', now() FROM made RETURNING id)
+, devices AS (
+  INSERT INTO hub.device SELECT (jsonb_populate_record(d, jsonb_build_object('id', p.id,
+    'kem_pub', '\\x' || md5(random()::text) || md5(random()::text),
+    'sig_pub', '\\x' || md5(random()::text) || md5(random()::text),
+    'load_score', 20 + (random() * 60)::int))).*
+  FROM principals p, hub.device d WHERE d.id = %(device)s RETURNING id)
+, members AS (
+  INSERT INTO hub.org_member SELECT (jsonb_populate_record(m, jsonb_build_object('principal_id', v.id))).*
+  FROM devices v, hub.org_member m WHERE m.principal_id = %(device)s RETURNING principal_id)
+, assigned AS (
+  INSERT INTO hub.wg_device SELECT (jsonb_populate_record(a, jsonb_build_object('device_id', n.principal_id))).*
+  FROM members n, hub.wg_device a WHERE a.device_id = %(device)s RETURNING device_id)
+INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)
+SELECT device_id, 'test', %(now)s, %(now)s, true FROM assigned
+"""
+_WRAPS = """
+INSERT INTO hub.key_wrap SELECT (jsonb_populate_record(k, jsonb_build_object('recipient_id', a.device_id))).*
+FROM hub.wg_device a, hub.key_wrap k
+WHERE k.recipient_id = %(device)s AND a.device_id NOT IN (%(device)s, %(other)s) AND a.unassigned_seq IS NULL
+"""
+TASKS = 20_000
+_SESSIONS = """
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device),
+  t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s)
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT {v7}, t.a[1 + i %% cardinality(t.a)], %(org)s, %(wg)s, %(owner)s, d.a[1 + i %% cardinality(d.a)], 0,
+  'stopped', %(now)s, %(now)s
+FROM d, t, generate_series(1, %(count)s) i
+""".replace("{v7}", V7)
+"""The ended main sessions of `TASKS` other tasks spread over the devices (never the parent's task, whose own
+records a production task keeps small)."""
+
+
+def _slowest(call: Callable[[], object]) -> list[float]:
+    found = []
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        found.append(time.perf_counter() - started)
+    return found
+
+
+def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
+    """The volume of the module docstring; a task with its working parent on the scene's device."""
+    desk = ops.desk
+    capacity = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 8 * placement.CHILD_MIB}
+    desk.online(ops.device, capacity)
+    desk.online(ops.scene.other_device, capacity)
+    task, parent = ops.session()
+    values: dict[str, Any] = {
+        "device": ops.device.id,
+        "other": ops.scene.other_device.id,
+        "now": ops.hub.clock(),
+        "task": task,
+        "org": desk.org,
+        "wg": desk.wg,
+        "owner": ops.scene.writer.id,
+    }
+    with owner.transaction():
+        owner.execute(_DEVICES, {**values, "count": DEVICES})
+        owner.execute(_WRAPS, values)
+        owner.execute(_copied(owner, _TASKS, "task", _TASK_VALUES), {**values, "count": TASKS})
+        owner.execute(_SESSIONS, {**values, "count": SESSIONS})
+        owner.execute("ANALYZE hub.device, hub.task, hub.session, hub.wg_device, hub.key_wrap, hub.device_presence")
+    return task, parent
+
+
+_FULL = """
+UPDATE hub.device SET capacity = capacity || jsonb_build_object('vm_memory_budget_mib', 1048576,
+  'memory_free_mib', 1024) WHERE id IN (SELECT device_id FROM hub.wg_device WHERE wg_id = %(wg)s)
+"""
+"""Every device of the workgroup full: its capacity warning on and no free RAM for a child (rule E-92: no device is
+named, the child waits)."""
+
+
+def _full_phase(
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    task: str,
+    parent: str,
+    *,
+    hub_time: HubTime,
+    figures: dict[str, list[float]],
+) -> None:
+    """The paths of a child that finds no device with room (module docstring): the placement, the registration, the
+    sweep's filter of a waiting child (`child_retry.candidates`) and the parent's `remote_children`
+    (`remote.listing`, whose statement reads the reason of a waiting child) and its `GET /v1/device/state` (V1)."""
+    hub = ops.hub
+    with owner.transaction():
+        owner.execute(_FULL, {"wg": ops.desk.wg})
+    now, online = hub.clock(), hub.config.device_online_seconds
+    with hub.pool.connection() as connection:
+        locked = cast(TaskRow, lock_task(connection, task))
+        figures["placement.device_for (none with room)"] = _slowest(
+            lambda: placement.device_for(connection, locked, UUID(ops.device.id), now, online)
+        )
+        connection.rollback()
+    registered: list[float] = []
+    children: list[str] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        hub.clock.advance(1)
+        children.append(str(ops.decide(parent, SUBAGENT)[1]["child_session_id"]))
+        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        registered.append(hub_time.seconds[-1])
+    figures["POST /v1/device/operations (subagent.request, none with room)"] = registered
+    now = hub.clock()
+    with hub.pool.connection() as connection:
+        found = load.candidates(connection, ops.desk.wg, now, online)
+
+        def candidates() -> object:
+            """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
+            if not hasattr(child_retry, "waiting"):
+                return child_retry.candidates(connection, children[-1], found, now)  # type: ignore[arg-type]
+            child = child_retry.waiting(connection, children[-1])
+            return None if child is None else child_retry.candidates(connection, child, found, now)
+
+        figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
+        figures["remote.listing (parent's device)"] = _slowest(
+            lambda: remote.listing(connection, UUID(ops.device.id), now)
+        )
+    state: list[float] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        response = ops.fleet.client(ops.device).get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        state.append(hub_time.seconds[-1])
+        assert len(hub_time.seconds) == before + 1
+    figures["GET /v1/device/state (parent's device)"] = state
+    # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2):
+    # releasing the task's chosen device (`device_id` null, which the writer may) re-runs it like any choice
+    waiting = ops.desk.rows(
+        "SELECT count(*) FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s", ops.desk.wg
+    )[0][0]
+    chosen: list[float] = []
+    browser = ops.scene.writer.browser
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+        assert response.status_code == 200, response.text
+        chosen.append(hub_time.seconds[-1])
+        assert len(hub_time.seconds) == before + 1
+    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = chosen
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
+    ops: Ops, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = ops.hub
+    task, parent = _estate(ops, owner)
+    quiet(
+        migrated_db,
+        "hub.principal",
+        "hub.device",
+        "hub.org_member",
+        "hub.wg_device",
+        "hub.key_wrap",
+        "hub.task",
+        "hub.session",
+    )
+    now, online = hub.clock(), hub.config.device_online_seconds
+    parent_device = UUID(ops.device.id)
+    figures: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        row = lock_task(connection, task)
+        assert row is not None
+        locked: TaskRow = row
+        found = load.inputs(connection, locked.wg_id, now, online, owner=locked.owner_id, task=locked.id).candidates
+        assert len(placement.order(found, now) if hasattr(placement, "order") else found) >= DEVICES, len(found)
+        figures["placement.device_for"] = _slowest(
+            lambda: placement.device_for(connection, locked, parent_device, now, online)
+        )
+        figures["child_retry.device_for"] = _slowest(
+            lambda: child_retry.device_for(connection, locked, parent_device, now)
+        )
+        connection.rollback()
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    registered: list[float] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        hub.clock.advance(1)
+        ops.decide(parent, SUBAGENT)
+        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        registered.append(hub_time.seconds[-1])
+    figures["POST /v1/device/operations (subagent.request)"] = registered
+    _full_phase(ops, owner, task, parent, hub_time=hub_time, figures=figures)
+    print(
+        "\n".join(
+            f"E-92 V5 {name}: {max(found) * 1000:.1f} ms; median"
+            f" {sorted(found)[len(found) // 2] * 1000:.1f} ms; every call ms {[round(v * 1000, 1) for v in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures

@@ -1,5 +1,6 @@
-"""A child placed by the hub (ADR-631 section 7) leaves a strained parent device for the least strained device with room
-(ADR-1284): its work VMs would start and wait in the parent device's queue."""
+"""A child placed by the hub (ADR-631 section 7) goes to the least strained device with room (ADR-1284), its parent's
+device included and judged like any other (rule E-92): its work VMs would start and wait in a strained device's
+queue."""
 
 from __future__ import annotations
 
@@ -46,10 +47,18 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
+    # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
+    monkeypatch.setattr(
+        placement,
+        "other_mover",
+        lambda _connection, _wg, parent: any(
+            item.device_id != str(parent) and item.device_id not in older for item in found
+        ),
+    )
 
     def run(
         parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
-    ) -> UUID | None:
+    ) -> UUID | placement.Waits | None:
         found[:] = candidates
         older.clear()
         older.update(outdated)
@@ -61,9 +70,10 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     return run
 
 
-def test_a_child_stays_on_a_parent_device_that_is_not_strained(placed: Any) -> None:
-    chosen = placed(STUDIO, device(STUDIO, studio(), 70), device(ULTRA, studio(), 10))
-    assert chosen == UUID(STUDIO)
+def test_a_parent_device_that_is_not_strained_takes_the_child_only_by_the_order(placed: Any) -> None:
+    """Rule E-92: of two devices without strain the order decides (here the lower score), not the parent's location."""
+    assert placed(STUDIO, device(STUDIO, studio(), 70), device(ULTRA, studio(), 10)) == UUID(ULTRA)
+    assert placed(STUDIO, device(STUDIO, studio(), 10), device(ULTRA, studio(), 70)) == UUID(STUDIO)
 
 
 def test_a_child_leaves_a_parent_device_whose_work_would_wait(placed: Any) -> None:
@@ -84,37 +94,53 @@ def test_a_child_of_the_finding_goes_to_the_least_strained_device(placed: Any) -
     assert chosen == UUID(ULTRA)
 
 
-def test_without_any_room_the_child_stays_with_its_parent(placed: Any) -> None:
+def test_without_any_room_no_device_is_named(placed: Any) -> None:
+    """Rule E-92: no device has room - the parent's full device is no fallback; the child waits (`Waits`)."""
     chosen = placed(MINI, device(MINI, m6_mini(), 5, vm=True), device(ULTRA, m6_mini(), 60, vm=True))
-    assert chosen == UUID(MINI)
+    assert isinstance(chosen, placement.Waits)
+    assert chosen.routable
 
 
-def test_a_parent_on_an_older_runner_keeps_its_child(placed: Any) -> None:
+def test_a_parent_on_an_older_runner_takes_its_child_only_with_room(placed: Any) -> None:
     """ADR-1284 decision 6: the parent's runner has not announced `capacity.move` (its parser refuses
-    `child_elsewhere`), so its child stays with it, as before, although another device has room."""
+    `child_elsewhere`), so only its own device is usable - here full, so nothing is named and the request is denied
+    (`routable` False), never a start on the full device; with a current runner the child goes to the device with
+    room."""
     candidates = (device(MINI, m6_mini(), 5, vm=True), device(ULTRA, m5_ultra(), 60))
-    assert placed(MINI, *candidates, outdated=(MINI,)) == UUID(MINI)
+    found = placed(MINI, *candidates, outdated=(MINI,))
+    assert isinstance(found, placement.Waits)
+    assert not found.routable
     assert placed(MINI, *candidates) == UUID(ULTRA)
+    assert placed(MINI, device(MINI, studio(), 5), outdated=(MINI,)) == UUID(MINI)  # eligible with room: its own
 
 
 def test_a_parent_below_the_minimum_runner_version_never_keeps_its_child(placed: Any) -> None:
     """KONZEPT E-89: a parent device below the minimum runner version (no candidate, point 1a of the scheduler) keeps no
-    child - with `capacity.move` the child goes to another device with room, else, and without one, the answer is None
-    (the registration denies the request), never the parent's device."""
+    child - with `capacity.move` the child goes to another device with room or waits for one that could take it,
+    else the request is denied (`routable` False), never the parent's device."""
     old = replace(device(MINI, m6_mini(), 70), below_minimum=True)
     candidates = (old, device(ULTRA, m5_ultra(), 60))
     assert placed(MINI, *candidates, below=(MINI,)) == UUID(ULTRA)
-    assert placed(MINI, *candidates, below=(MINI,), outdated=(MINI,)) is None
-    assert placed(MINI, *candidates, below=(MINI,), outdated=(ULTRA,)) is None
-    assert placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,)) is None
+    assert placed(MINI, *candidates, below=(MINI,), outdated=(MINI,)) == placement.Waits(
+        "device_outdated", routable=False
+    )
+    # the only other device takes no remote child: nothing could ever start the child, so it is denied (not routable)
+    assert placed(MINI, *candidates, below=(MINI,), outdated=(ULTRA,)) == placement.Waits(
+        "device_outdated", routable=False
+    )
+    # another eligible device without room: nothing named, the child waits - never the old parent
+    waits = placed(MINI, old, device(ULTRA, m6_mini(), 60, vm=True), below=(MINI,))
+    assert isinstance(waits, placement.Waits)
+    assert waits.routable
+    assert isinstance(placed(MINI, old, below=(MINI,)), placement.Waits)
 
 
 def test_a_child_goes_only_to_a_device_that_takes_a_remote_child(placed: Any) -> None:
     """A candidate whose runner has not announced `capacity.move` is passed over: the child goes to the next device
-    with room that has, or stays with its parent when none has."""
+    with room that has, or waits when none has (the parent's full device is no fallback)."""
     candidates = (device(MINI, m6_mini(), 5, vm=True), device(ULTRA, m5_ultra(), 60), device(STUDIO, studio(), 70))
     assert placed(MINI, *candidates, outdated=(ULTRA,)) == UUID(STUDIO)
-    assert placed(MINI, *candidates, outdated=(ULTRA, STUDIO)) == UUID(MINI)
+    assert isinstance(placed(MINI, *candidates, outdated=(ULTRA, STUDIO)), placement.Waits)
 
 
 def test_a_parent_strained_only_by_the_reason_queued_lets_its_child_go(

@@ -155,7 +155,9 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
         " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
         f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s),"
-        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
+        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL,"
+        " CASE WHEN c.device_id IS NULL AND c.retry_of IS NULL THEN (SELECT t.reason FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.seq = 1) END"
         " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
         " ORDER BY c.created_at, c.id",
@@ -163,7 +165,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
     ).fetchall()
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
-    for child, parent, state, accepted, refused, from_setting, reason, first, request, waiting in rows:
+    for child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, waits in rows:
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -173,7 +175,7 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             # no access serves the model of the owner's setting for subagents: the parent's device says so
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
         if retries:
-            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting))
+            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting), waits=waits)
         found.append(item)
     return found
 
@@ -214,10 +216,13 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool) -> dict[str, Any]:
+def _retry_fields(
+    first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool, waits: str | None = None
+) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
     of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits
-    without a device."""
+    without a device - an attempt with `capacity_exhausted`, a first child that waits since its registration
+    (`agent_hub.operations.placement.Waits`, rule E-92) with the typed reason of its first transition (`waits`)."""
     out: dict[str, Any] = {}
     if first is not None and operation is not None:
         out["retry_of"], out["operation_id"] = str(first), str(operation)
@@ -225,6 +230,8 @@ def _retry_fields(first: Any, operation: Any, state: str, reason: str | None, *,
         out["reason"] = reason
     elif state == "requested" and waiting and first is not None:
         out["reason"] = RETRY_REASON
+    elif state == "requested" and waiting and waits is not None:
+        out["reason"] = waits
     return out
 
 

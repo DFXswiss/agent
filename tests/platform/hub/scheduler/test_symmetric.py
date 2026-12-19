@@ -375,16 +375,16 @@ def test_the_work_of_other_organizations_counts() -> None:
 # --- children ---
 
 
-def test_a_child_stays_with_its_parent_only_while_the_parent_is_as_little_occupied() -> None:
-    parent, other = dev(A, units=3), dev(B, units=3)
-    weights = {A: 1, B: 1}
-    pair = (parent, parent.fit())
-    assert placement.balance_key(pair, weights) <= placement.balance_key((other, other.fit()), weights)
-    busier = dev(A, units=5)
-    assert placement.balance_key((busier, busier.fit()), weights) > placement.balance_key((other, other.fit()), weights)
+def test_a_child_follows_the_order_of_every_candidate() -> None:
+    """Rule E-92 (ADR-1774 gap V5): the order of a child's candidates (`placement.order`) is the scheduler's, after
+    the strain (`room_key`); it takes no parent, so no device keeps a child by a tie."""
+    equal = [dev(A, units=3, score=50), dev(B, units=3, score=40)]
+    assert [item.device_id for item in placement.order(equal, NOW)] == [B, A]
+    busier = [dev(A, units=5, score=10), dev(B, units=3, score=90)]
+    assert [item.device_id for item in placement.order(busier, NOW)] == [B, A]
     strained = dev(B, units=0, queued=1)
-    assert placement.balance_key((strained, strained.fit()), weights)[0] == room_key(strained, strained.fit())
-    assert placement.balance_key(pair, weights) < placement.balance_key((strained, strained.fit()), weights)
+    assert room_key(strained, strained.fit()) > room_key(dev(A, units=3), dev(A, units=3).fit())
+    assert [item.device_id for item in placement.order([dev(A, units=3), strained], NOW)] == [A, B]
 
 
 # --- existing imbalance: balancing moves of idle work (`capacity.balance`) ---
