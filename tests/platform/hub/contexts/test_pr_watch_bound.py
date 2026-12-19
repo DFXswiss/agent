@@ -29,6 +29,7 @@ from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -340,7 +341,7 @@ def test_a_link_the_scan_finds_audited_is_neither_locked_nor_audited_again(
         links_, tasks = scan(connection, **options)
         for link in links_:  # another pass audits the link right after this scan, before its own transaction
             with hub.pool.connection() as other, other.transaction():
-                assert hub_watch.untold_link(other, link, effects=hub_watch.Effects(), **options) is not None
+                assert hub_watch.untold_link(other, link, effects=Effects(), **options) is not None
         return links_, tasks
 
     monkeypatch.setattr(hub_watch, "_reread", counted)
