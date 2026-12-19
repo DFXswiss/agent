@@ -419,7 +419,7 @@ function RunnerVersion({ version }: { readonly version: MeetsMinimum | null }) {
 }
 
 /** The runner version the value "Runner version" names: one that meets the minimum, null when the hub sent none;
- *  undefined for an outdated device, whose badge names its versions (`RunnerVersion`). */
+ *  undefined for an outdated device, whose badge names its versions (`RunnerOutdated`). */
 const versionValue = (device: FleetDevice): MeetsMinimum | null | undefined => {
   const found = device.runner_version;
   return found === null || found.state === 'ok' ? found : undefined;
