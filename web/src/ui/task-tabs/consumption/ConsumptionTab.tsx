@@ -719,9 +719,10 @@ export function useConsumption(
 }
 
 /**
- * The time the breakdown's rows are built with: a row shows its times with the date unless it is today
- * (`formatEventTime`), so its text changes with the clock only when the local date does. A tick within the day keeps
- * the rows as they are, and the list renders none of them anew (KOR-35).
+ * The time the test-run and job rows are built with: such a row shows its times with the date unless it is today
+ * (`formatEventTime` through `logTime`), so its text changes with the clock only when the local date does. A tick within
+ * the day keeps those rows as they are, and the list renders none of them anew (KOR-35). The session rows are not such
+ * rows: their "first … / last …" are relative words (`servedText`) and take the clock of every tick.
  */
 export function useDayNow(now: number): number {
   const { locale } = useI18n();
@@ -750,16 +751,18 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   };
   const rowNow = useDayNow(machines.now);
   const { testRuns, jobs } = machines.figures;
-  // rebuilt only when a row changes: a tick of the clock keeps the rows' arrays unless one of them grows (KOR-35)
+  // the session rows say "first … / last …" in relative words (`servedText`), so they take the clock of every tick
   const sessionItems = useMemo<readonly SessionItem[]>(
     () =>
       read.status === 'ready'
         ? read.found.sessions
-            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: rowNow }))
+            .map((session): SessionItem => ({ kind: 'session', row: session, name, now: machines.now }))
             .sort(newestFirst)
         : [],
-    [read, name, rowNow],
+    [read, name, machines.now],
   );
+  // the test-run and job rows are rebuilt only when a row changes: a tick within the day keeps their arrays unless one
+  // of them grows (KOR-35, `useDayNow`)
   const items = useMemo<readonly MachineItem[]>(
     () =>
       read.status === 'ready'

@@ -4,9 +4,12 @@
 // another person's own one as "Subscription of <person>" - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { relativeTime } from '../../src/core/calm/time';
 import { sessionSubscriptions, taskConsumption } from '../../src/core/consumption/consumption';
+import { eventDay, localTimeZone } from '../../src/core/i18n';
+import { putEvents } from '../../src/core/store/slices/events';
 import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
@@ -14,7 +17,7 @@ import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTa
 import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { taskRow } from '../core/tasks/world';
-import { mount, TASK } from './chat-world';
+import { mount, TASK, verified } from './chat-world';
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 const SUB = '0190f000-0000-7000-8000-000000000601';
@@ -187,6 +190,60 @@ describe('the subscriptions of every session', () => {
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('Subscriptions: subscription: 10 tokens (100%;'));
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
+  });
+
+  it('moves a session’s relative "last" with the clock within one day (the session rows are not day-frozen)', async () => {
+    const t = await world(() =>
+      body(
+        {
+          access: 'subscription',
+          current: null,
+          served: [served(OTHER, STRANGER, 10, 1)],
+          unattributed_tokens: 0,
+        },
+        { access: 'platform', current: null, served: [], unattributed_tokens: 0 },
+      ),
+    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Shared subscription (ID: ${OTHER})`));
+    // a running test run keeps the tab's clock ticking (`useMachines`)
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(
+          t,
+          'test.run',
+          {
+            run_id: 'tr-000000000009',
+            operation_id: '0190f000-0000-7000-8000-000000000009',
+            kind: 'unit',
+            command: 'npm test',
+            cwd: '/workspace',
+            size: 'standard',
+            state: 'running',
+            exit_code: null,
+            started_at: '2026-12-04T11:59:00.000Z',
+            ended_at: null,
+            duration_ms: 0,
+            ready_ms: 0,
+            summary: null,
+            log: null,
+            tail: '',
+            reason: null,
+          },
+          { seq: 1 },
+        ),
+      ]),
+    );
+    const lastAt = Date.parse('2026-12-04T11:55:00.000Z');
+    const last = (now: number) => relativeTime(lastAt, { locale: 'en', timeZone: localTimeZone(), now });
+    const later = NOW + 50 * 60_000;
+    expect(eventDay(later, { locale: 'en', timeZone: localTimeZone() })).toBe(
+      eventDay(NOW, { locale: 'en', timeZone: localTimeZone() }),
+    );
+    expect(last(later)).not.toBe(last(NOW));
+    expect(line(MAIN)).toHaveTextContent(`to ${last(NOW)}`);
+    // the same day, 50 minutes on: the next tick shows the newer relative words
+    vi.setSystemTime(later);
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`to ${last(later)}`), { timeout: 3000 });
   });
 
   it('names an access no catalog knows as the hub sends it', async () => {
