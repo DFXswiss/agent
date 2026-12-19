@@ -1,4 +1,4 @@
-"""The sealed formats of a placed run (ADR-1776 section 3; rule E-92, ADR-1774 section 4: the hub opens nothing).
+"""The sealed formats of a placed run (ADR-1776 section 5; rule E-92, ADR-1774 section 4: the hub opens nothing).
 
 Every value names the placement it belongs to by its **fields** `F = {"operation_id", "placement_id", "session_id",
 "source", "target", "v": 1}` (`placement_fields`): the source is the session's device, the target the device the hub

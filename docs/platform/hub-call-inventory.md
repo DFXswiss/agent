@@ -1540,24 +1540,26 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Before, without the new index (analyzed): 2.3 / 1.1 along `core_pull_intent_recorded`, which walks the other organizations' 20,000 newer intents first and grows with them.
 - Measured: 2026-12-19 by #1754 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_pr_intents_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
-### M59
+### M60
 
 - Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`) and `POST /v1/device/run-placements/cancel`.
 - The kind `run` of `POST /v1/device/work-start` is measured here on its own paths; the row of the route stays the violation [V23](#v23) of its other kinds, which these figures do not decide.
+- No call carries the stream: its frames pass on the devices' sockets `GET /v1/device/ws` (an open call of ADR-1191 section 5), handed on as background work of the sockets without a statement per frame (`agent_hub.runplace.stream`).
 - Volume: that of `tests/platform/hub/capacity/test_work_start_timing.py` (300 devices of the workgroup, 100,000 tasks, 500,000 ended and 20,000 resting sessions, 1,000,000 closed and 200 waiting tickets).
 - Every device is a certified platform device of the class sold that announced `run.placed`, and each measured session has a `test.run` of its own (`tests/platform/hub/capacity/test_run_placement_timing.py`).
 - Measure: each single call at the hub (ADR-1191 section 2, the timer around the app's whole ASGI stack), 20 calls per path; every statement within 100 ms by the statement budget of the test run.
-- Slowest and median in ms: run admission placed (every device ranked, the bookings of all of them read at once) 19.4 and 11.2; the poll of a live attempt 1.5 and 1.3.
-- Report `accepted` 2.3 and 1.3, `alive` 1.4 and 1.2, `started` 1.7 and 1.4, `ended` 1.6 and 1.4; cancel 1.9 and 1.6.
-- Admission with every other target booked full (every target weighed) 10.0 and 8.9; admission without an eligible device (`ineligible`) 6.6 and 5.9.
+- Slowest and median in ms: run admission placed (every device ranked, the bookings of all of them read at once, the count of the ticket's failed attempts) 20.7 and 11.1; the poll of a live attempt 1.7 and 1.3.
+- Report `accepted` 2.1 and 1.3, `alive` 1.7 and 1.2, `started` 1.6 and 1.4, `ended` 1.7 and 1.4; cancel 1.9 and 1.6.
+- Admission with every other target booked full (every target weighed) 10.1 and 8.9; admission without an eligible device (`ineligible`) 6.5 and 6.0.
+- `GET /v1/device/state` with the section `run_placements` at the same volume: the caller (121 sessions of its own) 54.5 and 35.5; a target 22.5 and 11.8.
+- What the stream adds to the device socket, at the same volume, each single one in a transaction of its own: the check of an end when it opens (`stream.admitted`, in a worker thread of the socket) slowest 0.3 and median 0.1; the count of a ticket's failed attempts (`store.failed_attempts`) 0.3 and 0.1.
+- The device socket's opening before and after #1776 (`tests/platform/hub/stream/test_ws_connect_timing.py`, upgrade to `hello` among 2,000 further devices, 20 tries): base f04c6dc slowest 8.9 ms, #1776 slowest 8.1 ms - not slower.
+- A slow or absent receiver holds up no call: in `tests/platform/hub/stream/test_run_stream.py`, a receiver that reads nothing (20 calls) and eight absent receivers at once (30 calls) left every `GET /v1/device/state` made meanwhile under 100 ms, measured from the request to its last byte.
+- In the end-to-end runs (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, on the scene of that test, not at the volume above): `POST /v1/device/work-start` (kind `run`) slowest 21.0 ms, report 7.3 ms, `GET /v1/device/state` 52.3 ms.
 - No request and no statement of these calls over 100 ms.
-- `GET /v1/device/state` with the section `run_placements` at the same volume: the caller (121 sessions of its own) slowest 51.4 and 56.4 ms in two runs, median 35.0 and 35.6; a target 22.8 and 24.1, median 12.1 and 11.8.
-- The WebSocket `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` up to its accept, recorded by the hub's own timing (`Timings.request`) in `tests/platform/hub/stream/test_run_placed_end_to_end.py` on the scene of that test (not at the volume above): slowest 2.8 ms of 16; before its accept it reads the attempt by its primary key (one statement, `store.of_target_or_source`).
-- In the same end-to-end runs: `POST /v1/device/work-start` (kind `run`) slowest 18.6 ms, report 7.8 ms, `GET /v1/device/state` 37.1 ms.
-- Once in one of three runs of the volume test, a statement of the hub's background task `read_log` (`agent_hub.audit.readwait.chain_all`, not changed by #1776, fed by the read audit of the device states) took 246.7 ms; it did not recur in the next run and is not explained here.
 - Not measured: the cold page cache.
 - Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
-- Measured: 2026-12-19 by #1776 on its branch; the ID is M59 since develop gave M58 to the former second M57.
+- Measured: 2026-12-19 by #1776 on its branch; the ID is M60 since develop gave M58 and M59 to other entries.
 
 ### M52
 
@@ -2040,9 +2042,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/requests/{id}` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
-| POST | `/v1/device/run-placements/cancel` | device | plain | holds [M59](#m59) |
-| POST | `/v1/device/run-placements/report` | device | plain | holds [M59](#m59) |
-| WEBSOCKET | `/v1/device/run-placements/{placement}/stream/{phase}/{role}` | device | websocket | holds [M59](#m59) |
+| POST | `/v1/device/run-placements/cancel` | device | plain | holds [M60](#m60) |
+| POST | `/v1/device/run-placements/report` | device | plain | holds [M60](#m60) |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
 | GET | `/v1/device/state` | device | plain | violation [V1](#v1) |

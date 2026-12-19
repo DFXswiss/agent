@@ -77,7 +77,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 
 ### 8. Timing (rule E-87, ADR-1191)
 
-Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry M59).
+Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry M60).
 The stream adds no call; what it adds to the device socket - one check per opened end in a worker thread, a frame handed to a queue - is measured as well, and a slow or absent receiver holds up no call of the hub (`tests/platform/hub/stream/test_run_stream.py`: every call made meanwhile within 100 ms, also with many absent receivers).
 
 ## 9. Required and verified

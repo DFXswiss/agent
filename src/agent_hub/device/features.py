@@ -230,7 +230,7 @@ it carries out the `run_placements` of its desired state. The hub places a run o
 announced it (its keys come from the verified platform log), the session's own device by the same path, and never
 grants such a runner a run's VM locally; a runner without it obtains its test runs' VMs as before."""
 MAX_FEATURES = 52
-"""Room for every token a runner announces (at most 44 since `central.revocation`, ADR-538 step P4,
+"""Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:

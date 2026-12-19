@@ -1362,11 +1362,13 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
   ended run_id= state= exit_code= output_bytes=`.
 
-### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
-It is never handed to another device:
-the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
-withdrawn).
+### 12.2a The hub places a run's VM (rule E-92, ADR-1776)
+The hub places a `test.run`'s VM by itself on the least loaded eligible device of the task's workgroup - the session's
+own device judged like every other and reached by the same path (03-api.md WORK-START with the kind `run`); the
+session never moves.
+The order, the exported workspace and the result pass sealed between the two devices as frames on their device
+sockets, which the hub hands on in flight; the hub stores no copy of a workspace, also not encrypted (owner decision
+of 2026-12-12; ADR-631 section 8 is withdrawn).
 The registration names no `workspace_copy` and the hub answers no `handed_to`.
 A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
 (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
