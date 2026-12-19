@@ -629,9 +629,36 @@ def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> N
     pid = answer["placement_id"]
     target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
     target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "e" * 32})
-    with scene.desk.hub.pool.connection() as connection:
-        # the ticket closed at the start: the running attempt alone counts the run on its target
-        assert occupancy.counts(connection, [target_actor.id], locked=False).get(target_actor.id, 0) == 1
+
+    def counted(lease: str) -> int:
+        # the occupancy reads the database's own time, as for an open grant: the lease is set on that clock here
+        scene.desk.execute(
+            f"UPDATE hub.run_placement SET expires_at = transaction_timestamp() {lease} WHERE id = %s", pid
+        )
+        with scene.desk.hub.pool.connection() as connection:
+            return occupancy.counts(connection, [target_actor.id], locked=False).get(target_actor.id, 0)
+
+    # the ticket closed at the start: the running attempt alone counts the run on its target, while its lease lives
+    assert counted("+ interval '1 minute'") == 1
+    # an attempt nobody reports on any more (its source gone, its target restarted) counts no longer (conformity-a)
+    assert counted("- interval '1 second'") == 0
+    assert counted("+ interval '1 minute'") == 1
     target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
-    with scene.desk.hub.pool.connection() as connection:
-        assert occupancy.counts(connection, [target_actor.id], locked=False).get(target_actor.id, 0) == 0
+    assert counted("+ interval '1 minute'") == 0
+
+
+@pytest.mark.parametrize(("beats", "judged"), [(True, True), (False, False)])
+def test_heartbeats_keep_the_hub_serving_while_a_source_waits_in_its_stream(beats: bool, judged: bool) -> None:
+    """A source that waits in its stream (pairing, `S`, credit) does not poll for up to two minutes, but its socket's
+    heartbeats come every 15 s: the hub stays serving and judges a dead target after one lease (logic-a at dce10b2).
+    Without any sign of a device for longer than `SERVING_GAP` the hub counts itself away and waits one lease more."""
+    import time  # noqa: PLC0415
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    store.started()
+    begun, base = datetime(2026, 12, 19, 15, 0, tzinfo=UTC), time.monotonic() - 120
+    for second in range(0, 121, 15) if beats else (0,):
+        store.served(begun + timedelta(seconds=second), tick=base + second)
+    now = begun + timedelta(seconds=120)
+    assert store.lapsed(begun + store.ATTEMPT_LEASE, now) is judged
+    store.started()

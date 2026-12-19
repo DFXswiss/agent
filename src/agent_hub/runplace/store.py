@@ -72,11 +72,13 @@ ticket ends with the reason `wait` (`agent_hub.capacity.starts._dispatch_run`)."
 REASON_TRANSFER = "transfer_timeout"
 REASON_EXPIRED = "result_expired"
 SERVING_GAP = 20.0
-"""Real seconds without any request of placed runs after which the hub counts itself as having been away (`served`):
-while any attempt lives its source polls every few seconds (`agent_runner.runplace.source.FOLLOW_POLL`), so a longer
-silence means the devices could not reach the hub - it was restarting, its ingress was down or it did not answer."""
+"""Real seconds without any sign of a device after which the hub counts itself as having been away (`served`): every
+connected runner sends a heartbeat on its device socket every 15 s (`agent_hub.stream.service`), and the frames of
+placed runs, their polls and reports count as well, so a longer silence means the devices could not reach the hub -
+it was restarting, its ingress was down or it did not answer. A source that waits in its stream (pairing, `S`,
+credit) still has its socket's heartbeats, so its target's silence is judged after one lease as before."""
 SERVING_SINCE: datetime | None = None
-"""Since when the hub has served the requests of placed runs without such a gap (`served`): a lease counts only one
+"""Since when the hub has had signs of its devices without such a gap (`served`): a lease counts only one
 whole lease after that (`lapsed`), so a time in which the hub was away - restarted or only unreachable - never ends a
 target's attempt; the target reports again within its interval once the hub is back (E-78: a started run goes on
 while the hub is away). None until the first such request of this hub app."""
@@ -125,9 +127,10 @@ def started() -> None:
 
 
 def served(now: datetime, *, tick: float | None = None) -> datetime:
-    """Record a request of placed runs at `now` (a source's poll, a target's report, a stream end's check) and answer
-    `SERVING_SINCE`: the first request of the app, or the first after a silence of more than `SERVING_GAP` real seconds,
-    begins a new time of serving. Real time decides the silence, the hub's clock the times; in memory, no statement."""
+    """Record a sign of a device at `now` (a heartbeat or a frame on its socket, a source's poll, a target's report, a
+    stream end's check) and answer `SERVING_SINCE`: the first sign of the app, or the first after a silence of more
+    than `SERVING_GAP` real seconds, begins a new time of serving. Real time decides the silence, the hub's clock the
+    times; in memory, no statement."""
     global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
     tick = time.monotonic() if tick is None else tick
     if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:

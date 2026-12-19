@@ -14,8 +14,9 @@ transaction (`counts`):
 - every run handed to the device that has not ended (`hub.ci_handover`, `booked` or `running`; none is handed since
   the ADR-631 addendum of 2026-12-12, so this counts only rows of before).
 
-- every placed test run that runs on the device (`hub.run_placement` `running`, ADR-1776): the hub places a run's VM
-  by itself, so it counts on the device it runs on; before its start its ticket's open grant counts it there (the
+- every placed test run that runs on the device while its lease lives (`hub.run_placement` `running`, ADR-1776; an
+  attempt nobody reports on any more counts no longer, like an open grant whose lease ran out): the hub places a run's
+  VM by itself, so it counts on the device it runs on; before its start its ticket's open grant counts it there (the
   `hub.work_start` rows above).
 
 Work VMs and the CI VMs of a session start on the session's device (ADR-059 decision 11, a required affinity): they
@@ -98,7 +99,7 @@ COUNTS = (
     " UNION ALL SELECT w.target FROM hub.work_start w WHERE w.target = ANY(%(devices)s::uuid[])"
     " AND w.closed_at IS NULL AND w.expires_at > transaction_timestamp()"
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
-    " AND p.state = 'running'"
+    " AND p.state = 'running' AND p.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"

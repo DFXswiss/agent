@@ -36,14 +36,15 @@ The first device that passes gets the attempt: the ticket's grant names it and b
 A device that refuses, goes silent or does not get the workspace within the transfer window before the start loses only that attempt and is held back for that ticket for 60 s (never for good); the next poll places the run again.
 Nothing eligible: the ticket waits with its reason (`ineligible`, `disk`, `busy`) and is judged again every retry, bounded by the backstop of WORK-START; the platform overview shows the reason (`GET /v1/platform/fleet`, `work_starts.reasons`).
 A ticket whose devices are left out only by that hold waits `refused` instead, which the backstop does not bound: the hold ends, and the attempts are bounded by `RUN_ATTEMPTS`.
-A running placed run counts on the device it runs on, and before its start its open grant counts it there, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
+A running placed run counts on the device it runs on while its lease lives, and before its start its open grant counts it there, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
 
 ### 3. One authorization per operation
 
 The ticket is bound to the actual `test.run` (type, session, task, device, accepted or executing) before anything is placed or a duplicate is answered, and to its cores for good.
 At most one live attempt of an operation and at most one that ever started (two unique indexes of `hub.run_placement`); a duplicate ticket gets the existing attempt.
 The target starts the command only after `started` with a fresh token answers `go: true`, which the hub gives once per operation and again to the same token (a lost answer).
-The hub judges a lease only once it has served the requests of placed runs without a gap of more than 20 s for one whole lease: after a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
+The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
+After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
 A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a restarted target) never renews that lease, and a restarted target never takes up an attempt that runs.
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)

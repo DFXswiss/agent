@@ -51,6 +51,7 @@ from agent_hub.events.notify import Appended
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
@@ -568,6 +569,8 @@ class StreamService:
 
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
         async def on_heartbeat(capacity: dict[str, Any]) -> bool:
+            # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
+            runplace_store.served(self.context.clock())
             result = await asyncio.to_thread(
                 self._transaction,
                 presence.heartbeat,
@@ -582,6 +585,7 @@ class StreamService:
             return result.current
 
         async def on_frame(frame: Any) -> None:
+            runplace_store.served(self.context.clock())
             await runstream.CHANNELS.frame(socket, frame, admit=self._admit_run_end, audit=self._audit_run_stream)
 
         sender = asyncio.create_task(socket.send_loop())

@@ -68,7 +68,7 @@ ENDED = 200_000
 """Ended attempts added for the occupancy (the history a production hub keeps, E-66)."""
 _BRANCH = (
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
-    " AND p.state = 'running'"
+    " AND p.state = 'running' AND p.expires_at > transaction_timestamp()"
 )
 """The branch of `occupancy.COUNTS` that counts running placed runs; the statement without it is the base's."""
 _ATTEMPTS = """
@@ -85,7 +85,7 @@ SELECT (substr(p, 1, 8) || '-' || substr(p, 9, 4) || '-7' || substr(p, 14, 3) ||
     || substr(o, 21, 12))::uuid, w.session_id, w.task_id, %(caller)s, d.a[1 + w.i %% cardinality(d.a)], 2, 4096, 20480,
   CASE WHEN w.i <= %(running)s THEN 'running' ELSE 'ended' END, md5(w.i::text),
   CASE WHEN w.i <= %(running)s THEN NULL ELSE 'passed' END,
-  %(now)s - interval '1 hour', %(now)s + interval '90 seconds', %(now)s - interval '50 minutes',
+  %(now)s - interval '1 hour', transaction_timestamp() + interval '1 hour', %(now)s - interval '50 minutes',
   %(now)s - interval '50 minutes', CASE WHEN w.i <= %(running)s THEN NULL ELSE %(now)s - interval '10 minutes' END
 FROM m w, d
 """
