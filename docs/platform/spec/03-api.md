@@ -85,6 +85,8 @@ places and their reasons are listed there.
     the position parameters a feed route declares (`read_cursor`: `cursor` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14);
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
+    While another transaction holds the global audit lock, the read does not wait for it: its row is committed to `hub.audit_read_wait` before the answer leaves and appended to `audit` by the read log's sweeper, whose passes run every 5 s and go on while the lock is free, with no promise of a time (ADR-063 §3, amendment of 2026-12-18; `02-data-model.md` §2.9).
+    How many rows wait and since when, `GET /v1/orgs/{org}/audit/verify` answers in `reads_waiting`.
 - Topic: Write audit
   - Rule: Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1).
 - Topic: Rate limits
@@ -310,7 +312,11 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices}}` (`cred_holders`: the devices holding a wrap of the user's current `CK` epoch, KOR-04; IDs only)
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
+  - `cred_holders` names IDs only.
+  - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
+  - `access_decisions.platform`: only for a user with a platform role, the same of the decisions after the readings of the platform's token files
 - Endpoint: `GET /v1/me/bundles/recovery`
   - Right: user
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)
@@ -3246,6 +3252,9 @@ row a reader does not see.
   - Right: org:admin
   - Request → Response: → `{ok,state,head:{seq,hash},checkpoint,verified:{seq,hash,at},unverified,broken_seq,swept}`
   - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
+  - Also in the response since the ADR-063 §3 amendment of 2026-12-18: `reads_waiting {waiting, more, oldest_at}`, the first rows of reads that are committed in `hub.audit_read_wait` but not yet in the chain (`agent_hub.audit.readwait.status`); they are no part of `head`, `unverified` or `state` until appended.
+    `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the read time of the oldest of them.
+    Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
     The job verifies the rows after the last verified one in steps of at most 500 rows (`verified`: the last verified row and the time of the job's newest step, `{seq: 0, hash: "0" * 64, at: null}` before its first step), and again every row from `seq` 1 at most once a day (`swept`: `{started_at,seq}` of the newest complete sweep, or null).
     `unverified` is the number of rows of `head` after `verified`; `broken_seq` the first row the job found that does not verify, or null.
@@ -4190,6 +4199,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:admin`
   - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries `400 request_invalid` (the request's shape); an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
   - A change of the core organization's list writes the reader's list in the same transaction (ADR-1516 section 2); every change sends the frame `pulls` of the organization after the commit.
+- Method and path: `GET /v1/orgs/{org}/pr-intents` **(ADR-1661, only while the switch `hub_pr_orchestration` is on)**
+  - Auth, right: browser, `org:member`; a non-member or an unknown organization `404 not_found`
+  - Answer: `{intents:[{id, repo, number, head_sha, kind, mode, detail, recorded_at, outcome}], summary:{kinds, modes}, cut}` (read resource `org.pr_intents`)
+  - The organization's newest 200 intents of the hub's pull request orchestration (`hub.core_pull_intent`, `agent_hub.prflow.view`), newest first; `cut` is true when older ones were left out (they stay, E-66).
+  - `repo` is `owner/name` (null while the hub holds no name for the row), `detail` only the planner's codes (`cycle`, `description`, `needs_person`, `reason`, `route`), never a text (KONZEPT E-67).
+  - `outcome` is the outcome of the intent's run (`hub.core_pull_intent_run`): `done`, `stale`, `failed` or `refused:<code>`, `claimed` while the run has only its claim, null for an intent that never ran (every `shadow` one).
+  - `summary` counts the listed intents per kind and per mode.
+  - One statement after the right's check, along the index `core_pull_intent_org_recorded` (hub-call inventory [M57](../hub-call-inventory.md#m57)).
 
 ## 5. Browser live channel
 

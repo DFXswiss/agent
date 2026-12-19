@@ -10,6 +10,9 @@ It amends [ADR-098](098-working-modes.md) section 3, [ADR-695](695-auto-merge-pe
 
 (Numbered after its pull request, `adr/README.md`.)
 
+Target set by [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (2026-12-19, [KONZEPT E-91](../KONZEPT.md#e-91)): full parity with the user's locally connected agents.
+Every step sections 2 to 4 keep from the hosted orchestrator while a locally connected agent of the same user takes it is an implementation gap of ADR-1750 section 4, not a permanent exception; it is closed by the same requirement on both sides, never by dropping a personal confirmation or a hardware-backed proof.
+
 ## Owner decision of 2026-12-17
 
 The orchestrator told the owner that it could not mark two pull requests and their tasks as urgent.

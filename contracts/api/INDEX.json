@@ -7167,6 +7167,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pr-intents",
+      "name": "org-pr-intents",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pr-intents.request.json",
+      "response": "api/org-pr-intents.response.json",
+      "read_resource": "org.pr_intents",
+      "streaming": false,
+      "owner": "ADR-1661"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pulls",
       "name": "pulls",
       "section": "4.20",

@@ -1,12 +1,12 @@
 // The open pull request overview of an organization (ADR-1516 as the owner's decision of 2026-12-18 on release #1560
 // amends its section 4): a calm page like every other, without an exception to C2, C3, C14 or E-61.
 //
-// - The landing page `/o/:org/open-pulls` in the DFX Work design (`Landing`): its head, the search card, its summary
-//   (C14) as ring tiles: the open pull requests of the repositories the hub holds a count of, and the repositories
+// - The landing page `/o/:org/open-pulls` (`Landing`) in the compact look the owner chose on 2026-12-18 instead of the
+//   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
+//   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
-//   "Repository" / "Open" in the setting's order (C3) and "Show all {n}" to the sub-page when the setting names more.
-//   The prototype's repositories table also has the states of develop, staging and main, "Ready", "Red CI", "Issues"
-//   and "Read": the hub's answer of this page holds none of them, so the table has none.
+//   "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the setting names
+//   more. The search stays on the sub-page; the setting is reached from the navigation of the organization.
 // - The sub-page `/o/:org/open-pulls/all` is the one place of the whole table (C4): every repository of the setting in
 //   the shared sub-page shell, with its search.
 //
@@ -17,71 +17,202 @@
 // of the repositories page, which counts only feature branches into the counting base; neither page shows the other's.
 // The page computes nothing and keeps nothing across loads (owner rule 2026-12-10). Before the first answer it says
 // that it reads; after a failed read it shows the failure with "Reload" and no row, never a stale or false figure.
+//
+// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with
+// "Agent API · HH:MM:SS · every 20 s" beside it - the time the page last read the hub, never a claim on how fresh
+// GitHub's figures are -, the hub's summary in one line, and the two-column table in its card, at most 680 px wide
+// in the middle of the shared page (`Page`), with rows of 52 px from `md`.
+//
+// One read of the org runs at a time: a live frame, "Reload" or the fallback that comes while one runs asks for at most
+// one follow-up read, which starts when it ends, so frames faster than the answers neither pile up reads nor starve
+// the page of an answer. Besides the live frames the page reads again every `FALLBACK_MS` while it is visible, at once
+// when it becomes visible or its window gets the focus again, and after a reconnect of the live channel - the shared
+// `useFreshReload`, never a clock of its own. An answer for another org, of an older read or after the page closed is
+// dropped.
 import '../../../core/i18n/lazy/repos';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
+import { selectDirectory } from '../../../core/tasks/directory';
+import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Card } from '../../calm/Card';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
-import { Page, PageHead } from '../../calm/Page';
+import { Page } from '../../calm/Page';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
-import { useTableSort } from '../../calm/useTableSort';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { useFreshReload } from '../../hooks/useFreshReload';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { BUTTON } from '../members/ActionDialog';
 import { useChanges } from '../repos/hooks';
 
 /** The address of the landing page of `org`. */
 export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
 
+/** The fallback beside the live frames: the page reads again this often while it is visible (`useFreshReload`). */
+export const FALLBACK_MS = 20_000;
+
 /** The read of the counts of `org`: the answer, the code of the newest failure and "Reload". */
 export interface OpenCountsRead extends HubReadView {
   readonly answer: OpenCounts | null;
+  /** When the newest answer of the Agent API for `org` arrived (Unix milliseconds), null before the first. */
+  readonly readAt: number | null;
 }
 
-/** The counts of `org`, read again on every live frame and on "Reload"; an answer a newer read replaced is dropped. A
- *  failed read drops the rows it replaced, so no figure looks current that is not. */
+/** What the hook keeps across renders to run one read at a time (module comment). */
+interface ReadControl {
+  /** The org the page shows now and the context its reads go through. */
+  org: string;
+  tasks: TasksContext;
+  /** The number of the newest read started; an answer of an older one is dropped. */
+  seq: number;
+  /** The number and org of the read that runs, null while none runs. */
+  running: number | null;
+  runningOrg: string | null;
+  /** A follow-up read of `org` is asked for while one runs (at most one). */
+  queued: boolean;
+  /** False once the page closed: nothing is set and nothing more is read. */
+  alive: boolean;
+}
+
+/** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
+ *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
+ *  current that is not; the time of the newest answer stays. */
 export function useOpenCounts(org: string): OpenCountsRead {
   const { app } = useAppEnv();
   const changes = useChanges(org);
-  const [again, setAgain] = useState(0);
   const [state, setState] = useState<{
     readonly org: string;
     readonly answer: OpenCounts | null;
     readonly error: string | null;
+    readonly readAt: number | null;
   } | null>(null);
+  const control = useRef<ReadControl>({
+    org,
+    tasks: app.tasks,
+    seq: 0,
+    running: null,
+    runningOrg: null,
+    queued: false,
+    alive: false,
+  });
+  const request = useCallback(function read(): void {
+    // every caller runs while the page is open (`.finally` checks `alive` itself)
+    const c = control.current;
+    // a read of this org runs: one follow-up, however many asks come before it ends
+    if (c.running !== null && c.runningOrg === c.org) {
+      c.queued = true;
+      return;
+    }
+    const target = c.org;
+    const seq = c.seq + 1;
+    c.seq = seq;
+    c.running = seq;
+    c.runningOrg = target;
+    c.queued = false;
+    const current = () => c.alive && c.org === target && c.seq === seq;
+    loadOpenCounts(c.tasks, target)
+      .then(
+        (answer) => {
+          if (current()) setState({ org: target, answer, error: null, readAt: Date.now() });
+        },
+        (failure: unknown) => {
+          if (current())
+            setState((before) => ({
+              org: target,
+              answer: null,
+              error: sendErrorCode(failure),
+              readAt: before?.org === target ? before.readAt : null,
+            }));
+        },
+      )
+      .finally(() => {
+        // a read of another org started meanwhile: that one runs now and owns the follow-up
+        if (c.running !== seq) return;
+        c.running = null;
+        c.runningOrg = null;
+        if (c.alive && c.queued) read();
+      });
+  }, []);
   useEffect(() => {
-    let current = true;
-    loadOpenCounts(app.tasks, org).then(
-      (answer) => {
-        if (current) setState({ org, answer, error: null });
-      },
-      (failure: unknown) => {
-        if (current) setState({ org, answer: null, error: sendErrorCode(failure) });
-      },
-    );
+    const c = control.current;
+    c.alive = true;
     return () => {
-      current = false;
+      c.alive = false;
+      c.queued = false;
     };
-  }, [app, org, changes, again]);
-  const reload = useCallback(() => setAgain((value) => value + 1), []);
+  }, []);
+  // the first read, a new org (its read starts at once, a follow-up asked for the old org is dropped) and every live
+  // frame of the org
+  useEffect(() => {
+    const c = control.current;
+    c.tasks = app.tasks;
+    if (c.org !== org) {
+      c.org = org;
+      c.queued = false;
+    }
+    request();
+  }, [app, org, changes, request]);
+  // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
+  useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
   const mine = state?.org === org ? state : null;
-  return { answer: mine?.answer ?? null, error: mine?.error ?? null, reload };
+  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
 }
 
-/** The count of one repository: the number, or a dash where the hub holds none. */
+/** The count of one repository: the number, or a dash where the hub holds none (a zero the hub counts is a zero). */
 function Count({ open }: { readonly open: number | null }) {
   const { t, locale } = useI18n();
   return open === null ? (
     <span data-testid="open-pulls.absent">{t('repos.ci.absent')}</span>
   ) : (
     <>{formatNumber(open, locale)}</>
+  );
+}
+
+/** The heading: the organization's name as the verified directory in the store already names it, then "Open PRs";
+ *  without a name "Open PRs" alone. The page fetches no profile for it. Beside it the (i) with what the page counts. */
+function Heading({ org }: { readonly org: string }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const select = useMemo(() => selectDirectory(org), [org]);
+  const name = useStore(select, app.store).orgName;
+  return (
+    <div className="flex min-w-0 items-center gap-x-1">
+      <h1 className="min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]" data-testid="open-pulls.title">
+        {name === null ? t('repos.open.heading.unnamed') : t('repos.open.heading', { org: name })}
+      </h1>
+      <Info topic={t('repos.open.title')} testId="open-pulls.info">
+        {t('repos.open.intro')}
+      </Info>
+    </div>
+  );
+}
+
+/** "Agent API · HH:MM:SS · every 20 s": the time of the newest answer of the Agent API and the fallback; nothing before
+ *  the first answer. */
+function ReadAt({ at }: { readonly at: number | null }) {
+  const { t, locale } = useI18n();
+  if (at === null) return null;
+  return (
+    <p
+      className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-600"
+      data-testid="open-pulls.read-at"
+      data-at={at}
+    >
+      <span>{t('repos.open.read-at')}</span>
+      <span aria-hidden="true">·</span>
+      <TimeLabel at={at} variant="log" testId="open-pulls.read-at.time" />
+      <span aria-hidden="true">·</span>
+      <span data-testid="open-pulls.read-at.fallback">
+        {t('repos.open.fallback', { seconds: formatNumber(FALLBACK_MS / 1000, locale) })}
+      </span>
+    </p>
   );
 }
 
@@ -100,16 +231,8 @@ function Empty() {
   );
 }
 
-const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10';
-const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
-const QUIET =
-  'inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
-const TILE_BUTTON =
-  'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
-const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
-
-/** The columns of the card table: the repository and GitHub's open pull requests of it. */
+/** The columns of the card table: the repository (blue) and GitHub's open pull requests of it (bold, at the end, in
+ *  tabular figures), in the setting's order and without sorting. */
 function useColumns(): Column<OpenCount>[] {
   const { t } = useI18n();
   return [
@@ -117,174 +240,77 @@ function useColumns(): Column<OpenCount>[] {
       id: 'repo',
       header: t('repos.open.column.repo'),
       kind: 'title',
-      sortable: true,
-      cell: (row) => row.repo,
-      sortValue: (row) => row.repo,
+      cell: (row) => <span className="font-medium text-blue-800">{row.repo}</span>,
     },
     {
       id: 'open',
       header: t('repos.open.column.open'),
       kind: 'num',
-      sortable: true,
-      cell: (row) => <Count open={row.open} />,
-      sortValue: (row) => row.open,
+      cell: (row) => (
+        <span className="font-sans text-sm font-bold tabular-nums text-gray-900">
+          <Count open={row.open} />
+        </span>
+      ),
     },
   ];
 }
 
-/** The landing page in the DFX Work design (the prototype's repositories page with the figures this page has): the
- *  head with "All repositories", the search card (it applies while typing, over every repository of the setting),
- *  the ring tiles of the hub's two figures – the tile of the repositories without a current count also filters the
- *  table to them – and the card table of the first ten repositories, then "Show all {n}". */
+/** The compact landing page (module comment): the head with the time of the newest read, the hub's two figures in one
+ *  line, and the card of the first ten repositories with "Show all {n}". */
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const read = useOpenCounts(org);
   const answer = read.answer;
-  const [query, setQuery] = useState('');
-  const [uncounted, setUncounted] = useState(false);
   const columns = useColumns();
-  const needle = query.trim().toLowerCase();
-  const rows = useMemo(
-    () =>
-      (answer?.repos ?? []).filter(
-        (row) => (!uncounted || row.open === null) && (needle === '' || row.repo.toLowerCase().includes(needle)),
-      ),
-    [answer, uncounted, needle],
-  );
-  const sorted = useTableSort(columns, rows, { locale });
-  const all = `${openPullsPath(org)}/all`;
   // the summary (C14): the hub's two figures as they are (E-58)
   const figures = (counts: OpenCounts): Figure[] => [
     {
       id: 'total',
       label: t('repos.open.figure.total'),
-      ring: 'busy',
       value: counts.total === null ? t('repos.ci.absent') : formatNumber(counts.total, locale),
     },
     {
       id: 'uncounted',
       label: t('repos.open.figure.uncounted'),
-      ring: 'warn',
-      value: (
-        <button
-          type="button"
-          className={TILE_BUTTON}
-          aria-pressed={uncounted}
-          onClick={() => setUncounted(!uncounted)}
-          data-testid="open-pulls.filter.uncounted"
-        >
-          {formatNumber(counts.uncounted, locale)}
-        </button>
-      ),
+      value: formatNumber(counts.uncounted, locale),
       ...(counts.uncounted > 0 && { tone: 'warn' as const }),
     },
   ];
   return (
-    <Page
-      head={
-        <PageHead
-          info={
-            <Info topic={t('repos.open.title')} testId="open-pulls.info">
-              {t('repos.open.intro')}
-            </Info>
-          }
-          title={t('repos.open.title')}
-          testId="open-pulls"
-          tools={
-            // the prototype's pair: "Manage the list" (the organization's setting of this page) and the full list
-            <>
-              <Link
-                className={BUTTON}
-                to={`/o/${encodeURIComponent(org)}/settings/pull-overview`}
-                data-testid="open-pulls.manage"
-              >
-                {t('repos.open.manage')}
-              </Link>
-              <Link className={BUTTON} to={all} data-testid="open-pulls.all.open">
-                {t('repos.open.all.open')}
-              </Link>
-            </>
-          }
-        />
-      }
-      testId="open-pulls"
-    >
-      <Read read={read} />
-      {answer !== null &&
-        (answer.repos.length === 0 ? (
-          <Empty />
-        ) : (
-          <>
-            <Card testId="open-pulls.filters">
-              <form
-                role="search"
-                className="flex min-w-0 flex-wrap items-end gap-4 p-4"
-                onSubmit={(event) => event.preventDefault()}
-              >
-                <label className={`${FIELD_LABEL} basis-80 grow`}>
-                  {t('repos.open.all.search')}
-                  <input
-                    type="search"
-                    className={FIELD}
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    data-testid="open-pulls.filter.search"
-                  />
-                </label>
-              </form>
-            </Card>
-            <Card
-              title={t('repos.open.title')}
-              tools={
-                uncounted ? (
-                  <button
-                    type="button"
-                    className={QUIET}
-                    onClick={() => setUncounted(false)}
-                    data-testid="open-pulls.filter.clear"
-                  >
-                    {t('repos.open.clear')}
-                  </button>
-                ) : undefined
-              }
-              testId="open-pulls.tiles"
+    <Page testId="open-pulls">
+      <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
+        <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <Heading org={org} />
+          <ReadAt at={read.readAt} />
+        </header>
+        <Read read={read} />
+        {answer !== null &&
+          (answer.repos.length === 0 ? (
+            <Empty />
+          ) : (
+            <Overview
+              figures={figures(answer)}
+              inline
+              total={answer.repos.length}
+              limit={OVERVIEW_LIMIT}
+              allTo={`${openPullsPath(org)}/all`}
+              testId="open-pulls.overview"
             >
-              <div className="px-4 pb-4">
-                <Overview figures={figures(answer)} testId="open-pulls.overview" />
-              </div>
-            </Card>
-            {/* no number beside the title: the rows are narrowed by "not counted" and the search in the browser, the
-                hub's figures are the overview's (rule E-58) */}
-            <Card title={t('repos.open.repos')} testId="open-pulls.repos">
-              <div className="border-t border-gray-200">
+              {/* no number beside a title: the card has none, the hub's figures are the summary's (rule E-58) */}
+              <Card testId="open-pulls.repos">
                 <ResponsiveTable<OpenCount>
                   label={t('repos.open.label')}
                   columns={columns}
-                  rows={sorted.rows}
+                  rows={answer.repos}
                   getKey={(row) => row.repo}
                   limit={OVERVIEW_LIMIT}
-                  sort={sorted.sort}
-                  onSort={sorted.onSort}
-                  rowAttributes={(row) => ({ 'data-repo': row.repo })}
-                  empty={t('repos.open.none')}
+                  rowAttributes={(row) => ({ className: 'md:h-[52px]', 'data-repo': row.repo })}
                   testId="open-pulls.table"
                 />
-              </div>
-              {answer.repos.length > OVERVIEW_LIMIT && (
-                <div className="border-t border-gray-200 px-4 py-2">
-                  <Link
-                    className={MORE_LINK}
-                    to={all}
-                    data-testid="open-pulls.overview.show-all"
-                    data-total={answer.repos.length}
-                  >
-                    {t('calm.overview.show-all', { count: formatNumber(answer.repos.length, locale) })}
-                  </Link>
-                </div>
-              )}
-            </Card>
-          </>
-        ))}
+              </Card>
+            </Overview>
+          ))}
+      </div>
     </Page>
   );
 }

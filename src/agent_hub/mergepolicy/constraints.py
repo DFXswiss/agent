@@ -41,7 +41,7 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   verdicts asked for it counts none at all, so the rule holds for every merge the hub makes.
 
 Every statement reads by a key or an index (`hub.event` through `event_wg_settings`, migration
-`20261219082640_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M53).
+`20261219082643_event_wg_settings`) and holds 100 ms (ADR-1191, hub-call inventory M58).
 """
 
 from __future__ import annotations

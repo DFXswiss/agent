@@ -13,7 +13,7 @@ state is committed and the differences name what the rebuild repaired.
 
 Concurrent writers: before the digests the transaction takes `EXCLUSIVE` locks on every table that is not append-only
 (sorted, waiting at most `lock_timeout`), so no hub request changes a projection between the digests and the
-rebuild; reads continue. The hub keeps running.
+rebuild; reads continue. The hub keeps running. The tables of `NOT_PROJECTED` are neither locked nor digested.
 """
 
 from __future__ import annotations
@@ -66,14 +66,23 @@ def call(rebuilder: Rebuilder, connection: Connection, config: HubConfig) -> int
     return int(rebuilder(connection, config))
 
 
+NOT_PROJECTED = frozenset({"audit_read_wait"})
+"""Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild
+neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
+audit lock and the read log's sweeper sets its chain place (`agent_hub.audit.readwait`). Locking it would make reads
+wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of
+2026-12-18)."""
+
+
 def mutable_tables(connection: Connection) -> list[str]:
-    """The tables of the schema the hub can change, sorted: not append-only (by its rule or `EXCLUDED_APPEND_ONLY`) and
-    not `schema_version` (migrations)."""
+    """The tables of the schema the hub can change, sorted: not append-only (by its rule or `EXCLUDED_APPEND_ONLY`), not
+    `NOT_PROJECTED` and not `schema_version` (migrations)."""
     return sorted(
         name
         for name in schema_tables(connection)
         if name != "schema_version"
         and name not in EXCLUDED_APPEND_ONLY
+        and name not in NOT_PROJECTED
         and not (name in RULE_BY_TABLE and RULE_BY_TABLE[name].append_only)
     )
 

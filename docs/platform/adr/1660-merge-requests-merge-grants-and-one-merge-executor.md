@@ -3,7 +3,8 @@
 Status: Proposed (2026-12-18), on the owner's mandate "DFX Hub alone coordinates and executes all normal PR merges, including releases"; staged behind the switches `merge_requests` and `merge_executor` of `features.json`.
 Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge).
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
-Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 as the owner decided it on 2026-12-18 (section 7): the hub's own GitHub App merges; the owner creates it and its key, which this decision only reads from the hub's environment.
+Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 (section 7); this decision builds no GitHub write credential of its own.
+Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269) through the hub's shared credential provider, and the separate merge App of 2026-12-18 is not created.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -187,10 +188,10 @@ The owner's order (ADR-1316 D-7): the hub keeps every existing merge constraint 
 It amends section 5; every other section stays as it is.
 
 - The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
-  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082446_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
+  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082642_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent by the web client and `agent-platform wg settings` right after every save;
   - a device assigned to the workgroup: `PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step every ten minutes, which migrates every existing workgroup without a person (a workgroup without any settings event publishes `scope_seq` 0, the defaults).
-- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082640_event_wg_settings`).
+- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082643_event_wg_settings`).
   The same event again with the same constraints changes nothing; with other constraints it is `409 conflict` `constraints_mismatch`, and the first publication of the event stands until the next save.
   Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number); `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq` and `current`.
 - The module seam `engine.WORKGROUP_CRITERIA` is `KeptCriteria`, so `engine.keeps_criteria()` is true; `install` binds it to the hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease (`no_kept_criteria` stays the fail-closed default of the assessor).
@@ -203,4 +204,4 @@ It amends section 5; every other section stays as it is.
   - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
 - `separate_duties` holds for every merge the hub makes: the hub merges with its own merge App, no session merges (ADR-1433), and with passed verdicts asked for it counts none.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
-- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M53, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
+- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M58, `tests/platform/hub/merging/test_merge_constraints_timing.py`).

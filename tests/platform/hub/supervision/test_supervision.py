@@ -27,6 +27,7 @@ from agent_hub import features
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
+from agent_hub.notices import supervision as notice_supervision
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
@@ -469,6 +470,76 @@ def test_a_held_task_is_decided_by_the_next_pass_and_a_held_delivery_is_reported
         busy = _post(ops, notice["id"], scene.session)
         assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
     assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
+
+
+def _reported(ops: Ops, key: str, session: str, outcome: str) -> tuple[dict[str, Any], Any]:
+    """The answer of the outcome in a transaction of its own, and that transaction's ID when it got one (a row it locked
+    or wrote: its commit waits for a flush of the write-ahead log)."""
+    wake, device = UUID(key), UUID(str(ops.device.id))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        answer = notice_supervision.outcome(
+            connection, device, wake, outcome, session=UUID(session), covers=[wake], now=_now(ops)
+        )
+        [(xid,)] = connection.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchall()
+    return answer, xid
+
+
+def test_an_outcome_that_changes_nothing_takes_no_row_lock(ops: Ops) -> None:
+    """ADR-1191: `held`, `refused` and a repeated `delivered` take neither the task's row nor write a row, so their
+    transaction gets no transaction ID and its commit waits for no flush of the write-ahead log (staging run
+    50334678209: the repeated `delivered` 278.4, 142.2 and 100.8 ms on GitHub's runners); only the first `delivered`
+    takes the task's row and writes. A repeated report is answered while another transaction holds the task's row."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    assert _reported(ops, notice["id"], scene.session, "held") == ({"state": "open"}, None)
+    assert _reported(ops, notice["id"], scene.session, "refused") == ({"state": "open"}, None)
+    answer, xid = _reported(ops, notice["id"], scene.session, "delivered")
+    assert (answer, xid is not None) == ({"state": "delivered"}, True)
+    assert _reported(ops, notice["id"], scene.session, "delivered") == ({"state": "delivered"}, None)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (scene.task,))
+        again = _post(ops, notice["id"], scene.session)
+        assert (again.status_code, again.json()) == (200, {"state": "delivered"})  # no wait, no 503
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered"]
+    delivered = [row for row in audit_rows(ops.desk, "task.supervision") if row[3]["event"] == "delivered"]
+    assert len(delivered) == 1
+
+
+def test_a_second_report_of_a_delivery_waits_for_the_first_and_writes_nothing(ops: Ops) -> None:
+    """The first `delivered` takes the task's row before it writes: a second report that read the wake undelivered
+    while the first was not committed waits for the row and then finds the delivery - one row and one audit row."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    wake, session, device = UUID(notice["id"]), UUID(scene.session), UUID(str(ops.device.id))
+    waiting = (
+        "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database()"
+        " AND wait_event_type = 'Lock'"
+    )
+    answers: list[Any] = []
+    with ops.hub.pool.connection() as first, first.transaction():
+        answer = notice_supervision.outcome(
+            first, device, wake, "delivered", session=session, covers=[wake], now=_now(ops)
+        )
+        assert answer == {"state": "delivered"}
+        second = threading.Thread(target=lambda: answers.append(_post(ops, notice["id"], scene.session)))
+        second.start()
+        deadline = time.monotonic() + 10
+        while ops.desk.rows(waiting) == [(0,)]:  # the second report waits for the task's row (within 50 ms)
+            assert time.monotonic() < deadline
+            if not second.is_alive():
+                break
+            time.sleep(0.002)
+    second.join(timeout=30)
+    [again] = answers
+    # it waited for the first and found its delivery, or (past the route's 50 ms lock wait) answered busy
+    assert (again.status_code, again.json() if again.status_code == 200 else None) in (
+        (200, {"state": "delivered"}),
+        (503, None),
+    )
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered"]
+    delivered = [row for row in audit_rows(ops.desk, "task.supervision") if row[3]["event"] == "delivered"]
+    assert len(delivered) == 1
     assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
 
 

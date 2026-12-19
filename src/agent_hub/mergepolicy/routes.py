@@ -6,7 +6,7 @@
 - `PUT /v1/device/workgroups/{wg}/merge-constraints` (`device:wg`): the publication of a device assigned to the
   workgroup, the runner's background step.
 
-Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M53).
+Every route reads and writes the hub's own tables only, by a key or an index (ADR-1191, hub-call inventory M58).
 """
 
 from __future__ import annotations
