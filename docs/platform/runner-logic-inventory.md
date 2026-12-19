@@ -5023,6 +5023,8 @@ covers that.
   - Items: none - file I/O only
 - Module: `src/agent_runner/contexts/checkpoint.py`
   - Items: CT-01, CT-02, CT-03, CT-04, CT-05, CT-06, CT-07, CT-10, CT-12, CT-13, DW-05
+- Module: `src/agent_runner/contexts/constraints.py`
+  - Items: none - publishes the merge constraints of the settings this device keeps for each of its workgroups as they are; the hub decides which publication it keeps and applies them to its own merges (ADR-1316 D-7)
 - Module: `src/agent_runner/contexts/env.py`
   - Items: CT-01, CT-03, CT-13, CT-14, DW-05
 - Module: `src/agent_runner/contexts/gitpart.py`

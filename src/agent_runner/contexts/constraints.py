@@ -3,7 +3,8 @@
 The hub merges itself (ADR-1660) and applies every workgroup's merge criteria, separate duties and protected branches
 to its own merges, but it cannot read them: they live in the workgroup's `settings.workgroup` events, sealed with the
 workgroup key. A device assigned to the workgroup holds that key and reads the settings anyway
-(`operations.settings`): every `ROUND_S` (and once right after the daemon starts) it publishes the constraints of each
+(`operations.settings`): every other round of the pull-request outcomes (`contexts.tasks.loop`, ten minutes; and once
+right after the daemon starts) it publishes the constraints of each
 of its workgroups in the clear (`PUT /v1/device/workgroups/{wg}/merge-constraints`, `round`), so every existing
 workgroup is migrated without a person, and a change of the settings reaches the hub within a round also when the
 person's own client did not publish it.
@@ -32,7 +33,6 @@ from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/workgroups/{wg}/merge-constraints"
-ROUND_S = 600.0
 STORED = "SELECT wg_id::text, event_id::text, scope_seq FROM runner.workgroup_settings"
 STALE = "settings_stale"
 MISMATCH = "constraints_mismatch"

@@ -176,3 +176,26 @@ It amends sections 1 and 6; every other section stays as it is.
   An `action` that names one action without dotted children narrows the window through the second index, so such a page fills; the index `audit_org_target` of migration `20261218190123_audit_target` serves no read any more and is dropped; every combination holds 100 ms per request and statement (hub-call inventory M52).
 - The new routes and the filter exist only while the switch `merge_requests` is on.
 - Measured in `tests/platform/hub/merging/test_merge_managers_timing.py` (ADR-1191).
+
+## Amendment (2026-12-19): the hub keeps every workgroup's merge constraints (section 5, ADR-1316 D-7)
+
+The owner's order (ADR-1316 D-7): the hub keeps every existing merge constraint of a workgroup itself and applies it to its own merges; it never substitutes weaker criteria.
+It amends section 5; every other section stays as it is.
+
+- The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
+  A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082446_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
+  - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent by the web client and `agent-platform wg settings` right after every save;
+  - a device assigned to the workgroup: `PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step every ten minutes, which migrates every existing workgroup without a person (a workgroup without any settings event publishes `scope_seq` 0, the defaults).
+- The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082640_event_wg_settings`).
+  The same event again with the same constraints changes nothing; with other constraints it is `409 conflict` `constraints_mismatch`, and the first publication of the event stands until the next save.
+  Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number); `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq` and `current`.
+- With the switch `merge_criteria_hub` on, the assessment's seam `criteria` is `agent_hub.mergepolicy.constraints.KeptCriteria`, which refuses a request, never treating a missing fact as met:
+  - `merge_criteria` when the workgroup has no kept constraints or they mirror an older settings event than the newest the hub holds;
+  - `branch_protected` when the base matches a protected-branch pattern, as the device matches it or without case: the hub never merges a protected base;
+  - `merge_verdicts_unread` when the criteria ask for passed verdicts: the parameters and results of `review.verdict` are sealed for the hub and it keeps no verdict of its own, so it counts none;
+  - `facts_unread` when checks or approvals are asked for and the hub's kept facts are not fresh for exactly the pinned head, or its checks did not read in the build;
+  - `checks_not_green` when `checks_green` and the state of every check run and status of exactly the head (`hub.core_check`, the device's rule, the hub's own status left out) is not `success`, also for a head without any check;
+  - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
+- `separate_duties` holds for every merge the hub makes: the hub merges with its own merge App, no session merges (ADR-1433), and with passed verdicts asked for it counts none.
+- What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
+- Every route and statement holds 100 ms (ADR-1191, hub-call inventory M53, `tests/platform/hub/merging/test_merge_constraints_timing.py`).

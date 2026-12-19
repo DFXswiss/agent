@@ -222,9 +222,7 @@ def publish(
     caller's right was checked; the kept constraints."""
     if (scope_seq == 0) != (event_id is None):
         raise HubError("request_invalid", detail={"pointers": ["/event_id"]})
-    org = rights.wg_org(connection, wg)
-    if org is None:
-        raise HubError("not_found")
+    org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: the caller's right passed, none is deleted
     # one publication of a workgroup at a time, so the newest event and the kept row are read together
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1316))", (str(wg),))
     if newest(connection, wg) != (scope_seq, event_id):

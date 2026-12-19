@@ -1861,6 +1861,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: merge-freeze
 - Route: `GET /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
+- Route: `GET /v1/workgroups/{wg}/merge-constraints`
+  - Actions: wg-settings
+- Route: `PUT /v1/workgroups/{wg}/merge-constraints`
+  - Actions: wg-settings
 - Route: `POST /v1/orgs/{org}/merge-managers`
   - Actions: merge-managers
 - Route: `POST /v1/orgs/{org}/merge-managers/{manager}/end`

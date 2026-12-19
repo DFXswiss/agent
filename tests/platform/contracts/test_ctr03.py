@@ -155,6 +155,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1088",  # section 6: a device fetches the hub's orders to fix a conflict and reports their outcome
         "ADR-1137",  # section 6: the core repositories whose involvement rows name the pull request in the clear
         "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
+        "ADR-1660",  # amendment of 2026-12-19 (ADR-1316 D-7): a device publishes its workgroups' merge constraints
         "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
         "WORK-START",  # ADR-1452 amendment of 2026-12-17: a device polls the hub's central admission of a VM start
     )

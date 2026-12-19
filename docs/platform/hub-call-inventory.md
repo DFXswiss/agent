@@ -74,6 +74,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
+- Since #1751: the three routes of the merge constraints the hub keeps (`/v1/workgroups/{wg}/merge-constraints`, `/v1/device/workgroups/{wg}/merge-constraints`) and the statements of the executor's check hold as [M56](#m56).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1651,6 +1652,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The committed default (`CI_AUDIT_ROWS`, 2,000,000 rows, 8 cores): before up to 357.8 ms (the member's organization target), after at most 4.7 ms per statement without statistics, 4.3 analyzed, and 7.1 ms per call.
 - Measured: 2026-12-18 by #1709 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 8 cores and PostgreSQL 16.
 
+### M56
+
+- Calls: the routes of the merge constraints (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,200 over 100 ms.
+- `GET /v1/workgroups/{wg}/merge-constraints`: 3.2 / 3.0 / 2.4.
+- `PUT /v1/workgroups/{wg}/merge-constraints`: a new publication with its audit row 5.4 / 5.3 / 4.1; unchanged 4.8 / 4.2 / 3.0; refused `settings_stale` 4.7 / 4.4 / 3.5.
+- `PUT /v1/device/workgroups/{wg}/merge-constraints`: new 6.8 / 5.8 / 4.0; unchanged 3.8 / 3.4 / 2.6.
+- The executor's check (`agent_hub.mergepolicy.constraints`, a job, held to the same bound), 50 executions each: `NEWEST` 0.2 / 0.2 / 0.1 (through `event_wg_settings`, asserted by the plan), `KEPT` 0.6 / 0.8 / 0.1, `FACTS` 0.9 / 1.1 / 0.3.
+- Volume: 300,000 events of the measured workgroup's scope after its settings events, 20,000 settings events and kept constraints of other workgroups, 20,000 merge requests and 20,000 check runs (60 of the measured head).
+- Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores and PostgreSQL 16.
+
 ### M53
 
 - Calls of #1608 (the design DFX Work): `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, each without a filter, with `work_state` set to each of `merge`, `waiting`, `working`, `noagent` and `done`, and with `people=1`.
@@ -2109,6 +2120,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
 | POST | `/v1/device/work-start` | device | plain | violation [V23](#v23) |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
+| PUT | `/v1/device/workgroups/{wg}/merge-constraints` | device | plain | holds [M56](#m56) |
 | GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | holds [M21](#m21) |
 | GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/tasks` | device | plain | not measured |
@@ -2429,6 +2441,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M56](#m56) |
+| PUT | `/v1/workgroups/{wg}/merge-constraints` | browser | plain | holds [M56](#m56) |
 | GET | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-grants/{grant}/revoke` | browser | plain | violation [V22](#v22) |

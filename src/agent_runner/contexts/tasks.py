@@ -10,7 +10,7 @@ or a long back-fill never delays an export -
 - outcomes: what became of the pull requests of this device's tasks (`outcomes.round`, HOT-53), every
   `outcomes.ROUND_S`;
 - merge constraints: the merge constraints of this device's workgroups to the hub (`constraints.round`, ADR-1316
-  D-7), every `constraints.ROUND_S`.
+  D-7), every other `outcomes.ROUND_S`.
 
 A failing pass is logged and the next one runs after the poll interval. The task ends at once on a device that is
 not enrolled."""
@@ -58,7 +58,7 @@ async def loop(
     outcome_poll: float = outcomes.ROUND_S,
     *,
     assignments: constraints.Assignments | None = None,
-    constraint_poll: float = constraints.ROUND_S,
+    constraint_poll: float = 2 * outcomes.ROUND_S,
 ) -> None:
     ensure_private_dir(env.cache.root)
     worker = Checkpointer(env)

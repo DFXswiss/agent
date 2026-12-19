@@ -2331,6 +2331,25 @@
       "owner": "ADR-695"
     },
     {
+      "method": "PUT",
+      "path": "/v1/device/workgroups/{wg}/merge-constraints",
+      "name": "device-workgroup-merge-constraints-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-workgroup-merge-constraints-put.request.json",
+      "response": "api/device-workgroup-merge-constraints-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/fix-orders",
       "name": "device-fix-orders",
@@ -3722,6 +3741,44 @@
       "request_kind": "body",
       "request": "api/workgroup-merge-request-cancel-post.request.json",
       "response": "api/workgroup-merge-request-cancel-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-constraints",
+      "name": "workgroup-merge-constraints",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-constraints.request.json",
+      "response": "api/workgroup-merge-constraints.response.json",
+      "read_resource": "workgroup.merge_constraints",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/merge-constraints",
+      "name": "workgroup-merge-constraints-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-constraints-put.request.json",
+      "response": "api/workgroup-merge-constraints-put.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1660"

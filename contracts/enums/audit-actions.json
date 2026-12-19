@@ -1294,6 +1294,10 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.merge_constraints",
+      "group": "settings"
+    },
+    {
       "action": "workgroup.agent_default",
       "group": "settings"
     },
@@ -1339,6 +1343,10 @@
     },
     {
       "action": "read.org.merge_managers",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_constraints",
       "group": "read"
     },
     {
