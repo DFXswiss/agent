@@ -2,10 +2,10 @@
 
 A work start of kind `run` (a `test.run`, `agent_hub.capacity.starts`) is placed by itself: the hub judges every
 eligible device of the task's workgroup - the session's own device among them, never first because it is the
-session's - and takes the least loaded one that has room (ADR-1452's order). When that is another device, `place`
-records one **attempt** in `hub.run_placement` and the ticket's grant names that device: its RAM is booked there like
-every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no second grant meanwhile
-(`agent_hub.capacity.starts._offering`). The session does not move, and no other VM is touched.
+session's - and takes the least loaded one that has room (ADR-1452's order). On that device, the session's own as
+well as any other, `place` records one **attempt** in `hub.run_placement` and the ticket's grant names that device: its
+RAM is booked there like every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no second grant
+meanwhile (`agent_hub.capacity.starts._offering`). The session does not move, and no other VM is touched.
 
 **The life of an attempt** (each step one guarded `UPDATE`, so a repetition or a race changes nothing twice):
 
@@ -15,7 +15,10 @@ every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no seco
   device's reason) or a lease that ran out before the start (`lost`, `device_lost`) ends **only this attempt**: the
   ticket's grant goes back, and the next poll of the source places the start again with the refused device left out
   (`refused_targets`). The ticket keeps its place and its age, so a waiting or accepted run never holds a
-  reassignment back.
+  reassignment back. An attempt that stays `accepted` for `TRANSFER_WINDOW` without starting (its workspace did not
+  arrive) ends `lost` with the reason `transfer_timeout` the same way (`settle`); after `RUN_ATTEMPTS` attempts that
+  ended before their start the ticket ends (`failed_attempts`): the hub, never a device, decides how often a run is
+  tried (rule E-76).
 - `running`: the target asks to start the command once the whole workspace opened (`report` `started` with a fresh
   `start_token`). The hub answers `go: true` exactly once per attempt: to the first token, and again to the same token
   (an answer that was lost); every other token gets `go: false`. The ticket closes then - the VM runs and its device's
@@ -23,7 +26,8 @@ every grant (`agent_hub.capacity.room.booked_mib`), and the device holds no seco
   again: the command may have run, and a run never runs twice (the source fails the operation `vm_lost`, like a run
   whose VM went silent on its own device).
 - `ended` (`report` `ended` with the run's state), or `cancelled` by the source (`cancel`: its operation ended, its
-  session ended or its task closed).
+  session ended or its task closed). An ended attempt's result can be taken for `RESULT_KEEP`; after that the source's
+  poll answers the reason `result_expired` (`ended_outcome`), and the source ends the run `result_lost`.
 
 **One authorization per operation**: at most one live attempt of a test operation and at most one that ever started,
 whatever ticket carries it (`of_operation`, the `started` guard of `report`, and the unique indexes
@@ -58,6 +62,14 @@ Connection = Any
 REFUSAL_HOLD = timedelta(seconds=60)
 """How long a device that refused or lost a ticket's attempt is left out of that ticket's placement
 (`eligible_targets`): long enough for the next device to be asked first, never for good."""
+TRANSFER_WINDOW = timedelta(hours=1)
+"""How long an accepted attempt may wait for its whole workspace before the hub ends it `lost` (`transfer_timeout`)
+and places the run again: the longest one stream stays open (`agent_hub.runplace.stream.STREAM_SECONDS`)."""
+RUN_ATTEMPTS = 5
+"""How many attempts of one ticket may end before their start (refused, lost, not transferred in time) before the
+ticket ends with the reason `wait` (`agent_hub.capacity.starts._dispatch_run`)."""
+REASON_TRANSFER = "transfer_timeout"
+REASON_EXPIRED = "result_expired"
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -83,9 +95,11 @@ class Attempt:
     state: str
     expires_at: datetime
     start_token: str | None
+    accepted_at: datetime | None = None
 
 
-_COLUMNS = "id, work_start, operation_id, session_id, task_id, source, target, cpus, state, expires_at, start_token"
+_FIELDS = ("id", "work_start", "operation_id", "session_id", "task_id", "source", "target", "cpus", "state")
+_COLUMNS = ", ".join((*_FIELDS, "expires_at", "start_token", "accepted_at"))
 
 
 def _attempt(row: Iterable[Any]) -> Attempt:
@@ -100,22 +114,28 @@ def new_id() -> UUID:
 # -- the source's ticket ---------------------------------------------------------------------------------------------
 
 
+PARTICIPANT_SQL = "d.state = 'active' AND (d.kind = 'platform' OR (d.kind = 'org' AND d.owner_org = %s))"
+"""The devices that may take part in a placed run of an organization's task: active certified platform devices (their
+keys are in every runner's verified platform log) and active own devices of that organization (their keys are in its
+verified membership log, which every device of its workgroups holds) - each judged alike."""
+
+
 def eligible_targets(
-    connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime
+    connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime, *, org: UUID
 ) -> dict[str, str]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
-    on - the source among them, judged like every other (rule E-92: the same path on one device or two): active
-    certified platform devices (their keys are in every runner's verified platform log) that announced `run.placed`,
-    without an attempt of this ticket that ended `refused` or `lost` within `REFUSAL_HOLD` (a device that refused the
-    start is not asked for it again at once; after the hold it is judged like every other, so no refusal bars a device
-    for good). Empty while the source itself is no such device - its runner could neither seal to a target nor open a
-    result; the ticket then waits `ineligible` and confers no local permission. One statement."""
+    on - the source among them, judged like every other (rule E-92: the same path on one device or two): devices that
+    take part in placed runs of `org` (`PARTICIPANT_SQL`), of a known class, that announced `run.placed`, without an
+    attempt of this ticket that ended `refused` or `lost` within `REFUSAL_HOLD` (a device that refused the start is not
+    asked for it again at once; after the hold it is judged like every other, so no refusal bars a device for good).
+    Empty while the source itself is no such device - its runner could neither seal to a target nor open a result; the
+    ticket then waits `ineligible` and confers no local permission. One statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
         " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
-        " WHERE d.id = ANY(%s::uuid[]) AND d.state = 'active' AND d.kind = 'platform' AND %s = ANY(d.features)",
-        (work_start, now - REFUSAL_HOLD, wanted, RUN_PLACED),
+        f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)",
+        (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
         return {}
@@ -252,8 +272,9 @@ def place(
 
 
 def answer(attempt: Attempt) -> dict[str, Any]:
-    """The source's answer for a ticket whose start is placed on another device: the attempt, its target and its
-    state (`placed`, `accepted`, `running`). The source checks the target's keys in its own verified platform log."""
+    """The source's answer for a ticket whose start is placed (on any device, the session's own included): the
+    attempt, its target and its state (`placed`, `accepted`, `running`). The source checks the target's keys in its own
+    verified platform log."""
     return {
         "state": "placed",
         "placement_id": str(attempt.id),
@@ -269,9 +290,12 @@ def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt |
     """The ticket's live attempt as it stands at `now`: one whose lease ran out before its start ends `lost` and its
     grant goes back (None: place it again); one that ran out while running ends `lost` and the ticket closes (the
     command may have run: never again). Returns the attempt while it lives."""
-    if attempt.expires_at > now:
+    stuck = (
+        attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW
+    )
+    if attempt.expires_at > now and not stuck:
         return attempt
-    _end(connection, attempt.id, "lost", REASON_LOST, now=now)
+    _end(connection, attempt.id, "lost", REASON_TRANSFER if stuck else REASON_LOST, now=now)
     if attempt.state == "running":
         connection.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
@@ -318,25 +342,39 @@ def settle_started(connection: Connection, work_start: int, now: datetime) -> No
     )
 
 
-def ended_outcome(connection: Connection, work_start: int) -> dict[str, Any] | None:
+def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dict[str, Any] | None:
     """The newest attempt of the ticket once it ended while running (`lost` after its start, or `ended`): the source
-    then takes the result from the relay, or fails the run `vm_lost` (`lost`). None otherwise."""
+    then takes the result over the stream, or fails the run `vm_lost` (`lost`). An `ended` attempt whose result is
+    older than `RESULT_KEEP` answers the reason `result_expired`: the result stream is closed, and the source ends the
+    run `result_lost` (the hub decides it, rule E-76). None otherwise."""
     row = connection.execute(
-        "SELECT id, target, state, reason, outcome FROM hub.run_placement WHERE work_start = %s"
+        "SELECT id, target, state, reason, outcome, ended_at FROM hub.run_placement WHERE work_start = %s"
         " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",
         (work_start,),
     ).fetchone()
     if row is None:
         return None
+    expired = row[2] == "ended" and row[5] is not None and row[5] <= now - RESULT_KEEP
     return {
         "state": "placed",
         "placement_id": str(row[0]),
         "device_id": str(row[1]),
         "placement_state": row[2],
         "duplicate": False,
-        "reason": row[3],
+        "reason": REASON_EXPIRED if expired else row[3],
         "outcome": row[4],
     }
+
+
+def failed_attempts(connection: Connection, work_start: int) -> int:
+    """How many attempts of the ticket ended before their start (refused, lost or not transferred in time); at
+    `RUN_ATTEMPTS` the ticket ends (module docstring). One statement over the ticket's attempts."""
+    row = connection.execute(
+        "SELECT count(*) FROM hub.run_placement WHERE work_start = %s AND state IN ('refused', 'lost')"
+        " AND started_at IS NULL",
+        (work_start,),
+    ).fetchone()
+    return 0 if row is None else int(row[0])
 
 
 # -- the attempt's devices -------------------------------------------------------------------------------------------
@@ -425,13 +463,17 @@ def report(
 
 
 def _accepted(connection: Connection, found: Attempt, now: datetime, lease: datetime) -> dict[str, Any]:
+    """`placed` becomes `accepted`; a repeated `accepted` renews the lease. A `running` attempt is never accepted
+    again and its lease is not renewed: a target that lost its run (a restart of its daemon) answers it that way, and
+    the lease then ends the attempt `lost` (module docstring; the run is never started twice)."""
     if found.state == "placed":
         connection.execute(
             "UPDATE hub.run_placement SET state = 'accepted', accepted_at = %s, expires_at = %s WHERE id = %s",
             (now, lease, found.id),
         )
         return {"state": "accepted", "go": False}
-    _renew(connection, found.id, lease)
+    if found.state == "accepted":
+        _renew(connection, found.id, lease)
     return {"state": found.state, "go": False}
 
 

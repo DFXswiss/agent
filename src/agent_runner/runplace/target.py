@@ -8,7 +8,8 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    placed (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
    `refused` with its reason, and the hub gives the run to another device; the session's device and its VMs are not
    touched. Else `accepted`; from here a report every `REPORT_SECONDS` keeps the attempt's lease.
-2. **Workspace**: over the stream `workspace` in the role `target`: the order's signature is checked against the
+2. **Workspace**: over the stream `workspace` in the role `target` (on the daemon's device socket,
+   `agent_runner.runplace.stream`): the order's signature is checked against the
    source's key from this runner's verified platform log and the order opened with this device's key, every part opened
    in order and written to the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`), the whole
    checked against `bytes` and `sha256` (`seal.Assembler`); then `S`. An order or part that does not open or verify is
@@ -25,8 +26,11 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    recorded it) or `KEEP_SECONDS` passed; then the kept copy is deleted.
 
 After a restart of this daemon: a run that had not ended is not resumed - its VM goes with the work VM reconciliation,
-the hub's lease ends the attempt `lost`, and a started run is never started again; a kept result is reported `ended`
-again and offered until taken (`resume`), so a lost answer or acknowledgement never makes a command run twice.
+an attempt the hub still lists `running` is never taken up again (`follow`; the hub does not renew the lease of a
+running attempt on a repeated `accepted` either), so the hub's lease ends it `lost`, and a started run is never started
+again; a kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or acknowledgement
+never makes a command run twice. A report of `ended` the hub did not confirm (it was away) is sent again before every
+offer of the result (`_offer`).
 """
 
 from __future__ import annotations
@@ -74,7 +78,8 @@ class Target:
     scratch: Path
     log: Callable[[str], None]
     vault_context: Any = None
-    connect: stream.Connect = stream.websocket_connect
+    connect: stream.Connect | None = None
+    """Another way to open a phase's end (tests); the channel's own by default."""
     clock: Callable[[], float] = time.monotonic
     report_seconds: float = REPORT_SECONDS
     pause: float = 1.0
@@ -89,10 +94,17 @@ class Target:
 
     def follow(self, orders: Sequence[Mapping[str, Any]]) -> None:
         """Start a task for every attempt the hub newly lists, stop every one it no longer lists; the first pass of the
-        daemon also offers the results it kept before a restart (`resume`)."""
+        daemon also offers the results it kept before a restart (`resume`). An attempt listed `running` that this daemon
+        does not carry (it ran under this daemon before a restart) is never taken up again: the hub's lease ends it
+        `lost`, and the run never starts twice (module docstring, step 3)."""
         if self.resumed is None:
             self.resumed = asyncio.ensure_future(self.resume())
-        listed = {str(order["placement_id"]): order for order in orders if str(order["placement_id"]) not in self.kept}
+        listed = {
+            str(order["placement_id"]): order
+            for order in orders
+            if str(order["placement_id"]) not in self.kept
+            and (order.get("state") != "running" or str(order["placement_id"]) in self.tasks)
+        }
         for placement, task in list(self.tasks.items()):
             if task.done():
                 self.tasks.pop(placement)
@@ -164,7 +176,7 @@ class Target:
         deleted = False
         try:
             accepted = await self._report(placement, "accepted")
-            if accepted.get("state") not in ("accepted", "running"):
+            if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
                 return
             alive = asyncio.ensure_future(self._alive(placement))
             try:
@@ -195,8 +207,8 @@ class Target:
             sig = seal.sign_result(self.signing, fields, sealed)
             # kept before the hub hears of the end: a restart from here on offers it again and never runs anything
             await self._keep(order, sealed, sig, str(result["state"]))
-            await self._report(placement, "ended", outcome=str(result["state"]))
-            await self._offer(placement, sealed, sig)
+            ended = await self._report(placement, "ended", outcome=str(result["state"]))
+            await self._offer(placement, sealed, sig, outcome=str(result["state"]), confirmed=_confirmed(ended))
         finally:
             if not deleted:
                 await self.runs.workvms.delete(vm, reason="run_ended")
@@ -374,14 +386,26 @@ class Target:
             self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome, left))
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str, left: float) -> None:
-        await self._report(placement, "ended", outcome=outcome)
-        await self._offer(placement, sealed, sig, seconds=left)
+        ended = await self._report(placement, "ended", outcome=outcome)
+        await self._offer(placement, sealed, sig, seconds=left, outcome=outcome, confirmed=_confirmed(ended))
 
-    async def _offer(self, placement: str, sealed: bytes, sig: str, *, seconds: float = KEEP_SECONDS) -> None:
+    async def _offer(
+        self,
+        placement: str,
+        sealed: bytes,
+        sig: str,
+        *,
+        seconds: float = KEEP_SECONDS,
+        outcome: str,
+        confirmed: bool,
+    ) -> None:
         """Offer the sealed result over `result` until the source took it (module docstring, step 5); the kept copy
-        goes once taken or once the time passed."""
+        goes once taken or once the time passed. While the hub has not confirmed `ended` (it was away), the report is
+        sent again before each offer, so a hub that comes back learns the end and the source its result."""
         deadline = self.clock() + seconds
         while self.clock() < deadline:
+            if not confirmed:
+                confirmed = _confirmed(await self._report(placement, "ended", outcome=outcome))
             try:
                 async with stream.opened(self.client, placement, "result", "target", connect=self.connect) as sock:
                     await sock.send(stream.sealed_record(stream.RESULT, sealed, sig))
@@ -403,6 +427,11 @@ async def _watch(stops: dict[str, str], placement: str, active: Any, pause: floa
             active.cancel = "cancelled"
             return
         await asyncio.sleep(pause)
+
+
+def _confirmed(answer: Mapping[str, Any]) -> bool:
+    """The hub answered the report `ended` with a state it keeps (also an attempt it ended otherwise meanwhile)."""
+    return answer.get("state") in ("ended", "cancelled", "lost", "refused", "gone")
 
 
 def _reason(code: str) -> str:

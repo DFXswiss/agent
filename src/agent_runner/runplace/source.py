@@ -3,22 +3,26 @@
 The device decides nothing about the placement (rule E-76): it asks the hub with a work start of kind `run` and
 follows the answer. One path for every placement, also one on this device itself:
 
-1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run` and the operation,
-   every `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
+1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run`, the operation and
+   the command's resource declaration (`declared`: the hub places the run only on a class whose table holds it), every
+   `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
    `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
    out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
    order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
-   own verified platform log - never from the hub - and stream over `workspace` in the role `source`: the order, every
-   part in order, `D`; the target answers `S` once it holds the whole workspace and checked it. A broken stream is begun
-   again from the order while the attempt waits for it; nothing ran.
+   own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device
+   socket, `agent_runner.runplace.stream`): the order, every part in order, `D`; the target answers `S` once it holds
+   the whole workspace and checked it. A broken stream is begun again from the order while the attempt waits for it;
+   nothing ran. The hub, not this device, decides how long an attempt may wait for its workspace and how often a run is
+   tried (`agent_hub.runplace.store.TRANSFER_WINDOW`, `RUN_ATTEMPTS`, rule E-76).
 3. **Follow**: the attempt `running` means the target started the command once (`agent_hub.runplace.store`); the run
    waits for `ended`. An attempt that ends before its start (`refused`, `lost`) is placed again by the hub, and the
    next answer names the new attempt; one `lost` after its start ends the run `error` with `vm_lost` - it never runs
    twice.
 4. **Result** (`_result`): over `result` in the role `source`; the result's signature is checked against the target's
-   key from the verified platform log and it is opened with this device's own key, then `T` lets the target drop its
-   copy.
+   key from the verified logs and it is opened with this device's own key, then `T` lets the target drop its copy. A
+   result the hub answers `result_expired` (older than it keeps it open) ends the run `result_lost`; every other wait
+   follows the hub's states (its lease ends a silent target's attempt `lost`).
 
 The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
 reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
@@ -47,14 +51,10 @@ QUEUE_POLL = 2.0
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
 STORED_SECONDS = 120.0
-"""How long the source waits for the target's `S` after its last part."""
-TRANSFERS = 5
-"""How often one attempt's transfer is begun again before the source lets the attempt's lease decide."""
-RUN_MARGIN = 300.0
-"""Seconds an attempt may stay `running` past the run's time limit before the source ends the run (`vm_lost`); the
-target's own time limit and the hub's lease end it long before."""
-RESULT_WAIT = 300.0
-"""Seconds after the attempt ended within which the source must take the result, else `result_lost`."""
+"""How long the source waits for the target's `S` after its last part (one try of this device's own stream; the
+next poll begins it again while the hub keeps the attempt waiting)."""
+RESULT_EXPIRED = "result_expired"
+"""The hub's reason of an ended attempt whose result is no longer open (`agent_hub.runplace.store.REASON_EXPIRED`)."""
 WORK_START = "/v1/device/work-start"
 CANCEL = "/v1/device/run-placements/cancel"
 
@@ -82,6 +82,9 @@ class Order:
     timeout_seconds: int
     digest: str
     vault: list[Any] = field(default_factory=list)
+    declared: Mapping[str, Any] | None = None
+    """The command's resource declaration for the hub (`{cpus, memory_mib, disk_gib}`), None without one; it is no
+    part of the sealed order."""
 
 
 @dataclass
@@ -91,7 +94,7 @@ class Source:
     device: str
     post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
     client: Any
-    """The device's signed hub client for the stream (`signer`, `origin`)."""
+    """The daemon's channel on its device socket (`agent_runner.runplace.stream.Channel`)."""
     peer_keys: Callable[[str], Keys | None]
     kem: Any
     """This device's X25519 private key."""
@@ -100,7 +103,8 @@ class Source:
     log: Callable[[str], None]
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     clock: Callable[[], float] = time.monotonic
-    connect: stream.Connect = stream.websocket_connect
+    connect: stream.Connect | None = None
+    """Another way to open a phase's end (tests); the channel's own by default."""
     queue_seconds: float = 900.0
     poll: float = QUEUE_POLL
     follow_poll: float = FOLLOW_POLL
@@ -128,6 +132,7 @@ class Source:
             "cpus": order.cpus,
             "kind": "run",
             "operation_id": order.operation_id,
+            "declared": None if order.declared is None else dict(order.declared),
         }
         follow = _Follow()
         deadline = self.clock() + self.queue_seconds
@@ -158,7 +163,7 @@ class Source:
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
-    async def _step(  # noqa: PLR0911, PLR0912 - each state of the attempt answers apart
+    async def _step(  # noqa: PLR0911 - each state of the attempt answers apart
         self,
         run_id: str,
         order: Order,
@@ -168,11 +173,10 @@ class Source:
         follow: _Follow,
         record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
     ) -> dict[str, Any] | None:
-        """One answer `placed`: transfer, wait, or take the result; a result ends the run. Every wait is bounded: a
-        transfer begun `TRANSFERS` times without the target's `S` ends the run (`transfer_failed`, the attempt
-        cancelled), an attempt that stays `running` `RUN_MARGIN` past the run's time limit ends it (`vm_lost`), and a
-        result not taken within `RESULT_WAIT` after the attempt ended ends it (`result_lost`) - never a wait without an
-        end, never a second execution."""
+        """One answer `placed`: transfer, wait, or take the result; a result ends the run. The hub decides every wait
+        (rule E-76): an attempt whose workspace does not arrive in its window or whose target goes silent ends `lost`
+        and the run is placed again or ends (`vm_lost`), and a result older than the hub keeps it open is answered
+        `result_expired` (`result_lost`) - never a second execution."""
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
         if answer.get("duplicate"):
@@ -183,27 +187,16 @@ class Source:
             follow.known.add(placement)
             if self.placed is not None:
                 await self.placed(run_id, placement)
-        now = self.clock()
         if state == "accepted" and placement not in follow.transferred:
-            if follow.tries.get(placement, 0) >= TRANSFERS:
-                await self._cancel(answer, "operation_ended")
-                return _ended("error", "transfer_failed")
-            follow.tries[placement] = follow.tries.get(placement, 0) + 1
             if await self._transfer(order, exported, placement, target):
                 follow.transferred.add(placement)
             await self.sleep(self.poll)
             return None
-        if state == "running":
-            since = follow.running.setdefault(placement, now)
-            if now - since > order.timeout_seconds + RUN_MARGIN:
-                await self._cancel(answer, "operation_ended")
-                return _ended("error", "vm_lost")
         if state == "ended":
-            since = follow.ended.setdefault(placement, now)
             result = await self._result(order, placement, target, record)
             if result is not None:
                 return result
-            if now - since > RESULT_WAIT:
+            if answer.get("reason") == RESULT_EXPIRED:
                 self.log(f"runner.runplace result_lost placement_id={placement}")
                 return _ended("error", "result_lost")
             return None
@@ -268,7 +261,7 @@ class Source:
     async def _transfer(self, order: Order, exported: Path, placement: str, target: str) -> bool:
         """Stream the sealed order and workspace to the target (module docstring, step 2); True once it answered `S`."""
         keys = self.peer_keys(target)
-        if keys is None:
+        if keys is None:  # the hub's lease or transfer window ends the attempt; this device decides nothing
             self.log(f"runner.runplace target_unverified placement_id={placement} device_id={target}")
             return False
         size, sha = await bulkio.run(_measure, exported)
@@ -361,9 +354,6 @@ class _Follow:
 
     known: set[str] = field(default_factory=set)
     transferred: set[str] = field(default_factory=set)
-    tries: dict[str, int] = field(default_factory=dict)
-    running: dict[str, float] = field(default_factory=dict)
-    ended: dict[str, float] = field(default_factory=dict)
 
 
 def _measure(path: Path) -> tuple[int, str]:

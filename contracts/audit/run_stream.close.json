@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "$id": "https://agent.dfx.swiss/contracts/audit/run_stream.close.json",
   "title": "audit detail run_stream.close",
-  "description": "detail of audit rows with action run_stream.close: a placed run's stream ended (rule E-92, ADR-1776) - the phase, the reason (source_left, target_left, record_invalid, record_too_large, expired), how long it was open and how many sealed bytes passed in flight. Metadata only: the hub keeps no byte of what passed.",
+  "description": "detail of audit rows with action run_stream.close: a placed run's stream ended (rule E-92, ADR-1776) - the phase, the reason (source_left, target_left, flow: a fragment without the receiver's credit, expired), how long it was open and how many sealed bytes passed in flight. Metadata only: the hub keeps no byte of what passed.",
   "properties": {
     "phase": {
       "type": "string",
@@ -18,8 +18,7 @@
       "enum": [
         "source_left",
         "target_left",
-        "record_invalid",
-        "record_too_large",
+        "flow",
         "expired"
       ]
     },

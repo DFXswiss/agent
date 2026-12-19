@@ -133,6 +133,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
         spool_keep=int(context.config.log_max_mib) * MIB,
         placed=_placed_source,
+        served=_placed_served,
         cancel_placement=_placement_cancel(context),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
@@ -144,6 +145,13 @@ def _placed_source(context: Any) -> Any:
     from agent_runner.runplace.wiring import source_for  # noqa: PLC0415 - the placed runs import the work VMs
 
     return source_for(context)
+
+
+def _placed_served(context: Any) -> bool | None:
+    """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`)."""
+    from agent_runner.runplace.wiring import served  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return served(context)
 
 
 def _placement_cancel(context: Any) -> Any:

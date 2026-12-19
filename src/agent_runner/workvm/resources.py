@@ -976,10 +976,11 @@ def choose(
     cpus = max(need.cpus if need is not None else 0, requested or 0)
     # the size, and a declared RAM or disk, must be those of the table of the device's class (ADR-1085 D15):
     # `VmSizeInvalid` (12 cores only on M6, 16 only on M5); `vm_class` None: a placed run (rule E-92, ADR-1776), judged
-    # by the first class that offers the size - the hub places it only on a device whose class offers it
+    # by the classes whose table holds the whole declaration - the hub places it only on a device of such a class
+    # (`agent_hub.capacity.starts.run_classes`), never by this device's class
     vm_size.cpus(cpus, vm_class)
     if vm_class is None:
-        vm_class = next(name for name, found in vm_size.CLASSES.items() if cpus in found.cpus)
+        vm_class = _holding_class(need, cpus)
     if need is not None:
         vm_size.cpus(need.cpus, vm_class)
         if need.declared_memory_mib is not None:
@@ -998,6 +999,30 @@ def choose(
         )
     reason = DECLARED if need is not None and need.cpus == cpus else REQUESTED
     return Choice(cpus, reason, need, vm_size.memory_mib(cpus, vm_class))
+
+
+def _holding_class(need: Need | None, cpus: int) -> str:
+    """The first class that offers `cpus` and whose table holds the whole declaration (its cores, and its RAM and disk
+    where it names them). `vm_size.VmSizeInvalid` when none does: naming the RAM or disk no class holds, or - when each
+    is in some class's table but no one table holds them together - the declaration's disk."""
+    offering = [name for name, found in vm_size.CLASSES.items() if cpus in found.cpus]
+    if need is None:
+        return offering[0]
+    holding = [
+        name
+        for name in offering
+        if need.cpus in vm_size.CLASSES[name].cpus
+        and need.declared_memory_mib in (None, vm_size.memory_mib(need.cpus, name))
+        and need.disk_gib in (None, vm_size.disk_gib(need.cpus, name))
+    ]
+    if holding:
+        return holding[0]
+    vm_size.cpus(need.cpus, None)
+    if need.declared_memory_mib is not None:
+        vm_size.memory_of(need.cpus, need.declared_memory_mib, f"{need.declared_memory_mib}MiB", None)
+    if need.disk_gib is not None:
+        vm_size.disk_of(need.cpus, need.disk_gib, f"{need.disk_gib}GiB", None)
+    raise vm_size.VmSizeInvalid(vm_size.disk_not_following(f"{need.disk_gib}GiB"))
 
 
 def on_vm(need: Need | None, cpus: int, memory_mib: int) -> Choice:

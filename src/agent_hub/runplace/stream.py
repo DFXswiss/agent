@@ -1,59 +1,270 @@
-"""The stream of a placed run between its two devices (ADR-1776 section 4; rule E-67, rule E-92, ADR-631 option 3).
+"""The stream of a placed run between its two devices, over their device sockets (ADR-1776 section 4; rule E-67, rule
+E-92, ADR-1191).
 
-The hub only streams in flight: it never retains, buffers or queues a copy of a workspace - not in a table, a file, a
-log or its memory beyond the one record it is handing on. The two ends are WebSockets of the run's two devices, paired
-by `agent_hub.vnc.relay.Tunnels`, the hub's tunnel of VNC and terminal sessions (ADR-106, ADR-544): it holds one end
-until the other one joined (at most `PAIR_SECONDS`), then copies each binary record of one end to the other unchanged,
-awaiting the send of each record before it reads the next one - so the sender's speed follows the receiver's, and
-nothing piles up at the hub. A record is at most `RECORD_MAX` bytes (one sealed part of
-`agent_runner.runplace.seal`); a record that breaks the form ends the stream.
+No hub API call carries a transfer. The two ends are the devices' own sockets `GET /v1/device/ws` (03-api.md section
+6.2, an open call of ADR-1191 section 5 that this change does not make slower): each end sends text frames `run.*` on
+it, and the hub hands each frame of one end to the other as background work of the two sockets, never inside an HTTP
+request and without a statement per frame. The hub only streams in flight: it never retains, buffers or queues a copy
+of a workspace - not in a table, a file, a log or its memory beyond the frames a receiver granted.
 
-Two phases of each attempt, each its own pair (`pair_id`):
+**Frames** (device to hub; the hub forwards `run.data` and `run.credit` to the other end with the receiver's `role`,
+and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the device's side):
 
-- `workspace`: the source (the session's device) sends the signed, sealed order and then every sealed part of the
-  exported workspace, in order; the target (the device the run is placed on) checks and opens them
-  (`agent_runner.runplace.seal.Assembler`). A stream that breaks before the target holds the whole workspace is begun
-  again from the order: nothing ran, the command starts only after the hub recorded the start once
-  (`agent_hub.runplace.store.report`, `started`).
-- `result`: the target sends the signed result sealed to the source's device key; the source checks, opens and takes
-  it. The target keeps its own sealed copy until the source took it (`agent_runner.runplace.target`), so a broken
-  stream is paired again; the hub keeps nothing.
+- `run.open {placement, phase, role}`: the end joins the phase `workspace` or `result` of the attempt in the role it
+  names (`source` or `target`). The hub checks it once against the attempt's recorded row (`admitted`: the device holds
+  that role, the phase is open, the lease lives), in a worker thread, and refuses it with `run.closed {reason:
+  not_found}` otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`.
+  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`.
+- `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
+  most `WINDOW` fragments of credit; the hub counts it.
+- `run.data {placement, phase, role, data, more}`: one fragment of a record (`data` base64url, at most
+  `FRAGMENT_BYTES` raw bytes; `more` true while the record goes on). It costs the sender one credit: a fragment without
+  credit ends the transfer (`flow`), so a sender can never put more than the receiver granted into the hub, and a slow
+  or absent receiver only stops its own sender. The hub hands the frame to the receiver's socket at once (its data
+  queue, behind the socket's hints, `agent_hub.stream.ws.DeviceSocket.offer_data`) and keeps nothing else.
+- `run.close {placement, phase, role}`: the end leaves; the other end gets `run.closed {reason: source_left |
+  target_left}`. A device socket that ends closes every transfer it has an end in the same way.
 
-Every record is ciphertext the hub cannot open; the hub learns only the pairing, the time and the byte count (the audit
-rows `run_stream.connect` and `run_stream.close` with `{phase}` and `{reason, seconds, bytes}`).
+A transfer lasts at most `STREAM_SECONDS` (`run.closed {reason: expired}`); the hub, not a device, bounds it.
 
-The same path serves every placement, also one whose target is the session's own device: one device or two makes no
-difference (rule E-92).
+The same frames serve every placement, also one whose target is the session's own device: one socket then holds both
+roles, and the frames go back on it with the other role (rule E-92: one device or two makes no difference).
+
+Every record is ciphertext the hub cannot open, signed by the sending device's key (`agent_runner.runplace.seal`); the
+hub learns only the pairing, the time and the byte count (the audit rows `run_stream.connect {phase}` and
+`run_stream.close {phase, reason, seconds, bytes}`).
 """
 
 from __future__ import annotations
 
-import uuid
+import asyncio
+import json
+import re
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Protocol
 from uuid import UUID
 
-from agent_hub.vnc import relay
+from agent_hub.errors import HubError
+from agent_hub.runplace import store
 
 PHASES = ("workspace", "result")
-SOURCE, TARGET = relay.CLIENT, relay.DEVICE
-"""The source takes the tunnel's first side and the target the second; `Tunnels` knows them by those names."""
-PART_CT_BYTES = 12 + 1024 * 1024 + 16
-"""The largest sealed part (`agent_runner.runplace.seal.PART_CT_BYTES`)."""
-RECORD_MAX = 8 + PART_CT_BYTES
-"""The largest record: one sealed part and the frame header of `agent_runner.runplace.stream` (5 bytes), with room."""
+ROLES = ("source", "target")
+PEER = {"source": "target", "target": "source"}
+FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close"})
+FRAGMENT_BYTES = 40 * 1024
+"""The most raw bytes of one fragment: its base64url and the frame's fields stay under the device socket's own frame
+bound (`agent_hub.stream.ws.MAX_FRAME_BYTES`, 64 KiB), which this change leaves as it is."""
+WINDOW = 16
+"""The most fragments one end may hold of credit, so at most this many of one transfer's direction are on their way
+through the hub at a time (16 x 40 KiB)."""
 PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
 STREAM_SECONDS = 3600.0
-"""The longest one stream stays open (a workspace of the largest size at a modest rate; a broken stream is begun
+"""The longest one transfer stays open (a workspace of the largest size at a modest rate; a broken transfer is begun
 again, nothing ran)."""
-_NAMESPACE = UUID("0193b6a1-7e00-7000-8000-000000001776")
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_DATA = re.compile(rf"[A-Za-z0-9_-]{{0,{4 * FRAGMENT_BYTES // 3 + 4}}}")
 
 
-def pair_id(placement: UUID, phase: str) -> UUID:
-    """The tunnel key of one phase of one attempt."""
-    if phase not in PHASES:
-        raise ValueError("phase_invalid")
-    return uuid.uuid5(_NAMESPACE, f"{placement}:{phase}")
+class Sink(Protocol):
+    """The part of a device socket the stream writes to (`agent_hub.stream.ws.DeviceSocket`)."""
+
+    device_id: UUID
+
+    def offer_data(self, text: str) -> bool: ...
 
 
-TUNNELS = relay.Tunnels(pair_seconds=PAIR_SECONDS, record_max=RECORD_MAX)
-"""The hub process's tunnels of placed runs (apart from the VNC and terminal tunnels)."""
+Admit = Callable[[UUID, UUID, str, str], Awaitable[bool]]
+"""`admit(device, placement, phase, role)`: whether the end may join (`admitted`, in a worker thread)."""
+Audit = Callable[[str, UUID, UUID, Mapping[str, int | str]], Awaitable[None]]
+"""`audit(action, device, placement, detail)`: one audit row (`run_stream.connect`, `run_stream.close`)."""
+
+
+class FrameInvalid(ValueError):
+    """A `run.*` frame that breaks the form: the socket is closed like for any invalid frame."""
+
+
+def parse(frame: Mapping[str, Any]) -> tuple[str, UUID, str, str]:
+    """`(type, placement, phase, role)` of a device's `run.*` frame, its other fields checked (`FrameInvalid`)."""
+    if not isinstance(frame, Mapping):
+        raise FrameInvalid("frame")
+    kind = frame.get("type")
+    keys = {"type", "placement", "phase", "role"}
+    if kind == "run.data":
+        keys |= {"data", "more"}
+    elif kind == "run.credit":
+        keys |= {"n"}
+    elif kind not in FRAME_TYPES:
+        raise FrameInvalid("type")
+    if set(frame) != keys:
+        raise FrameInvalid("keys")
+    placement, phase, role = frame["placement"], frame["phase"], frame["role"]
+    if not isinstance(placement, str) or not _UUID.fullmatch(placement) or phase not in PHASES or role not in ROLES:
+        raise FrameInvalid("fields")
+    if kind == "run.data" and (
+        not isinstance(frame["data"], str) or not _DATA.fullmatch(frame["data"]) or not isinstance(frame["more"], bool)
+    ):
+        raise FrameInvalid("data")
+    if kind == "run.credit" and (
+        not isinstance(frame["n"], int) or isinstance(frame["n"], bool) or not 1 <= frame["n"] <= WINDOW
+    ):
+        raise FrameInvalid("credit")
+    return str(kind), UUID(placement), str(phase), str(role)
+
+
+def text(kind: str, placement: UUID, phase: str, role: str, **extra: Any) -> str:
+    return json.dumps(
+        {"type": kind, "placement": str(placement), "phase": phase, "role": role, **extra}, separators=(",", ":")
+    )
+
+
+@dataclass(eq=False)
+class End:
+    sink: Sink
+    role: str
+    credit: int = 0
+    """Fragments this end may still send (granted by the other end, at most `WINDOW`)."""
+
+
+@dataclass(eq=False)
+class Transfer:
+    placement: UUID
+    phase: str
+    started: float
+    ends: dict[str, End] = field(default_factory=dict)
+    paired: bool = False
+    bytes: int = 0
+    timer: asyncio.TimerHandle | None = None
+
+
+class Channels:
+    """The transfers of this hub process (the hub runs as one process, `docs/platform/runbooks/hub-operation.md`, like
+    the tunnels of `agent_hub.vnc.relay`). Every method runs on the event loop and returns at once: it hands frames to
+    socket queues and never waits for a peer; only `run.open` waits for its one check in a worker thread."""
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
+        self.transfers: dict[tuple[UUID, str], Transfer] = {}
+
+    async def frame(self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit) -> None:
+        """Handle one `run.*` frame of `sink`'s device (`FrameInvalid` for a frame that breaks the form)."""
+        kind, placement, phase, role = parse(frame)
+        if kind == "run.open":
+            await self._open(sink, placement, phase, role, admit=admit, audit=audit)
+            return
+        found = self.transfers.get((placement, phase))
+        end = None if found is None else found.ends.get(role)
+        if found is None or end is None or end.sink is not sink:
+            return  # a frame of an end that left (a race with its close): nothing to hand on
+        if kind == "run.close":
+            await self._close(found, f"{role}_left", audit=audit)
+            return
+        peer = found.ends.get(PEER[role])
+        if not found.paired or peer is None:
+            await self._close(found, "flow", audit=audit)
+            return
+        if kind == "run.credit":
+            peer.credit = min(peer.credit + int(frame["n"]), WINDOW)
+            forwarded = text("run.credit", placement, phase, PEER[role], n=int(frame["n"]))
+        else:
+            if end.credit < 1:
+                await self._close(found, "flow", audit=audit)
+                return
+            end.credit -= 1
+            found.bytes += len(frame["data"]) * 3 // 4
+            forwarded = text("run.data", placement, phase, PEER[role], data=frame["data"], more=frame["more"])
+        if not peer.sink.offer_data(forwarded):
+            await self._close(found, f"{PEER[role]}_left", audit=audit)
+
+    async def _open(self, sink: Sink, placement: UUID, phase: str, role: str, *, admit: Admit, audit: Audit) -> None:
+        key = (placement, phase)
+        found = self.transfers.get(key)
+        if found is not None and role in found.ends:
+            sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
+            return
+        if not await admit(sink.device_id, placement, phase, role):
+            sink.offer_data(text("run.closed", placement, phase, role, reason="not_found"))
+            return
+        found = self.transfers.get(key)  # the check ran in a thread: another end may have joined meanwhile
+        if found is None:
+            found = self.transfers[key] = Transfer(placement, phase, self.clock())
+            found.timer = asyncio.get_running_loop().call_later(
+                PAIR_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "unpaired", audit))
+            )
+        elif role in found.ends:
+            sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
+            return
+        found.ends[role] = End(sink, role)
+        if len(found.ends) < 2:
+            return
+        found.paired = True
+        if found.timer is not None:
+            found.timer.cancel()
+        found.timer = asyncio.get_running_loop().call_later(
+            STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
+        )
+        for item in found.ends.values():
+            item.sink.offer_data(text("run.paired", placement, phase, item.role))
+        await audit("run_stream.connect", sink.device_id, placement, {"phase": phase})
+
+    async def _expire(self, found: Transfer, reason: str, audit: Audit) -> None:
+        if self.transfers.get((found.placement, found.phase)) is found:
+            await self._close(found, reason, audit=audit)
+
+    async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
+        if self.transfers.pop((found.placement, found.phase), None) is not found:
+            return
+        if found.timer is not None:
+            found.timer.cancel()
+        for item in found.ends.values():
+            item.sink.offer_data(text("run.closed", found.placement, found.phase, item.role, reason=reason))
+        if found.paired:
+            device = next(iter(found.ends.values())).sink.device_id
+            await audit(
+                "run_stream.close",
+                device,
+                found.placement,
+                {
+                    "phase": found.phase,
+                    "reason": reason,
+                    "seconds": int(self.clock() - found.started),
+                    "bytes": found.bytes,
+                },
+            )
+
+    async def left(self, sink: Sink, *, audit: Audit) -> None:
+        """`sink`'s socket ended: every transfer it has an end in closes (the other end gets `<role>_left`)."""
+        for found in [item for item in self.transfers.values() if any(end.sink is sink for end in item.ends.values())]:
+            role = next(end.role for end in found.ends.values() if end.sink is sink)
+            await self._close(found, f"{role}_left", audit=audit)
+
+
+CHANNELS = Channels()
+"""The hub process's transfers of placed runs."""
+
+
+def admitted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> store.Attempt:
+    """The attempt an end may join, judged only from the authenticated device, the role its frame names and the
+    attempt's recorded row - never from the pairing state or the order of the ends (rule E-92: a placement on the
+    session's own device is judged exactly like one on two devices). `not_found` unless: the device is the attempt's
+    recorded `source` (role `source`) or `target` (role `target`) - one device that is both may join as either, each
+    role once (`Channels` refuses a second end of a role); the phase is open - the workspace while the attempt is placed
+    or accepted, the result while it runs or within `store.RESULT_KEEP` after it ended after its start; and a live
+    attempt's lease has not run out. One or two statements over the primary key."""
+    if role not in ROLES or phase not in PHASES:
+        raise HubError("not_found")
+    found = store.of_target_or_source(connection, device, placement)
+    if (found.source if role == "source" else found.target) != device:
+        raise HubError("not_found")
+    if found.state in store.LIVE and found.expires_at <= now:
+        raise HubError("not_found")
+    if phase == "workspace" and found.state not in ("placed", "accepted"):
+        raise HubError("not_found")
+    if phase == "result" and not (
+        found.state == "running" or (found.state == "ended" and store.ended_within(connection, found.id, now))
+    ):
+        raise HubError("not_found")
+    return found

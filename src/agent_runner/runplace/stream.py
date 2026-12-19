@@ -1,8 +1,10 @@
 """The runner's end of a placed run's stream (ADR-1776 section 4; the hub's side: `agent_hub.runplace.stream`).
 
-Each end opens `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` signed like every device WebSocket,
-naming its role explicitly (`source` or `target`), waits for the hub's `{"type":"paired"}` and then exchanges binary
-records the hub hands on unchanged and keeps nowhere. A record is one kind byte and its body:
+No HTTP call and no socket of its own carries a transfer: the frames `run.*` travel on the daemon's device socket
+`GET /v1/device/ws` (`agent_runner.sync.ws`), and the hub hands each frame of one end to the other end's socket. The
+daemon's `Channel` is attached to the current socket (`attach`, `detach`) and gets every `run.*` frame from it before
+the hints (`deliver`). An end of a phase (`Channel.connect`) names its role explicitly (`source` or `target`), waits
+for `run.paired` and then exchanges records. A record is one kind byte and its body:
 
 - `O` the order: canonical JSON `{"sealed", "sig"}` (`seal.seal_order`, `seal.sign_order`), source to target;
 - `P` a part: the index (4 bytes, big endian) and the sealed part (`seal.seal_part`), source to target, in order;
@@ -11,7 +13,12 @@ records the hub hands on unchanged and keeps nowhere. A record is one kind byte 
 - `R` the result: canonical JSON `{"sealed", "sig"}` (`seal.seal_result`, `seal.sign_result`), target to source;
 - `T` the source took the result (the target may drop its sealed copy).
 
-The socket's messages are at most `RECORD_MAX` bytes (one sealed part with its header): the hub refuses a larger one.
+**Fragments and flow control.** A record travels as fragments of at most `FRAGMENT_BYTES` (`run.data`, base64url,
+`more` while it goes on), so every frame stays under the device socket's frame bound; the receiving end puts them
+together again up to `RECORD_MAX`. Every fragment costs one credit the receiving end granted (`run.credit`): an end
+grants `WINDOW` when the phase is paired and one more for each fragment it took, as long as fewer than `HELD_RECORDS`
+whole records wait for its reader - beyond, it grants again only when its reader takes one. A sender without credit
+waits, so a slow receiver slows only its own sender, and neither the hub nor the receiver holds more than that.
 """
 
 from __future__ import annotations
@@ -19,21 +26,26 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Any, Protocol
 
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_runner.runplace import seal
 
-PATH = "/v1/device/run-placements/{placement}/stream/{phase}/{role}"
-PAIRED = '{"type":"paired"}'
 ORDER, PART, DONE, STORED, REFUSED, RESULT, TAKEN = b"O", b"P", b"D", b"S", b"X", b"R", b"T"
 _INDEX = struct.Struct(">I")
 RECORD_MAX = 1 + _INDEX.size + seal.PART_CT_BYTES
-"""The largest record (a part); the hub's bound is `agent_hub.runplace.stream.RECORD_MAX`."""
-OPEN_TIMEOUT_S = 10.0
+"""The largest record (a part): a record whose fragments add up to more breaks the stream."""
+FRAGMENT_BYTES = 40 * 1024
+"""The most raw bytes of one fragment (the hub's `agent_hub.runplace.stream.FRAGMENT_BYTES`)."""
+WINDOW = 16
+"""The most fragments one end grants the other at a time (the hub's `agent_hub.runplace.stream.WINDOW`)."""
+HELD_RECORDS = 2
+"""Whole records that may wait for the reader before the end stops granting credit."""
 PAIR_SECONDS = 60.0
+"""How long an end waits for its pairing (the hub's own bound is the same, `agent_hub.runplace.stream.PAIR_SECONDS`)."""
 
 
 class StreamBroken(Exception):
@@ -46,26 +58,186 @@ class Socket(Protocol):
     async def recv(self) -> bytes | str: ...
 
 
-Connect = Callable[[str, Mapping[str, str]], AbstractAsyncContextManager[Socket]]
+Connect = Callable[[str, str, str], AbstractAsyncContextManager[Socket]]
+"""`connect(placement, phase, role)`: the phase's end, paired (`Channel.connect`)."""
 
 
-def websocket_connect(url: str, headers: Mapping[str, str]) -> AbstractAsyncContextManager[Socket]:
-    """The stream's socket: no redirects, no proxy, no compression, messages of at most `RECORD_MAX` bytes (the device
-    WebSocket's own bound, 64 KiB, is smaller than one sealed part)."""
-    from agent_runner.sync.ws import _NoRedirect  # noqa: PLC0415 - the socket class of the device WebSocket
+class End:
+    """One end of a phase on this device: the records it received and the credit it holds."""
 
-    return _NoRedirect(
-        url,
-        additional_headers=dict(headers),
-        open_timeout=OPEN_TIMEOUT_S,
-        max_size=RECORD_MAX,
-        compression=None,
-        proxy=None,
-    )
+    def __init__(self, channel: Channel, placement: str, phase: str, role: str) -> None:
+        self.channel, self.placement, self.phase, self.role = channel, placement, phase, role
+        self.paired = asyncio.Event()
+        self.changed = asyncio.Event()
+        self.broken: str | None = None
+        self.records: deque[bytes] = deque()
+        self.partial = bytearray()
+        self.credit = 0
+        self.owed = 0
+        """Fragments taken whose credit is not granted back yet (`HELD_RECORDS`)."""
+
+    def _frame(self, kind: str, **extra: Any) -> dict[str, Any]:
+        return {"type": kind, "placement": self.placement, "phase": self.phase, "role": self.role, **extra}
+
+    def take(self, frame: Mapping[str, Any]) -> None:
+        """A frame of the hub for this end (event loop, never waits)."""
+        kind = frame.get("type")
+        if kind == "run.paired":
+            self.paired.set()
+        elif kind == "run.closed":
+            self.fail(str(frame.get("reason") or "closed"))
+        elif kind == "run.credit":
+            amount = frame.get("n")
+            if isinstance(amount, int) and not isinstance(amount, bool) and 0 < amount <= WINDOW:
+                self.credit = min(self.credit + amount, WINDOW)
+        elif kind == "run.data":
+            self._fragment(frame)
+        self.changed.set()
+
+    def _fragment(self, frame: Mapping[str, Any]) -> None:
+        try:
+            piece = b64u_decode(str(frame.get("data")))
+        except Exception:
+            self.fail("record_invalid")
+            return
+        if len(piece) > FRAGMENT_BYTES or len(self.partial) + len(piece) > RECORD_MAX:
+            self.fail("record_too_large")
+            return
+        self.partial += piece
+        self.owed += 1
+        if frame.get("more") is not True:
+            self.records.append(bytes(self.partial))
+            self.partial = bytearray()
+        if len(self.records) < HELD_RECORDS:
+            self._grant()
+
+    def _grant(self) -> None:
+        if self.owed and self.broken is None:
+            amount, self.owed = self.owed, 0
+            self.channel.post(self._frame("run.credit", n=amount))
+
+    def fail(self, reason: str) -> None:
+        if self.broken is None:
+            self.broken = reason
+        self.paired.set()
+        self.changed.set()
+
+    async def _wait(self) -> None:
+        self.changed.clear()
+        await self.changed.wait()
+
+    async def recv(self) -> bytes:
+        while not self.records:
+            if self.broken is not None:
+                raise StreamBroken(self.broken)
+            await self._wait()
+        record = self.records.popleft()
+        if len(self.records) < HELD_RECORDS:
+            self._grant()
+        return record
+
+    async def send(self, message: bytes | str) -> None:
+        data = message.encode() if isinstance(message, str) else message
+        pieces = [data[start : start + FRAGMENT_BYTES] for start in range(0, len(data), FRAGMENT_BYTES)] or [b""]
+        for index, piece in enumerate(pieces):
+            while self.credit < 1:
+                if self.broken is not None:
+                    raise StreamBroken(self.broken)
+                await self._wait()
+            if self.broken is not None:
+                raise StreamBroken(self.broken)
+            self.credit -= 1
+            await self.channel.emit(self._frame("run.data", data=b64u_encode(piece), more=index < len(pieces) - 1))
+
+
+class Channel:
+    """The placed runs' streams of this daemon over its device socket (module docstring)."""
+
+    def __init__(self) -> None:
+        self._send: Callable[[str], Awaitable[None]] | None = None
+        self.ends: dict[tuple[str, str, str], End] = {}
+        self._posted: set[asyncio.Task[None]] = set()
+
+    def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
+        """A device socket is open: frames go out on it."""
+        self._send = send
+
+    def detach(self) -> None:
+        """The device socket ended: every open end breaks (the caller begins its phase again)."""
+        self._send = None
+        for end in list(self.ends.values()):
+            end.fail("socket_closed")
+
+    def deliver(self, frame: Mapping[str, Any]) -> None:
+        """A `run.*` frame of the hub (`agent_runner.sync.ws`); a frame for no open end is dropped."""
+        end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
+        if end is not None:
+            end.take(frame)
+
+    async def emit(self, frame: Mapping[str, Any]) -> None:
+        send = self._send
+        if send is None:
+            raise StreamBroken("socket_closed")
+        try:
+            await send(json.dumps(frame, separators=(",", ":")))
+        except Exception as error:
+            raise StreamBroken(type(error).__name__) from None
+
+    def post(self, frame: Mapping[str, Any]) -> None:
+        """Send a small frame (a credit) without waiting for it; a failure breaks nothing here (the socket's end
+        does)."""
+
+        async def send() -> None:
+            with suppress(StreamBroken):
+                await self.emit(frame)
+
+        task = asyncio.ensure_future(send())
+        self._posted.add(task)
+        task.add_done_callback(self._posted.discard)
+
+    @asynccontextmanager
+    async def connect(self, placement: str, phase: str, role: str) -> AsyncIterator[Socket]:
+        """The phase's end in `role`, paired: `StreamBroken` when the hub refuses it, the other end does not join
+        within `PAIR_SECONDS` or the socket is not open."""
+        key = (placement, phase, role)
+        if key in self.ends:
+            raise StreamBroken("busy")
+        end = self.ends[key] = End(self, placement, phase, role)
+        try:
+            await self.emit(end._frame("run.open"))
+            try:
+                await asyncio.wait_for(end.paired.wait(), PAIR_SECONDS)
+            except TimeoutError:
+                raise StreamBroken("unpaired") from None
+            if end.broken is not None:
+                raise StreamBroken(end.broken)
+            end.owed = WINDOW
+            end._grant()
+            yield end
+        finally:
+            self.ends.pop(key, None)
+            if end.broken is None:
+                with suppress(StreamBroken):
+                    await self.emit(end._frame("run.close"))
+
+
+RUN_FRAME = '{"type":"run.'
+"""The start of every frame of a placed run's stream (written compactly, type first, on both sides)."""
+CHANNEL_ATTRIBUTE = "_runplace_channel"
+
+
+def channel_for(context: Any) -> Channel:
+    """The daemon's channel (built on first use; `agent_runner.sync.ws` attaches it to every device socket)."""
+    found = getattr(context, CHANNEL_ATTRIBUTE, None)
+    if isinstance(found, Channel):
+        return found
+    made = Channel()
+    setattr(context, CHANNEL_ATTRIBUTE, made)
+    return made
 
 
 class Guarded:
-    """The stream's socket whose transport failures are `StreamBroken` (a closed connection, a silent peer): the caller
+    """The stream's end whose transport failures are `StreamBroken` (a closed socket, a silent peer): the caller
     begins the phase again; nothing else it raises is touched."""
 
     def __init__(self, raw: Socket) -> None:
@@ -74,52 +246,39 @@ class Guarded:
     async def send(self, message: bytes | str) -> None:
         try:
             await self.raw.send(message)
+        except StreamBroken:
+            raise
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
 
     async def recv(self) -> bytes | str:
         try:
             return await self.raw.recv()
+        except StreamBroken:
+            raise
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
 
 
 @asynccontextmanager
 async def opened(
-    client: Any, placement: str, phase: str, role: str, *, connect: Connect = websocket_connect
+    client: Any, placement: str, phase: str, role: str, *, connect: Connect | None = None
 ) -> AsyncIterator[Socket]:
-    """The phase's stream in `role`, paired (`StreamBroken` when the other end does not join within `PAIR_SECONDS`,
-    the hub refuses the end, or the socket cannot be opened), as a `Guarded` socket. `client` is the device's signed
-    hub client (`signer`, `origin.ws_base_url`). Only the opening and the pairing are judged here: an error of the
-    caller's own work inside the block passes unchanged."""
-    path = PATH.format(placement=placement, phase=phase, role=role)
-    headers = client.signer.sign("GET", path, b"").headers
+    """The phase's stream in `role`, paired, as a `Guarded` end (`StreamBroken` when it cannot be opened or paired).
+    `client` is the daemon's `Channel` (its `connect` unless one is given). Only the opening and the pairing are judged
+    here: an error of the caller's own work inside the block passes unchanged."""
+    manager = (connect or client.connect)(placement, phase, role)
     try:
-        manager = connect(client.origin.ws_base_url + path, headers)
         socket = await manager.__aenter__()
+    except StreamBroken:
+        raise
     except Exception as error:
         raise StreamBroken(type(error).__name__) from None
     try:
-        guarded = Guarded(socket)
-        first = await asyncio.wait_for(guarded.recv(), PAIR_SECONDS)
-    except (StreamBroken, TimeoutError):
-        await _close(manager)
-        raise StreamBroken("unpaired") from None
-    except BaseException:
-        await _close(manager)
-        raise
-    if first != PAIRED:
-        await _close(manager)
-        raise StreamBroken("unpaired")
-    try:
-        yield guarded
+        yield Guarded(socket)
     finally:
-        await _close(manager)
-
-
-async def _close(manager: AbstractAsyncContextManager[Socket]) -> None:
-    with suppress(Exception):
-        await manager.__aexit__(None, None, None)
+        with suppress(Exception):
+            await manager.__aexit__(None, None, None)
 
 
 def sealed_record(kind: bytes, sealed: bytes, sig: str) -> bytes:
@@ -131,11 +290,11 @@ def part_record(index: int, sealed: bytes) -> bytes:
 
 
 async def receive(socket: Socket, timeout: float | None = None) -> tuple[bytes, bytes]:
-    """The next record as `(kind, body)` (`StreamBroken` for a text message, an empty one or the socket's end)."""
+    """The next record as `(kind, body)` (`StreamBroken` for a text message, an empty one or the stream's end)."""
     try:
         message = await (socket.recv() if timeout is None else asyncio.wait_for(socket.recv(), timeout))
-    except Exception as error:  # a silent peer (`TimeoutError`) or the socket's end; a cancel passes
-        raise StreamBroken(type(error).__name__) from None
+    except Exception as error:  # a silent peer (`TimeoutError`) or the stream's end; a cancel passes
+        raise StreamBroken(str(error) if isinstance(error, StreamBroken) else type(error).__name__) from None
     if not isinstance(message, bytes) or not message:
         raise StreamBroken("record_invalid")
     return message[:1], message[1:]

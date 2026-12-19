@@ -4733,7 +4733,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["source_left", "target_left", "record_invalid", "record_too_large", "expired"],
+                    "enum": ["source_left", "target_left", "flow", "expired"],
                 }
             ],
             "seconds": [{"type": "integer", "minimum": 0}],

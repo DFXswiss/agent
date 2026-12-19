@@ -41,6 +41,7 @@ import psycopg
 from fastapi import FastAPI
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
@@ -50,6 +51,7 @@ from agent_hub.events.notify import Appended
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
@@ -531,6 +533,39 @@ class StreamService:
         self._connected[device_id] = now
         return now
 
+    async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        """Whether an end may join a placed run's stream (`agent_hub.runplace.stream.admitted`), checked in a worker
+        thread with the statements of a short call."""
+        try:
+            await asyncio.to_thread(
+                self._transaction,
+                runstream.admitted,
+                device,
+                placement,
+                phase=phase,
+                role=role,
+                now=self.context.clock(),
+            )
+        except HubError:
+            return False
+        return True
+
+    async def _audit_run_stream(self, action: str, device: UUID, placement: UUID, detail: Any) -> None:
+        """One audit row of a placed run's stream (`run_stream.connect`, `run_stream.close`), written in a worker
+        thread; the device is the actor and the attempt the target."""
+        entry = AuditRow(
+            at=self.context.clock(),
+            actor_kind="device",
+            actor_id=device,
+            action=action,
+            result="ok",
+            device_id=device,
+            target_kind="run_placement",
+            target_id=str(placement),
+            detail=dict(detail),
+        )
+        await asyncio.to_thread(self._transaction, append_audit, entry)
+
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
         async def on_heartbeat(capacity: dict[str, Any]) -> bool:
             result = await asyncio.to_thread(
@@ -546,9 +581,15 @@ class StreamService:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
 
+        async def on_frame(frame: Any) -> None:
+            await runstream.CHANNELS.frame(socket, frame, admit=self._admit_run_end, audit=self._audit_run_stream)
+
         sender = asyncio.create_task(socket.send_loop())
-        receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat))
-        done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+        receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame))
+        try:
+            done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(sender), FLUSH_SECONDS)

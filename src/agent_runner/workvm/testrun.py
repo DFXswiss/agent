@@ -326,6 +326,9 @@ class TestRuns:
     cancel_placement: Callable[[str], Awaitable[None]] | None = None
     """Tells the hub to end an attempt of a run that ended in a restart (`reconcile`); None without placed runs."""
     placed: Callable[[Any], Any] | None = None
+    served: Callable[[Any], bool | None] | None = None
+    """Whether the hub's newest desired state places this device's test runs (`agent_runner.runplace.wiring.served`);
+    None: not asked (the placed path wherever `placed` builds a side)."""
     """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
     runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
 
@@ -402,12 +405,18 @@ class TestRuns:
         return result
 
     def _source(self, ctx: OperationContext) -> Any:
-        """The session's side of a placed run, None where this runner does not take part (`placed` None: the built
-        path). Where it takes part and the side cannot be built now (no hub client, not enrolled, no identity), the run
-        fails retryable and nothing starts locally: there is no local fallback (rule E-92)."""
+        """The session's side of a placed run, None for the built path: where this runner does not take part (`placed`
+        None), or where the hub's newest desired state says it places none of this device's runs (`served` False: a hub
+        without placed runs, which sends no `run_placements`, `agent_runner.runplace.reconcile`). Where the hub places
+        them, or its word is not known yet since the daemon started, and the side cannot be built now (no desired state
+        yet, no hub client, not enrolled, no identity), the run fails retryable and nothing starts locally: there is no
+        local fallback (rule E-92)."""
         if self.placed is None:
             return None
-        source = self.placed(ctx.context)
+        word = None if self.served is None else self.served(ctx.context)
+        if word is False:
+            return None
+        source = self.placed(ctx.context) if word is not None or self.served is None else None
         if source is None:
             raise OperationFailed(
                 "workvm_unavailable",
@@ -523,6 +532,7 @@ class TestRuns:
             timeout_seconds=run.timeout,
             digest=digest,
             vault=list(params.get("vault") or []),
+            declared=_declared(choice),
         )
         recorded: list[str] = []
 
@@ -1116,6 +1126,15 @@ def _final(outcome: Outcome, piece: jobs.Piece) -> None:
         outcome.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
     else:
         outcome.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
+
+
+def _declared(choice: Choice) -> dict[str, Any] | None:
+    """The command's resource declaration as the hub places a run by it (`agent_hub.capacity.starts.run_classes`):
+    its cores, and its RAM and disk where it names them; None without a declaration."""
+    need = choice.need
+    if need is None:
+        return None
+    return {"cpus": need.cpus, "memory_mib": need.declared_memory_mib, "disk_gib": need.disk_gib}
 
 
 def _result_reason(reason: str | None) -> str | None:
