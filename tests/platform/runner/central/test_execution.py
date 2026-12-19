@@ -239,9 +239,10 @@ def test_an_upward_transfer_ends_until_the_archive_channel_exists(store_dsn: str
             header = handover.transfer_header(direction="up", kind=kind, sha256=handover.digest(snapshot), **common)
             key = handover.seal_key(rig.executor_keys.kem_public(), header, EXECUTOR, handover.new_key())
             transfer = {"transfer": handover.envelope(header, key)}
-            items = [rig.item("params", {"params": PARAMS, **transfer})]
             if item_kind == "gitstate":
                 items = [rig.item("params", {"params": PARAMS}), rig.item("gitstate", transfer)]
+            else:
+                items = [rig.item("params", {"params": PARAMS, **transfer})]
             # kept as they came: the pre-check answers such items before it keeps them, the execution refuses anyway
             await rig.kept.keep_params(OPERATION, ops.Params(SESSION, TYPE, items, rig.now[0]))
             async with session(rig.kept.pool) as conn:
