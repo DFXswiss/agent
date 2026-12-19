@@ -206,6 +206,79 @@ def test_a_second_move_cancels_the_head_just_left_whatever_the_order_of_ids(
     assert ("ci_cancel", NEXT) in [(kind, head) for kind, head, _ in _intents(owner)]
 
 
+def _head_change(owner: psycopg.Connection[Any], repo: UUID, left: str, head: str, at: datetime) -> None:
+    """The reader's move of #7 from `left` to `head`: its row and its `head` change, as `agent_hub.pulls.store` does."""
+    _move(owner, repo, 7, head, at)
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'head', %s, %s, 'reconcile')",
+        (uuid7(), ORG, repo, at, left, head),
+    )
+    _facts(owner, repo, 7, head, fork=False)
+
+
+def _cancels(owner: psycopg.Connection[Any]) -> list[tuple[str, str]]:
+    rows = owner.execute(
+        "SELECT head_sha, detail->>'reason' FROM hub.core_pull_intent WHERE kind = 'ci_cancel' ORDER BY recorded_at, id"
+    ).fetchall()
+    return [(str(row[0]), str(row[1])) for row in rows]
+
+
+def test_a_head_the_branch_returns_to_and_leaves_again_is_cancelled_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-1661 section 8: the heads the pull request left come from the reader's `head` changes, so A, B, A, C cancels
+    A twice - once per departure - and B once; a further pass records nothing twice."""
+    repo = _repo(owner)
+    third = "c" * 40
+    _pull(owner, repo, 7)
+    jobs.sweep(_context(hub_pool, clock))
+    for minute, (left, head) in enumerate(((HEAD, NEXT), (NEXT, HEAD), (HEAD, third)), start=1):
+        _head_change(owner, repo, left, head, FIXED + timedelta(minutes=minute))
+        clock.advance(60)
+        jobs.sweep(_context(hub_pool, clock))
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert (pull.view.left, pull.view.previous_head) == ((HEAD, NEXT, HEAD), HEAD)
+    expected = [(HEAD, "head_moved"), (NEXT, "head_moved"), (HEAD, "head_moved")]
+    assert _cancels(owner) == expected
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    assert _cancels(owner) == expected
+
+
+def test_a_head_the_branch_returns_to_is_cancelled_when_the_pull_request_closes(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A, B, A and then closed: the close cancels A, although A's first departure was cancelled already."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    jobs.sweep(_context(hub_pool, clock))
+    for minute, (left, head) in enumerate(((HEAD, NEXT), (NEXT, HEAD)), start=1):
+        _head_change(owner, repo, left, head, FIXED + timedelta(minutes=minute))
+        clock.advance(60)
+        jobs.sweep(_context(hub_pool, clock))
+    closed = FIXED + timedelta(minutes=3)
+    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (closed, repo))
+    clock.advance(60)
+    jobs.sweep(_context(hub_pool, clock))
+    jobs.sweep(_context(hub_pool, clock))
+    assert _cancels(owner) == [(HEAD, "head_moved"), (NEXT, "head_moved"), (HEAD, "pull_closed")]
+
+
+def test_the_view_keeps_the_newest_left_heads(owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read is bounded: at most `LEFT_LIMIT` left heads, the newest, in the order the reader recorded them."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    heads = [f"{index:040x}" for index in range(1, 6)]
+    for minute, (left, head) in enumerate(zip([HEAD, *heads[:-1]], heads, strict=True), start=1):
+        _head_change(owner, repo, left, head, FIXED + timedelta(minutes=minute))
+    monkeypatch.setattr(store, "LEFT_LIMIT", 3)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert (pull.view.left, pull.view.previous_head) == (tuple(heads[1:4]), heads[3])
+
+
 def test_an_unknown_fork_state_cancels_nothing(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:

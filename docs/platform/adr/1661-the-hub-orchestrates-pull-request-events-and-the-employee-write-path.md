@@ -163,7 +163,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
 - Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
 - A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.
-- The shadow job's store (`agent_hub.prflow.store`, step 2) builds its view from the reader's row and does not fill `View.left`, `View.cycle` or `Done.transition_shown` yet, so there a returned head, a reopened pull request and a second Ready click on a held head get no new intent; the follow-up pull request #1674 fills them, and it is owed before the parity of section 6 step 3.
+- The shadow job's store (`agent_hub.prflow.store`, step 2) fills these fields from the hub's own facts: `View.cycle` and `Done.transition_shown` since pull request #1674, `View.left` since pull request #1749 (the addendum of step 2 below).
 - Labels are compared as a set.
 - Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
 
@@ -183,6 +183,9 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A recorded transition is not repeated while the reader has not shown its result: `Done.transition_shown` holds once the reader's row is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent in `hub.core_pull_change`, so a person's next Ready click on a held head is held back again (pull request #1674).
 - The open cycle of a pull request (`View.cycle`) is the number of its `reopened` changes in `hub.core_pull_change`, and a dispatch or recovery counts only in the cycle its detail names (pull request #1674).
 - Both reads use the partial index `core_pull_change_cycle` (migration `20261218203050_core_pull_change_cycle`) and are measured within 100 ms on every call (`tests/platform/hub/prflow/test_shadow_timing.py`).
+- The heads a pull request left (`View.left`) are the old values of its `head` changes in `hub.core_pull_change`, in the order the reader recorded them, the newest `LEFT_LIMIT`, and `previous_head` is the last of them, so a head the branch returns to and leaves again or closes on gets a new cancel and no head gets a second cancel of the same departure (pull request #1749).
+- Only a pull request whose head changes the reader never recorded takes `previous_head` from the newest intent of another head, as before.
+- The read uses the partial index `core_pull_change_head` (migration `20261219081756_core_pull_change_head`) and is measured within 100 ms on every call with the view's other reads.
 - The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
 - Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
 
