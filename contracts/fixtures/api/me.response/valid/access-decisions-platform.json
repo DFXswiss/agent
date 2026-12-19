@@ -1,0 +1,30 @@
+{
+  "user_id": "0193000a-0000-7000-8000-00000000000a",
+  "identity": {
+    "kem_pub": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws",
+    "sig_pub": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+  },
+  "settings": {
+    "model_access": "auto",
+    "model_id": null,
+    "locale": "de"
+  },
+  "orgs": [],
+  "platform_roles": ["operator"],
+  "unread_notifications": 0,
+  "passkeys": [],
+  "cred_holders": {
+    "epoch": null,
+    "devices": []
+  },
+  "access_decisions": {
+    "pending": 0,
+    "oldest_requested_at": null,
+    "failed": 0,
+    "platform": {
+      "pending": 2,
+      "oldest_requested_at": "2026-12-18T19:33:48.120Z",
+      "failed": 1
+    }
+  }
+}

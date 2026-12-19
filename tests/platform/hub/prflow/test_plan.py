@@ -138,6 +138,22 @@ def test_a_reopened_pull_request_gets_new_ci_attempts_on_the_same_head() -> None
     assert closed_again.intents[0].key == intent_key(REPO, 7, HEAD, "ci_cancel", "cycle1pull_closed")
 
 
+def test_a_reopen_never_cancels_the_same_departure_again() -> None:
+    """A to B (A cancelled), closed at B and reopened: the departure from A keeps its one key in the new open cycle; a
+    new departure from B in that cycle is a new cancel."""
+    verdict = assessment(review1="missing")
+    moved = view(head_sha=OLD, previous_head=HEAD, left=(HEAD,))
+    first = plan(moved, verdict, FULL, Done(), now=NOW, budget=10).intents
+    reopened = replace(moved, cycle=1)
+    again = plan(reopened, verdict, FULL, Done(), now=NOW, budget=10).intents
+    cancels = [(intent.key, intent.detail) for intent in again if intent.kind == "ci_cancel"]
+    assert cancels == [(intent_key(REPO, 7, HEAD, "ci_cancel"), {"reason": "head_moved", "cycle": "1"})]
+    assert cancels[0][0] in {intent.key for intent in first}
+    left_again = replace(reopened, head_sha=SHA_C, previous_head=OLD, left=(HEAD, OLD))
+    later = plan(left_again, verdict, FULL, Done(), now=NOW, budget=10).intents
+    assert [intent.key for intent in later if intent.kind == "ci_cancel"] == [intent_key(REPO, 7, OLD, "ci_cancel")]
+
+
 def test_a_fork_gets_no_ci() -> None:
     assert kinds(view(fork=True), assessment(light="missing", review2="missing")) == ["status"]
 

@@ -135,6 +135,62 @@
         "devices"
       ],
       "additionalProperties": false
+    },
+    "access_decisions": {
+      "description": "The model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes (the user's own, a device's write of the user's record, a device's report on the user's session) and has not made yet, the time of the oldest one's change (null while none is open) and how many of them failed and wait for their next try (ADR-1191 section 4).",
+      "type": "object",
+      "properties": {
+        "pending": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "oldest_requested_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "platform": {
+          "description": "For a user with a platform role: the same of the decisions after the readings of the platform's token files, which concern no single person.",
+          "type": "object",
+          "properties": {
+            "pending": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "oldest_requested_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "failed": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "pending",
+            "oldest_requested_at",
+            "failed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "pending",
+        "oldest_requested_at",
+        "failed"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

@@ -71,3 +71,4 @@ def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any], migrat
     assert _held(keys, sessions) in {0, len(sessions)}  # urgency only
     report = _report(figures)
     print("\nTIMING change\n" + report)
+    _bound(figures, report)
