@@ -273,6 +273,94 @@ describe('session notices', () => {
   });
 });
 
+describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
+  /** A hub whose answers wait until the test releases them, numbered by request. */
+  async function gated() {
+    const releases: (() => void)[] = [];
+    let count = 0;
+    const context = await setup(async () => {
+      count += 1;
+      const number = count;
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return { body: { number } };
+    });
+    const release = async () => {
+      while (releases.length === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      releases.shift()!();
+    };
+    return { ...context, release, sent: () => count };
+  }
+
+  it('sends one read in flight and one follow-up that every later caller shares', async () => {
+    const { client, release, sent } = await gated();
+    const first = client.request('GET', '/v1/orgs/o/tasks/counts');
+    const later = Array.from({ length: 20 }, () => client.request('GET', '/v1/orgs/o/tasks/counts'));
+    await release();
+    expect(await first).toEqual({ number: 1 });
+    await release();
+    // every later caller gets the read that started after its call, never the one in flight before it
+    expect(await Promise.all(later)).toEqual(Array.from({ length: 20 }, () => ({ number: 2 })));
+    expect(sent()).toBe(2);
+    // each caller has an answer of its own
+    const pending = [client.request('GET', '/v1/x'), client.request('GET', '/v1/x'), client.request('GET', '/v1/x')];
+    await release();
+    await release();
+    const [a, b, c] = await Promise.all(pending);
+    expect([a, b, c]).toEqual([{ number: 3 }, { number: 4 }, { number: 4 }]);
+    (b as { number: number }).number = 9;
+    expect(c).toEqual({ number: 4 });
+  });
+
+  it('keeps addresses apart and never shares a write or a read with a signal, body or headers', async () => {
+    const { client, release, sent } = await gated();
+    const reads = [
+      client.request('GET', '/v1/a'),
+      client.request('GET', '/v1/b'),
+      client.request('POST', '/v1/a', { body: {} }),
+      client.request('GET', '/v1/a', { signal: new AbortController().signal }),
+      client.request('GET', '/v1/a', { headers: { 'x-extra': '1' } }),
+    ];
+    for (let index = 0; index < reads.length; index += 1) await release();
+    await Promise.all(reads);
+    expect(sent()).toBe(5);
+  });
+
+  it('reads again after a failure, and a follow-up after a failed flight still reads', async () => {
+    const answers: Answer[] = [{ status: 503, body: { error: 'unavailable' } }, { body: { ok: 1 } }, { body: { ok: 2 } }];
+    let index = 0;
+    const { client, hub } = await setup(() => answers[index++]!);
+    const failed = client.request('GET', '/v1/x');
+    const follow = client.request('GET', '/v1/x');
+    expect((await failure(() => failed)).code).toBe('unavailable');
+    expect(await follow).toEqual({ ok: 1 });
+    expect(await client.request('GET', '/v1/x')).toEqual({ ok: 2 });
+    expect(hub.requests).toHaveLength(3);
+  });
+
+  it('never shares a read across sessions (a sign-out and another sign-in)', async () => {
+    const first = await makeSession();
+    const second = { ...(await makeSession()), keyId: 'session.fedcba9876543210fedcba9876543210' };
+    let current = first;
+    const keys: string[] = [];
+    const client = new SignedClient({
+      fetch: async (target, init) => {
+        keys.push((init?.headers as Record<string, string>)['agent-key']!);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return new Response('{}', { status: 503 });
+      },
+      host: HOST,
+      hubKey: HUB_KEY,
+      session: () => current,
+      now: () => T0,
+    });
+    const before = client.request('GET', '/v1/me').catch(() => null);
+    current = second;
+    const after = client.request('GET', '/v1/me').catch(() => null);
+    await Promise.all([before, after]);
+    expect(keys).toEqual([first.keyId, second.keyId]);
+  });
+});
+
 describe('stream requests', () => {
   it('signs the request and returns the unverified streaming response', async () => {
     const { client, hub } = await setup(() => ({ raw: utf8(': hi\n\n'), sign: false }));
