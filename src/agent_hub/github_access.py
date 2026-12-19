@@ -341,8 +341,10 @@ _TOKEN_RE = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4092}")
 
 def _minted(found: Any, permissions: Mapping[str, str], repo: str | None, now: float) -> tuple[str, float] | None:
     """The token and its expiry of GitHub's answer to an exchange, only when the answer is exactly what was asked: an
-    installation token (`ghs_`), the echoed `permissions` exactly the asked ones, a valid `expires_at` after `now`,
-    and with `repo` the selection `selected` of exactly that one repository; None otherwise."""
+    installation token (`ghs_`), the echoed `permissions` exactly the asked ones, a valid `expires_at` more than
+    `TOKEN_EXPIRY_MARGIN` after `now`, and with `repo` the selection `selected` of exactly that one repository; None
+    otherwise. Every caller - the read of the installation's repositories, the writer and the reader App's client -
+    takes this one rule."""
     from agent_hub.pulls.github_app import _instant  # noqa: PLC0415 - the client module imports the configuration
 
     if not isinstance(found, dict):
@@ -350,7 +352,9 @@ def _minted(found: Any, permissions: Mapping[str, str], repo: str | None, now: f
     token, until = found.get("token"), _instant(found.get("expires_at"))
     if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
         return None
-    if found.get("permissions") != dict(permissions) or until is None or until <= now:
+    if found.get("permissions") != dict(permissions) or until is None or until - TOKEN_EXPIRY_MARGIN <= now:
+        # also a token with no more than the margin left is no valid answer, on every path alike (the shared
+        # provider's `RENEW_MARGIN_SECONDS`)
         return None
     if repo is not None:
         repositories = found.get("repositories")
@@ -496,8 +500,8 @@ def refresh(context: Any, connection: Any) -> Scope | None:
 TOKEN_RENEW_SECONDS = 1800
 """A token of the installation is used for at most half of GitHub's hour."""
 TOKEN_EXPIRY_MARGIN = 300
-"""A writer token is exchanged again once less than this remains before the `expires_at` GitHub named, and one that
-expires within it is refused when it is minted (the shared provider's `RENEW_MARGIN_SECONDS`)."""
+"""A token GitHub gives with no more than this left before its `expires_at` is refused on every path (`_minted`, the
+shared provider's `RENEW_MARGIN_SECONDS`), and a kept writer token is exchanged again once less than this remains."""
 
 
 class InstallationTokens(_AppHttp):
@@ -557,10 +561,6 @@ class InstallationTokens(_AppHttp):
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
         token, until = minted
-        if until - TOKEN_EXPIRY_MARGIN <= now:
-            # a token that expires within the margin is no valid answer, as for the shared provider's `_token`
-            # (`invalid_answer` there): never used, nothing kept
-            raise TokenUnavailable("scope_refused")
         with self._lock:
             # kept at most `TOKEN_RENEW_SECONDS` and exchanged again once less than `TOKEN_EXPIRY_MARGIN` remain
             self._tokens[key] = (token, min(now + TOKEN_RENEW_SECONDS, until - TOKEN_EXPIRY_MARGIN))

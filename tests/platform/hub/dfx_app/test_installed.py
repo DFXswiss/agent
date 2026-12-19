@@ -50,7 +50,16 @@ def test_no_complete_answer_is_none(key: rsa.RSAPrivateKey, status: int) -> None
 
 @pytest.mark.parametrize(
     "case",
-    ["widened", "widened-all", "no-permissions", "no-expiry", "expired", "bad-expiry", "personal-token"],
+    [
+        "widened",
+        "widened-all",
+        "no-permissions",
+        "no-expiry",
+        "expired",
+        "within-margin",
+        "bad-expiry",
+        "personal-token",
+    ],
 )
 def test_a_token_that_is_not_exactly_metadata_read_is_never_used(key: rsa.RSAPrivateKey, case: str) -> None:
     """GitHub's answer must echo exactly the asked permission and a valid expiry, as for every token of the provider:
@@ -72,6 +81,7 @@ def test_a_token_that_is_not_exactly_metadata_read_is_never_used(key: rsa.RSAPri
         changes: dict[str, dict[str, Any]] = {
             "no-expiry": {"expires_at": None},
             "expired": {"expires_at": iso(github.clock[0] - 1)},
+            "within-margin": {"expires_at": iso(github.clock[0] + 120)},  # inside RENEW_MARGIN_SECONDS (300 s)
             "bad-expiry": {"expires_at": "soon"},
             "personal-token": {"token": "ghp_" + "x" * 36},
         }

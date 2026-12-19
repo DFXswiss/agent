@@ -593,8 +593,9 @@ class DfxAppProvider:
         /installation/repositories`, `owner/name` in lower case, at most `github_access.MAX_INSTALLED`): the side of
         the merge writer's scope that this installation decides (ADR-1778 section 2), never a list of the hub. The token
         of this read may read metadata only: GitHub's answer must echo exactly `{"metadata": "read"}` and a valid
-        `expires_at`, else nothing is read with it (None). It is used for this read alone and is never kept or handed
-        out. Only a repository of the installation's account counts. None when the provider is refused or not verified,
+        `expires_at` more than `RENEW_MARGIN_SECONDS` away, as `_token` requires, else nothing is read with it (None).
+        It is used for this read alone and is never kept or handed out. Only a repository of the installation's account
+        counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191)."""
         try:
@@ -619,7 +620,7 @@ class DfxAppProvider:
                 # exactly the asked permissions and a valid expiry, as `_token` requires: a widened token is never used
                 or minted.get("permissions") != {"metadata": "read"}
                 or until is None
-                or until <= self._clock()
+                or until - RENEW_MARGIN_SECONDS <= self._clock()  # the margin of `_token`, on every path alike
             ):
                 return None
             owner = account.login.lower()

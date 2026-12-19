@@ -261,6 +261,7 @@ EXCHANGE_CASES = (
     "no-permissions",
     "no-expiry",
     "expired",
+    "within-margin",
     "malformed-expiry",
     "personal-token",
     "empty-token",
@@ -284,6 +285,7 @@ def _exchange(case: str, body: dict[str, Any]) -> dict[str, Any]:
         "widened-all": {"permissions": {**body["permissions"], "contents": "write"}, "repository_selection": "all"},
         "no-expiry": {"expires_at": None},
         "expired": {"expires_at": "2027-01-15T07:00:00Z"},
+        "within-margin": {"expires_at": "2027-01-15T08:02:00Z"},  # 120 s after NOW_EPOCH, inside the 300 s margin
         "malformed-expiry": {"expires_at": "soon"},
         "personal-token": {"token": "ghp_" + "t" * 36},
         "empty-token": {"token": ""},
@@ -596,7 +598,7 @@ def test_the_reader_s_token_is_exactly_the_one_app_s_reads() -> None:
     assert client._permissions == dict(READ_PERMISSIONS)
 
 
-@pytest.mark.parametrize("case", ["exact", "within-margin", *EXCHANGE_CASES])
+@pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])
 def test_the_reader_reads_only_with_exactly_the_asked_token(case: str) -> None:
     """The reader App's client of a provisioned installation (`client_for`): GitHub's answer must be an installation
     token of exactly `READ_PERMISSIONS` with an expiry more than the margin away; otherwise it is refused
@@ -607,10 +609,7 @@ def test_the_reader_reads_only_with_exactly_the_asked_token(case: str) -> None:
         if request.url.path.endswith("/access_tokens"):
             asked = json.loads(request.content)
             calls.append(("exchange", asked))
-            answer = _exchange("exact" if case == "within-margin" else case, asked)
-            if case == "within-margin":
-                answer["expires_at"] = "2027-01-15T08:02:00Z"  # 120 s after NOW_EPOCH
-            return httpx.Response(201, json=answer)
+            return httpx.Response(201, json=_exchange(case, asked))
         calls.append(("read", request.url.path))
         return httpx.Response(200, json={"name": "main", "commit": {"sha": HEAD}})
 
@@ -638,9 +637,7 @@ def test_the_reader_reads_only_with_exactly_the_asked_token(case: str) -> None:
     for _ in range(2):
         with pytest.raises(GitHubAppError) as refused:
             asyncio.run(read())
-        assert refused.value.code == "invalid_answer"
-        if case != "within-margin":
-            assert refused.value.message == TOKEN_NOT_AS_ASKED
+        assert (refused.value.code, refused.value.message) == ("invalid_answer", TOKEN_NOT_AS_ASKED)
     assert [kind for kind, _ in calls] == ["exchange", "exchange"]  # no read sent, nothing kept
     assert client._token is None
 
