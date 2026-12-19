@@ -4,6 +4,8 @@ Status: Proposed (2026-12-18).
 Builds on [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md).
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Nor of [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) and [ADR-1471](1471-a-merge-queue-on-develop.md), the merge queue of `develop`.
+Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset or setting changes for hub-only merges ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): part 5 moves nobody to Triage, and people keep their GitHub roles.
+The statements below about Triage (the mandate quoted as it was, part 5, step 4 of the order and the employee's role) describe the mandate before that decision.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

@@ -10,7 +10,7 @@ The internal repository stays outside hub-only merges: it works with direct push
 This public text names the private repositories only by their role.
 It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
 It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).
-It changes none of them.
+It changes none of their decisions; ADR-1658 and ADR-1661 carry a dated note that people keep their GitHub roles.
 
 ## The read-only inventory
 
@@ -27,7 +27,8 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 
 - A merge is one call of the hub's merge App (`PUT /repos/{repo}/pulls/{number}/merge` with the pinned head as the expected head SHA); GitHub applies every ruleset of the base to it as it does to a person's merge.
 - Where the rulesets of a base require a pull request and no approval (`develop` of most repositories), an App with Contents and Pull requests write merges there without any bypass.
-- Where they require an approving review (`develop` of `front-api`, and `staging` and `main` of every repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
+- `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
+- Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
 - No ruleset of `develop` requires a merge queue today; should the queue of ADR-1471 be switched on, GitHub refuses the direct call and the pull request waits with the reason `merge_method` for a person's "Merge when ready" until the hub's own enqueue of ADR-1471 exists.
 - No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
@@ -48,8 +49,8 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 The writer of the merge executor stays fail-closed until steps 1 to 7 hold; the hub merges a request only once step 8 holds as well.
 
 1. An owner of the GitHub organization creates a GitHub App of the organization: installable only on this account, no webhook, no user authorization (no device flow, no user-to-server token).
-2. Its repository permissions: Contents "Read and write", Pull requests "Read and write", Actions "Read and write", Metadata "Read-only"; no organization permission.
-   Actions write is needed because the same installation is the hub's only write credential for its pull request writes as well (cancelling, re-running and dispatching runs, [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)); without it those writes stay refused.
+2. Its repository permissions: Contents "Read and write", Pull requests "Read and write", Actions "Read and write", Commit statuses "Read and write", Metadata "Read-only"; no organization permission.
+   Actions and Commit statuses write are needed because the same installation is the hub's only write credential for its pull request writes as well (cancelling, re-running and dispatching runs, and the status `agent/hub`, [ADR-1661](../adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)); without them those writes stay refused.
 3. The owner installs it on the seven repositories of the mandate, never on the internal repository, and notes the App ID and the installation ID.
 4. The owner generates one private key and puts it only into the hub's service environment of production from the owner's age/YubiKey-protected store, never into a file of a repository, a chat or a device; the downloaded file is deleted.
 5. Only the production hub gets the App: its environment holds `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the PEM in base64 on one line), all three or none, once the pull request that brings the App writer has reached the release.
