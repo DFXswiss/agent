@@ -194,7 +194,7 @@ def test_a_failed_assertion_consumes_the_proof_and_leaves_nothing_else(
     counter = rows(hub, "SELECT sign_count FROM hub.passkey WHERE credential_id = %s", account.credential_id)
     forged = {**signed, "signature": b64url_encode(bytes(64))}
     refused = client.post(f"{BASE}/register/begin", json={"assertion": forged})
-    assert (refused.status_code, refused.json()["error"]) == (400, "signature_invalid")
+    assert (refused.status_code, refused.json()["error"]) == (401, "signature_invalid")
     proof = uuid.UUID(started["ceremony_id"])
     assert rows(hub, "SELECT used_at IS NOT NULL FROM hub.ceremony WHERE id = %s", proof) == [(True,)]
     assert rows(hub, "SELECT sign_count FROM hub.passkey WHERE credential_id = %s", account.credential_id) == counter
