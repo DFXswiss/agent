@@ -25,7 +25,10 @@ stopped: a page may then hold fewer rows than `limit`, even none, and `next_befo
 `action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
 `audit_org_target_action_newest`, so such a page is full when the target has enough rows of that action. The window's
 order `(- seq)` is one only these two indexes return, so no plan reads another index instead
-(`target_window_statement`, Review 2 of #1709).
+(`target_window_statement`, Review 2 of #1709). The page takes the window's rows one by one and stops at the first
+`limit + 1` that pass every clause, so a full page reads no more of the target's rows from the table than it needs; only
+a page that stays short reads the whole window (#1755: on a cold cache every row of a scattered target is one random
+read of the table).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -87,8 +90,10 @@ _FILTER_COLUMNS = {
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 _TARGET_RE = re.compile(r"[ -~]{1,128}")
 """A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
-TARGET_SCAN = 2000
-"""At most this many rows of a target one list with `target` reads (module docstring, "Target window")."""
+TARGET_SCAN = 500
+"""At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
+every row of a scattered target is one random read of the table: 2,000 such rows took 75 ms cold at 12,000,000 audit
+rows on a fast disk (#1755), so the window holds a quarter of that, still more than a page of `LIST_MAX` rows."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
@@ -290,7 +295,13 @@ def target_window_statement(
     which costs more than any index scan of `TARGET_SCAN` rows. Each index serves only its own window: the window of a
     target alone states `seq > 0`, the predicate of `audit_org_target_newest`, and the window of one action proves
     `action IS NOT NULL`, the predicate of `audit_org_target_action_newest` (migration
-    `20261218203702_audit_target_action`), so no generic plan finds one rare action by reading a dense target."""
+    `20261218203702_audit_target_action`), so no generic plan finds one rare action by reading a dense target.
+
+    The statement answers the page's rows (the first two columns null), and, only when the page holds at most `limit`
+    rows, one more row with the window's size and its oldest `seq` (every other column null): the page reads the window
+    in its own order and stops at `limit + 1` rows, and the window's size is read by a second scan of the same index
+    only behind the page's count (#1755). So a full page fetches at most `limit + 1` of the target's rows from the table
+    plus those the clauses reject before them, never the whole window."""
     scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
     action = filters.get("action")
     if action is not None and _leaf(action):
@@ -301,15 +312,20 @@ def target_window_statement(
     if cursor is not None:
         scan.append("(- seq) > %s::bigint")  # a bigint bound of the index, never a numeric filter
         scan_params.append(-cursor)
-    # the window is materialized with its rows, and the page reads only the window: no plan walks past it
+    where = " AND ".join(scan)
+    # The page pulls the window's rows one by one and stops at `limit + 1` rows that pass every clause: the window's
+    # order `newest` is the scan's own, so no sort waits for the whole window. Only a page that stays short reads the
+    # window's size and oldest row (`stats`, a second scan of the rows the page has just read); a full page never.
     statement = (
-        f"WITH scanned AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(scan)}"
-        " ORDER BY (- seq) LIMIT %s),"
-        " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
-        f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
-        f" SELECT stats.n, stats.low, {_PAGE_COLUMNS} FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC"
+        f"WITH page AS MATERIALIZED (SELECT {COLUMNS} FROM (SELECT (- seq) AS newest, {COLUMNS} FROM hub.audit"
+        f" WHERE {where} ORDER BY 1 LIMIT %s) AS scanned WHERE {' AND '.join(clauses)} ORDER BY newest LIMIT %s),"
+        f" stats AS MATERIALIZED (SELECT count(*) AS n, min(seq) AS low FROM (SELECT seq FROM hub.audit WHERE {where}"
+        " ORDER BY (- seq) LIMIT %s) AS scanned)"
+        f" SELECT NULL::bigint, NULL::bigint, {_PAGE_COLUMNS} FROM page"
+        " UNION ALL SELECT stats.n, stats.low" + ", NULL" * len(COLUMNS.split(",")) + " FROM stats"
+        " WHERE (SELECT count(*) FROM page) <= %s"
     )
-    return statement, [*scan_params, TARGET_SCAN, *params, limit + 1]
+    return statement, [*scan_params, TARGET_SCAN, *params, limit + 1, *scan_params, TARGET_SCAN, limit]
 
 
 def _target_window(
@@ -329,8 +345,11 @@ def _target_window(
         org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
     )
     records = connection.execute(statement, values).fetchall()
-    scanned, low = int(records[0][0]), records[0][1]
-    found = [tuple(record[2:]) for record in records if record[2] is not None]
+    found = sorted((tuple(record[2:]) for record in records if record[2] is not None), key=lambda found: -found[0])
+    if len(found) > limit:
+        return found, None  # a full page: its own last row is the next cursor
+    stats = [record for record in records if record[2] is None]
+    scanned, low = int(stats[0][0]), stats[0][1]
     return found, int(low) if scanned >= TARGET_SCAN else None
 
 
