@@ -32,7 +32,8 @@
 // - `publishConstraints`: after the save, the merge constraints of the saved settings (criteria, separate duties,
 //   protected branches) go to the hub in the clear with the event's `scope_seq` and ID
 //   (`PUT /v1/workgroups/{wg}/merge-constraints`, ADR-1316 D-7), which applies them to its own merges; a refusal never
-//   undoes the save (a device of the workgroup publishes them within its next round).
+//   undoes the save, and until a person saves the settings again the workgroup has no current kept constraints and its
+//   merges keep the device's way (ADR-1660, amendment of 2026-12-19; no device publishes them, KONZEPT E-88).
 import { bodyJson } from '../encoding/json';
 import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
@@ -454,7 +455,8 @@ export function constraintsBody(settings: WorkgroupSettings, scopeSeq: number, e
 
 /** Publishes the merge constraints of the settings just saved to the hub, which keeps them for its own merges
  *  (ADR-1316 D-7); true when the hub took them. A refusal (a newer settings event meanwhile, an older hub) never undoes
- *  the save: a device assigned to the workgroup publishes the newest settings within its next round. */
+ *  the save; until a person saves the settings again, the workgroup has no current kept constraints and its merges keep
+ *  the device's way (ADR-1660, amendment of 2026-12-19). No device publishes them (KONZEPT E-88). */
 export async function publishConstraints(
   context: TasksContext,
   wg: string,

@@ -195,8 +195,9 @@ def constraints_body(settings: dict[str, Any], seq: int, event_id: str | None) -
 def publish_constraints(account: Account, wg: str, settings: dict[str, Any], seq: int, event_id: str) -> str:
     """Publish the merge constraints of the settings just saved to the hub, which keeps them for its own merges
     (ADR-1316 D-7): `published`, or the hub's refusal (`settings_stale` when a newer settings event arrived meanwhile,
-    or the code of another refusal, also of an older hub without the route). A refusal never undoes the save: a
-    device assigned to the workgroup publishes the newest settings within its next round."""
+    or the code of another refusal, also of an older hub without the route). A refusal never undoes the save; until a
+    person saves the settings again, the workgroup has no current kept constraints and its merges keep the device's way
+    (ADR-1660, amendment of 2026-12-19). No device publishes them (KONZEPT E-88)."""
     try:
         account.call("PUT", f"/v1/workgroups/{wg}/merge-constraints", constraints_body(settings, seq, event_id))
     except PlatformError as error:
