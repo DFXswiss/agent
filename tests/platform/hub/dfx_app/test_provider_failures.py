@@ -23,8 +23,8 @@ from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared, tokens
 from agent_hub.dfx_app.identity import IdentityInvalid, parse
 from agent_hub.dfx_app.provider import Authorization, DfxAppCredentials, DfxAppError, DfxAppProvider
-from agent_hub.pulls.github_app import MAX_BODY_BYTES
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
+from agent_hub.pulls.github_app import MAX_BODY_BYTES
 from tests.platform.hub.dfx_app.support import HEAD, INSTALLATION, PRD, REPOS, TENANT, GitHub, provider
 
 WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
@@ -73,7 +73,9 @@ def test_a_client_made_before_a_refusal_gets_no_token_after_it(made: DfxAppProvi
     assert not github.requests()
 
 
-def test_a_client_whose_binding_went_stale_verifies_again_before_a_new_token(made: DfxAppProvider, github: GitHub) -> None:
+def test_a_client_whose_binding_went_stale_verifies_again_before_a_new_token(
+    made: DfxAppProvider, github: GitHub
+) -> None:
     client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
     reads = [call.path for call in github.calls].count("/app")
     github.clock[0] += 3600  # the token is due and the binding is stale
@@ -120,7 +122,9 @@ def test_a_malformed_authorization_is_refused(fields: tuple[str, str, int, str],
 @pytest.mark.parametrize("repo", ["no-slash", "DFXswiss/", "/agent", "DFX swiss/agent"])
 def test_a_repository_name_out_of_form_never_enters_the_scope(key: rsa.RSAPrivateKey, repo: str) -> None:
     with pytest.raises(DfxAppError) as raised:
-        DfxAppProvider(DfxAppCredentials(INSTALLATION, key), identity_file.load(), repos=[repo], tenant=TENANT, origin=PRD)
+        DfxAppProvider(
+            DfxAppCredentials(INSTALLATION, key), identity_file.load(), repos=[repo], tenant=TENANT, origin=PRD
+        )
     assert raised.value.code == "repo_outside_scope"
 
 
