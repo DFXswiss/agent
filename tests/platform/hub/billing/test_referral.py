@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.billing import binding, cli, credit, referral
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import REFERRAL, Switches
+from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import FLASH, Bill
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.orgs.support import new_id
@@ -541,28 +542,39 @@ def test_an_earning_for_a_day_booked_meanwhile_goes_to_the_next_day(bill: Bill) 
     assert [entry[1] for entry in _referrals(bill, referrer)] == [1000, 2000]
 
 
-def test_every_read_is_bounded_by_an_index_whatever_the_history(bill: Bill) -> None:
+@pytest.fixture
+def long_history(bill: Bill) -> str:
+    """A long booked history of 50 000 day rows of 500 referrers and one referrer's day row not yet booked (its org,
+    returned), written straight into the table outside any request and job of the hub and before the test's call: its
+    bulk statements are fixture setup, reported with the test and never hidden
+    (`tests/platform/hub/statement_budget.py`)."""
+    referrer = new_id()
+    with statement_budget.fixture_setup("long_history"):
+        bill.execute(
+            "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
+            " booked_at, updated_at) SELECT md5('r' || (g %% 500))::uuid, 'I' || g, DATE '2020-01-01' + (g / 500), 10,"
+            " 1, 1 + g / 500, %s, %s FROM generate_series(1, 50000) AS g",
+            bill.hub.clock(),
+            bill.hub.clock(),
+        )
+        bill.execute(
+            "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, updated_at)"
+            " VALUES (%s, %s, %s, 10, 1, %s)",
+            referrer,
+            INVITE,
+            _day(bill, -1),
+            bill.hub.clock(),
+        )
+        bill.execute("ANALYZE hub.referral_earning")
+    return referrer
+
+
+def test_every_read_is_bounded_by_an_index_whatever_the_history(bill: Bill, long_history: str) -> None:
     """Review 2, finding 1: with a long booked history (50 000 day rows of 500 referrers) the settle job's `due`,
     a referrer's daily booking and the credit history of one entry read through their partial indexes, never the
     whole table; one referrer's day row not yet booked is found among them."""
-    referrer = new_id()
+    referrer = long_history
     bill.add_prices()
-    bill.execute(
-        "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
-        " booked_at, updated_at) SELECT md5('r' || (g %% 500))::uuid, 'I' || g, DATE '2020-01-01' + (g / 500), 10, 1,"
-        " 1 + g / 500, %s, %s FROM generate_series(1, 50000) AS g",
-        bill.hub.clock(),
-        bill.hub.clock(),
-    )
-    bill.execute(
-        "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, updated_at)"
-        " VALUES (%s, %s, %s, 10, 1, %s)",
-        referrer,
-        INVITE,
-        _day(bill, -1),
-        bill.hub.clock(),
-    )
-    bill.execute("ANALYZE hub.referral_earning")
     today = _day(bill)
 
     def plan(query: str, *params: object) -> str:

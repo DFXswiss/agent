@@ -701,20 +701,39 @@ def test_runner_usage_with_nothing_measured(watch: Watch) -> None:
 
 def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> None:
     """5-minute rollups every 5 minutes for `days` days up to the hub clock, with uneven values: CPU averages that are
-    no round numbers, sample counts from 1 to 25 (above 20 the bucket covers only 300 s) and some gaps."""
+    no round numbers, sample counts from 1 to 25 (above 20 the bucket covers only 300 s) and some gaps.
+
+    The test's own seed runs in the test's call between steps of the hub, so it cannot move into a fixture: it writes
+    one week of buckets per statement (`FILL_BUCKETS`), each far below the statement budget, where one statement of
+    91 days took over 100 ms (`tests/platform/hub/statement_budget.py`). The rows are the same."""
     now = watch.now()
+    total = days * 288
     with watch.hub.pool.connection() as connection, connection.transaction():
         for index, (kind, entity) in enumerate(entities):
-            connection.execute(
-                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
-                " mem_used_bytes_avg, mem_limit_bytes_avg, reachable, state)"
-                " SELECT %s, %s, to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 300) * 300 - g * 300), %s,"
-                " 1 + (g + %s) %% 25,"
-                " CASE WHEN g %% 11 = 3 THEN NULL ELSE ((g * 0.137 + %s::numeric) %% 7.3)::real END,"
-                " CASE WHEN g %% 13 = 5 THEN NULL ELSE 1000 + (g %% 97) * 13 END, 4000 + g %% 5, true, 'running'"
-                " FROM generate_series(1, %s) g",
-                (kind, entity, now, watch.own.id, index, index * 0.29, days * 288),
-            )
+            for first in range(1, total + 1, FILL_BUCKETS):
+                connection.execute(
+                    "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+                    " mem_used_bytes_avg, mem_limit_bytes_avg, reachable, state)"
+                    " SELECT %s, %s, to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 300) * 300 - g * 300),"
+                    " %s, 1 + (g + %s) %% 25,"
+                    " CASE WHEN g %% 11 = 3 THEN NULL ELSE ((g * 0.137 + %s::numeric) %% 7.3)::real END,"
+                    " CASE WHEN g %% 13 = 5 THEN NULL ELSE 1000 + (g %% 97) * 13 END, 4000 + g %% 5, true, 'running'"
+                    " FROM generate_series(%s::int, %s::int) g",
+                    (
+                        kind,
+                        entity,
+                        now,
+                        watch.own.id,
+                        index,
+                        index * 0.29,
+                        first,
+                        min(first + FILL_BUCKETS - 1, total),
+                    ),
+                )
+
+
+FILL_BUCKETS = 7 * 288
+"""The 5-minute buckets `fill_history` writes per statement: one week."""
 
 
 def rolled_to(watch: Watch, moment: datetime) -> None:
