@@ -28,7 +28,8 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   row, `GET /v1/tasks/{task}`); a pull request without a task is blocked (`no_task`).
 - **Every ready one.** `pr merge --all --repo <owner>/<name>` asks for every open pull request of the repository the
   hub keeps, but drafts and release pull requests (reported as blocked from the hub's row, never asked), and reports
-  `merged`, `blocked` and `pending` (still queued when `--wait` ended) per pull request.
+  `merged`, `blocked`, `pending` (still queued when `--wait` ended) and `unclear` (a request may exist and still
+  merge: check with `merge list`) per pull request.
 - **Live requests.** A request of the same pull request that is still queued or running (`duplicate`) is followed
   instead of asked again.
 
@@ -340,7 +341,7 @@ def _open_rows(account: Account, org: str, repo: str) -> list[dict[str, Any]]:
 
 def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | None) -> dict[str, Any]:
     """`pr merge --all --repo`: ask for every open pull request of the repository that is no draft and no release,
-    and report merged, blocked and pending ones (module docstring)."""
+    and report merged, blocked, pending and unclear ones (module docstring)."""
     seconds = _wait(wait)
     if mergerequests.REPO.fullmatch(repo) is None:
         raise PlatformError("invalid_argument", reason="repo")

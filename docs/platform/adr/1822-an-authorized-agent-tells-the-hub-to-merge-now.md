@@ -25,8 +25,8 @@ A refused request named only its first reason.
 
 ### 1. `pr merge`: one step from the order to the answer
 
-- `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending`, plus `lines`: one line per blocker.
-- `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked` and `pending` per pull request.
+- `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, `pending` (still queued when `--wait` ended), or `unclear` (the hub did not answer as expected: a request may exist and still merge, checked with `merge list` or `merge show --follow`), plus `lines`: one line per blocker.
+- `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked`, `pending` and `unclear` (a request may exist; check with `merge list`) per pull request.
 - A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
 - A failure of one pull request is that pull request's line; the others go on.
   A task that cannot be read is `blocked` (`task_unreadable`, nothing was asked).
