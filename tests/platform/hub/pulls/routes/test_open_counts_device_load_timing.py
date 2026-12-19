@@ -42,7 +42,7 @@ BOUND_SECONDS = 0.100
 THREADS = 8
 """The worker threads of the served hub on a 4-core host (`timing.default_workers`), as in production."""
 DEVICE_WORK = 3 * THREADS
-"""Device work handed over at a time: every device thread busy and as much again waiting (`threads_queued`)."""
+"""Device work handed over at a time: every device thread busy and twice as many pieces waiting (`threads_queued`)."""
 HOLD_SECONDS = 0.5
 """How long a piece of device work holds its connection: an outbox push that waits for a lock (`db_lock_waits`)."""
 HOLDERS = 4
