@@ -152,11 +152,11 @@ What existed before this decision:
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
 - Its writer is `agent_hub.merging.github_writer.AppWriter` with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of D-1 of ADR-1316).
-  It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, task #2218) for a token of exactly the request's repository and exactly the operation's permissions.
+  It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, `merging.jobs.tokens_of`; without it the writer stays fail-closed) for a token of exactly the request's repository and exactly the operation's permissions.
   `READ` serves its reads, `WRITE` (`contents` and `pull_requests` write) the merge and the merge queue's mutations; never an installation-wide token, also not as a fallback.
   The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
-  No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging.
+  No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 

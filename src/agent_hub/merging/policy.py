@@ -101,8 +101,8 @@ class TokenUnavailable(Exception):
 
 
 class TokenSource(Protocol):
-    """The hub's shared credential provider of the one GitHub App of DFX Agent (the owner's decision of 2026-12-19,
-    task #2218): a short-lived installation token limited to exactly one repository (`owner/name`, lower case) and
+    """The hub's shared credential provider of the one GitHub App of DFX Agent (the owner's decision of 2026-12-19):
+    a short-lived installation token limited to exactly one repository (`owner/name`, lower case) and
     exactly the named repository permissions - never an installation-wide token or a token with other permissions,
     also not as a fallback. `token` raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token
     GitHub refused (`401`), so the next `token` exchanges a new one for the same scope."""

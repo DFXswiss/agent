@@ -601,7 +601,8 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
     on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    with_tokens = SimpleNamespace(github_tokens=object())
+    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    with_tokens = SimpleNamespace(github_tokens=provider)
     shipped = merge_engine.WORKGROUP_CRITERIA  # the hub's check of the kept constraints (#1751)
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", merge_engine.no_kept_criteria)
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
@@ -613,6 +614,9 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
     assert policy.hands_over() is True  # the shipped check counts as kept constraints
     app._merging_started(SimpleNamespace(), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # anything but a provider (here an object without `token` and `drop`) keeps the hand-over off as well
+    app._merging_started(SimpleNamespace(github_tokens=object()), cast(Any, on), run_jobs=False)
     assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
