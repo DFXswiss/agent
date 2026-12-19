@@ -64,6 +64,11 @@ def test_the_labels_of_a_tags_image() -> None:
     double.tag(IMAGE, TAG, OCI_MANIFEST, encode({"config": descriptor(CONFIG_TYPE, config)}))
     assert client.labels(IMAGE, TAG) is None
     assert client.revision(IMAGE, TAG) is None
+    for config in (b"null", b"[]"):  # JSON that is no object: no labels
+        double.blobs[(IMAGE, descriptor(CONFIG_TYPE, config)["digest"])] = config
+        double.tag(IMAGE, TAG, OCI_MANIFEST, encode({"config": descriptor(CONFIG_TYPE, config)}))
+        assert client.labels(IMAGE, TAG) == {}
+        assert client.revision(IMAGE, TAG) is None
 
 
 def test_a_push_of_only_the_commit_tag(tmp_path: Path) -> None:
