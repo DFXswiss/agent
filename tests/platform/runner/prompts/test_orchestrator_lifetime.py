@@ -91,6 +91,32 @@ def test_an_older_guest_keeps_the_runtime_and_the_runner_logs_it(rig: Rig) -> No
     run(rig, body)
 
 
+def test_the_idle_suspend_never_pauses_the_marked_session_before_its_pairing(rig: Rig) -> None:
+    """Elapsed idle time pauses no hosted orchestrator: the session the hub marks stays idle although no orchestrator is
+    claimed for it yet (before, only a paired session stayed); an unmarked main session is still suspended."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env, idle_seconds=0)
+        kept = await pk.add_session(1)
+        other = await pk.add_session(2)
+        desired = pk.kit.session_env.desired
+        assert desired is not None
+        pk.kit.session_env.desired = {
+            **desired,
+            "sessions": [
+                {**item, "orchestrator_kept": True} if item["session_id"] == kept else item
+                for item in desired["sessions"]
+            ],
+        }
+        await pk.deliverer.suspend_idle()
+        env.clock.now += 9 * 3600.0  # past the former 8 h boundary, without waiting for it
+        await pk.deliverer.suspend_idle()
+        assert (await pk.session(kept)).state == "idle"
+        assert (await pk.session(other)).state == "suspended"
+
+    run(rig, body)
+
+
 def test_a_main_session_the_hub_does_not_mark_keeps_its_runtime(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=3600)

@@ -12,7 +12,8 @@ Additive contract change of the owner decision of 2026-12-19 (ADR-320 section 4,
     (`agent_runner.sessions.lifetime.LIFETIME`, guest change `src/agent_guest/contract_changes/ORCHESTRATOR-LIFETIME.json`,
     ADR-491).
     The guest then gives the session's unit `RuntimeMaxSec=infinity`.
-    `runtime_max_sec` stays required and still bounds a single turn of a piped program.
+    `runtime_max_sec` stays required; it still bounds a turn of the piped second program, which has a turn bound of its
+    own, and nothing else.
     The guest refuses the field for a subagent (`request_invalid`).
 
 ## Older devices

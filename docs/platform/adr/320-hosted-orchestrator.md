@@ -444,15 +444,18 @@ Instead:
   ("Service reached runtime time limit", the main sessions' `RuntimeMaxSec=8h` of 05-runner.md section 4.3); the agent
   exited, the hub revoked it (`session_ended`), a monitor started another, unpaired session and Telegram answered
   `orchestrator_not_connected`.
-  The idle suspend already leaves a paired session alone; the finite lifetime of its unit was the defect.
+  The finite lifetime of its unit was the defect; the idle suspend left only a paired session alone, so before its
+  pairing it was also paused after the idle time.
   Decided: the runner starts the main session the hub marks `orchestrator_kept` (`hosted.keeps_on_suspend`, the hub's
   decision, rule E-76) with `limits.runtime_unbounded` (`agent_runner.sessions.lifetime`) - at its first start before
   the pairing, at a start set up again or after a failover, and at every resume on its own or another VM (a pause, a
   golden switch, a move) -, and a guest with the change `ORCHESTRATOR-LIFETIME` gives its unit
   `RuntimeMaxSec=infinity`; the pairing reload relaunches it with the limits of that start.
+  The idle suspend leaves a session the hub marks alone as well, also before its pairing (`prompts.deliver.suspend_idle`).
   No finite cap is raised, nothing restarts or pings it, and no user, model, task text or rights profile can choose it.
-  Unchanged: every other main session (8 h), every subagent, every other orchestrator role, a turn's own bound
-  (`runtime_max_sec`), stops and revocations, the pauses and the memory, CPU and task bounds.
+  Unchanged: every other main session (8 h), every subagent, every other orchestrator role, the turn bound of the piped
+  second program (`runtime_max_sec`), stops and revocations, the billing, model and golden pauses (the golden switch
+  still pauses the session to move its VM) and the memory, CPU and task bounds.
   An older guest's contract has no such field, so a hosted orchestrator on an older golden still ends after 8 h until
   the golden switch moves it to a golden with the change; a unit already running keeps the limit it was started with
   until its next launch.

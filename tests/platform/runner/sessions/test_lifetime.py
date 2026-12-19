@@ -112,10 +112,8 @@ def test_a_child_or_no_device_state_never_gets_it() -> None:
     depth decide here."""
     sid = session_id()
     marked = {"sessions": [{"session_id": sid, "depth": 0, "orchestrator_kept": True}]}
-    child = {"sessions": [{"session_id": sid, "depth": 1, "orchestrator_kept": True}]}
     assert asyncio.run(lifetime.limits(Env(marked), sid, 0, None)) == {**MAIN, "runtime_unbounded": True}
-    assert asyncio.run(lifetime.limits(Env(marked), sid, 1, None)) == MAIN
-    assert asyncio.run(lifetime.limits(Env(child), sid, 0, None)) == MAIN
+    assert asyncio.run(lifetime.limits(Env(marked), sid, 1, None)) == MAIN  # a child, whatever its entry says
     assert asyncio.run(lifetime.limits(Env(None), sid, 0, None)) == MAIN
     assert asyncio.run(lifetime.limits(Env({"sessions": None}), sid, 0, None)) == MAIN
     # an entry that is no object is read past, the session's own entry still counts

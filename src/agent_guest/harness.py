@@ -287,8 +287,8 @@ class SessionFacts:
     profile_name: str | None = None
     brief: str | None = None
     runtime_unbounded: bool = False
-    """The hosted orchestrator's main session runs without a lifetime (`sessions.runtime_unbounded`); a turn still
-    has `runtime_max_sec`."""
+    """The hosted orchestrator's main session runs without a lifetime (`sessions.runtime_unbounded`); only the turn
+    bound of the piped second program still takes `runtime_max_sec`."""
 
 
 def load_rules(path: str = RULES_FILE) -> Rules:
@@ -312,11 +312,7 @@ def _session_block(facts: SessionFacts) -> list[str]:
         if facts.parent_session_id is None
         else f"`{facts.parent_session_id}` (you are a subagent session, depth {facts.depth})"
     )
-    runtime = (
-        f"no session lifetime, at most {facts.runtime_max_sec} s per turn"
-        if facts.runtime_unbounded
-        else f"runtime {facts.runtime_max_sec} s"
-    )
+    runtime = "no session lifetime" if facts.runtime_unbounded else f"runtime {facts.runtime_max_sec} s"
     return [
         "## Session",
         "",

@@ -18,15 +18,20 @@ it keeps them.
   profile's choice, and no other orchestrator role); and the guest of its VM has the change `ORCHESTRATOR-LIFETIME`
   (`LIFETIME`; no VM yet: a new VM is cloned from the current golden). The guest then gives the unit
   `RuntimeMaxSec=infinity`.
-- `runtime_max_sec` stays the main session's 8 h in every case: it is the guest's bound of a single turn of a piped
-  program (`agent_guest.sessions._run_codex_worker`), which keeps its bound.
+- `runtime_max_sec` stays the main session's 8 h in every case: it is the guest's turn bound of the piped second
+  program (`agent_guest.sessions._run_codex_worker`), which keeps it; no other program has a turn bound of its own.
 - Every other main session, every subagent (`subagents.rules.child_limits`), a session the hub lists without the mark
   (also a device state not read yet) and an older guest keep `RuntimeMaxSec` as before. An older guest's contract
   refuses the field, so it never gets it (logged as `lifetime_unsupported`): such a hosted orchestrator still ends after
   8 h until its VM runs a golden with the change (the golden switch moves it, ADR-320 section 4).
 
-Nothing else changes: a stop, a revocation, the idle suspend's exceptions, the billing, model and golden pauses, the
-memory, CPU and task bounds and the runtime of children all stay as they are.
+- No pause for elapsed idle time either: the idle suspend (`prompts.deliver.suspend_idle`) leaves a main session the
+  hub marks alone (`marked`), also before its pairing; before, only a paired session stayed.
+
+Nothing else changes: a stop, a revocation, the billing, model and golden pauses (the golden switch still pauses the
+marked session to move its VM, `prompts.deliver.pause`), the memory, CPU and task bounds and the runtime of children all
+stay as they are. `entry` and `kept` are the one read of the hub's entry and its mark (`prompts.resume.listed`,
+`prompts.deliver.pause`).
 """
 
 from __future__ import annotations
@@ -42,22 +47,33 @@ LIFETIME = guest_features.Change("ORCHESTRATOR-LIFETIME")
 UNBOUNDED = "runtime_unbounded"
 
 
-def orchestrator_kept(desired: Mapping[str, Any] | None, session_id: str) -> bool:
-    """The hub lists the session with `orchestrator_kept: true` in the device state `desired` (the hosted orchestrator's
-    main session, `agent_hub.sessions.device_state`); an entry without it, of another value, a missing entry or no
-    device state is not marked."""
+def entry(desired: Mapping[str, Any] | None, session_id: str) -> Mapping[str, Any] | None:
+    """The raw entry of the session in the device state `desired`, None when it is not listed (also read through
+    `prompts.resume.listed`)."""
     if desired is None:
-        return False
+        return None
     for item in desired.get("sessions") or ():
         if isinstance(item, Mapping) and item.get("session_id") == session_id:
-            return item.get("orchestrator_kept") is True and item.get("depth") == 0
-    return False
+            return item
+    return None
+
+
+def kept(found: Mapping[str, Any] | None) -> bool:
+    """The hub marks the entry `orchestrator_kept: true` (the hosted orchestrator's main session,
+    `agent_hub.sessions.device_state`); an entry without it, of another value or no entry at all is not marked."""
+    return found is not None and found.get("orchestrator_kept") is True
+
+
+def marked(desired: Mapping[str, Any] | None, session_id: str) -> bool:
+    """`kept` of the session's entry in `desired`: it runs without a lifetime and no idle suspend pauses it, also before
+    its pairing (`prompts.deliver.suspend_idle`)."""
+    return kept(entry(desired, session_id))
 
 
 async def limits(env: Any, session_id: str, depth: int, vm_id: str | None) -> dict[str, Any]:
     """`limits` of the guest start of a main session (module docstring)."""
     body: dict[str, Any] = dict(harness.MAIN_LIMITS.body())
-    if depth != 0 or not orchestrator_kept(env.desired, session_id):
+    if depth != 0 or not marked(env.desired, session_id):
         return body
     if not await guest_features.current_guest(env.db, vm_id, LIFETIME):
         env.line(f"lifetime_unsupported session_id={session_id} vm_id={vm_id}")

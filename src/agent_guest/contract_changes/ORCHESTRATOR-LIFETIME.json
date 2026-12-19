@@ -1,5 +1,5 @@
 {
-  "summary": "The guest starts the hosted orchestrator's main session, whose start names runtime_unbounded, without RuntimeMaxSec, so elapsed time never ends it; runtime_max_sec still bounds a turn (ADR-320 section 4, change of 2026-12-19).",
+  "summary": "The guest starts the hosted orchestrator's main session, whose start names runtime_unbounded, without RuntimeMaxSec, so elapsed time never ends it; runtime_max_sec still bounds a turn of the piped second program (ADR-320 section 4, change of 2026-12-19).",
   "parts": [
     "contracts/guest/sessions-create.request.json"
   ]

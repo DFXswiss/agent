@@ -2301,8 +2301,8 @@ def runtime_unbounded(limits: Mapping[str, Any]) -> bool:
 def unit_runtime(limits: Mapping[str, Any], kind: str) -> str:
     """The ``RuntimeMaxSec`` property of a session's unit: ``infinity`` for a main session whose start names
     ``runtime_unbounded`` - the last ``RuntimeMaxSec`` of the property list wins over the kind's default of
-    ``unit.properties`` -, else ``runtime_max_sec``. The turn bound of a piped program stays ``runtime_max_sec``
-    (``_run_codex_worker``), so no single turn runs without a bound."""
+    ``unit.properties`` -, else ``runtime_max_sec``. The turn bound of the piped second program stays
+    ``runtime_max_sec`` (``_run_codex_worker``); no other program has a turn bound of its own."""
     if kind == "main" and runtime_unbounded(limits):
         return UNBOUNDED_RUNTIME
     return f"RuntimeMaxSec={limits['runtime_max_sec']}"

@@ -125,14 +125,8 @@ RESTART_LINE = (
 
 
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
-    """The raw entry of the session in the last desired state, None when it is not listed."""
-    desired = env.desired
-    if desired is None:
-        return None
-    for item in desired.get("sessions") or []:
-        if isinstance(item, dict) and item.get("session_id") == session_id:
-            return item
-    return None
+    """The raw entry of the session in the last desired state, None when it is not listed (`lifetime.entry`)."""
+    return lifetime.entry(env.desired, session_id)
 
 
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:

@@ -69,7 +69,8 @@ def test_the_first_start_before_any_pairing_has_no_lifetime(
         "TimeoutStopSec=10s",
     ]
     text = Path(session_paths.harness_file(SESSION)).read_text()
-    assert f"256 tasks, no session lifetime, at most {EIGHT_HOURS} s per turn" in text
+    assert "256 tasks, no session lifetime" in text
+    assert f"{EIGHT_HOURS} s" not in text
 
 
 def test_a_main_session_without_the_field_keeps_its_runtime(

@@ -207,7 +207,7 @@
         },
         "runtime_unbounded": {
           "const": true,
-          "description": "Only for the main session (depth 0) the hub marks orchestrator_kept, the user's hosted orchestrator (ADR-320 section 4, change of 2026-12-19): its unit gets no RuntimeMaxSec, so elapsed time never ends it; runtime_max_sec still bounds a single turn. A subagent request with it is request_invalid."
+          "description": "Only for the main session (depth 0) the hub marks orchestrator_kept, the user's hosted orchestrator (ADR-320 section 4, change of 2026-12-19): its unit gets no RuntimeMaxSec, so elapsed time never ends it; runtime_max_sec still bounds a turn of the piped second program. A subagent request with it is request_invalid."
         }
       },
       "required": [

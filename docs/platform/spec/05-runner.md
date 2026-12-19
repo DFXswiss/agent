@@ -1869,7 +1869,8 @@ Per session (created by `agent-guest-control`):
     the user's hosted orchestrator - gets `RuntimeMaxSec=infinity`: elapsed time never ends it, before or after its
     pairing, after a reload, a resume or a move to another VM.
     The runner sends `limits.runtime_unbounded: true` only for such a session and only to a guest with the change
-    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a single turn.
+    `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`); `runtime_max_sec` (8 h) still bounds a turn of the piped second program.
+    The idle suspend leaves such a session alone as well, also before its pairing.
     Every other session, an older guest and a session the hub lists without the mark keep the limits above; stops,
     revocations, pauses and the other bounds are unchanged.
 
