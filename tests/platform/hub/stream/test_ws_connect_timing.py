@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from typing import Any
 
 import pytest
 
@@ -65,4 +66,45 @@ def test_the_device_socket_opens_within_100_ms_at_production_volume(
         assert wait_for(lambda: not _online(hub, key.principal.principal_id))  # noqa: B023
     print(f"E-87 GET /v1/device/ws (upgrade to hello), each try: {' '.join(f'{s * 1000:.1f}' for s in found)} ms")
     print(f"E-87 GET /v1/device/ws (upgrade to hello): slowest {max(found) * 1000:.1f} ms")
+    assert max(found) < BOUND, found
+
+
+@pytest.mark.timing
+def test_the_device_sockets_heartbeat_is_handled_within_100_ms_at_production_volume(
+    hub: HubHarness, live: LiveHub, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handling of one heartbeat on the open device socket (its handler `on_heartbeat` timed whole: the record of a
+    sign of the device for placed runs where the change has it, the presence write in a worker thread, a changed
+    capacity announced), among `DEVICES` further devices: the figure before and after a change of that handler
+    (ADR-1191 section 5, #1776)."""
+    from agent_hub.stream import ws  # noqa: PLC0415
+
+    found: list[float] = []
+    real = ws.DeviceSocket.receive_loop
+
+    async def timed_loop(self: ws.DeviceSocket, window: float, on_heartbeat: Any, *rest: Any) -> None:
+        async def timed(capacity: dict[str, Any]) -> bool:
+            started = time.perf_counter()
+            try:
+                return bool(await on_heartbeat(capacity))
+            finally:
+                found.append(time.perf_counter() - started)
+
+        await real(self, window, timed, *rest)  # the frame handler where the socket has one
+
+    monkeypatch.setattr(ws.DeviceSocket, "receive_loop", timed_loop)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_DEVICES, {"t0": hub.clock(), "count": DEVICES})
+        connection.execute("ANALYZE hub.device, hub.principal")
+    quiet(migrated_db, *SEEDED)
+    key = hub.keys.device()
+    client = live.device(key, headers=signed_headers(key, live.clock, "/v1/device/ws"))
+    assert json.loads(client.connection.recv(timeout=10))["type"] == "hello"
+    for index in range(TRIES):
+        client.heartbeat()
+        assert wait_for(lambda: len(found) > index)  # noqa: B023
+    client.close()
+    print(f"E-87 GET /v1/device/ws (one heartbeat handled), each: {' '.join(f'{s * 1000:.1f}' for s in found)} ms")
+    slowest, middle = max(found) * 1000, sorted(found)[len(found) // 2] * 1000
+    print(f"E-87 GET /v1/device/ws (one heartbeat handled): slowest {slowest:.1f}, median {middle:.1f} ms")
     assert max(found) < BOUND, found
