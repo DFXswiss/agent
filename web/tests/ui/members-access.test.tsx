@@ -156,7 +156,7 @@ describe('accounts and access', () => {
     const summary = await screen.findByTestId('members.accounts');
     expect(within(summary).getByText('Accounts and access')).toBeInTheDocument();
     const figures = within(await overview()).getByTestId('members.accounts.overview.figures');
-    // at most six figures (C14): accounts with the roles as their hint, permanent, passkeys, agent pairings, sessions
+    // at most six figures (C14): accounts with the roles as their hint, permanent, passkeys, agents, sessions
     expect(within(figures).getAllByTestId(/^members\.accounts\.overview\.figure\./)).toHaveLength(5);
     expect(within(figures).getByTestId('members.accounts.overview.figure.accounts')).toHaveTextContent(
       'Accounts32 admins · 1 member',
@@ -171,7 +171,7 @@ describe('accounts and access', () => {
       'bg-theme-access-passkey',
     );
     const agents = within(figures).getByTestId('members.accounts.overview.figure.agents');
-    expect(agents).toHaveTextContent('Agent pairings2');
+    expect(agents).toHaveTextContent('Agents2');
     expect(within(agents).getByTestId('members.accounts.mark.agent')).toHaveClass(
       'rounded-sm',
       'bg-theme-access-agent',
@@ -188,7 +188,7 @@ describe('accounts and access', () => {
     expect(within(detail).getByTestId('members.accounts.split.bar')).toHaveAttribute('aria-hidden', 'true');
     expect(within(detail).getByTestId('members.accounts.split.passkeys')).toHaveTextContent('Passkeys');
     expect(within(detail).getByTestId('members.accounts.inactive')).toHaveTextContent(
-      'Counted apart: 1 removed passkey, 2 inactive or revoked agent pairings',
+      'Counted apart: 1 removed passkey, 2 agents disconnected or not completed',
     );
     const devices = within(detail).getByTestId('members.accounts.devices');
     expect(devices).toHaveTextContent('2 platform devices · 1 organization device');
@@ -201,13 +201,13 @@ describe('accounts and access', () => {
 
   it.each([
     [
-      'one passkey beside many pairings keeps its segment',
+      'one passkey beside many agents keeps its segment',
       { permanent: 101, passkeys: 1, agents: 100, sessions: 0 },
       1,
       23,
     ],
     [
-      'one pairing beside many passkeys keeps its segment',
+      'one agent beside many passkeys keeps its segment',
       { permanent: 101, passkeys: 100, agents: 1, sessions: 0 },
       23,
       1,
@@ -237,7 +237,7 @@ describe('accounts and access', () => {
     await screen.findAllByTestId('members.item.permanent');
     const bob = row(w, 'bob');
     expect(within(bob).getByTestId('members.item.passkeys')).toHaveTextContent('2 passkeys');
-    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('1 agent pairing');
+    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('1 agent');
     expect(within(bob).getByTestId('members.item.permanent')).toHaveTextContent('3 permanent');
     expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('7 sessions');
     expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('Disabled');
@@ -250,7 +250,7 @@ describe('accounts and access', () => {
     expect(dialog).toHaveAttribute('role', 'dialog');
     expect(within(dialog).getByText('Access of Bob')).toBeInTheDocument();
     expect(within(dialog).getByTestId('members.accounts.dialog.summary')).toHaveTextContent(
-      'Bob: 3 permanent accesses, 2 passkeys and 1 agent pairing; 7 valid browser sessions',
+      'Bob: 3 permanent accesses, 2 passkeys and 1 connected agent; 7 valid browser sessions',
     );
     const body = within(dialog).getByTestId('members.accounts.detail.body');
     expect(within(body).getByTestId('members.accounts.detail.registered')).toHaveTextContent(
@@ -265,7 +265,16 @@ describe('accounts and access', () => {
       expect.stringContaining('Passkey 20 sessions'),
     ]);
     expect(within(passkeys[0]!).getAllByText('Private')).toHaveLength(2);
-    // a pairing whose times the hub withheld: neither activation nor setup is shown
+    // both lists are the calm card table: a head from `md`, on a phone each time names its column itself
+    const entries = within(body).getByTestId('members.accounts.detail.entries');
+    expect(entries).toHaveAttribute('data-layout', 'card');
+    expect(
+      within(entries)
+        .getAllByRole('columnheader')
+        .map((head) => head.textContent),
+    ).toEqual(['Access', 'Set up', 'Last used']);
+    expect(within(passkeys[0]!).getByText('Set up')).toHaveClass('md:hidden');
+    // an agent whose times the hub withheld: neither activation nor setup is shown
     const pairing = within(body).getByTestId('members.accounts.detail.agent');
     expect(pairing).toHaveTextContent('Hosted orchestrator');
     expect(within(pairing).getAllByText('Private')).toHaveLength(2);
@@ -273,19 +282,20 @@ describe('accounts and access', () => {
     expect(sessions).toHaveTextContent('7 valid browser sessions');
     fireEvent.click(sessions);
     expect(within(body).getAllByTestId('members.accounts.detail.session')).toHaveLength(2);
+    expect(within(body).getByTestId('members.accounts.detail.session-table')).toHaveAttribute('data-layout', 'card');
     // the hub's count of the sessions it did not list, never one of the client's own
     expect(within(body).getByTestId('members.accounts.detail.sessions.more')).toHaveTextContent(
       '5 more sessions not listed',
     );
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
-      '2 inactive or revoked agent pairings',
+      '2 agents disconnected or not completed',
     );
     closeAccess();
     expect(screen.queryByTestId('members.accounts.dialog')).toBeNull();
-    // the own account: every time, the kind of the pairing
+    // the own account: every time, how the agent is connected
     const own = within(openAccess(row(w, 'ada'))).getByTestId('members.accounts.detail.body');
-    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent pairing 1');
-    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Paired remotely');
+    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent 1');
+    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Connected remotely');
     expect(within(own).queryByText('Private')).toBeNull();
     // a time in a list is relative, its exact local time a button away (keyboard and touch, C7)
     const used = within(own).getByTestId('members.accounts.detail.agent.used');
@@ -307,14 +317,16 @@ describe('accounts and access', () => {
     mount(w, at, `/o/${w.org}/members`);
     const summary = await screen.findByTestId('members.accounts');
     fireEvent.click(within(await overview()).getByTestId('members.accounts.overview.remainder.toggle'));
-    expect(within(summary).getByTestId('members.accounts.inactive')).toHaveTextContent('No removed or revoked access');
+    expect(within(summary).getByTestId('members.accounts.inactive')).toHaveTextContent(
+      'No removed passkey and no disconnected agent',
+    );
     const cy = row(w, 'cy');
     expect(within(cy).getByTestId('members.item.permanent')).toHaveTextContent('0 permanent');
     const body = within(openAccess(cy)).getByTestId('members.accounts.detail.body');
     expect(within(body).getByTestId('members.accounts.detail.none')).toHaveTextContent('No active access');
     expect(within(body).getByText('No valid browser session')).toBeInTheDocument();
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
-      'No removed or revoked access',
+      'No removed passkey and no disconnected agent',
     );
   });
 
@@ -373,15 +385,15 @@ describe('accounts and access', () => {
     expect(within(summary).getByTestId('members.accounts.overview.figure.accounts')).toHaveTextContent(
       'Konten32 Admins · 1 Mitglied',
     );
-    expect(within(summary).getByTestId('members.accounts.overview.figure.agents')).toHaveTextContent('Agentenzugänge2');
+    expect(within(summary).getByTestId('members.accounts.overview.figure.agents')).toHaveTextContent('Agenten2');
     fireEvent.click(within(summary).getByTestId('members.accounts.overview.remainder.toggle'));
     expect(within(summary).getByTestId('members.accounts.devices')).toHaveTextContent(
       '2 Plattformgeräte · 1 Organisationsgerät',
     );
     expect(within(summary).getByTestId('members.accounts.inactive')).toHaveTextContent(
-      '1 entfernter Passkey, 2 inaktive oder widerrufene Agentenzugänge',
+      '1 entfernter Passkey, 2 Agenten getrennt oder nicht abgeschlossen',
     );
-    // one term for one thing: the organization, the agent pairing
+    // one term for one thing: the organization, the agent (the terms of the agents page, C10)
     expect(summary).not.toHaveTextContent(/Workspace/);
   });
 

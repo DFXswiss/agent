@@ -3613,10 +3613,12 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
 - Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
-  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), agent pairings (a square) and valid browser sessions.
-  The split of the permanent access, the removed and inactive items, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
-  The member table gains the hub's columns of passkeys, agent pairings, permanent access and sessions.
-  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent pairing with its kind and times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
+  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
+  The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The member table gains the hub's columns of passkeys, agents, permanent access and sessions.
+  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
+  Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
   The details live in the dialog, not in the row, so the rows stay within the page budget of KOR-35.
   The workgroups stay in the row's own column.
   Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.

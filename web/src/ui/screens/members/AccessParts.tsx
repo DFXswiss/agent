@@ -7,18 +7,18 @@
 //   totals; a failed read shows its failure, never an earlier read as if it were current.
 // - `AccessSummary`: the hub's totals as its job counted them, built from the calm blocks (C14, C6): `ReadState` for
 //   loading and a failure, `Overview` with five figures - accounts (the roles as its hint), permanent access, sign-in
-//   passkeys (a disc), agent pairings (a square), valid browser sessions - and, closed until asked for (its
+//   passkeys (a disc), connected agents (a square), valid browser sessions - and, closed until asked for (its
 //   remainder), the split of the permanent access as an `aria-hidden` bar of theme tokens with its legend, the inactive
 //   items, the organization's devices with the link to the devices page and why other members' times are private;
 //   then the time of the count (relative, the exact time on request) and the hub's `counting` while a count runs. The
 //   client decides no state of its own: whether the totals are current is the hub's `counting`.
-// - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agent pairings,
-//   permanent, sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
+// - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agents, permanent,
+//   sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
 // - `AccessDialog`: a person's details in a read-only dialog (the shared sheet, keyboard and screen reader), opened
 //   from the row's menu so a row stays as light as the page's element budget needs (KOR-35): the figures in a
-//   sentence, registration where the hub gives it, membership since, each numbered passkey and agent pairing with its
+//   sentence, registration where the hub gives it, membership since, each numbered passkey and connected agent with its
 //   kind and times, the valid browser sessions per passkey in a disclosure with the hub's count of the unlisted ones,
-//   the inactive items. The workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
+//   the inactive items. Both lists are card tables of `ResponsiveTable`; on a phone a time names its column itself. The workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
 //   (C7), a validity as the time until it ends; a time the hub withheld reads "private" with its reason, never a zero.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -40,7 +40,7 @@ import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
 import { TimeLabel } from '../../calm/TimeLabel';
-import type { Column } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { type Figure, Overview } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
 import { Dialog } from './Dialog';
@@ -365,9 +365,24 @@ function When({
   return <TimeLabel at={parseTime(at)} variant={until ? 'until' : 'relative'} now={now} testId={testId} />;
 }
 
-const ENTRY =
-  'grid min-w-0 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-b border-gray-200 py-2 text-sm';
-const ENTRY_HEAD = `${ENTRY} text-xs text-gray-600`;
+/** A time cell of the dialog's tables: on a phone the card table shows no head, so the cell names its column itself;
+ *  from `md` the column's head names it. */
+function TimeCell({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-1">
+      <span className="font-sans md:hidden">{label}</span>
+      {children}
+    </span>
+  );
+}
+
+/** A valid session of a member, under the passkey it signed in with. */
+interface SessionRow {
+  readonly key: string;
+  readonly passkey: number;
+  readonly startedAt: string | null;
+  readonly expiresAt: string | null;
+}
 
 function Sessions({
   passkeys,
@@ -384,30 +399,56 @@ function Sessions({
   const { t } = useI18n();
   const plural = useCountText();
   if (total === 0) return <p className={QUIET}>{t('members.accounts.no-sessions')}</p>;
+  const rows: SessionRow[] = passkeys.flatMap((passkey) =>
+    passkey.sessionList.map((session, index) => ({
+      key: `${passkey.number}-${index}`,
+      passkey: passkey.number,
+      startedAt: session.startedAt,
+      expiresAt: session.expiresAt,
+    })),
+  );
+  const start = t('members.accounts.session.start');
+  const until = t('members.accounts.session.until');
+  const columns: readonly Column<SessionRow>[] = [
+    {
+      id: 'sign-in',
+      header: t('members.accounts.session.sign-in'),
+      kind: 'title',
+      cell: (row) => t('members.accounts.passkey', { number: String(row.passkey) }),
+    },
+    {
+      id: 'start',
+      header: start,
+      kind: 'time',
+      cell: (row) => (
+        <TimeCell label={start}>
+          <When at={row.startedAt} now={now} testId="members.accounts.detail.session.start" />
+        </TimeCell>
+      ),
+    },
+    {
+      id: 'until',
+      header: until,
+      kind: 'time',
+      cell: (row) => (
+        <TimeCell label={until}>
+          <When at={row.expiresAt} now={now} until testId="members.accounts.detail.session.until" />
+        </TimeCell>
+      ),
+    },
+  ];
   return (
     <Disclosure summary={plural('members.accounts.valid-sessions', total)} testId="members.accounts.detail.sessions">
-      <div className={ENTRY_HEAD} aria-hidden="true">
-        <span>{t('members.accounts.session.sign-in')}</span>
-        <span>{t('members.accounts.session.start')}</span>
-        <span>{t('members.accounts.session.until')}</span>
-      </div>
-      <ul className="min-w-0">
-        {passkeys.flatMap((passkey) =>
-          passkey.sessionList.map((session, index) => (
-            <li key={`${passkey.number}-${index}`} className={ENTRY} data-testid="members.accounts.detail.session">
-              <span>{t('members.accounts.passkey', { number: String(passkey.number) })}</span>
-              <span>
-                <span className="sr-only">{t('members.accounts.session.start')}: </span>
-                <When at={session.startedAt} now={now} testId="members.accounts.detail.session.start" />
-              </span>
-              <span>
-                <span className="sr-only">{t('members.accounts.session.until')}: </span>
-                <When at={session.expiresAt} now={now} until testId="members.accounts.detail.session.until" />
-              </span>
-            </li>
-          )),
-        )}
-      </ul>
+      {/* every listed session: the hub lists at most 20 per member and counts the rest */}
+      <ResponsiveTable
+        label={plural('members.accounts.valid-sessions', total)}
+        columns={columns}
+        rows={rows}
+        getKey={(row) => row.key}
+        limit={rows.length}
+        rowAttributes={() => ({ 'data-testid': 'members.accounts.detail.session' })}
+        testId="members.accounts.detail.session-table"
+      />
       {unlisted > 0 && (
         <p className={QUIET} data-testid="members.accounts.detail.sessions.more">
           {plural('members.accounts.sessions.more', unlisted)}
@@ -417,40 +458,66 @@ function Sessions({
   );
 }
 
-function Entry({
-  mark,
-  label,
-  sub,
-  setUp,
-  used,
-  now,
-}: {
+/** A passkey or an agent of a member, numbered per member by the hub. */
+interface EntryRow {
   readonly mark: 'passkey' | 'agent';
   readonly label: string;
   readonly sub: string;
   readonly setUp: string | null;
   readonly used: string | null;
-  readonly now: number;
-}) {
+}
+
+/** The member's passkeys and agents in one card table: access, set up, last used. */
+function Entries({ rows, now }: { readonly rows: readonly EntryRow[]; readonly now: number }) {
   const { t } = useI18n();
-  return (
-    <li className={ENTRY} data-testid={`members.accounts.detail.${mark}`}>
-      <span className="flex min-w-0 items-center gap-2">
-        <AccessMark kind={mark} />
-        <span className="min-w-0 break-words">
-          {label}
-          <span className="block text-xs text-gray-600">{sub}</span>
+  const setUp = t('members.accounts.entry.set-up');
+  const used = t('members.accounts.entry.last-used');
+  const columns: readonly Column<EntryRow>[] = [
+    {
+      id: 'access',
+      header: t('members.accounts.entry.access'),
+      kind: 'title',
+      cell: (row) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <AccessMark kind={row.mark} />
+          <span className="min-w-0 break-words">
+            {row.label}
+            <span className="block text-xs font-normal text-gray-600">{row.sub}</span>
+          </span>
         </span>
-      </span>
-      <span>
-        <span className="sr-only">{t('members.accounts.entry.set-up')}: </span>
-        <When at={setUp} now={now} testId={`members.accounts.detail.${mark}.set-up`} />
-      </span>
-      <span>
-        <span className="sr-only">{t('members.accounts.entry.last-used')}: </span>
-        <When at={used} now={now} testId={`members.accounts.detail.${mark}.used`} />
-      </span>
-    </li>
+      ),
+    },
+    {
+      id: 'set-up',
+      header: setUp,
+      kind: 'time',
+      cell: (row) => (
+        <TimeCell label={setUp}>
+          <When at={row.setUp} now={now} testId={`members.accounts.detail.${row.mark}.set-up`} />
+        </TimeCell>
+      ),
+    },
+    {
+      id: 'used',
+      header: used,
+      kind: 'time',
+      cell: (row) => (
+        <TimeCell label={used}>
+          <When at={row.used} now={now} testId={`members.accounts.detail.${row.mark}.used`} />
+        </TimeCell>
+      ),
+    },
+  ];
+  return (
+    <ResponsiveTable
+      label={t('members.accounts.permanent')}
+      columns={columns}
+      rows={rows}
+      getKey={(row) => `${row.mark}-${row.label}`}
+      limit={rows.length}
+      rowAttributes={(row) => ({ 'data-testid': `members.accounts.detail.${row.mark}` })}
+      testId="members.accounts.detail.entries"
+    />
   );
 }
 
@@ -503,37 +570,25 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
               {t('members.accounts.no-access')}
             </p>
           ) : (
-            <>
-              <div className={ENTRY_HEAD} aria-hidden="true">
-                <span>{t('members.accounts.entry.access')}</span>
-                <span>{t('members.accounts.entry.set-up')}</span>
-                <span>{t('members.accounts.entry.last-used')}</span>
-              </div>
-              <ul className="min-w-0">
-                {info.passkeys.map((passkey) => (
-                  <Entry
-                    key={`p${passkey.number}`}
-                    mark="passkey"
-                    label={t('members.accounts.passkey', { number: String(passkey.number) })}
-                    sub={plural('members.accounts.session-count', passkey.sessions)}
-                    setUp={passkey.createdAt}
-                    used={passkey.lastUsedAt}
-                    now={now}
-                  />
-                ))}
-                {info.agents.map((agent) => (
-                  <Entry
-                    key={`a${agent.number}`}
-                    mark="agent"
-                    label={t('members.accounts.agent', { number: String(agent.number) })}
-                    sub={t(`members.accounts.paired-${agent.kind}`)}
-                    setUp={agent.activatedAt ?? agent.createdAt}
-                    used={agent.lastUsedAt}
-                    now={now}
-                  />
-                ))}
-              </ul>
-            </>
+            <Entries
+              now={now}
+              rows={[
+                ...info.passkeys.map((passkey): EntryRow => ({
+                  mark: 'passkey',
+                  label: t('members.accounts.passkey', { number: String(passkey.number) }),
+                  sub: plural('members.accounts.session-count', passkey.sessions),
+                  setUp: passkey.createdAt,
+                  used: passkey.lastUsedAt,
+                })),
+                ...info.agents.map((agent): EntryRow => ({
+                  mark: 'agent',
+                  label: t('members.accounts.agent', { number: String(agent.number) }),
+                  sub: t(`members.accounts.paired-${agent.kind}`),
+                  setUp: agent.activatedAt ?? agent.createdAt,
+                  used: agent.lastUsedAt,
+                })),
+              ]}
+            />
           )}
           <Sessions passkeys={info.passkeys} total={counts.sessions} unlisted={info.sessionsUnlisted} now={now} />
           <p className={QUIET} data-testid="members.accounts.detail.inactive">

@@ -452,11 +452,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
-  'src/ui/screens/members/AccessParts.tsx': {
-    count: 3,
-    reason:
-      "one person's numbered passkeys and agent pairings and the listed sessions per passkey (at most 20 each, ADR-1811), inside the row's closed details",
-  },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,
     reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
