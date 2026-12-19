@@ -1355,7 +1355,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
     ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
-    "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
+    # and the installation the organization chose for it (ADR-1759 section 1, 20261219114809_github_app_installation)
+    "github_app": [
+        ("identity_id", U),
+        ("app_id", BI),
+        ("slug", T),
+        ("set_by", U),
+        ("set_at", TS),
+        ("installation_id", BI),
+        ("account_id", BI),
+    ],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
     # with their routed fields only sealed for the platform key, and the daily counters
