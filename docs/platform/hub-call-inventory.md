@@ -789,9 +789,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The device load: work that holds a connection for 0.5 s on every device thread with twice as many pieces waiting, and 4 more device borrowers, so every connection the device work can use is held and more of it waits.
 - Before, develop 5775d4e3: median 5043.0 ms, p95 5575.9 ms, slowest 6064.5 ms, 100 of 100 over 100 ms; the device work 16.6 per second alone (with one set of threads and one pool, the reads themselves took device threads' places, so the threads were full during 52 of the reads).
 - After, #1697 (device calls on their own threads and their own 10 connections, every other borrower on its own threads and a general pool of at most 10 connections): median 4.0 ms, p95 4.6 ms, slowest 10.2 ms, 0 of 732 over 100 ms, the device threads and connections full during 729 reads; the device work 18.7 per second alone and 18.0 beside the reads (at most 20).
-- Measured: the device load on 2026-12-18 by #1697 in a work VM with 4 cores and PostgreSQL 16; the audit-lock wait by #1653 (its own figures in its pull request); alone, by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
+- The audit-lock wait, measured with `tests/platform/hub/pulls/routes/test_open_counts_audit_lock_timing.py`: a writer holds the audit lock 2 s at a time throughout, every read is the first of its read-log key, 100 reads of a member at the volume below.
+- Before, develop 5775d4e3, under the held audit lock: median 2012.7 ms, p95 2020.9 ms, slowest 2022.5 ms, 100 of 100 over 100 ms.
+- After, #1653 (a read's first row takes the audit lock only with `pg_try_advisory_xact_lock` and otherwise waits in `hub.audit_read_wait`, ADR-063 section 3 amendment of 2026-12-18): median 4.8 ms, p95 6.0 ms, slowest 6.7 ms, 0 of 100 over 100 ms; at least 90 % of the reads met the held lock, every read's row in the chain afterwards, and the chain verifies.
+- Measured: the device load on 2026-12-18 by #1697 in a work VM with 4 cores and PostgreSQL 16; the audit-lock wait on 2026-12-18 by #1653 in a work VM with 4 cores and PostgreSQL 16 (the figures above); alone, by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
 - Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
-- Repair: #1697 for the wait behind device work, #1653 for the audit-lock wait; the call holds under both loads only with both, so it stays a violation until both are merged.
+- Repair: #1697 (merged) for the wait behind device work, #1653 for the audit-lock wait; the call holds under both loads only with both, and it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ## Held
 
@@ -1247,6 +1250,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/audit/verify`.
 - Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
 - Measured by #1312 (merged 2026-12-15), through the hub's application in a test process on a work VM with 4 cores.
+- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement that reads at most 10,001 waiting rows of `hub.audit_read_wait` in `id` order by the partial index `audit_read_wait_open` (`readwait.STATUS_LIMIT`), never the chained rows; it answers `waiting` up to 10,000 and `more` when more wait, so its work does not grow with the backlog.
+- Measured by #1653 with `tests/platform/hub/audit_api/test_verify_timing.py` (2,000,000 audit rows, and beside them 2,000,000 chained rows of `hub.audit_read_wait` and waiting ones; slowest of 20 single calls), on work VMs with PostgreSQL 16.
+- Before, develop e7a9476e (without the statement): the route 4.7 ms behind the head and 3.7 ms caught up, `stored_verification` 0.6 ms.
+- After, #1653 at its head 65029a21 on 2026-12-18 (4 cores, 5,000 waiting rows, the statement still unbounded): the route 4.2 ms behind the head and 3.2 ms caught up, `stored_verification` 0.9 ms, the statement of `reads_waiting` 0.3 ms.
+- After, #1653 at its head 596e2946 on 2026-12-19 (2 cores, 50,000 waiting rows, five times the bound, the bounded statement): the route 5.0 ms behind the head and 4.1 ms caught up, `stored_verification` 1.4 ms, the statement of `reads_waiting` 0.7 ms; the answer counts 10,000 and says `more`.
+- The read's own new statement while the audit lock is held, a waiting row stored in the read's transaction (`readwait.store`), took 0.5 ms (slowest of 20) beside the same 2,000,000 chained rows at 596e2946 (`tests/platform/hub/audit/test_readwait_timing.py`); the call it serves is the entry V24 of `GET /v1/orgs/{org}/pulls/open-counts`.
 
 ### V42
 

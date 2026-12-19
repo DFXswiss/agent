@@ -838,6 +838,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "audit_read_wait": (
+            "kept",
+            "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
+            " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+        ),
         "review_claim": (
             "kept",
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"

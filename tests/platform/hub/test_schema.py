@@ -2951,6 +2951,28 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("swept_started_at", TS),
         ("swept_seq", BI),
     ],
+    # the first rows of reads that wait for their place in the audit chain (ADR-063 section 3 amendment of 2026-12-18,
+    # migration 20261218173012_audit_read_wait)
+    "audit_read_wait": [
+        ("id", BI),
+        ("at", TS),
+        ("actor_id", U),
+        ("actor_kind", T),
+        ("action", T),
+        ("result", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("target_kind", T),
+        ("target_id", T),
+        ("detail", J),
+        ("event_id", U),
+        ("agent_id", U),
+        ("on_behalf_of", U),
+        ("chained_seq", BI),
+    ],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)
     "prompt_route_start": [
@@ -3168,6 +3190,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_checkpoint": ("hub_key_id", "seq"),
     "audit_anchor": ("seq",),
     "audit_verify": ("id",),
+    "audit_read_wait": ("id",),  # ADR-063 section 3 amendment of 2026-12-18 (20261218173012_audit_read_wait)
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -3208,6 +3231,7 @@ PLAINTEXT_ALLOWED = {
     ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
+    ("audit_read_wait", "result"),  # the same closed list: the row of `audit` a read appends once chained
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
@@ -3410,6 +3434,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
@@ -3772,6 +3797,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the owner, `agent_hub.usage.polling`) and the orders without an access (`agent_hub.models.limits._UNSERVED`)
         ("credential", "(owner_id, kind)"),
         ("session_access", "(session_id) WHERE (kind IS NULL)"),
+        # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
+        # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
+        ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -4265,10 +4293,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
-            # 20261215151724_audit_verify)
+            # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
+            # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
