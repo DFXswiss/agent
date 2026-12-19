@@ -16,6 +16,7 @@ from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 from agent_runner.sync.http import TIME_WINDOW_S
+from tests.platform.runner.sync.fakehub import SCHEMAS
 
 from .conftest import Tool
 from .hubfake import HubFake, User, now_ms_text
@@ -374,3 +375,65 @@ def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) ->
     ]
     for bad in bads:
         assert wgsettings.check_body({**wgsettings.DEFAULTS, "fixed_tasks": bad}) is None, bad
+
+
+def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1316 D-7: right after the save the merge constraints go to the hub in the clear with the event's number and
+    ID (`PUT /v1/workgroups/{wg}/merge-constraints`); a refusal never undoes the save."""
+    wg = default_wg(hub, account)
+    sent: list[Any] = []
+    answers: list[tuple[int, Any]] = []
+
+    def put(request: Any, body: Any, wg: str) -> tuple[int, Any]:
+        assert SCHEMAS.errors("api/workgroup-merge-constraints-put.request.json", body) == []
+        sent.append((wg, body))
+        return answers.pop(0) if answers else (200, {})
+
+    code, missing = tool.run("wg", "settings", "--wg", wg, "--merge-checks-green", "true")
+    assert (code, missing["merge_constraints"]) == (0, "not_found")  # a hub without the route: the save stands
+    hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/merge-constraints", put)
+    code, saved = tool.run(
+        "wg",
+        "settings",
+        "--wg",
+        wg,
+        "--protected-branch",
+        "main",
+        "--merge-approvals",
+        "2",
+        "--separate-duties",
+        "true",
+    )
+    assert (code, saved["merge_constraints"]) == (0, "published"), saved
+    [(target, body)] = sent
+    event = hub.events[wg][-1]["event"]["header"]["id"]
+    assert (target, body) == (
+        wg,
+        {
+            "scope_seq": saved["seq"],
+            "event_id": event,
+            "merge_criteria": {
+                "passed_verdicts": 0,
+                "verdict_profile": "review",
+                "checks_green": True,
+                "github_approvals": 2,
+            },
+            "separate_duties": True,
+            "protected_branches": ["main"],
+        },
+    )
+    answers.append((409, {"error": "conflict", "detail": {"reason": "settings_stale"}}))
+    stale = tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "false")[1]
+    assert (stale["status"], stale["merge_constraints"]) == ("set", "settings_stale")
+    assert wgsettings.constraints_body(wgsettings.DEFAULTS, 0, None) == {
+        "scope_seq": 0,
+        "event_id": None,
+        "merge_criteria": {
+            "passed_verdicts": 0,
+            "verdict_profile": "review",
+            "checks_green": False,
+            "github_approvals": 0,
+        },
+        "separate_duties": False,
+        "protected_branches": [],
+    }

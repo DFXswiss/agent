@@ -60,7 +60,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 
 - The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
-  - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.
+  - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`; the workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
 - The live request's ID in the detail of `409 conflict` with the reason `duplicate`: ADR-1660 sends none (the error detail has no such key), so the clients point to the workgroup's list of requests.
 
