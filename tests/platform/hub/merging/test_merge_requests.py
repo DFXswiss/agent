@@ -277,6 +277,67 @@ def _beside_a_change(checkpoints: Checkpoints, change: str, params: tuple[Any, .
     return answer
 
 
+def _while_held(checkpoints: Checkpoints, hold: str, params: tuple[Any, ...], call: Callable[[], Any]) -> Any:
+    """The answer of `call`, a repetition that changes nothing, made while another transaction holds its row by `hold`
+    (`FOR UPDATE`): it must answer without waiting for that lock - before, its own `FOR UPDATE` waited for it."""
+    hub, answers = checkpoints.outbox.hub, []
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute(hold, params)
+        repeating = threading.Thread(target=lambda: answers.append(call()))
+        repeating.start()
+        repeating.join(10)
+        waited = repeating.is_alive()  # still running: it waits for the holder's lock
+    repeating.join()
+    assert not waited, "the repetition waited for the row lock"
+    [answer] = answers
+    return answer
+
+
+def test_a_repetition_takes_no_row_lock(checkpoints: Checkpoints) -> None:
+    """ADR-1191 section 4 (develop 82805c81): the cancel of an ended request, the revoke of a revoked grant and a freeze
+    with the state it has took their row `FOR UPDATE` before they found nothing to change - a write transaction with a
+    durable commit of a row lock alone. They are answered from a read: one answers while another transaction holds the
+    row, and writes no audit row of its own."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    admin = scene_.admin.browser
+    pull(checkpoints, 26)
+    assert grant(checkpoints, scene_.admin.id)[0] == 200
+    status, made = ask(checkpoints, scene_.admin, 26)
+    assert status == 200, made
+    cancel = f"{requests_path(checkpoints)}/{made['id']}/cancel"
+    assert error(admin.post(cancel, json={}))[1]["state"] == "cancelled"
+    status, other = grant(checkpoints, scene_.writer.id)
+    assert status == 200, other
+    revoke = f"{grants_path(checkpoints)}/{other['id']}/revoke"
+    assert error(admin.post(revoke, json={}))[0] == 200
+    assert error(admin.put(freeze_path(checkpoints), json={"frozen": True}))[0] == 200
+    [(audits,)] = desk.rows("SELECT count(*) FROM hub.audit")
+    status, cancelled = _while_held(
+        checkpoints,
+        "SELECT 1 FROM hub.merge_request WHERE id = %s FOR UPDATE",
+        (made["id"],),
+        lambda: error(admin.post(cancel, json={})),
+    )
+    assert (status, cancelled["state"]) == (200, "cancelled")
+    status, revoked = _while_held(
+        checkpoints,
+        "SELECT 1 FROM hub.merge_grant WHERE id = %s FOR UPDATE",
+        (other["id"],),
+        lambda: error(admin.post(revoke, json={})),
+    )
+    assert (status, revoked["revoked_by"]) == (200, scene_.admin.id)
+    status, frozen = _while_held(
+        checkpoints,
+        "SELECT 1 FROM hub.merge_freeze WHERE org_id = %s FOR UPDATE",
+        (scene_.org,),
+        lambda: error(admin.put(freeze_path(checkpoints), json={"frozen": True})),
+    )
+    assert (status, frozen["frozen"]) == (200, True)
+    # the guard's rows of unchanged repeats (`agent_hub.http.writelog`, windowed) alone, none of the merge audits
+    added = desk.rows("SELECT action FROM hub.audit ORDER BY seq OFFSET %s", audits)
+    assert {row[0] for row in added} <= {"request.write"}, added
+
+
 def test_a_change_between_the_read_and_the_lock_is_kept(checkpoints: Checkpoints) -> None:
     """ADR-1191 section 4: a cancel, a revoke and a freeze read their row without a lock and answer a repetition from
     that read; only a change is locked and read again. A row another transaction changed between the two reads is
