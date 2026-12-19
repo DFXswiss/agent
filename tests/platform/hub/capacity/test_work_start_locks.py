@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import starts
 from agent_hub.sessions import taskstate
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request
@@ -102,6 +103,79 @@ def test_a_start_never_waits_for_a_task_another_writer_holds(scene: Moves) -> No
         closed = worker.submit(_post, scene, request(session, action="close")).result(timeout=20)
         assert closed.json() == {"state": "closed"}
     assert _post(scene, request(session)).json() == {"state": "grant"}
+
+
+def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) -> None:
+    """ADR-1191 (`starts._unjudged`): a writer holds the audit lock; the renewal of a live grant, a poll before its
+    retry time and a `close` answer at once - each would hang until the writer commits if it took the lock, and the
+    answer's timeout fails the test long before. Once the waiting ticket is due, its poll is judged: it waits for the
+    audit lock while it holds no row, so the writer still takes that ticket's task."""
+    _task, granted = scene.task(state="working")
+    waiting_task, waiting = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    assert _post(scene, request(granted)).json() == {"state": "grant"}
+    assert _post(scene, request(waiting, 2)).json() == {"state": "waiting"}
+    with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
+        with writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '5s'")
+            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            for session, ticket, state in ((granted, 1, "grant"), (waiting, 2, "waiting")):
+                answer = worker.submit(_post, scene, request(session, ticket)).result(timeout=3)
+                assert answer.status_code == 200, answer.text
+                assert answer.json() == {"state": state}
+            closed = worker.submit(_post, scene, request(granted, 3, action="close")).result(timeout=3)
+            assert closed.json() == {"state": "closed"}
+            scene.desk.hub.clock.advance(3)  # the waiting ticket is due: it is judged under the placement lock
+            due = worker.submit(_post, scene, request(waiting, 2))
+            _wait_for_audit_waiter(scene)
+            try:
+                locked = taskstate.lock_task(writer, waiting_task)
+            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+                pytest.fail(f"the judged poll held its task row while it waited: {exc!r}")
+            assert locked is not None
+        answer = due.result(timeout=20)
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {"state": "waiting"}  # the device's one grant is still the first session's
+
+
+def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_lock(scene: Moves) -> None:
+    """A ticket whose task's release was asked answers `moving` while a writer holds the audit lock, and the backstop
+    ends it there as well (`starts.BACKSTOP`): neither needs a judgement."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, {**ROOM, "memory_free_mib": 1})
+    assert _post(scene, request(session)).json() == {"state": "grant"}
+    assert _post(scene, request(session, action="refuse")).json() == {"state": "waiting"}
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.room, ROOM)
+    assert _post(scene, request(session)).json() == {"state": "moving"}
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert worker.submit(_post, scene, request(session)).result(timeout=3).json() == {"state": "moving"}
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+        ended = worker.submit(_post, scene, request(session)).result(timeout=3).json()
+    assert ended["state"] == starts.IMPOSSIBLE
+    assert ended["reason"] == starts.WAIT
+    assert _post(scene, request(session)).json() == {"state": "closed"}
+
+
+def test_an_unjudged_poll_checks_the_session_and_the_size_like_a_judged_one(scene: Moves) -> None:
+    """The renewal path keeps the checks of the judged path: a size the device's class does not offer is refused, and
+    a session that is no longer live ends its ticket."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    assert _post(scene, request(session)).json() == {"state": "grant"}
+    [(vm_class,)] = scene.desk.rows("SELECT vm_class FROM hub.device WHERE id = %s", scene.short.id)
+    scene.desk.execute("UPDATE hub.device SET vm_class = NULL WHERE id = %s", scene.short.id)
+    assert _post(scene, request(session)).is_error
+    scene.desk.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_class, scene.short.id)
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    assert _post(scene, request(session)).json() == {"state": "closed"}
+    assert _post(scene, request(session)).json() == {"state": "closed"}
 
 
 def test_a_start_never_waits_for_a_session_another_writer_holds(scene: Moves) -> None:
