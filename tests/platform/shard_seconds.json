@@ -906,6 +906,7 @@
   "hub/test_schema.py": 115.8,
   "hub/test_test_postgres.py": 0.0,
   "hub/test_volume_cache.py": 9.7,
+  "hub/test_volume_seed_logs.py": 7.2,
   "hub/urgency/test_jobs.py": 6.9,
   "hub/urgency/test_read_side.py": 14.9,
   "hub/urgency/test_rule.py": 70.3,
