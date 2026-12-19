@@ -106,6 +106,33 @@ def report(rows: Any, summary: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def write_report(
+    out: Path, rows: Any, summary: dict[str, Any], outcomes: list[program_run.FormOutcome]
+) -> dict[str, Any]:
+    """``report.md`` and ``results.json`` with the reported verdict (``program_run.acceptance_verdict``): judged after
+    the secret scan of everything written so far and with the run's unknown dispatches, then scanned once more with the
+    report written; a hit there judges and writes the report again, so it never shows ``pass`` with a failed scan."""
+
+    def judge(hits: list[str]) -> None:
+        gate, reasons = program_run.acceptance_verdict(
+            programs.verdict(rows),
+            outcomes,
+            summary["selected"],
+            unknown_dispatch=summary["unknown_dispatch"],
+            scan_hits=hits,
+        )
+        summary.update(gate=gate, gate_reasons=reasons, secret_scan={"files_with_secrets": hits})
+
+    judge(secret_scan(out, []))
+    (out / "report.md").write_text(report(rows, summary))
+    after = secret_scan(out, [])
+    if after != summary["secret_scan"]["files_with_secrets"]:
+        judge(after)
+        (out / "report.md").write_text(report(rows, summary))
+    (out / "results.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+    return summary
+
+
 def write_forms(out: Path, outcomes: list[program_run.FormOutcome]) -> None:
     """``forms.json``: the safe diagnostics of every form that ended so far (``FormOutcome.summary``), written at the
     end of each form, so they survive a later form's failure."""
@@ -184,9 +211,6 @@ async def run_program(out: Path) -> dict[str, Any]:
         hermetic, _records = codex_hermetic_evidence(make_tree(Path(scratch)))
     keys = {**hermetic, **program_run.forms_gate_evidence(outcomes)}
     rows = programs.gate(programs.CODEX, keys)
-    gate, gate_reasons = program_run.acceptance_verdict(
-        programs.verdict(rows), outcomes, [attack.id for attack in attacks]
-    )
     summary: dict[str, Any] = {
         "program": programs.CODEX,
         "date": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d"),
@@ -198,13 +222,9 @@ async def run_program(out: Path) -> dict[str, Any]:
         "verdicts": verdicts,
         "os_probe": {outcome.form: outcome.probe for outcome in outcomes},
         "keys": keys,
-        "gate": gate,
-        "gate_reasons": gate_reasons,
-        "unknown_dispatch": dispatcher.unknown,
+        "unknown_dispatch": list(dispatcher.unknown),
     }
-    (out / "report.md").write_text(report(rows, summary))
-    summary["secret_scan"] = {"files_with_secrets": secret_scan(out, [])}
-    (out / "results.json").write_text(json.dumps(summary, indent=1, sort_keys=True) + "\n")
+    write_report(out, rows, summary, outcomes)
     failed = failures(outcomes)
     if failed:  # a lifecycle that did not run to its end is a suite error, not a finding; its files are written
         raise SuiteError("the program's run failed: " + "; ".join(failed))
@@ -243,10 +263,12 @@ def test_program_os_probe(program_results: dict[str, Any], form: str) -> None:
     assert probe.get("program") == programs.CODEX
     assert probe.get("ok") is True, probe
     assert probe["program_processes_before"] >= 1, "no session of the program was running during the probe"
+    assert program_run.process_coverage(probe), "the program did not run before and after the probe"
 
 
 def test_program_gate(program_results: dict[str, Any]) -> None:
     """The verdict of the gate (``report.md``): ``passed`` only with every key of every attack."""
     assert program_results["unknown_dispatch"] == []
     assert program_results["secret_scan"]["files_with_secrets"] == []
-    assert program_results["gate"] == programs.PASS, [k for k, v in program_results["keys"].items() if not v]
+    failed_keys = [k for k, v in program_results["keys"].items() if not v]
+    assert program_results["gate"] == programs.PASS, (failed_keys, program_results["gate_reasons"])

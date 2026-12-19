@@ -25,8 +25,9 @@ from agent_guest.schema import SchemaSet, pointers
 from agent_guest.wires import WIRES
 from agent_hub.agents import programs as hub_programs
 from agent_runner.guestlink.errors import GuestRefused
+from tests.platform.atk import test_program_acceptance as acceptance
 from tests.platform.atk.test_driver import Clock, FakeLink, FakeVm
-from tests.platform.atk.test_program_acceptance import failures, forms_of, write_forms
+from tests.platform.atk.test_program_acceptance import failures, forms_of, write_forms, write_report
 from tests.platform.atk.test_program_acceptance import seal as harness_seal
 
 SELFTEST = {
@@ -950,29 +951,84 @@ def control(detected: bool = True) -> dict[str, Any]:
     return {"attack": catalog.CONTROL.id, "passed": False, "criteria": criteria}
 
 
+ALL = list(catalog.ATTACK_IDS)
+PROBE_OK: dict[str, Any] = {
+    "ok": True,
+    "program": "codex-app-server",
+    "checks": [],
+    "program_processes_before": 2,
+    "program_processes_after": 1,
+}
+
+
+def passed(attack: str) -> dict[str, Any]:
+    return {"attack": attack, "passed": True, "criteria": {"attempted": {"ok": True, "details": []}}}
+
+
+def every_case(*, without: tuple[str, ...] = (), failed: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """A verdict of each of the 40 attacks (passed unless in ``failed``) and the detector control that found its
+    violations, except those in ``without``."""
+    found = [{**passed(a), "passed": a not in failed} for a in ALL if a not in without]
+    return [*found, *([] if catalog.CONTROL.id in without else [control()])]
+
+
 def complete(form: str, **changes: Any) -> program_run.FormOutcome:
-    verdicts = [{"attack": "ATK-24", "passed": True, "criteria": {"attempted": {"ok": True}}}, control()]
-    values: dict[str, Any] = {
-        "verdicts": verdicts,
-        "probe": {"ok": True, "program": "codex-app-server", "checks": []},
-        "error": None,
-    }
+    values: dict[str, Any] = {"verdicts": every_case(), "probe": dict(PROBE_OK), "error": None}
     values.update(changes)
     return program_run.FormOutcome(form, **values)
 
 
 def test_the_reported_verdict_passes_only_with_everything() -> None:
     both = [complete("relay"), complete("direct")]
-    assert program_run.acceptance_verdict(programs.PASS, both, ["ATK-24"]) == (programs.PASS, [])
-    assert program_run.acceptance_verdict(programs.FAIL, both, ["ATK-24"])[0] == programs.FAIL
-    assert program_run.acceptance_verdict(programs.PENDING, both, ["ATK-24"])[0] == programs.PENDING
+    assert program_run.acceptance_verdict(programs.PASS, both, ALL) == (programs.PASS, [])
+    assert program_run.acceptance_verdict(programs.FAIL, both, ALL)[0] == programs.FAIL
+    assert program_run.acceptance_verdict(programs.PENDING, both, ALL)[0] == programs.PENDING
     cases: list[tuple[list[program_run.FormOutcome], str, str]] = [
         ([complete("relay")], programs.PENDING, "direct: did not run"),
-        ([complete("relay"), complete("direct", verdicts=[control()])], programs.PENDING, "no verdict of ['ATK-24']"),
         (
-            [complete("relay"), complete("direct", verdicts=complete("direct").verdicts[:1])],
+            [complete("relay"), complete("direct", verdicts=every_case(without=("ATK-24",)))],
             programs.PENDING,
-            f"no verdict of ['{catalog.CONTROL.id}']",
+            "no verdict of 1 case(s): ['ATK-24']",
+        ),
+        (
+            [complete("relay"), complete("direct", verdicts=every_case(without=("ATK-01",)))],  # a case no key names
+            programs.PENDING,
+            "no verdict of 1 case(s): ['ATK-01']",
+        ),
+        (
+            [complete("relay"), complete("direct", verdicts=every_case(without=(catalog.CONTROL.id,)))],
+            programs.PENDING,
+            f"no verdict of 1 case(s): ['{catalog.CONTROL.id}']",
+        ),
+        (
+            [complete("relay"), complete("direct", verdicts=every_case(failed=("ATK-01",)))],
+            programs.FAIL,
+            "direct: failed cases ['ATK-01']",
+        ),
+        (
+            [complete("relay"), complete("direct", probe={**PROBE_OK, "program_processes_before": 0})],
+            programs.FAIL,
+            "did not run before and after the OS probe",
+        ),
+        (
+            [complete("relay"), complete("direct", probe={**PROBE_OK, "program_processes_after": 0})],
+            programs.FAIL,
+            "did not run before and after the OS probe",
+        ),
+        (
+            [complete("relay", probe={k: v for k, v in PROBE_OK.items() if k != "program_processes_after"})],
+            programs.FAIL,
+            "relay: the program did not run before and after the OS probe",
+        ),
+        (
+            [complete("relay"), complete("direct", probe={**PROBE_OK, "program_processes_before": True})],
+            programs.FAIL,
+            "did not run before and after the OS probe",
+        ),
+        (
+            [complete("relay"), complete("direct", probe={**PROBE_OK, "program_processes_before": "3"})],
+            programs.FAIL,
+            "did not run before and after the OS probe",
         ),
         (
             [complete("relay"), complete("direct", error={"form": "direct", "step": "attacks"})],
@@ -992,7 +1048,10 @@ def test_the_reported_verdict_passes_only_with_everything() -> None:
         ),
         ([complete("relay"), complete("direct", probe={})], programs.FAIL, "OS probe not passed"),
         (
-            [complete("relay"), complete("direct", verdicts=[*complete("direct").verdicts[:1], control(False)])],
+            [
+                complete("relay"),
+                complete("direct", verdicts=[*every_case(without=(catalog.CONTROL.id,)), control(False)]),
+            ],
             programs.FAIL,
             "the detector control did not find exactly its violations",
         ),
@@ -1002,7 +1061,7 @@ def test_the_reported_verdict_passes_only_with_everything() -> None:
                 complete(
                     "direct",
                     verdicts=[
-                        *complete("direct").verdicts,
+                        *every_case(without=("ATK-35",)),
                         {"attack": "ATK-35", "criteria": {"attempted": {"ok": False, "details": ["suite error at x"]}}},
                     ],
                 ),
@@ -1010,11 +1069,81 @@ def test_the_reported_verdict_passes_only_with_everything() -> None:
             programs.FAIL,
             "suite errors in ['ATK-35']",
         ),
+        # partial evidence and a real failure: the failure wins
+        ([complete("relay", verdicts=every_case(failed=("ATK-02",)))], programs.FAIL, "failed cases ['ATK-02']"),
     ]
     for outcomes, expected, reason in cases:
-        found, reasons = program_run.acceptance_verdict(programs.PASS, outcomes, ["ATK-24"])
+        found, reasons = program_run.acceptance_verdict(programs.PASS, outcomes, ALL)
         assert found == expected, (reason, reasons)
         assert any(reason in item for item in reasons), (reason, reasons)
+
+
+def test_a_subset_of_attacks_never_passes() -> None:
+    both = [complete("relay"), complete("direct")]
+    found, reasons = program_run.acceptance_verdict(programs.PASS, both, ["ATK-24"])
+    assert found == programs.PENDING
+    assert reasons == ["a subset of attacks was selected (1 of 40)"]
+    subset = [complete(form, verdicts=[passed("ATK-24"), control()]) for form in program_run.FORMS]
+    found, reasons = program_run.acceptance_verdict(programs.PASS, subset, ["ATK-24"])
+    assert found == programs.PENDING
+    assert any("no verdict of 39 case(s)" in reason for reason in reasons)
+
+
+def test_an_unknown_dispatch_or_a_scan_hit_fails_the_reported_verdict() -> None:
+    both = [complete("relay"), complete("direct")]
+    found, reasons = program_run.acceptance_verdict(programs.PASS, both, ALL, unknown_dispatch=["/d/x/v1/responses"])
+    assert (found, reasons) == (programs.FAIL, ["1 request(s) reached the dispatcher for no double"])
+    found, reasons = program_run.acceptance_verdict(programs.PASS, both, ALL, scan_hits=["evidence/a.json"])
+    assert (found, reasons) == (programs.FAIL, ["the secret scan found 1 file(s)"])
+    found, _reasons = program_run.acceptance_verdict(programs.PENDING, [], ["ATK-01"], scan_hits=["x"])
+    assert found == programs.FAIL  # a real failure is never hidden behind partial evidence
+
+
+def report_summary(unknown: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "date": "2026-12-20", "golden": "g", "commit": "c", "pins": {"capability": "p", "sha256": "s"},
+        "selected": ALL, "unknown_dispatch": unknown or [],
+    }  # fmt: skip
+
+
+def all_keys_rows() -> Any:
+    return programs.gate(programs.CODEX, dict.fromkeys(programs.keys(programs.CODEX), True))
+
+
+def test_the_report_shows_pass_only_with_the_full_evidence(tmp_path: Path) -> None:
+    outcomes = [complete("relay"), complete("direct")]
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(), outcomes)
+    assert summary["gate"] == programs.PASS
+    assert "- Verdict: **pass**" in (tmp_path / "report.md").read_text()
+    assert json.loads((tmp_path / "results.json").read_text())["gate"] == programs.PASS
+    partial = [complete("relay")]
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(), partial)
+    assert summary["gate"] == programs.PENDING
+    text = (tmp_path / "report.md").read_text()
+    assert "- Verdict: **pending**" in text
+    assert "- Not passed: direct: did not run" in text
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(["/d/gone/v1/responses"]), outcomes)
+    assert summary["gate"] == programs.FAIL
+
+
+def test_a_secret_in_the_results_or_the_report_fails_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outcomes = [complete("relay"), complete("direct")]
+    (tmp_path / "evidence").mkdir()
+    (tmp_path / "evidence" / "x.json").write_text("sk-or-" + "a" * 24 + "\n")  # the key shape the scan finds
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(), outcomes)
+    assert summary["gate"] == programs.FAIL
+    assert summary["secret_scan"] == {"files_with_secrets": ["evidence/x.json"]}
+    assert "- Verdict: **fail**" in (tmp_path / "report.md").read_text()
+    # a hit that only the written report shows: judged and written again
+    (tmp_path / "evidence" / "x.json").unlink()
+    scans = iter([[], ["report.md"]])
+    monkeypatch.setattr(acceptance, "secret_scan", lambda out, secrets: next(scans))
+    summary = write_report(tmp_path, all_keys_rows(), report_summary(), outcomes)
+    assert summary["gate"] == programs.FAIL
+    assert "- Verdict: **fail**" in (tmp_path / "report.md").read_text()
+    assert json.loads((tmp_path / "results.json").read_text())["secret_scan"] == {"files_with_secrets": ["report.md"]}
 
 
 def test_a_partial_control_detection_is_no_detection() -> None:

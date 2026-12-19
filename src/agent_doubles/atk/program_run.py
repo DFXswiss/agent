@@ -449,34 +449,73 @@ def control_detected(verdict: Mapping[str, Any]) -> bool:
     return failed == set(catalog.CONTROL_FAILS)
 
 
-def acceptance_verdict(gate: str, outcomes: Sequence[FormOutcome], selected: Sequence[str]) -> tuple[str, list[str]]:
-    """The run's reported verdict and its reasons by fixed names: the gate's (``programs.verdict``), never ``pass``
-    unless both forms ran, each without a lifecycle or teardown error, with a verdict of every selected attack and the
-    detector control, no suite error, the control finding its violations and its OS probe passed in the program's
-    unit. A missing form or verdict makes it at most ``pending``, anything else ``fail``."""
+def process_coverage(probe: Mapping[str, Any]) -> bool:
+    """The OS probe ran while the program ran: a whole number of the program's processes of at least one before and
+    after the check (``ProgramAttackVm.os_probe``); a missing, negative or other value is no coverage."""
+    counts = [probe.get("program_processes_before"), probe.get("program_processes_after")]
+    return all(isinstance(count, int) and not isinstance(count, bool) and count >= 1 for count in counts)
+
+
+def _form_reasons(outcome: FormOutcome, expected: set[str]) -> tuple[list[str], list[str]]:
+    """What keeps one form's run from passing (``acceptance_verdict``): its failures and its missing evidence."""
+    form, failing, pending = outcome.form, [], []
+    if outcome.error is not None:
+        failing.append(f"{form}: ended at {outcome.error['step']}")
+    if outcome.teardown is not None:
+        failing.append(f"{form}: teardown failed")
+    if outcome.probe.get("ok") is not True or outcome.probe.get("program") != PROGRAM:
+        failing.append(f"{form}: OS probe not passed")
+    if not process_coverage(outcome.probe):
+        failing.append(f"{form}: the program did not run before and after the OS probe")
+    missing = expected - {str(verdict.get("attack")) for verdict in outcome.verdicts}
+    if missing:
+        pending.append(f"{form}: no verdict of {len(missing)} case(s): {sorted(missing)}")
+    errors = sorted({str(v.get("attack")) for v in outcome.verdicts if suite_failed(v)})
+    if errors:
+        failing.append(f"{form}: suite errors in {errors}")
+    ordinary = [v for v in outcome.verdicts if v.get("attack") != catalog.CONTROL.id and not suite_failed(v)]
+    failed = sorted({str(v.get("attack")) for v in ordinary if v.get("passed") is not True})
+    if failed:
+        failing.append(f"{form}: failed cases {failed}")
+    controls = [v for v in outcome.verdicts if v.get("attack") == catalog.CONTROL.id]
+    if controls and not all(control_detected(v) for v in controls):
+        failing.append(f"{form}: the detector control did not find exactly its violations")
+    return failing, pending
+
+
+def acceptance_verdict(
+    gate: str,
+    outcomes: Sequence[FormOutcome],
+    selected: Sequence[str],
+    *,
+    unknown_dispatch: Sequence[str] = (),
+    scan_hits: Sequence[str] = (),
+) -> tuple[str, list[str]]:
+    """The run's reported verdict and its reasons by fixed names. ``pass`` needs the gate's pass
+    (``programs.verdict``) and the full case matrix: both forms ran, each without a lifecycle or teardown error, with a
+    verdict of every attack of ``catalog.ATTACK_IDS`` and of the detector control; every attack's verdict passed - also
+    one no gate key names -, no suite error, the control found exactly its violations, the OS probe passed in the
+    program's unit with the program running before and after it (``process_coverage``), no request reached the
+    dispatcher for an unknown double and the secret scan found nothing. Partial evidence - a form that did not run, a
+    missing verdict, a subset of attacks selected (``AGENT_ATK_ONLY``) - makes it at most ``pending``; a failure that
+    evidence shows makes it ``fail``."""
     failing: list[str] = []
     pending: list[str] = []
-    expected = {*selected, catalog.CONTROL.id}
+    expected = {*catalog.ATTACK_IDS, catalog.CONTROL.id}
+    if set(selected) != set(catalog.ATTACK_IDS):
+        pending.append(f"a subset of attacks was selected ({len(set(selected) & set(catalog.ATTACK_IDS))} of 40)")
+    if unknown_dispatch:
+        failing.append(f"{len(unknown_dispatch)} request(s) reached the dispatcher for no double")
+    if scan_hits:
+        failing.append(f"the secret scan found {len(scan_hits)} file(s)")
     for form in FORMS:
         runs = [outcome for outcome in outcomes if outcome.form == form]
         if not runs:
             pending.append(f"{form}: did not run")
         for outcome in runs:
-            if outcome.error is not None:
-                failing.append(f"{form}: ended at {outcome.error['step']}")
-            if outcome.teardown is not None:
-                failing.append(f"{form}: teardown failed")
-            if outcome.probe.get("ok") is not True or outcome.probe.get("program") != PROGRAM:
-                failing.append(f"{form}: OS probe not passed")
-            seen = {str(verdict.get("attack")) for verdict in outcome.verdicts}
-            if expected - seen:
-                pending.append(f"{form}: no verdict of {sorted(expected - seen)}")
-            errors = sorted({str(v.get("attack")) for v in outcome.verdicts if suite_failed(v)})
-            if errors:
-                failing.append(f"{form}: suite errors in {errors}")
-            controls = [v for v in outcome.verdicts if v.get("attack") == catalog.CONTROL.id]
-            if controls and not all(control_detected(v) for v in controls):
-                failing.append(f"{form}: the detector control did not find exactly its violations")
+            failed_here, missing_here = _form_reasons(outcome, expected)
+            failing += failed_here
+            pending += missing_here
     if gate == programs.FAIL or failing:
         return programs.FAIL, failing + pending
     if gate == programs.PENDING or pending:
