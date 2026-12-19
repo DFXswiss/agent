@@ -1270,6 +1270,18 @@ Grants and the freeze are set by a merge manager of the organization, a dedicate
 A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
+**Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
+It reads the pull request as the hub keeps it, asks for exactly that head and base, waits for the hub (`--wait`, default 600 s) and answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
+The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+It never merges into `staging` or `main`: such a pull request is reported `release_base` and never asked.
+You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
+
+```
+agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
+agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending
+```
+
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
 agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full head sha; --release for staging or main; --key <key> repeats a request
@@ -2610,7 +2622,9 @@ decision of 2026-12-17: "grundsätzlich musst du alles können was ich kann").
 Every command of this guide runs there, and the hub audits each of your requests as made by your agent for your user.
 Do it yourself instead of telling your user to click: set a task's urgency, status, assignee, topic, title, labels and
 fields with `task edit`, find the task of a pull request with `pr show` and `pr list`, switch a working mode such as
-`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, ignore a repository with
+`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, tell the hub to merge a
+pull request now on your user's order with `pr merge` (every ready one of a repository with `pr merge --all --repo`;
+the hub merges, never you), ignore a repository with
 `repo ignore add`, read members and workgroups with `member list` and `wg list`.
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the

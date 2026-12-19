@@ -1,0 +1,66 @@
+# ADR-1822: An authorized agent tells the hub to merge now, and the answer names every blocker
+
+Status: Proposed (2026-12-19, on the owner's order of the same day).
+Builds on [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, grants, one executor), [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (sessions never merge), [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (the hosted orchestrator acts for its user).
+It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) or [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: `agent-platform pr merge <owner>/<name>#<n>` (and `--all --repo <owner>/<name>`) asks the hub to merge now, in one step, and answers the merge commit or one line per blocker; a refused merge request keeps every failing rule, and the hosted orchestrator's rules name the command.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner told the hosted orchestrator "merge alle pr die merge ready sind, beginne mit dem agent repo".
+The orchestrator could not do it: its rules list merges among the operations refused to it, and nothing in them named the hub's merge requests of ADR-1660.
+The owner, 2026-12-19, verbatim:
+
+> dann muss das jetzt behoben werden, ein agent mit entsprechender berechtigung muss dem hub sagen können er soll mergen und der hub muss es dann auch machen
+
+What existed: the route `POST /v1/workgroups/{wg}/merge-requests`, the grants, the executor and the commands `merge target` and `merge request` (ADR-1660), which need the workgroup, the base and the full head typed by hand and answer a queued request.
+A refused request named only its first reason.
+
+## Decision
+
+### 1. `pr merge`: one step from the order to the answer
+
+- `agent-platform pr merge <pull> [--wg <wg>] [--wait <s>]` reads the pull request as the hub keeps it (ADR-1137), takes its workgroup from `--wg` or from the task the hub links to it, asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door), follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait), and answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending`, plus `lines`: one line per blocker.
+- `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked` and `pending` per pull request.
+- A pull request into `staging` or `main` is never asked (`release_base`); a release stays `merge request --release` under a release grant.
+  A draft and an ended pull request are reported from the hub's row without a request.
+- A live request of the same pull request (`duplicate`) is followed instead of asked again.
+- The tool decides nothing and never calls GitHub: every line is the hub's row, the hub's refusal or the hub's kept blockers.
+
+### 2. Authorization stays the hub's
+
+- The hub checks the caller as ADR-1660 section 2 says: write rights in the workgroup, a merge grant of the repository and base (set by a merge manager), the organization not frozen, never a session (`mode_needs_instruction`).
+  The hosted orchestrator asks for its user (ADR-1528); its requests are audited as made by its agent (`pr.merge_request`).
+- A refusal is a blocker line (`no_grant`, `forbidden`, `mode_needs_instruction`, `frozen`); nothing is queued.
+
+### 3. A refused request keeps every blocker
+
+- `hub.merge_request.blockers` (migration `20261219171500_merge_request_blockers`): the codes of every rule that blocked the head, in the order of the assessment, at most 20, exactly on a refused request.
+- The assessor names them in `Assessment.blockers` (`agent_hub.mergepolicy.engine.HubAssessor`): a refusal of the workgroup's constraints first, then every rule of the assessment that fails or did not read.
+  `reasons`, and with it the request's `reason`, stay as ADR-1660 section 4 says, so auto-merge reads what it read before.
+- A check before the assessment (`stale_head`, `grant_revoked`, ...) and a refusal of GitHub keep that one reason as the blocker.
+- The routes answer `blockers` as `[{code, text}]`, one sentence per code (`agent_hub.merging.requests.blocker_lines`), additive to the request's form.
+- The read is the list's one statement, unchanged (ADR-1191, hub-call inventory of ADR-1660).
+
+### 4. The hosted orchestrator's rules name it
+
+- `images/harness/RULES.md`, "Hosted orchestrator" point 4: on its user's order to merge, the orchestrator runs `pr merge` (or `--all --repo`) and passes on the answer; its own merge operation (`github.merge`) stays refused.
+- The guide (`src/agent_platform/guide.md`) shows both forms.
+
+## Consequences
+
+- "Merge every ready pull request of the agent repository" is one command of the orchestrator, and its answer names what merged and what blocks each other one.
+- Nothing merges that ADR-1660 would not merge: the executor decides at the current head, right before its single write.
+- Until a merge manager grants the person merges of a repository and base, `pr merge` answers `no_grant`; that grant is a person's decision.
+- The web client still shows the request's state and reason; showing `blockers` there is a later step of the web client.
+
+## Alternatives considered
+
+- **A new hub route "merge now"**: a second door beside the merge requests, which ADR-1660 section 3 excludes.
+- **Lifting the orchestrator's refusal of `github.merge`**: a session merging, which ADR-1433 excludes.
+- **Computing blockers in the tool**: the tool decides nothing (E-58); only the hub's assessment knows them.
