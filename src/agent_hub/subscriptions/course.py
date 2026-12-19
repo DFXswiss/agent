@@ -211,11 +211,14 @@ ASK = (
 RETRY_SECONDS = 60
 """The wait of an ask after its first failure; it doubles with every further failure up to `RETRY_MAX_SECONDS`."""
 RETRY_MAX_SECONDS = 3600
+DOUBLINGS = 7
+"""The failures whose waits still double: `RETRY_SECONDS` times 2 to the 6th is past `RETRY_MAX_SECONDS`, so a count of
+failures beyond it changes no wait and the power never grows with it (any count of failures gives a finite wait)."""
 DUE = (
     "SELECT a.user_id, a.range_id, a.names FROM hub.subscription_course_ask a"
     " WHERE (a.handled_at IS NULL OR a.handled_at < a.asked_at)"
     " AND (a.failed_at IS NULL OR a.failed_at <= %(now)s"
-    " - make_interval(secs => least(%(retry)s * power(2, a.failures - 1), %(retry_max)s)))"
+    " - make_interval(secs => least(%(retry)s * power(2, least(a.failures, %(doublings)s) - 1), %(retry_max)s)))"
     " ORDER BY a.failures, a.asked_at LIMIT %(limit)s"
 )
 """The asks not handled since they were made, from the partial index `subscription_course_ask_due`: the ones that did
@@ -276,7 +279,13 @@ class Ask:
 
 def due(connection: Connection, limit: int, now: datetime) -> list[Ask]:
     """The asks the job has not handled since they were made at `now` (`DUE`), at most `limit`."""
-    params = {"limit": limit, "now": now, "retry": RETRY_SECONDS, "retry_max": RETRY_MAX_SECONDS}
+    params = {
+        "limit": limit,
+        "now": now,
+        "retry": RETRY_SECONDS,
+        "retry_max": RETRY_MAX_SECONDS,
+        "doublings": DOUBLINGS,
+    }
     return [
         Ask(UUID(str(user)), RANGES[str(range_id)], {str(key): str(value) for key, value in dict(names).items()})
         for user, range_id, names in connection.execute(DUE, params)

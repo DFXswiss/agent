@@ -441,6 +441,20 @@ def test_an_ask_whose_course_fails_stays_due_and_holds_up_no_other(
         (0, None)
     ]
     assert _summary(writer, range="7d").json()["course"]["current"] is True
+    # an ask that failed very often waits `RETRY_MAX_SECONDS`, and the asks are still read (the power never overflows)
+    assert course.RETRY_SECONDS * 2 ** (course.DOUBLINGS - 1) >= course.RETRY_MAX_SECONDS
+    # the next step of the range: the course is old and the read asks again
+    keys.hub.clock.advance(1800)
+    assert _summary(writer, range="7d").json()["course"]["current"] is False
+    keys.execute(
+        "UPDATE hub.subscription_course_ask SET failures = 5000, failed_at = %s WHERE user_id = %s",
+        keys.hub.clock() - timedelta(seconds=course.RETRY_MAX_SECONDS - 1),
+        writer.id,
+    )
+    with keys.hub.pool.connection() as connection:
+        assert course.due(connection, 10, keys.hub.clock()) == []
+        later = keys.hub.clock() + timedelta(seconds=1)
+        assert [str(ask.user) for ask in course.due(connection, 10, later)] == [writer.id]
 
 
 def test_the_job_rests_after_each_bit_of_work() -> None:
