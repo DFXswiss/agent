@@ -7,8 +7,9 @@ Real in each test:
   database; every device reaches it only over that port;
 - every device in its own process (`runplace_side.run_device`, multiprocessing `spawn`): its own runner home, its own
   store of task keys below it, its own runner database, its registered device keys, the production `HubClient`
-  (signed requests, answers verified with the hub's key), signed stream WebSockets, and the production runner code -
-  `Target` following its real desired state, and on the session's device `TestRuns` with `Source`.
+  (signed requests, answers verified with the hub's key), the production device socket `WsClient` with the channel
+  that carries the run's stream, and the production runner code - `Target` following its real desired state, and on
+  the session's device `TestRuns` with `Source`.
   Nothing passes between two devices' processes but through the hub; no key, file or store is shared.
 
 Stubbed, because a work VM cannot run them: Lima, the VMs' job helper and the session's guest, per device (the fakes of
@@ -19,7 +20,8 @@ The scene of #4234, controlled: `A` reports a work VM disk quota of 100 GiB take
 new work VM now). Fresh runs of 1 and 2 cores go to `B`; `A` and its session stay. The same run on `A` (one device:
 `B` busier, `A` with room) gives the same result and the same workspace in the VM. A handoff: `B`, the least occupied,
 refuses the VM physically, and the hub gives the run to `C`, which runs it. Every hub request of these runs is
-recorded by the hub's own timing: each single one within 100 ms, the stream WebSockets up to their accept included.
+recorded by the hub's own timing: each single one within 100 ms; no call carries the stream, which passes on the
+devices' sockets.
 """
 
 from __future__ import annotations
@@ -77,9 +79,9 @@ ROUTES = {
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
     ("POST", "/v1/device/run-placements/cancel"),
-    ("GET", "/v1/device/run-placements/{placement}/stream/{phase}/{role}"),
     ("GET", "/v1/device/state"),
 }
+"""The short calls of a placed run, each timed whole (the stream itself passes on the device sockets, no call)."""
 
 
 @pytest.fixture
@@ -134,6 +136,7 @@ def _spec(  # noqa: PLR0917 - one device of the scene
 ) -> dict[str, Any]:
     key = scene.fleet.client(actor).key
     assert key is not None
+    ((features, capacity),) = scene.desk.rows("SELECT features, capacity FROM hub.device WHERE id = %s", actor.id)
     hub_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(TEST_HUB_SEED)).public_key().public_bytes_raw()
     home.mkdir(parents=True)
     return {
@@ -152,6 +155,9 @@ def _spec(  # noqa: PLR0917 - one device of the scene
         "output": PYTEST_PASS.hex(),
         "out": str(home / "out.json"),
         "stop": str(home / "stop"),
+        # what this device announces and reports on its socket: its row at the hub, as the scene set it
+        "features": list(features),
+        "capacity": dict(capacity),
     }
 
 
@@ -208,6 +214,10 @@ def _play(
         assert process.exitcode == 0, process.exitcode
     outs = {spec["device"]: json.loads(Path(spec["out"]).read_text()) for spec in specs}
     outs[devices[0].id]["result_file"] = json.loads(result.read_text())
+    # the devices' sockets ended with their processes (the hub counts them offline); like a daemon that reconnects,
+    # each is online again with the capacity it reported, for the next run of the scene
+    for actor, spec in zip(devices, specs, strict=True):
+        scene.desk.online(actor, spec["capacity"])
     return outs
 
 
@@ -274,7 +284,7 @@ def test_issue_4234_runs_on_b_and_gives_the_same_result_as_on_a(  # noqa: PLR091
 
     timed = _timed(recorded)
     print("\n".join(f"E2E {name}: slowest {max(v) * 1000:.1f} ms of {len(v)}" for name, v in sorted(timed.items())))
-    assert any("stream" in name for name in timed), timed
+    assert any("work-start" in name for name in timed), timed
     assert all(max(values) < BOUND for values in timed.values()), timed
 
 

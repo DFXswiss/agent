@@ -3,8 +3,10 @@
 Each device is a separate process (multiprocessing `spawn`): its own runner home, its own store of task keys
 (`agent_runner.taskkeys`, below that home), its own runner database, its own fakes of Lima, the job helper and the
 guest (`tests/platform/runner/workvm/kit.py`), and its own device keys. It reaches the hub only as a device does: the
-production `agent_runner.sync.http.HubClient` (signed requests, answers verified with the hub's key) and signed stream
-WebSockets. Nothing is shared with another device's process but the hub.
+production `agent_runner.sync.http.HubClient` (signed requests, answers verified with the hub's key) and the production
+device socket `agent_runner.sync.ws.WsClient` (`GET /v1/device/ws`: signed upgrade, its features, heartbeats with the
+scene's capacity), on which its channel (`agent_runner.runplace.stream.channel_for`) carries the run's stream. Nothing
+is shared with another device's process but the hub.
 
 `run_device(spec)` is the process's entry point. Like a runner daemon, every device follows its desired state
 (`run_placements`) with `Target` until the parent creates its stop file; the session's device also runs the one
@@ -34,9 +36,12 @@ from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace.source import Keys, Source
+from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
 from agent_runner.store.pool import open_pool
+from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubClient
+from agent_runner.sync.ws import WsClient
 from agent_runner.vm import capacity as vm_capacity
 from agent_runner.workvm import sync
 from agent_runner.workvm.manager import WorkVms
@@ -115,9 +120,12 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
             transport=Loopback(spec["port"]),
             wall=lambda: float(spec["wall"]),
         )
-        client = SimpleNamespace(
-            signer=hub.signer, origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{spec['port']}")
-        )
+        socket, stopping, running = _device_socket(spec, db, hub)
+        channel = channel_for(socket.context)
+        deadline = time.monotonic() + 30
+        while channel._send is None and time.monotonic() < deadline:  # the socket is open, the channel attached
+            await asyncio.sleep(0.02)
+        client: Any = channel
         peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
 
         async def post(path: str, body: Any) -> Any:
@@ -133,6 +141,8 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
                 out["failed"] = {"code": failed.code, "retryable": failed.retryable}
             Path(spec["result"]).write_text(json.dumps(out, default=str))
         out.update(await follow)
+        stopping.set()
+        await asyncio.wait_for(running, 30)
         out["started"] = len(machine.started)
         out["members"] = _members(machine)
         async with db.connection() as conn:
@@ -223,6 +233,48 @@ async def _target(  # noqa: PLR0917 - one device's parts
         if not task.done():
             await asyncio.wait_for(task, 30)
     return {"logs": [line for line in machine.logs if line.startswith("runner.runplace")]}
+
+
+class _Pusher:
+    """No outbox to push in this scene (the run's row and events stay in the device's own store)."""
+
+    async def drain(self) -> None:
+        return None
+
+
+class _Device(WsClient):
+    """The production device socket with the features the scene gave this device (a daemon computes them from its
+    home, `agent_runner.sync.ws.connection_features`)."""
+
+    features: tuple[str, ...] = ()
+
+    async def announcement(self) -> tuple[str, ...]:
+        return self.features
+
+
+def _device_socket(spec: dict[str, Any], db: Any, hub: HubClient) -> tuple[_Device, asyncio.Event, asyncio.Task[None]]:
+    """The device's socket to the hub, running in a task of its own until `stopping`; its heartbeats report the
+    scene's capacity of this device."""
+
+    async def capacity(_context: Any) -> object:
+        return dict(spec["capacity"])
+
+    device = _Device(
+        context=SimpleNamespace(pool=db),
+        signer=hub.signer,
+        ws_base_url=f"ws://127.0.0.1:{spec['port']}",
+        handlers={},
+        hooks={},
+        sections={"capacity": HeartbeatSection("capacity", capacity)},
+        pusher=cast(Any, _Pusher()),
+        log=io.StringIO(),
+        clock=time.monotonic,
+        sleep=asyncio.sleep,
+        device_name=lambda: None,
+    )
+    device.features = tuple(spec["features"])
+    stopping = asyncio.Event()
+    return device, stopping, asyncio.ensure_future(device.run(stopping))
 
 
 def _members(machine: Machine) -> dict[str, list[Any]]:
