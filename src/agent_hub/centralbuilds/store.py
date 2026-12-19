@@ -7,7 +7,7 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    (`agent_hub.central.store.executors`) or not present (`presence.online_devices`: a live connection with a recent
    heartbeat, the plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a
    build whose device is not present while it builds or uploads is `lost` and placed again, at most four times per
-   head. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
+   build. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
    once per pass for all builds, as the newest record of every rule's reads (`last_reads`), so a pass stays within the
    bound of 100 ms at the volume of V18 (`test_loop_timing.py`).
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
