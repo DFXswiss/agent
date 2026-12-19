@@ -11461,12 +11461,12 @@
         },
         "route": {
           "type": "string",
-          "pattern": "^/v1/",
+          "pattern": "^/v1/[!-~]*$",
           "maxLength": 256
         },
         "target": {
           "type": "string",
-          "pattern": "^/v1/",
+          "pattern": "^/v1/[!-~]*$",
           "maxLength": 1024
         },
         "created_at": {
@@ -11508,12 +11508,12 @@
         },
         "route": {
           "type": "string",
-          "pattern": "^/v1/",
+          "pattern": "^/v1/[!-~]*$",
           "maxLength": 256
         },
         "target": {
           "type": "string",
-          "pattern": "^/v1/",
+          "pattern": "^/v1/[!-~]*$",
           "maxLength": 1024
         },
         "created_at": {

@@ -389,19 +389,11 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["test", "log", "--output=/tmp/x"],
         ["install-connector", "--config", "/tmp/x"],
         ["task", "prompt", "--task", "t", "--file", "/var/lib/agent-orch/state/keys"],
-        # the steps that stay with the person (ADR-1528 section 3)
+        # the steps that stay with the person (ADR-1528 section 3); the others of ADR-1750 gap G1 the hub decides
+        # (`test_step_confirmation.py` of the tool)
         ["recovery", "new"],
         ["passkey", "add"],
-        ["passkey", "remove", "--id", "x"],
-        ["agents", "confirm"],
-        ["agents", "revoke", "--id", "x"],
-        ["credentials", "rotate"],
-        ["vault", "confirm"],
-        ["vault", "decide"],
         ["vault", "telegram"],
-        ["vault", "send", "--id", "x"],
-        ["vault", "vm", "--id", "x"],
-        ["mailbox", "write", "--id", "x"],
         ["mailbox", "signin", "--id", "x"],
         ["rules", "sync"],
         ["device", "profile", "--device", "d"],
@@ -419,9 +411,6 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
-        # the person's confirmation of an organization (ADR-082 section 9.1)
-        ["org", "catch-up", "--org", "o", "--trust", "X"],
-        ["org", "catch-up", "--org", "o", "--tru=X"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],

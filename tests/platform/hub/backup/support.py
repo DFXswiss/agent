@@ -329,7 +329,7 @@ class Estate:
             ),
             # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
             (
-                "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, body_sha256,"
+                "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
                 " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
                 " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
                 " 'confirmed', 'AAAA', %s)",

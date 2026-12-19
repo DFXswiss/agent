@@ -1130,8 +1130,8 @@ board).
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `step_confirmation`
-  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `body_sha256` bytea (32 bytes), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
-    partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `body_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
+  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
+    partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
     It holds no body, only its SHA-256; decided and used, never deleted (rule E-66), every update kept in `row_history`

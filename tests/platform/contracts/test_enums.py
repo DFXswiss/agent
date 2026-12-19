@@ -642,6 +642,9 @@ delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
 ADR1759_AUDIT = "github.installation"
 """An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
 section 1)."""
+STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
+"""A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
+agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

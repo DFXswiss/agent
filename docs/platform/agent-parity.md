@@ -1944,7 +1944,8 @@ Every request is audited with its agent for its user.
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
 - Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
-  - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is on, the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, then step-confirmations-confirm in the web, then the same request again); while it is off the hub refuses the hosted orchestrator (`403 forbidden`)
+  - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
+  - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
   - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; the person's passkey stays the person's
 - Actions: org-trust (`org catch-up --trust`)
   - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)

@@ -24,8 +24,8 @@ session, `agents.hosted` "No extra gesture", and the last passkey of an account 
 
 Every stored, consumed, confirmed and declined confirmation is audited as `auth.step_confirmation` with its `step`, the
 method and the route template, naming the agent; the hub never deletes a row (rule E-66, history of the migration
-`20261219174500_step_confirmation`). Every statement reads the partial index of the request (`step_confirmation_request`)
-or the primary key (ADR-1191).
+`20261219174500_step_confirmation`). Every statement reads the partial index of the request
+(`step_confirmation_request`) or the primary key (ADR-1191).
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ BODY_KEY = "agent_hub.request_body"
 """The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the one step
 whose handler decides it by the body's content (the trust entry of `POST /v1/orgs/{org}/log`)."""
 
-_REQUEST = "user_id = %s AND agent_id = %s AND method = %s AND target = %s AND body_sha256 = %s AND used_at IS NULL"
+_REQUEST = "user_id = %s AND agent_id = %s AND method = %s AND target = %s AND request_sha256 = %s AND used_at IS NULL"
 _CONSUME = (
     "UPDATE hub.step_confirmation SET used_at = %s WHERE id = (SELECT id FROM hub.step_confirmation"
     f" WHERE {_REQUEST} AND outcome = 'confirmed' AND expires_at > %s ORDER BY created_at, id LIMIT 1 FOR UPDATE)"
@@ -70,7 +70,7 @@ _PENDING = (
     " AND outcome IS DISTINCT FROM 'confirmed' AND expires_at > %s ORDER BY created_at DESC, id DESC LIMIT 1"
 )
 _INSERT = (
-    "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, body_sha256, created_at,"
+    "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256, created_at,"
     " expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 
@@ -91,7 +91,7 @@ class Step:
     method: str
     route: str
     target: str
-    body_sha256: bytes
+    request_sha256: bytes
 
     @classmethod
     def of(cls, method: str, route: str, path: str, query: bytes, body: bytes) -> Step:
@@ -100,7 +100,7 @@ class Step:
         target = path + ("?" + query.decode("latin-1") if query else "")
         if len(target.encode("utf-8")) > TARGET_BYTES:
             raise HubError("request_invalid")
-        return cls(method=method, route=route, target=target, body_sha256=hashlib.sha256(body).digest())
+        return cls(method=method, route=route, target=target, request_sha256=hashlib.sha256(body).digest())
 
 
 def audit(
@@ -142,7 +142,7 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
     with transaction(context.pool) as connection:
         if not has_passkey(connection, user):
             return Outcome.NO_PASSKEY
-        request = (user, agent, step.method, step.target, step.body_sha256)
+        request = (user, agent, step.method, step.target, step.request_sha256)
         used = connection.execute(_CONSUME, (now, *request, now)).fetchone()
         if used is not None:
             audit(
@@ -163,7 +163,7 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
         else:
             if found is None:
                 ident, expires = UUID(uuid7(int(now.timestamp() * 1000))), now + TTL
-                connection.execute(_INSERT, (ident, *request[:3], step.route, step.target, step.body_sha256, now, expires))
+                connection.execute(_INSERT, (ident, *request[:3], step.route, step.target, step.request_sha256, now, expires))
                 audit(
                     connection,
                     user=user,

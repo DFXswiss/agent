@@ -17,7 +17,7 @@ CREATE TABLE hub.step_confirmation (
   method      text        NOT NULL CHECK (method IN ('POST', 'PUT', 'PATCH', 'DELETE')),
   route       text        NOT NULL CHECK (octet_length(route) BETWEEN 1 AND 256),
   target      text        NOT NULL CHECK (octet_length(target) BETWEEN 1 AND 1024),
-  body_sha256 bytea       NOT NULL CHECK (octet_length(body_sha256) = 32),
+  request_sha256 bytea       NOT NULL CHECK (octet_length(request_sha256) = 32),
   created_at  timestamptz NOT NULL,
   expires_at  timestamptz NOT NULL,
   decided_at  timestamptz,
@@ -29,7 +29,7 @@ CREATE TABLE hub.step_confirmation (
   CHECK (used_at IS NULL OR outcome = 'confirmed')
 );
 -- the gate's lookup of an unused row of the agent's exact request
-CREATE INDEX step_confirmation_request ON hub.step_confirmation (user_id, agent_id, method, target, body_sha256)
+CREATE INDEX step_confirmation_request ON hub.step_confirmation (user_id, agent_id, method, target, request_sha256)
   WHERE used_at IS NULL;
 -- the person's list of the open confirmations, newest first: only the unexpired ones are read (`expires_at` is the
 -- creation plus a fixed time, so its order is the order of creation)

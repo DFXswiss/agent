@@ -58,7 +58,7 @@ class Fake:
 
 
 def test_the_tool_waits_for_the_decision_and_repeats_the_same_body(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hub.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
     open_one = {"confirmations": [{"confirmation_id": IDENT}], "cut": False}
     fake = Fake([required(), open_one, {"confirmations": [], "cut": False}, {"rotated": True}])
     body = {"epoch": 2, "wraps": ["random"]}
@@ -72,7 +72,7 @@ def test_the_tool_waits_for_the_decision_and_repeats_the_same_body(monkeypatch: 
 
 
 def test_without_waiting_the_refusal_is_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hub.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
     fake = Fake([required()])
     fake.client.wait_confirmation = False
     with pytest.raises(PlatformError) as caught:
@@ -82,7 +82,7 @@ def test_without_waiting_the_refusal_is_the_answer(monkeypatch: pytest.MonkeyPat
 
 
 def test_a_wait_that_runs_out_ends_in_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hub.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(hub, "CONFIRM_WAIT_MAX_S", 2 * hub.CONFIRM_POLL_S)
     open_one = {"confirmations": [{"confirmation_id": IDENT}], "cut": False}
     fake = Fake([required(), open_one, open_one])

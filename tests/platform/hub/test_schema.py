@@ -1279,7 +1279,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("method", T),
         ("route", T),
         ("target", T),
-        ("body_sha256", B),
+        ("request_sha256", B),
         ("created_at", TS),
         ("expires_at", TS),
         ("decided_at", TS),
