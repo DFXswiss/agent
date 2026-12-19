@@ -681,6 +681,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - On a shared 4-core work VM (#1417, below): one `GET /v1/device/notices` of the coordinator's kind 105.8 ms and one request of 2,000 at 100.9 ms.
 - On GitHub's runners in CI run 50440398002 (job 155635530774, head 5da633d of #1633): the kind `pull`'s `held` 155.8 ms and `delivered` 327.5 ms in single requests (below).
 - Until #1734 both routes were partly measured as P4 only, although those requests were over the bound.
+- The supervision cells and the monitor kind's first `delivered` are not repaired: no pull request names their cause yet.
+- On GitHub's runners in platform-runner run 50459683229 (develop 56996d44, job 155696991810, 2026-12-19): the kind `monitor`'s repeated `delivered` 1 of 200 requests, 101.5 ms (`tests/platform/hub/monitorops/test_notices_timing.py`).
+- Cause of the kind `monitor`: a repeated `delivered` took every listed notice and dead-man message `FOR UPDATE` before it found them delivered, and a restart prompt's `held`, `refused` and repeated `delivered` took the prompt `FOR UPDATE`, so a report that changes nothing wrote row locks and waited for the flush of a commit of its own.
+- Repair of the kind `monitor`'s repeated `delivered` and of a restart prompt's `held`, `refused` and repeated `delivered`: #1748 reads the items without a lock first and takes the rows only for a first `delivered`.
+- On one 4-core work VM whose disk delays each write by 5 ms (dm-delay under PostgreSQL 16's data directory, 200 requests each) develop d5b9c6cc took median 13.5 and slowest 23.5 ms for the repeated `delivered` against 2.4 and 4.2 ms for `held`, and median 12.4 and slowest 22.4 ms for a restart prompt's `held`.
+- #1748 is not measured on CI yet, so the call stays a violation.
+- #1748 on the same delayed disk and VM, 200 requests each, median and slowest in ms: the repeated `delivered` 3.1 and 4.9 (with the dead-man messages 2.9 and 3.9), a restart prompt's `held` 2.1 and 2.7 and its repeated `delivered` 2.1 and 2.4 (develop 13.1 and 21.4); a first `delivered` keeps its one durable commit, 21.8 and 32.6 (develop 21.2 and 33.6).
 - The monitor cells and the supervision's first `delivered` are not repaired: no pull request names their cause yet.
 - Cause of the supervision's repeated `delivered`: the outcome took the task's row `FOR NO KEY UPDATE` (`lock_task`) before `store.delivered` found the wake delivered, so a report that changes nothing got a transaction ID and its commit waited for a flush of the write-ahead log.
 - Repair of the supervision's repeated `delivered`: #1676 answers it from a read without the lock (`store.was_delivered`); only the first `delivered` takes the task's row and reads the delivery again under it.
