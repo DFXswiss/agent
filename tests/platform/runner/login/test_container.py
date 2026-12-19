@@ -97,8 +97,21 @@ class Serving(FakeDocker):
         if argv[0] == "run":
             source = next(item for item in argv if item.startswith("type=bind,"))
             box = Path(source.split("source=", 1)[1].split(",", 1)[0])
-            self.control = await asyncio.start_unix_server(_echo, path=str(box / container.CONTROL_SOCKET))
+            self.control = await asyncio.start_unix_server(_browser_server, path=str(box / container.CONTROL_SOCKET))
         return answer
+
+
+async def _browser_server(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """The container's browser server behind `control.sock`: an HTTP answer to the readiness probe, else the bytes
+    back (the Playwright connection of `FakeChromium`)."""
+    first = await reader.read(1024)
+    if first.startswith(b"GET / HTTP/1.1"):
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nRunning")
+        await writer.drain()
+        writer.close()
+        return
+    writer.write(first)
+    await _echo(reader, writer)
 
 
 async def _echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -466,6 +479,61 @@ def test_a_docker_client_another_account_may_change_is_refused(tmp_path: Path) -
     with pytest.raises(container.DockerError) as caught:
         container.trusted_client(str(tmp_path / "missing"))
     assert caught.value.reason == "docker_unavailable"
+
+
+def test_ready_waits_for_the_browser_server_not_for_its_forwarder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The container's forwarder listens on `control.sock` before the browser server is bound: it accepts and closes
+    at once (as `socat` does when its target refuses). Ready is the server's own HTTP answer, never that connection."""
+    monkeypatch.setattr(container, "READY_POLL_S", 0.01)
+    path = tmp_path / container.CONTROL_SOCKET
+    seen: list[str] = []
+    backend_up = asyncio.Event()
+
+    async def forwarder(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if not backend_up.is_set():
+            seen.append("closed")
+            writer.close()  # the backend still starts: the forwarder drops the connection
+            return
+        seen.append("answered")
+        await _browser_server(reader, writer)
+
+    async def running(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        if seen.count("closed") >= 3:
+            backend_up.set()
+        return 0, "true\n"
+
+    async def go(timeout: float) -> None:
+        server = await asyncio.start_unix_server(forwarder, path=str(path))
+        try:
+            await container.wait_ready(path, running, "agent-login-req1", timeout=timeout)
+        finally:
+            server.close()
+
+    asyncio.run(go(5.0))
+    assert seen[:3] == ["closed", "closed", "closed"]
+    assert seen[-1] == "answered"
+
+    seen.clear()
+    backend_up.clear()
+
+    async def never(argv: Sequence[str], timeout: float) -> tuple[int, str]:
+        return 0, "true\n"  # running, but its server never comes up
+
+    async def stuck() -> None:
+        server = await asyncio.start_unix_server(forwarder, path=str(path))
+        try:
+            await container.wait_ready(path, never, "agent-login-req1", timeout=0.3)
+        finally:
+            server.close()
+
+    path.unlink()
+    with pytest.raises(SandboxError) as caught:
+        asyncio.run(stuck())
+    assert caught.value.reason == "container_start"
+    assert seen
+    assert set(seen) == {"closed"}
 
 
 def test_a_container_that_does_not_start_is_removed(tmp_path: Path) -> None:

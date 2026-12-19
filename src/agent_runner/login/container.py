@@ -515,18 +515,33 @@ class Bridge:
             await asyncio.wait(list(self.links), timeout=1.0)
 
 
+PROBE = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+"""A harmless request to the browser server: it starts no browser and changes nothing."""
+PROBE_TIMEOUT_S = 2.0
+"""The bound of one readiness probe."""
+
+
 async def _answers(path: Path) -> bool:
+    """The browser server itself answers through `control.sock`: an HTTP status line comes back for `PROBE`. A bare
+    connection proves nothing - the container's forwarder accepts it before the server listens and then closes it."""
     try:
-        _, writer = await asyncio.open_unix_connection(str(path))
-    except OSError:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(str(path)), PROBE_TIMEOUT_S)
+    except (TimeoutError, OSError):
         return False
-    writer.close()
-    return True
+    try:
+        writer.write(PROBE)
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), PROBE_TIMEOUT_S)
+    except (TimeoutError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        return False
+    finally:
+        writer.close()
+    return line.startswith(b"HTTP/1.")
 
 
 async def wait_ready(path: Path, run: Runner, name: str, timeout: float = READY_TIMEOUT_S) -> None:
-    """Wait until the container serves `control.sock`; `SandboxError("container_start")` when it ended or the time is
-    up."""
+    """Wait until the browser server in the container answers through `control.sock` (`_answers`);
+    `SandboxError("container_start")` when the container ended or the time is up."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while loop.time() < deadline:

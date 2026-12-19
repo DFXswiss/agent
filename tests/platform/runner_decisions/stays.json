@@ -280,6 +280,7 @@
       "CONNECT_TIMEOUT_S": "MI-43",
       "DOCKER_TIMEOUT_S": "MI-43",
       "HEAD_TIMEOUT_S": "MI-43",
+      "PROBE_TIMEOUT_S": "MI-43",
       "READY_POLL_S": "MI-43",
       "READY_TIMEOUT_S": "MI-43"
     },
