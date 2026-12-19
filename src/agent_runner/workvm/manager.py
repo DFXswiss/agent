@@ -2428,7 +2428,7 @@ class WorkVms:
             )
 
         try:
-            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], build)
+            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], disk_gib, build)
         except RunnerError:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
@@ -2492,13 +2492,14 @@ class WorkVms:
             return 0
         image = await self.available()
         memory_mib = settings.sizes[POOL_CPUS][1]
+        disk_gib = None if image is None else (await self._clone_disks(POOL_CPUS, image))[0]  # before `slot_lock`
         for entry in await records.pool(self.deps.db):
-            # an entry of another image, or of another class of the device (its RAM), is never handed out
-            if entry.image != image or entry.memory_mib != memory_mib:
+            # an entry of another image, of another class of the device (its RAM) or of another disk - also one made
+            # before its disk was recorded (an upgrade, even with the same image) - is never handed out
+            if entry.image != image or entry.memory_mib != memory_mib or entry.disk_gib != disk_gib:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
-        if image is None or self.queue:
+        if image is None or disk_gib is None or self.queue:
             return 0
-        disk_gib, _pooled = await self._clone_disks(POOL_CPUS, image)  # before `slot_lock`
         async with self.slot_lock:
             slot = await self._free_slot()
             if (
@@ -2509,7 +2510,7 @@ class WorkVms:
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
-            entry = Pooled(lima_name, slot, image, memory_mib, "starting", self.deps.now())
+            entry = Pooled(lima_name, slot, image, memory_mib, "starting", self.deps.now(), disk_gib)
             await records.pool_add(self.deps.db, entry)
         begun = time.monotonic()
         try:

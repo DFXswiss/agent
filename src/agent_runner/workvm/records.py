@@ -196,11 +196,12 @@ async def parked(db: Any) -> dict[int, int]:
 
 
 async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
-    """GiB of disk allocated to live work VMs plus `pool_disk_gib` per pool entry (all pool entries have one size)."""
+    """GiB of disk allocated to live work VMs plus each pool entry's disk (`Pooled.disk_gib`; `pool_disk_gib` for an
+    entry made before it was recorded)."""
     rows = await _rows(
         db,
         "SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
-        " + (SELECT count(*) FROM runner.workvm_pool) * %s AS gib",
+        " + (SELECT coalesce(sum(coalesce(disk_gib, %s)), 0) FROM runner.workvm_pool) AS gib",
         (pool_disk_gib,),
     )
     return int(rows[0]["gib"])
@@ -239,9 +240,12 @@ class Pooled:
     memory_mib: int
     state: str
     created_at: datetime
+    disk_gib: int | None = None
+    """The disk its clone really got (`WorkVms._clone_gib` when it was cloned); None for an entry made before the
+    runner recorded it (migration `20261219210959_workvm_pool_disk`): it is never assigned, the rotation replaces it."""
 
 
-POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at"
+POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at, disk_gib"
 
 
 def settling_mib(pooled: Sequence[Pooled]) -> int:
@@ -269,8 +273,16 @@ async def pool_add(db: Any, entry: Pooled) -> None:
     try:
         async with db.connection() as conn:
             await conn.execute(
-                f"INSERT INTO runner.workvm_pool ({POOL_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s)",
-                (entry.lima_name, entry.slot, entry.image, entry.memory_mib, entry.state, entry.created_at),
+                f"INSERT INTO runner.workvm_pool ({POOL_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    entry.lima_name,
+                    entry.slot,
+                    entry.image,
+                    entry.memory_mib,
+                    entry.state,
+                    entry.created_at,
+                    entry.disk_gib,
+                ),
             )
     except psycopg.errors.UniqueViolation:
         raise RunnerError("workvm_exists") from None
@@ -292,24 +304,29 @@ async def pool_remove(db: Any, lima_name: str) -> bool:
     return bool(rows)
 
 
-async def pool_assign(db: Any, image: str, memory_mib: int, build: Callable[[str, int], WorkVm]) -> WorkVm | None:
-    """Take the oldest `ready` entry of `image` and size `memory_mib` and turn it into a work VM row in one
-    transaction (`build(lima_name, slot)` returns the row); None when the pool has none. A second live VM of the
-    scope raises `workvm_exists` and leaves the entry in the pool."""
+async def pool_assign(
+    db: Any, image: str, memory_mib: int, disk_gib: int, build: Callable[[str, int], WorkVm]
+) -> WorkVm | None:
+    """Take the oldest `ready` entry of `image`, size `memory_mib` and disk `disk_gib` (the disk its clone really got;
+    an entry without a recorded disk never matches) and turn it into a work VM row of that disk in one transaction
+    (`build(lima_name, slot)` returns the row); None when the pool has none. A second live VM of the scope raises
+    `workvm_exists` and leaves the entry in the pool."""
     try:
-        return await _assign(db, image, memory_mib, build)
+        return await _assign(db, image, memory_mib, disk_gib, build)
     except psycopg.errors.UniqueViolation:
         raise RunnerError("workvm_exists") from None
 
 
-async def _assign(db: Any, image: str, memory_mib: int, build: Callable[[str, int], WorkVm]) -> WorkVm | None:
+async def _assign(
+    db: Any, image: str, memory_mib: int, disk_gib: int, build: Callable[[str, int], WorkVm]
+) -> WorkVm | None:
     async with db.connection() as conn, conn.transaction():
         cursor = conn.cursor(row_factory=dict_row)
         await cursor.execute(
             "DELETE FROM runner.workvm_pool WHERE lima_name = (SELECT lima_name FROM runner.workvm_pool"
-            " WHERE state = 'ready' AND image = %s AND memory_mib = %s ORDER BY created_at, lima_name LIMIT 1"
-            " FOR UPDATE SKIP LOCKED) RETURNING lima_name, slot",
-            (image, memory_mib),
+            " WHERE state = 'ready' AND image = %s AND memory_mib = %s AND disk_gib = %s"
+            " ORDER BY created_at, lima_name LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING lima_name, slot",
+            (image, memory_mib, disk_gib),
         )
         taken = await cursor.fetchone()
         if taken is None:

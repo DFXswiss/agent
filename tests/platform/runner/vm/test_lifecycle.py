@@ -84,9 +84,11 @@ def test_clone_path_when_the_pool_is_empty(harness: Harness) -> None:
     assert woken is True
     # KOR-15: every lookup on the clone path names its instance; a full `limactl list --json` inspects every instance
     # of the device (0.17-0.20 s with 67 instances against 0.03 s by name).
+    # The golden is read by its name too, before the clone (`pool.clone_disk_gib`: its real disk, never assumed).
     listed = [argv for argv, _ in calls if argv[0] == "list"]
-    assert listed
-    assert all(argv == ["list", "--json", row.lima_name] for argv in listed)
+    assert ["list", "--json", row.lima_name] in listed
+    golden = f"{PREFIX}golden-{GOLDEN}"
+    assert all(argv in (["list", "--json", row.lima_name], ["list", "--json", golden]) for argv in listed)
 
 
 def test_no_golden_yet_is_capacity_exhausted(harness: Harness) -> None:
@@ -1683,3 +1685,35 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
 
     assert harness.run(body) == (["capacity_exhausted", "ok"], 0, 0)
     assert len(harness.live()) == 2
+
+
+GIB = 1024**3
+
+
+@pytest.mark.parametrize(
+    ("golden_gib", "cpus", "booked"),
+    [
+        (15, 1, 15),  # a golden of the 15 GiB images: exactly 15 GiB per core
+        (15, 4, 60),
+        (50, 1, 50),  # a golden of an older build (mixed upgrade): Lima cannot shrink it, its clone holds 50 GiB
+        (50, 4, 60),  # larger cores than the old golden: the cores' disk
+    ],
+)
+def test_a_cold_clone_books_the_disk_it_really_gets(harness: Harness, golden_gib: int, cpus: int, booked: int) -> None:
+    """15 GiB per vCPU (owner decision of 2026-12-19): a fresh clone gets exactly the disk of its cores, but a golden
+    built before the 15 GiB images (larger) gives its clone its own disk - the row and the booking hold that disk,
+    never the cores' smaller one, and Lima is never asked to shrink (`pool.clone_disk_gib`)."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = golden_gib * GIB
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> Any:
+        await manager.wait_reconciled()
+        row = await manager.ensure_vm(ORG, WG_A, cpus=cpus)
+        return row, await records.disk_of(manager.env.db, row.id)
+
+    row, disk = harness.run(body)
+    clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
+    assert f'.disk = "{booked}GiB"' in clone
+    assert (row.cpus, disk) == (cpus, booked)
+    assert (row.memory_mib, row.state) == (vm_size.memory_mib(cpus, SETTINGS.vm_class), "running")  # RAM unchanged

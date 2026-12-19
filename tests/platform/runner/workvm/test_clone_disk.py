@@ -214,3 +214,30 @@ def test_the_fake_lima_refuses_to_shrink_as_lima_does(world: World) -> None:
     with pytest.raises(LimaError) as caught:
         lima.clone(world.image, "wp-t-x", sets=['.disk="25GiB"'])
     assert "shrinking the disk (50GiB --> 25GiB) is not supported" in caught.value.detail
+
+
+def test_a_pool_entry_from_before_the_upgrade_is_never_assigned_and_is_replaced(world: World) -> None:
+    """15 GiB per vCPU (2026-12-19), the first refill after an upgrade with the image unchanged: an entry the former
+    runner made records no disk - its clone may hold a disk of another table or base. A request of the pool's cores
+    before the refill never takes it (it is cloned cold with its real disk), the pool pass replaces it, and the new
+    entry is assigned with exactly the disk its clone got; no assigned VM is touched."""
+    on_class(world, vm_size.M6, pool_size=1)
+    assert world.image is not None
+    image = world.image
+    world.bases[image] = world.known_bases[image] = 15
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-legacy", 7, image, 8192, "ready", START))
+        first = await vms.request(session(), {"cpus": 4})
+        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        assert await vms.pool_pass() == 1  # the legacy entry goes, a new one is made
+        [fresh] = await records.pool(vms.deps.db)
+        second = await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        return first, kept, fresh, second, await records.get(vms.deps.db, first["workvm_id"])
+
+    first, kept, fresh, second, row = world.run(body)
+    assert kept == ["wp-t-legacy"]  # not taken by the request before the refill
+    assert row is not None
+    assert (first["disk_gib"], row.disk_gib, row.lima_name != "wp-t-legacy") == (60, 60, True)
+    assert fresh.disk_gib == 60
+    assert second["disk_gib"] == 60

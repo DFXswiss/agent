@@ -90,6 +90,35 @@ def test_scrub_param(tmp_path: Path) -> None:
 # -- provisioning -----------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("golden_gib", "booked"), [(15, 60), (60, 60), (100, 100)])
+def test_a_pool_vm_books_the_disk_of_its_golden_when_that_is_larger(
+    harness: Harness, golden_gib: int, booked: int
+) -> None:
+    """The warm pool of 4 cores: 60 GiB from a 15 GiB golden, and the golden's own disk from a larger one of an older
+    build - in the clone, in the row and, while it is cloned, in the disk in flight (`Pool.disk_in_flight`)."""
+    name = harness.add_golden()
+    harness.fake.instances[name]["disk"] = golden_gib * 1024**3
+    seen: list[int] = []
+
+    async def body(manager: VmManager) -> Any:
+        original = manager.provisioner.create
+
+        async def create(*args: Any, **kwargs: Any) -> str:
+            seen.append(manager.pool.disk_in_flight())
+            return await original(*args, **kwargs)
+
+        manager.provisioner.create = create  # type: ignore[method-assign]
+        row = await manager.pool.fill_one(GOLDEN_REF)
+        return await records.disk_of(manager.env.db, row.id), manager.pool.disk_in_flight()
+
+    disk, after = harness.run(body)
+    clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
+    assert f'.disk = "{booked}GiB"' in clone
+    assert disk == booked
+    assert seen == [booked]  # the clone in flight counts its real disk
+    assert after == 0  # the row holds it now
+
+
 def test_fill_one_pool_vm(harness: Harness) -> None:
     harness.add_golden()
 

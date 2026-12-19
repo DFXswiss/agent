@@ -599,6 +599,26 @@ def _unassigned(health: Health) -> bool:
     return health.state == "unassigned"
 
 
+GIB = 1024**3
+
+
+async def clone_disk_gib(env: VmEnv, golden: GoldenRef, cpus: int) -> int:
+    """The disk a new VM of `cpus` cores gets as a clone of `golden`: exactly the disk of its cores on the device's
+    class (15 GiB per core, `VmSettings.disk_of`), but never less than the golden's own disk, read from Lima before
+    every clone and never assumed. Lima grows a clone and never shrinks it ("shrinking the disk ... is not
+    supported", every start on class M5 on 2026-12-15): a golden built before the 15 GiB images (a mixed upgrade,
+    until the device built its new golden) gives its clones its larger disk, and the row, the in-flight booking and
+    the disk room count that larger disk (`vm.clone_disk`), never the smaller one of the cores. The same rule as the
+    work VMs' bases (`agent_runner.workvm.manager.WorkVms._clone_disk`)."""
+    wanted = env.settings.disk_of(cpus)
+    found = await env.blocking(env.lima.get, golden.lima_name)
+    base = 0 if found is None else -(-found.disk_bytes // GIB)
+    if base <= wanted:
+        return wanted
+    env.log("vm.clone_disk", {"golden": golden.lima_name, "cpus": cpus, "booked_gib": base, "cores_gib": wanted})
+    return base
+
+
 class Provisioner:
     """Clone + start + health (+ self-test) of one VM (see the module docstring)."""
 
@@ -614,10 +634,12 @@ class Provisioner:
         pool: bool,
         before_clone: Callable[[str], Awaitable[None]] | None = None,
         cpus: int | None = None,
+        disk_gib: int | None = None,
     ) -> str:
         """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
         M5 -, with RAM and disk from that row; None: the pool's `VM_POOL_CPUS`); returns its
-        Lima name. Retries once under a new name, then `vm_start_failed`.
+        Lima name. Retries once under a new name, then `vm_start_failed`. `disk_gib` is the clone's disk as the caller
+        booked it (`clone_disk_gib`); None: read here the same way.
 
         `before_clone(name)` runs before each clone (the hot path records the name in the row first, so the row
         always names the instance that may exist).
@@ -632,9 +654,9 @@ class Provisioner:
                 await before_clone(name)
             guard = env.guard(name)
             try:
-                await self._provision(
-                    golden, name, token, pool=pool, guard=guard, cpus=env.settings.cpus if cpus is None else cpus
-                )
+                cores = env.settings.cpus if cpus is None else cpus
+                disk = await clone_disk_gib(env, golden, cores) if disk_gib is None else disk_gib
+                await self._provision(golden, name, token, pool=pool, guard=guard, cpus=cores, disk_gib=disk)
             except (RunnerError, OSError) as exc:
                 env.start_failures += 1
                 code = exc.code if isinstance(exc, RunnerError) else "vm_files"
@@ -655,7 +677,7 @@ class Provisioner:
         raise RunnerError("vm_start_failed")
 
     async def _provision(
-        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int
+        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int, disk_gib: int
     ) -> None:
         env = self.env
 
@@ -667,11 +689,11 @@ class Provisioner:
             return run
 
         # cores, RAM and disk of the cores on this device's class (ADR-1085 D3): the golden has the disk of one package,
-        # grown here
+        # grown here; a larger golden of an older build gives its own disk (`clone_disk_gib`)
         sets = [
             f".cpus = {cpus}",
             f'.memory = "{memory_gib(env.settings.memory_of(cpus))}GiB"',
-            f'.disk = "{env.settings.disk_of(cpus)}GiB"',
+            f'.disk = "{disk_gib}GiB"',
         ]
         if pool:
             sets.append(SELFTEST_SET)
@@ -857,8 +879,12 @@ class Pool:
         token = env.random_token()
         if not reserved:
             self.filling += 1
+        larger = 0  # GiB of a golden's larger disk beyond the cores', booked while the clone has no row yet
         try:
-            name = await self.provisioner.create(golden, vm_id=vm_id, token=token, pool=True)
+            disk_gib = await clone_disk_gib(env, golden, env.settings.cpus)
+            larger = disk_gib - env.settings.disk_gib  # no await between: atomic on the event loop
+            self.disk_reserved += larger
+            name = await self.provisioner.create(golden, vm_id=vm_id, token=token, pool=True, disk_gib=disk_gib)
             written = False
             try:
                 env.tokens.write(vm_id, token)
@@ -872,7 +898,7 @@ class Pool:
                     token_sha256=records.token_hash(token),
                     cpus=env.settings.cpus,
                     memory_mib=env.settings.memory_mib,
-                    disk_gib=env.settings.disk_gib,
+                    disk_gib=disk_gib,
                     created_at=env.now(),
                 )
             except BaseException:
@@ -883,6 +909,7 @@ class Pool:
                 raise
         finally:
             self.filling -= 1
+            self.disk_reserved -= larger
         # out of `filling` and in the store: it settles from here like a started VM (`Admission.settling_mib`)
         env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
         await env.emit(row)
