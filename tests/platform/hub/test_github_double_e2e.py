@@ -34,6 +34,7 @@ from agent_hub.merging.github_writer import AppWriter
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import core_repos, reader, sync
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.github_app import READ_PERMISSIONS
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -135,6 +136,11 @@ def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_doub
         assert sorted(tuple(row) for row in rows) == sorted([(ORG_A, "ok", 1), (ORG_B, "not_configured", 0)])
         head = writer.execute("SELECT head_sha FROM hub.core_pull WHERE org_id = %s", (ORG_A,)).fetchone()
         assert head is not None
+        # the reader read with a token of exactly the reads, never the installation's own permissions, although this
+        # installation may write (`writer=yes`)
+        granted = [dict(token.permissions or {}) for token in double.world.tokens.values()]
+        assert dict(READ_PERMISSIONS) in granted
+        assert all(found.get("contents") != "write" for found in granted)
 
         # the scope came from GitHub's word on the installation (alpha and beta) and A's list (alpha)
         scope = github_access.scope_of(context)

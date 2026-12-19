@@ -44,6 +44,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 3. **The organization of every call**: `Scope.permits(org, repo)` holds only for the installation's organization; every path checks the organization it acts for before it calls (section 2).
 4. **Scoped client**: `client_of(context)` builds the installation's App client with the scope as its predicate (`GitHubApp(scope=...)`); a REST path `/repos/{owner}/{name}/...` or a GraphQL query whose `owner` and `name` lie outside the scope, or a call that names no repository, is refused `not_found (404)` before a token is asked or a request is sent.
    No other module of the hub constructs `GitHubApp` (a test holds that); the unscoped `pulls.github_app.from_environ` is removed.
+   Its token is narrowed to exactly the reads of the one App's `pulls.read` (`READ_PERMISSIONS`), never the installation's own permissions, so a `writer=yes` installation lends the reader no token that can write; the answer is checked as in section 5 (`_minted`, and an expiry more than 300 seconds away), else no read is sent and nothing is kept (`invalid_answer`, `token_not_as_asked`).
 5. **Refusal without disclosure**: a repository outside the scope, one of another organization and one that exists nowhere get the same code, status and text, so no answer reveals whether a repository exists.
 
 ### 2. Every GitHub path of the hub and its organization

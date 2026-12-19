@@ -43,6 +43,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, Literal
 
 import httpx
@@ -51,7 +52,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
-from agent_hub.github_access import NOT_FOUND, repo_of_path, repo_of_variables
+from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
@@ -88,6 +89,21 @@ MAX_TOKEN_CHARS = 4096
 """An installation token is `ghs_<app id>_<JWT>` since GitHub's stateless tokens (2026): about 520 characters with
 no documented maximum, so the bound is generous; the characters are those of a JWT, safe in a header."""
 _TOKEN_RE = re.compile(rf"[A-Za-z0-9_.-]{{1,{MAX_TOKEN_CHARS}}}")
+READ_PERMISSIONS: Mapping[str, str] = MappingProxyType(
+    {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+        "metadata": "read",
+        "pull_requests": "read",
+        "statuses": "read",
+    }
+)
+"""The reads of the pull reader and every job that reads with its client, exactly the permissions of the one App's
+operation `pulls.read` (`dfx_app.json`, ADR-1759): the token of a provisioned installation is narrowed to them, so an
+installation that may write never lends the reader a token that can (ADR-1778)."""
+TOKEN_NOT_AS_ASKED = "token_not_as_asked"
+"""The message of an exchange whose answer is not exactly the asked token (`GitHubApp._exchange`)."""
 _SECONDARY = b"secondary rate limit"
 MESSAGE_CHARS = 200
 """The longest GitHub message an error keeps (`github_message`)."""
@@ -386,11 +402,17 @@ class GitHubApp:
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
         scope: Callable[[str], bool] | None = None,
+        permissions: Mapping[str, str] | None = None,
     ) -> None:
         self._app = app
         self._transport = transport
         self._clock = clock
         self._api_url = api_url
+        self._permissions = None if permissions is None else dict(permissions)
+        """The exact permissions of the installation token (`READ_PERMISSIONS` for the hub's clients,
+        `github_access.client_for`): asked for in the exchange and required back exactly, with an installation token
+        and a valid expiry outside `TOKEN_EXPIRY_MARGIN_SECONDS`, else nothing is used or kept (ADR-1778). None only for
+        a client a test builds for its own fake: it asks for the installation's permissions as before."""
         self._scope = scope
         """The authorized scope of the organization's installation (`agent_hub.github_access`, ADR-1778): a repository
         it does not cover is refused `not_found` before a token is asked or a request sent. The hub builds every
@@ -468,10 +490,16 @@ class GitHubApp:
     async def _exchange(self) -> _Token:
         now = self._clock()
         path = f"/app/installations/{self._app.installation_id}/access_tokens"
-        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", None)
+        permissions = self._permissions
+        payload = None if permissions is None else {"permissions": dict(permissions)}
+        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
         if not 200 <= status < 300:
             raise self._refusal(status, headers, body)
         found = _json(body)
+        if permissions is not None and _minted(found, permissions, None, now) is None:
+            # not exactly the asked token (`github_access._minted`): no installation token, other or missing
+            # permissions, no valid expiry - never used or kept, as on every other token path (ADR-1778)
+            raise GitHubAppError("invalid_answer", status, message=TOKEN_NOT_AS_ASKED)
         token = found.get("token") if isinstance(found, dict) else None
         expires_at = _instant(found.get("expires_at")) if isinstance(found, dict) else None
         renew_at = (

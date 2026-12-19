@@ -471,9 +471,13 @@ def client_for(config: Any) -> GitHubApp | None:
 
         provider = shared.current()
         return None if provider is None else ScopedReaderApp(provider, scope.covers)
-    from agent_hub.pulls.github_app import GitHubApp  # noqa: PLC0415 - the client module imports the configuration
+    from agent_hub.pulls.github_app import READ_PERMISSIONS, GitHubApp  # noqa: PLC0415 - imports the configuration
 
-    return GitHubApp(installation.credentials, api_url=installation.api_url, scope=scope.covers)
+    # a token of exactly the reads, never the installation's own permissions: also a `writer=yes` installation lends
+    # the reader no token that can write, and an answer that is not exactly that is never used (`_minted`)
+    return GitHubApp(
+        installation.credentials, api_url=installation.api_url, scope=scope.covers, permissions=READ_PERMISSIONS
+    )
 
 
 def client_of(context: Any) -> GitHubApp | None:

@@ -36,7 +36,14 @@ from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned, TokenUnavailable
 from agent_hub.pulls import core_repos, reader, sync
 from agent_hub.pulls.core_repos import CoreRepo
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, RestAnswer
+from agent_hub.pulls.github_app import (
+    READ_PERMISSIONS,
+    TOKEN_NOT_AS_ASKED,
+    GitHubApp,
+    GitHubAppError,
+    RateGuard,
+    RestAnswer,
+)
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -135,6 +142,7 @@ def _client(context: Any, recorded: Recorded, clock: FixedClock, installed: froz
         clock=lambda: clock().timestamp(),
         api_url=found.api_url,
         scope=scope.covers,
+        permissions=READ_PERMISSIONS,
     )
 
 
@@ -574,6 +582,67 @@ def test_the_hub_builds_every_client_with_the_organization_s_scope(pool: Any) ->
 
     with pytest.raises(GitHubAppError, match=r"^not_found \(404\)$"):
         asyncio.run(call())
+
+
+def test_the_reader_s_token_is_exactly_the_one_app_s_reads() -> None:
+    """The hub's read client asks for exactly the reads of the one App's `pulls.read` (`dfx_app.json`), never the
+    installation's own permissions, so a `writer=yes` installation lends the reader no token that can write."""
+    from agent_hub.dfx_app import identity  # noqa: PLC0415
+
+    assert dict(READ_PERMISSIONS) == dict(identity.load().operations["pulls.read"].permissions)
+    assert "write" not in READ_PERMISSIONS.values()
+    client = github_access.client_for(installation.config(github_api_url=API, github_writer=True))
+    assert client is not None
+    assert client._permissions == dict(READ_PERMISSIONS)
+
+
+@pytest.mark.parametrize("case", ["exact", "within-margin", *EXCHANGE_CASES])
+def test_the_reader_reads_only_with_exactly_the_asked_token(case: str) -> None:
+    """The reader App's client of a provisioned installation (`client_for`): GitHub's answer must be an installation
+    token of exactly `READ_PERMISSIONS` with an expiry more than the margin away; otherwise it is refused
+    `invalid_answer`, no read is sent and nothing is kept, so the next call exchanges again."""
+    calls: list[tuple[str, Any]] = []
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            asked = json.loads(request.content)
+            calls.append(("exchange", asked))
+            answer = _exchange("exact" if case == "within-margin" else case, asked)
+            if case == "within-margin":
+                answer["expires_at"] = "2027-01-15T08:02:00Z"  # 120 s after NOW_EPOCH
+            return httpx.Response(201, json=answer)
+        calls.append(("read", request.url.path))
+        return httpx.Response(200, json={"name": "main", "commit": {"sha": HEAD}})
+
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    client = GitHubApp(
+        found.credentials,
+        transport=httpx.MockTransport(github),
+        clock=lambda: NOW_EPOCH,
+        api_url=found.api_url,
+        scope=lambda _repo: True,
+        permissions=READ_PERMISSIONS,
+    )
+
+    async def read() -> RestAnswer:
+        return await client.rest("/repos/synthetic-org/alpha/branches/main", keep=False)
+
+    if case == "exact":
+        assert asyncio.run(read()).data["commit"]["sha"] == HEAD
+        assert calls == [
+            ("exchange", {"permissions": dict(READ_PERMISSIONS)}),
+            ("read", "/repos/synthetic-org/alpha/branches/main"),
+        ]
+        return
+    for _ in range(2):
+        with pytest.raises(GitHubAppError) as refused:
+            asyncio.run(read())
+        assert refused.value.code == "invalid_answer"
+        if case != "within-margin":
+            assert refused.value.message == TOKEN_NOT_AS_ASKED
+    assert [kind for kind, _ in calls] == ["exchange", "exchange"]  # no read sent, nothing kept
+    assert client._token is None
 
 
 def test_no_module_of_the_hub_builds_an_app_client_of_its_own() -> None:
