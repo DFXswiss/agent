@@ -4071,6 +4071,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Tests eines öffentlichen Repositories laufen weiter auf GitHub Actions ([ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)); einen gezielten Test eines öffentlichen Repositories darf eine Session weiter in der Arbeits-VM untersuchen.
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
 
+<a id="e-91"></a>
+
+### E-91 – Lokal verbundene Agenten und der gehostete Orchestrator eines Nutzers können auf der Plattform genau dasselbe
+
+- **Datum:** 2026-12-19
+- **Regel:** Verbindlich gilt der englische Wortlaut:
+  "For the same user, every action available on agent.dfx.swiss to a locally connected agent MUST be equally available to the hosted platform orchestrator, and vice versa.
+  With the same user rights, resource, state and inputs, both MUST have the same effective capabilities, scope, approval requirements and results.
+  Connection origin alone MUST NEVER grant or deny a platform action.
+  This applies to all existing and future reads, writes, administrative actions and tools.
+  A missing tool, an extra manual step or delegation required only on one side is a parity defect.
+  Required personal confirmations and hardware-backed proofs must remain equally enforced for both."
+  1. **Nur Plattform-Aktionen.**
+     Gemeint sind die Routen der Agent-API, die Befehle des Agent-Werkzeugs, die sie aufrufen, und die Operationen der Plattform für den Nutzer, für jeden lokal verbundenen Agenten, welches Programm ihn auch betreibt, Claude Code und Codex gleich.
+     Funktionen des lokalen Rechners, die keine Plattform-Aktion sind (seine Dateien, Shell und Programme, das Koppeln dieses Rechners, seine Fenster, die Einrichtung der Laptop-Brücke dort), fallen nicht darunter.
+  2. **Kontrollen bleiben gleich streng.**
+     Eine persönliche Bestätigung der Person und ein hardwaregestützter Nachweis – bei DFX die age-Schlüssel je Gerät und die YubiKeys – werden von beiden Seiten gleich verlangt.
+     Eine Lücke wird nie geschlossen, indem eine Kontrolle wegfällt: braucht heute nur eine Seite eine Bestätigung, gilt dieselbe Anforderung für beide, ausser der Auftraggeber entscheidet anders für beide.
+  3. **Abweichungen sind Lücken, keine Ausnahmen.**
+     Jede ältere Einschränkung, die die beiden Seiten verschieden behandelt, auch in [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) und in den Merge-Regeln, ist eine Umsetzungslücke gegen dieses Ziel, keine dauerhafte Ausnahme und keine Erlaubnis, eine Kontrolle zu umgehen.
+     Bis eine Änderung sie schliesst, bleibt der gebaute Stand, wie er ist.
+- **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
+  Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
+  (Auftrag vom 2026-12-19, über den Agenten erteilt.)
+- **Bezug:** Schärft [E-49](#e-49) (ein Agent ist seinem Nutzer gleichgestellt) für die beiden Arten von Agenten eines Nutzers; die geschriebenen Ausnahmen von E-49 und [E-55](#e-55) gelten für beide Seiten gleich.
+  Ergänzt [E-74](#e-74) (die gehostete Session erreicht, was die lokale erreicht) für den gehosteten Orchestrator und [E-81](#e-81) (Codex und weitere Agentenprogramme).
+  Erweitert nicht, was der Agent einer Task-Session darf ([E-72](#e-72)).
+- **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G7); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4384,6 +4413,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
+- Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
+  - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
+    Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jede Option mit einem Pfad (`PATH_OPTIONS`), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
+    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen; kein Test hält die Gleichstellung fest, und `AGENTS.md` nennt die Regel noch nicht
+  - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
