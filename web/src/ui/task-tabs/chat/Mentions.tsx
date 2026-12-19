@@ -71,6 +71,7 @@ export function MentionPicker({
     if (open) input.current?.focus();
   }, [open]);
   useEffect(() => setActive(0), [search]);
+  const current = found[active];
 
   const close = (focus: 'opener' | 'field') => {
     setOpen(false);
@@ -106,7 +107,7 @@ export function MentionPicker({
       setActive((was) => (was - 1 + found.length) % found.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (found[active] !== undefined) choose(found[active]);
+      if (current !== undefined) choose(current);
     }
   };
   return (
@@ -142,7 +143,7 @@ export function MentionPicker({
             role="combobox"
             aria-expanded
             aria-controls={`${id}-list`}
-            aria-activedescendant={found[active] === undefined ? undefined : `${id}-${found[active].user}`}
+            aria-activedescendant={current === undefined ? undefined : `${id}-${current.user}`}
             aria-autocomplete="list"
             className="min-h-11 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8"
             placeholder={t('watching.mention.search')}
@@ -151,7 +152,7 @@ export function MentionPicker({
             onKeyDown={onKeyDown}
             onBlur={(event) => {
               // a click into the list keeps it open; leaving the panel closes it without taking the focus away
-              if (!event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(event.relatedTarget)) {
+              if (!event.currentTarget.closest('[data-testid="chat.mention.panel"]')?.contains(event.relatedTarget as Node | null)) {
                 setOpen(false);
                 setSearch('');
               }

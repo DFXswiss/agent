@@ -94,8 +94,9 @@ export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[
   const ids = useMemo(() => logs.map((log) => log.worklog_id), [logs]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const key = ids.join(',');
+  // the list of IDs decides: a new log reads the notes again
   useEffect(() => {
-    if (ids.length === 0) return;
+    if (key === '') return;
     let live = true;
     setStatus('loading');
     loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id).then(
@@ -105,8 +106,6 @@ export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[
     return () => {
       live = false;
     };
-    // the list of IDs decides: a new log reads the notes again
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, row.org_id, row.wg_id, row.task_id, key]);
   const select = useMemo(() => notesOf(row.wg_id, ids), [row.wg_id, ids]);
   const notes = useStore(select, app.store);
