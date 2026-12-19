@@ -174,6 +174,8 @@ def test_the_seed_stores_with_the_known_log_exactly_what_it_stores_without(
     body = {"message_id": "after", "role": "assistant", "turn": 1, "text": "After the seed"}
     seeder.store(seeder.device, [seeder.org.seal(seeder.device, "session.output", body, task=task, session=session)])
     assert shadow.without_logs == 1
+    assert "code" in seeder.admin_invite()  # a batch after the seed keeps no log
+    assert seeder.known_log is None
 
 
 def test_the_known_log_still_refuses_an_event_the_hub_refuses(
