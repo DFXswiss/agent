@@ -2331,25 +2331,6 @@
       "owner": "ADR-695"
     },
     {
-      "method": "PUT",
-      "path": "/v1/device/workgroups/{wg}/merge-constraints",
-      "name": "device-workgroup-merge-constraints-put",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:wg"
-      ],
-      "path_params": {
-        "wg": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-workgroup-merge-constraints-put.request.json",
-      "response": "api/device-workgroup-merge-constraints-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1660"
-    },
-    {
       "method": "GET",
       "path": "/v1/device/fix-orders",
       "name": "device-fix-orders",

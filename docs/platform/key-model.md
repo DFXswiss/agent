@@ -180,7 +180,10 @@ identity (its prompt is an event signed by itself); the session reads with the r
   - Writers: admins (member: its own profile)
 - Scope: Workgroup
   - Key: `WK_e`
-  - Protects: prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings, platform reads, the names a support person needs (`support.info`)
+  - Protects: prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings (except the merge constraints below), platform reads, the names a support person needs (`support.info`)
+  - Kept in the clear at the hub: of the workgroup settings, the four merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and up to 100 protected-branch patterns of the newest settings event, in `hub.wg_merge_constraints`, published by a person with `wg:write` after each save.
+    Why: the owner ordered on [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-7 that the hub applies every workgroup's own constraints to its own merges and never weaker ones, and the hub cannot apply what it cannot read.
+    The ADR-1316 amendment of D-7 and the [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) amendment, both of 2026-12-19, decide it; every other setting stays sealed
   - Readers (entitlement): explicit read/write members, members on the default workgroup, every admin (read), assigned devices, the support roster while released (ADR-096)
   - Writers: explicit `write` members; assigned devices for device kinds; support persons under a `write` release for prompts and the workgroup whiteboard
 - Scope: Credentials
@@ -417,6 +420,7 @@ at the log store of the production logs ([ADR-775](adr/775-production-logs-throu
 `loki.query` it sees the query text and relays the result in memory only.
 A GitHub App of the hub that writes for coordination is decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which the owner took on 2026-12-18 for the merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7):
 the hub merges with the one existing App of DFX Agent through its shared credential provider (the owner's decision of 2026-12-19): tokens per repository and operation in memory only, no separate merge App and no key of its own.
+Of a workgroup's sealed settings it keeps only the merge constraints in the clear (section 3, `hub.wg_merge_constraints`), by the owner's order on ADR-1316 D-7.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
 The read log of

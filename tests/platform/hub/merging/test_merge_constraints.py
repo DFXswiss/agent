@@ -1,13 +1,13 @@
 """U-HUB-merging (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19): the hub keeps every workgroup's merge constraints
 and applies them to its own merges, never weaker ones.
 
-A person with `wg:write` (never a session) or a device assigned to the workgroup publishes the constraints of exactly
-the newest `settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale`
-otherwise); only the event's author sets its row, a device only while none is kept, and other constraints for the same
-event dispute the row (`constraints_mismatch`) until the next settings event; the publication is audited and its
-history kept. The check behind the assessment's seam (`constraints.KeptCriteria`) refuses a request whose workgroup
-has no current undisputed kept constraints, a protected base, passed verdicts or separate duties it cannot count, and
-checks or approvals of exactly the pinned head that the hub's own fresh facts do not show.
+A person with `wg:write` (never a session, never a device: KONZEPT E-88) publishes the constraints of exactly the newest
+`settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale` otherwise); only the
+event's author sets its row, and other constraints for the same event dispute the row (`constraints_mismatch`) until the
+next settings event; the publication is audited and its history kept. The check behind the assessment's seam
+(`constraints.KeptCriteria`) refuses a request whose workgroup has no current undisputed kept constraints, a protected
+base, passed verdicts or separate duties it cannot count, and checks or approvals of exactly the pinned head that the
+hub's own fresh facts do not show.
 
 Red on the old state: the hub kept no constraint at all and refused every merge with `merge_criteria`."""
 
@@ -35,10 +35,6 @@ DEFAULTS = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": F
 
 def path(checkpoints: Checkpoints) -> str:
     return f"/v1/workgroups/{checkpoints.scene.wg}/merge-constraints"
-
-
-def device_path(checkpoints: Checkpoints) -> str:
-    return f"/v1/device/workgroups/{checkpoints.scene.wg}/merge-constraints"
 
 
 def body(seq: int = 0, event: str | None = None, **values: Any) -> dict[str, Any]:
@@ -174,70 +170,55 @@ def test_only_a_writer_publishes_never_a_session(checkpoints: Checkpoints) -> No
     assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
 
 
-def test_a_device_of_the_workgroup_publishes_and_another_does_not(checkpoints: Checkpoints) -> None:
-    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+def test_no_device_publishes_them(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-88, ADR-1316: a device coordinates nothing, so the hub has no device route for the constraints; a
+    workgroup no person published has no kept row, and its merges keep the device's way."""
+    desk = checkpoints.outbox.desk
+    pull(checkpoints, 59)
+    pinned = request(checkpoints, 59)
     seq, event = settings_event(checkpoints)
-    status, kept = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
-    assert (status, kept["published_kind"], kept["published_by"]) == (200, "device", scene_.device.id), kept
-    assert error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event))) == (200, kept)
-    stale = error(checkpoints.client().put(device_path(checkpoints), json=body()))
-    assert stale == STALE
-    desk.execute(
-        "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s AND device_id = %s",
-        desk.wg,
-        scene_.other_device.id,
-    )
-    refused = error(checkpoints.client(scene_.other_device).put(device_path(checkpoints), json=body(seq, event)))
-    assert refused[0] in (403, 404), refused
-    [(kind, actor, _target, _detail)] = audit_rows(desk, constraints.AUDIT)
-    assert (kind, str(actor)) == ("device", scene_.device.id)
+    route = f"/v1/device/workgroups/{checkpoints.scene.wg}/merge-constraints"
+    status = checkpoints.client().put(route, json=body(seq, event), extensions=NOT_CONTRACT).status_code
+    assert status in (404, 405)
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert constraints.judged(connection, [UUID(str(checkpoints.scene.wg))]) == set()
 
 
 STRICT = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": True, "github_approvals": 2}
 
 
-def test_a_device_never_overrides_the_author_and_weaker_values_never_merge(checkpoints: Checkpoints) -> None:
-    """D-7 never weaker: a device that publishes weaker constraints first than the author saved sets the row, but the
-    author's publication of the same event disputes it, and the hub refuses the workgroup's merges until the next
-    settings event; it never merges on the weaker values."""
+def test_weaker_values_never_merge(checkpoints: Checkpoints) -> None:
+    """D-7 never weaker: a person who did not write the settings sets nothing for them, and once the author's values
+    are kept, that person's weaker values dispute them: the hub refuses the workgroup's merges until the next settings
+    event and never merges on the weaker values."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    other = scene_.admin  # a writer of the workgroup who did not write the event
     pull(checkpoints, 60)
     pinned = request(checkpoints, 60)
     seq, event = settings_event(checkpoints)  # written by the writer
-    weaker = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
-    assert (weaker[0], weaker[1]["published_kind"]) == (200, "device"), weaker
-    assert check(checkpoints, pinned) is None  # the weaker values alone would pass
-    assert publish(checkpoints, body(seq, event, merge_criteria=STRICT)) == MISMATCH  # the author disputes them
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    assert publish(checkpoints, body(seq, event), other) == not_author  # the weaker values first: never kept
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    status, kept = publish(checkpoints, body(seq, event, merge_criteria=STRICT))
+    assert (status, kept["published_kind"], kept["published_by"]) == (200, "user", scene_.writer.id), kept
+    assert check(checkpoints, pinned) == constraints.UNREAD  # the strict criteria, on facts the hub does not have
+    assert publish(checkpoints, body(seq, event), other) == MISMATCH  # the weaker values dispute the author's
     assert check(checkpoints, pinned) == constraints.CRITERIA  # refused, never merged on the weaker values
-    again = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
-    assert again == MISMATCH  # the device cannot set it back
+    assert publish(checkpoints, body(seq, event, merge_criteria=STRICT)) == MISMATCH  # not even the author's again
     assert check(checkpoints, pinned) == constraints.CRITERIA
     [ok, refused] = desk.rows(
         "SELECT result, actor_kind, detail FROM hub.audit WHERE action = %s ORDER BY seq", constraints.AUDIT
     )
-    assert (ok[0], ok[1]) == ("ok", "device")
+    assert (ok[0], ok[1], ok[2]["checks_green"]) == ("ok", "user", True)
     assert (refused[0], refused[1], refused[2]["disputed"]) == ("rejected", "user", True)
-    assert refused[2]["checks_green"] is True  # the disputing publication's values
+    assert refused[2]["checks_green"] is False  # the disputing publication's values
     # the next save of the settings: its author's publication is kept and judged again
     later, newer = settings_event(checkpoints)
     status, kept = publish(checkpoints, body(later, newer, merge_criteria=STRICT))
     assert (status, kept["disputed"], kept["published_by"]) == (200, False, scene_.writer.id), kept
-    assert check(checkpoints, pinned) == constraints.UNREAD  # the strict criteria, on facts the hub does not have
-
-
-def test_the_author_sets_first_and_a_device_only_confirms(checkpoints: Checkpoints) -> None:
-    pull(checkpoints, 61)
-    pinned = request(checkpoints, 61)
-    seq, event = settings_event(checkpoints)
-    status, kept = publish(checkpoints, body(seq, event, merge_criteria=STRICT))
-    assert status == 200, kept
-    confirmed = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event, merge_criteria=STRICT)))
-    assert confirmed == (200, kept)  # the same values: unchanged, still the author's row
-    weaker = error(checkpoints.client().put(device_path(checkpoints), json=body(seq, event)))
-    assert weaker == MISMATCH
-    listed = error(checkpoints.scene.reader.browser.get(path(checkpoints)))[1]["constraints"]
-    assert (listed["disputed"], listed["merge_criteria"]) == (True, STRICT)  # never the device's values
-    assert check(checkpoints, pinned) == constraints.CRITERIA
+    assert check(checkpoints, pinned) == constraints.UNREAD
 
 
 def test_a_person_who_did_not_write_the_settings_sets_nothing(checkpoints: Checkpoints) -> None:
@@ -475,10 +456,10 @@ def test_two_organizations_never_share_constraints_or_facts(checkpoints: Checkpo
     desk.execute(
         "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
         " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
-        " published_at) VALUES (%s, %s, 0, NULL, 0, 'review', true, 0, false, '{}', 'device', %s, now())",
+        " published_at) VALUES (%s, %s, 0, NULL, 0, 'review', true, 0, false, '{}', 'user', %s, now())",
         other_wg,
         other_org,
-        checkpoints.scene.device.id,
+        checkpoints.scene.writer.id,
     )
     assert check(checkpoints, foreign) == constraints.UNREAD  # B has no kept facts of its own
     desk.execute(

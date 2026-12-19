@@ -46,7 +46,14 @@ def handing_over() -> Iterator[None]:
 
 
 def kept(
-    checkpoints: Checkpoints, wg: Any = None, *, verdicts: int = 0, separate: bool = False, disputed: bool = False
+    checkpoints: Checkpoints,
+    wg: Any = None,
+    *,
+    verdicts: int = 0,
+    separate: bool = False,
+    disputed: bool = False,
+    green: bool = False,
+    approvals: int = 0,
 ) -> None:
     """Merge constraints the hub keeps of `wg` (the scene's workgroup by default) for its newest settings event, the
     defaults unless named (ADR-1316 D-7, `mergepolicy.constraints`)."""
@@ -61,17 +68,20 @@ def kept(
     desk.execute(
         "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,"
         " checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by,"
-        " published_at, disputed_at) VALUES (%s, %s, %s, %s, %s, 'review', false, 0, %s, '{}', 'device', %s, now(),"
+        " published_at, disputed_at) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, '{}', 'user', %s, now(),"
         " CASE WHEN %s THEN now() END) ON CONFLICT (wg_id) DO UPDATE SET scope_seq = EXCLUDED.scope_seq,"
         " event_id = EXCLUDED.event_id, passed_verdicts = EXCLUDED.passed_verdicts,"
-        " separate_duties = EXCLUDED.separate_duties, disputed_at = EXCLUDED.disputed_at",
+        " separate_duties = EXCLUDED.separate_duties, disputed_at = EXCLUDED.disputed_at,"
+        " checks_green = EXCLUDED.checks_green, github_approvals = EXCLUDED.github_approvals",
         scope,
         desk.org,
         seq,
         event,
         verdicts,
+        green,
+        approvals,
         separate,
-        checkpoints.scene.device.id,
+        checkpoints.scene.writer.id,
         disputed,
     )
 
@@ -136,6 +146,10 @@ def test_an_order_goes_to_the_executor_and_its_merge_ends_the_link(checkpoints: 
         # unclear: counted against the head, and the same facts may be ordered again (ADR-695), so it is handed again
         ("failed", "attempts_exhausted", "merging", None),
         ("refused", "assessment_failed", "merging", None),  # a stop of the hub's side, never a refusal of the head
+        # the workgroup's own criteria refused exactly the head (ADR-1316 D-7): facts kept, as on the device's way
+        ("refused", "approvals_missing", "waiting", "refused"),
+        ("refused", "checks_not_green", "waiting", "refused"),
+        ("refused", "branch_protected", "waiting", "refused"),
         ("refused", "switch_off", "merging", None),  # outdated, refuses nothing: handed again while it is a candidate
     ],
 )
@@ -737,6 +751,49 @@ def test_an_assessment_failure_of_an_unjudged_workgroup_counts_nothing(checkpoin
     assert found["attempt"] is not None  # the device's way
     assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
     assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+
+
+@pytest.mark.parametrize(
+    ("asked", "reason"), [({"approvals": 1}, "approvals_missing"), ({"green": True}, "checks_not_green")]
+)
+def test_a_refusal_of_a_judged_workgroups_criteria_waits_for_new_facts(
+    checkpoints: Checkpoints, asked: dict[str, Any], reason: str
+) -> None:
+    """ADR-1316 D-7: a judged workgroup asks for an approval or green checks, and the executor refuses the handed
+    request on them (`approvals_missing`, `checks_not_green`): a refusal of exactly the head, as on the device's way.
+    The facts stay, no further report counts it again or stops the link, and new facts (the approval, the green
+    checks) are handed over again and merge."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    kept(checkpoints, **asked)
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"  # judged: handed over
+    first = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'refused', reason = %s, ended_at = now() WHERE id = %s", reason, first
+    )
+    for _ in range(merge_requests_rounds()):
+        [found] = decided(checkpoints, merge_item(facts()))
+        assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "refused", None)
+    assert desk.rows("SELECT state, refusals FROM hub.auto_merge_state") == [("waiting", 1)]  # never stopped
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1  # nothing ordered on the same facts
+    refused = [(name, code) for name, _reason, code in events(checkpoints) if name == "refused"]
+    assert refused == [("refused", "rights_denied")]
+    # the approval arrives (new facts): handed over again, and the executor's merge ends the link
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["state"] == "merging"
+    [(second,)] = desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
+    assert second != first
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'merged', merge_sha = %s, ended_at = now() WHERE id = %s",
+        "c" * 40,
+        second,
+    )
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))[0]["state"] == "merged"
+
+
+def merge_requests_rounds() -> int:
+    """More reports than `MAX_REFUSALS`: an unclear end would have stopped the link by then."""
+    return automerge_store.MAX_REFUSALS + 1
 
 
 def test_the_hand_over_is_decided_per_workgroup_in_one_read(

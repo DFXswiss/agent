@@ -108,6 +108,7 @@ What existed before this decision:
   - `assessment_unavailable` while the hub knows no trusted policy version (section 5);
   - `policy_changed` when the trusted policy version is no longer the pinned one;
   - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
+    A refusal of the workgroup's own criteria of exactly the head is recorded with its own reason instead (`branch_protected`, `checks_not_green`, `approvals_missing`; amendment of 2026-12-19 on ADR-1316 D-7).
 - Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
 - A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued`, the time `enqueued_at` and no attempt.
   - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
@@ -202,15 +203,15 @@ It amends section 5; every other section stays as it is.
 
 - The constraints - the merge criteria (`passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`), `separate_duties` and `protected_branches` - live in the workgroup's `settings.workgroup` events, sealed with the workgroup key, which the hub never gets.
   A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219082644_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
-  - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent by the web client and `agent-platform wg settings` right after every save;
-  - a device assigned to the workgroup: `PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step every ten minutes, which migrates every existing workgroup without a person (a workgroup without any settings event publishes `scope_seq` 0, the defaults).
+  - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent through the Agent API by the web client and `agent-platform wg settings` right after every save (a workgroup without any settings event publishes `scope_seq` 0, the defaults);
+  - never a device: a device coordinates nothing (KONZEPT E-88, ADR-1316; E-78: runner devices get no new functions), so neither a runner step nor a device route publishes them.
+  A workgroup no person published has no kept row: the hub never hands its merges over, and they keep the device's way (fail-safe).
 - The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219082645_event_wg_settings`).
 - The clear copy is bound to the sealed settings by their author, the `author_kind` and `author_id` the hub verified with the settings event:
   - a person sets the row of an event only when that person wrote the event; another person's publication only confirms a kept row, and without one it is `409 conflict` `not_settings_author`;
-  - a device sets the row of an event only while none is kept for that event, and otherwise only confirms it, so it never overrides the author's values;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row (`disputed_at`) and are answered `409 conflict` `constraints_mismatch`.
   A disputed row is never set again for its event, and the check refuses the workgroup's merges with `merge_criteria` until the next settings event is published: the hub cannot tell which publication is true, so it trusts neither and never merges on values that may be weaker than the sealed ones.
-  Every kept publication is audited (`workgroup.merge_constraints`, actor the person or the device, the patterns only by their number), a dispute as a `rejected` row with `disputed`; `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq`, `current` and `disputed`.
+  Every kept publication is audited (`workgroup.merge_constraints`, actor the person, the patterns only by their number), a dispute as a `rejected` row with `disputed`; `GET /v1/workgroups/{wg}/merge-constraints` (`wg:read`) shows them with `newest_seq`, `current` and `disputed`.
 - The module seam `engine.WORKGROUP_CRITERIA` is `KeptCriteria`, so `engine.keeps_criteria()` is true; `install` binds it to the hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease (`no_kept_criteria` stays the fail-closed default of the assessor).
 - With the switch `merge_criteria_hub` on, the assessment's seam `criteria` is `agent_hub.mergepolicy.constraints.KeptCriteria`, which refuses a request, never treating a missing fact as met:
   - `merge_criteria` when the workgroup has no kept constraints, they mirror an older settings event than the newest the hub holds, or they are disputed;
@@ -225,6 +226,9 @@ It amends section 5; every other section stays as it is.
   It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its merges stay with its devices.
 - Auto-merge hands an attempt to the executor per link (section 3, `agent_hub.automerge.store._hand_over`): only for a link whose workgroup has kept, current, undisputed constraints without passed verdicts and without separate duties (`constraints.judged`, one statement per report for every workgroup of its links).
   Every other link keeps the device's way, so the executor never receives a link it would refuse whatever the head is.
+- A refusal of a judged workgroup's criteria of exactly the head (`branch_protected`, `checks_not_green`, `approvals_missing`; `merging.policy.HEAD_CRITERIA`) is the request's reason itself, not `assessment_failed` (section 4).
+  Auto-merge takes it as a refusal of the head (`refused`, the facts kept) and orders again on new facts, an approval or a green check, as on the device's way (`agent_hub.automerge.store._executed`).
+  `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
 - The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; its devices carry its auto-merge out.
 - Every route and statement holds 100 ms (ADR-1191, hub-call inventory M59, `tests/platform/hub/merging/test_merge_constraints_timing.py`).

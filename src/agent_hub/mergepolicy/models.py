@@ -28,7 +28,7 @@ class CriteriaBody(BaseModel):
 
 
 class ConstraintsBody(BaseModel):
-    """Body of `PUT /v1/workgroups/{wg}/merge-constraints` and `PUT /v1/device/workgroups/{wg}/merge-constraints`."""
+    """Body of `PUT /v1/workgroups/{wg}/merge-constraints`."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     scope_seq: int = Field(ge=0, le=SEQ_MAX)

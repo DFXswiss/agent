@@ -1253,7 +1253,6 @@
   "runner/github/test_merge3.py": 4.5,
   "runner/github/test_merge_answers.py": 9.2,
   "runner/github/test_merge_base.py": 26.6,
-  "runner/github/test_merge_constraints_publish.py": 6.0,
   "runner/github/test_merge_base_requests.py": 18.7,
   "runner/github/test_merge_edges.py": 42.6,
   "runner/github/test_merge_methods.py": 7.7,

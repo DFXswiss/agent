@@ -4,15 +4,15 @@
 -- The merge constraints of a workgroup - its merge criteria, separate duties and protected branches - live in the
 -- `settings.workgroup` events of the workgroup scope, sealed with the workgroup key the hub never holds. The hub's own
 -- merges (ADR-1660) apply them all the same (ADR-1316 D-7 as amended on 2026-12-19): a holder of the workgroup key, a
--- person with `wg:write` or a device assigned to the workgroup, publishes them in the clear together with the
--- `scope_seq` and the ID of the settings event they mirror (`agent_hub.mergepolicy.constraints`). The hub keeps them
+-- person with `wg:write` (never a device: a device coordinates nothing, KONZEPT E-88), publishes them in the clear
+-- together with the `scope_seq` and the ID of the settings event they mirror (`agent_hub.mergepolicy.constraints`); a
+-- workgroup no person published has no row and keeps the device's way. The hub keeps them
 -- only while that event is the newest settings event of the scope it holds; a workgroup without any settings event
 -- has `scope_seq` 0 and no event, and the defaults of the settings.
 --
 -- `wg_merge_constraints` is one row per workgroup: the constraints, the mirrored event and who published them when
--- (`published_kind` `user` or `device`, `published_by` its ID). Only the author of the settings event (a person) sets
--- the row of its event; a device sets it only while none is kept for that event and otherwise only confirms it. A
--- publication of other constraints for the same event disputes the row (`disputed_at`): the hub refuses the
+-- (`published_kind` `user`, `published_by` the person's ID). Only the author of the settings event (a person) sets
+-- the row of its event; another person only confirms it. A publication of other constraints for the same event disputes the row (`disputed_at`): the hub refuses the
 -- workgroup's merges until the next settings event is published. A newer publication overwrites the row, and every
 -- update keeps the old values in `hub.row_history`; the row is never deleted (rule E-66). Additive: the previous hub
 -- code starts on this schema and ignores the table.
@@ -28,7 +28,7 @@ CREATE TABLE hub.wg_merge_constraints (
   github_approvals    integer     NOT NULL CHECK (github_approvals >= 0),
   separate_duties     boolean     NOT NULL,
   protected_branches  text[]      NOT NULL CHECK (cardinality(protected_branches) <= 100),
-  published_kind      text        NOT NULL CHECK (published_kind IN ('user', 'device')),
+  published_kind      text        NOT NULL CHECK (published_kind = 'user'),
   published_by        uuid        NOT NULL,
   published_at        timestamptz NOT NULL,
   disputed_at         timestamptz,

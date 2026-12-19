@@ -11515,7 +11515,7 @@
     },
     "merge_constraints": {
       "type": "object",
-      "description": "ADR-1316 D-7: the merge constraints the hub keeps of a workgroup and applies to its own merges - those of the settings.workgroup event scope_seq/event_id (0/null: none), who published them (published_kind user or device, published_by its ID) and when; current is true while that event is the newest settings.workgroup event of the workgroup scope the hub holds, else the hub refuses the workgroup's merges with merge_criteria; disputed is true once a publication named other constraints for the same event, and the hub then refuses the workgroup's merges with merge_criteria until the next settings event is published (fail closed)",
+      "description": "ADR-1316 D-7: the merge constraints the hub keeps of a workgroup and applies to its own merges - those of the settings.workgroup event scope_seq/event_id (0/null: none), who published them (published_kind user, published_by the person's ID; no device publishes them, KONZEPT E-88) and when; current is true while that event is the newest settings.workgroup event of the workgroup scope the hub holds, else the hub refuses the workgroup's merges with merge_criteria; disputed is true once a publication named other constraints for the same event, and the hub then refuses the workgroup's merges with merge_criteria until the next settings event is published (fail closed)",
       "properties": {
         "scope_seq": {
           "type": "integer",
@@ -11548,8 +11548,7 @@
         },
         "published_kind": {
           "enum": [
-            "user",
-            "device"
+            "user"
           ]
         },
         "published_by": {

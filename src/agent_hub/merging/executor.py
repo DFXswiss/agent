@@ -9,12 +9,14 @@
 - **Leased and fenced**: a claim holds `lease_until` (`LEASE_SECONDS`) and a fresh `claim_id`; every later write of the
   claim matches that `claim_id`, so a worker whose lease ran out and whose request another worker claimed again changes
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
-- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`;
-  a freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
+- **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
+  freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
   `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
-  policy version. The checks run once before the assessment and once after it; the second time also renews the lease,
-  which must still hold, so the write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
+  policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
+  (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
+  once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
+  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -320,6 +322,14 @@ def _passes(assessment: Assessment, request: Pinned) -> bool:
     )
 
 
+def _failed(assessment: Assessment) -> str:
+    """The reason of a failed assessment: the workgroup's own criteria's refusal of exactly the head
+    (`policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`, `approvals_missing`) as it is, so the request names
+    what the head lacks; every other failure `assessment_failed`, its own reasons staying the decision engine's."""
+    first = assessment.reasons[0] if assessment.reasons and not assessment.passes else None
+    return first if first in policy.HEAD_CRITERIA else "assessment_failed"
+
+
 def _cleared(
     pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
 ) -> str | None:
@@ -334,7 +344,7 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
-            reason = "assessment_failed"
+            reason = _failed(assessment)
         if reason is not None:
             _settle(connection, fresh, reason, now)
             return reason

@@ -12,11 +12,11 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. A new publication is measured on a fresh settings event each call,
 written through the owner's connection outside the timer; the refusal `settings_stale` and the unchanged repetition are
-measured as well, for a person and for a device, and the refusals of the binding to the settings' author: a person
-who did not write the event (`not_settings_author`), a device's other constraints that dispute the author's (the
-dispute committed, then `constraints_mismatch`) and a publication for a disputed event. The statements of the check
-are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand over (`constraints.JUDGED`) for
-`REPORT_WORKGROUPS` workgroups at once, about half of them judged."""
+measured as well, and the refusals of the binding to the settings' author: a person who did not write the event
+(`not_settings_author`), that person's other constraints that dispute the author's (the dispute committed, then
+`constraints_mismatch`) and a publication for a disputed event. No device publishes them (KONZEPT E-88). The
+statements of the check are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand
+over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ SELECT w, 1, {V7}, 'wg', %(org)s, w, %(user)s, 'user', 'settings.workgroup', '',
 INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,
   checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at)
 SELECT e.scope_id, e.org_id, 1, e.id, 0, 'review', true, 1, get_byte(uuid_send(e.scope_id), 15) %% 2 = 0,
-  ARRAY['main', 'release/*'], 'device', %(user)s, now()
+  ARRAY['main', 'release/*'], 'user', %(user)s, now()
   FROM hub.event e WHERE e.kind = 'settings.workgroup' AND e.scope_id <> %(wg)s;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
   idempotency_key, state, created_at, updated_at, ended_at, reason)
@@ -155,8 +155,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         (values["repo"], NUMBER, desk.org, HEAD, Jsonb({"approvals": 1}), hub.clock()),
     )
     path = f"/v1/workgroups/{desk.wg}/merge-constraints"
-    device_path = f"/v1/device/workgroups/{desk.wg}/merge-constraints"
-    writer, reader, device = scene_.writer.browser, scene_.reader.browser, checkpoints.client()
+    writer, reader = scene_.writer.browser, scene_.reader.browser
     stranger = scene_.admin.browser  # a writer who did not write the settings events
 
     def ticked(call: Any) -> Any:
@@ -185,27 +184,20 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "PUT /v1/workgroups/{wg}/merge-constraints (stale)": ticked(
             lambda: answered(writer.put(path, json=body(0, None)), 409)
         ),
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (new)": ticked(
-            lambda: answered(device.put(device_path, json=body(latest["seq"], latest["event"])), 200)
-        ),
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (unchanged)": ticked(
-            lambda: answered(device.put(device_path, json=body(latest["seq"], latest["event"])), 200)
-        ),
         "PUT /v1/workgroups/{wg}/merge-constraints (not author)": ticked(
             lambda: answered(stranger.put(path, json=body(latest["seq"], latest["event"])), 409)
         ),
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)": ticked(
-            lambda: answered(device.put(device_path, json=other(latest["seq"], latest["event"])), 409)
+        "PUT /v1/workgroups/{wg}/merge-constraints (disputed)": ticked(
+            lambda: answered(stranger.put(path, json=other(latest["seq"], latest["event"])), 409)
         ),
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed already)": ticked(
-            lambda: answered(device.put(device_path, json=other(latest["seq"], latest["event"])), 409)
+        "PUT /v1/workgroups/{wg}/merge-constraints (disputed already)": ticked(
+            lambda: answered(stranger.put(path, json=other(latest["seq"], latest["event"])), 409)
         ),
     }
     bench.resets = {
         "PUT /v1/workgroups/{wg}/merge-constraints (new)": settings_event,
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (new)": settings_event,
         "PUT /v1/workgroups/{wg}/merge-constraints (not author)": settings_event,
-        "PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)": kept_by_author,
+        "PUT /v1/workgroups/{wg}/merge-constraints (disputed)": kept_by_author,
     }
     bench.task = str(request)
     return bench
@@ -219,7 +211,7 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
     quiet(migrated_db, *SEEDED)
     measured = {name: bench.measure(name) for name in bench.routes}
     hub, wg = checkpoints.outbox.hub, checkpoints.outbox.desk.wg
-    bench.resets["PUT /v1/device/workgroups/{wg}/merge-constraints (disputed)"]()  # undisputed, kept by the author
+    bench.resets["PUT /v1/workgroups/{wg}/merge-constraints (disputed)"]()  # undisputed, kept by the author
     others = owner.execute(
         "SELECT wg_id FROM hub.wg_merge_constraints WHERE wg_id <> %s LIMIT %s", (wg, REPORT_WORKGROUPS - 1)
     ).fetchall()

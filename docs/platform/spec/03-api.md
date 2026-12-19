@@ -663,7 +663,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
   - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
     The hub keeps a publication only for exactly the newest `settings.workgroup` event of the workgroup scope it holds (`scope_seq` 0 and `event_id` null: none), else `409 conflict` reason `settings_stale`.
-    Only the event's author (a person) sets its row; another person only confirms a kept row (`409 conflict` reason `not_settings_author` without one), and a device sets it only while none is kept for the event.
+    Only the event's author (a person) sets its row; another person only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
+    No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its merges keep the device's way.
     The same event with other constraints disputes the row and is `409 conflict` reason `constraints_mismatch` (also every later publication of that event); the same ones are unchanged.
     The web client and `agent-platform wg settings` publish right after every save; audit `workgroup.merge_constraints {scope_seq, passed_verdicts, verdict_profile, checks_green, github_approvals, separate_duties, protected_count}`, a dispute as result `rejected` with `disputed` true; read audit `read.workgroup.merge_constraints`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
@@ -4829,9 +4830,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the hub took its outcome (also when the answer of the report that carried it was lost), or the link waits for it no more (removed with its rows; its task's newest main session moved to another device, which reported the attempt).
     An attempt ID is never ordered again once its link left `merging` with it, so the answer is final; the device marks the rows of the named IDs reported, also without an outcome, and keeps the others (ADR-695 §10 point 2, `05-runner.md` §6.8: only a row the hub still awaits holds the wipe of a closed task).
     A plain read: nothing is stored, audited as an unchanged write (`request.write`)
-- Endpoint: `PUT /v1/device/workgroups/{wg}/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
-  - Right: device:wg
-  - Request → Response: `merge_constraints_publication` → `merge_constraints`: a device assigned to the workgroup publishes the merge constraints of the settings event it keeps as the newest (the runner's background step every ten minutes, `agent_runner.contexts.constraints`), with the refusals and the audit of `PUT /v1/workgroups/{wg}/merge-constraints` (actor the device)
 - Endpoint: `POST /v1/device/loki/query` **(LOKI-01, ADR-775 §1, §4, §5)**
   - Right: device:session
   - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.

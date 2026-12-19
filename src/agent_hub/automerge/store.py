@@ -1104,10 +1104,13 @@ _EXECUTED = (
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
-HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"})
-"""The ends of an executor's request that refuse exactly the head, as a device's refusal does; every other end of the
-hub's side (a new policy version, an assessment without fresh facts, a lagging reader) is unclear: counted against the
-head and decided again, so `MAX_REFUSALS` bounds it."""
+HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
+"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
+criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts, `assessment_failed` with
+`facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and decided again, so
+`MAX_REFUSALS` bounds it."""
 
 
 def _key_of(attempt: UUID) -> str:
@@ -1125,12 +1128,13 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`);
-    `refused` (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`) and a person's cancel. A cancel while the attempt's ground went (`gone`, `_gone`) is the hub's own
-    stop (`_stopped`) and `outdated` like it, and so is the executor's `assessment_failed` while the link's workgroup is
-    no longer judged (`unjudged`, `_judged`): the executor refused the workgroup's own constraints, not the head.
-    `known`: the report's read of the request (`Prefetched.executed_of`), used when it names this attempt."""
+    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`); `refused`
+    (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
+    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
+    went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
+    `assessment_failed` while the link's workgroup is no longer judged (`unjudged`, `_judged`): the executor refused the
+    workgroup's own constraints, not the head. `known`: the report's read of the request (`Prefetched.executed_of`),
+    used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
         row: Sequence[Any] | None = known[1:3]

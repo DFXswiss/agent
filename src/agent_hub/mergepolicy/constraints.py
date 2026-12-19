@@ -5,19 +5,18 @@ A workgroup's merge constraints - its merge criteria (`passed_verdicts`, `verdic
 `github_approvals`), `separate_duties` and `protected_branches` - live in its `settings.workgroup` events, sealed with
 the workgroup key, which the hub never holds. The hub keeps a copy in the clear (`hub.wg_merge_constraints`):
 
-- **Publish** (`publish`): a holder of the workgroup key publishes the constraints of the settings it read, with the
-  `scope_seq` and the ID of the settings event they mirror - a person with `wg:write`, never a session
-  (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save), or a
-  device assigned to the workgroup (`PUT /v1/device/workgroups/{wg}/merge-constraints`, the runner's background step,
-  which migrates every existing workgroup without a person). A workgroup without any settings event publishes
-  `scope_seq` 0 without an event: the defaults. The hub accepts a publication only when it names exactly the newest
-  `settings.workgroup` event of the workgroup scope the hub holds (`newest`), else `409 conflict` with the reason
-  `settings_stale`. The clear copy is bound to the sealed settings by their author (`hub.event.author_kind` and
-  `author_id` of that event, which the hub verified when it took the event):
+- **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
+  constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
+  (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
+  through the Agent API). No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing, E-78): a
+  workgroup no person published has no kept row, so the hub never hands its merges over and they keep the device's
+  way (fail-safe). A workgroup without any settings event publishes `scope_seq` 0 without an event: the defaults. The
+  hub accepts a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope
+  the hub holds (`newest`), else `409 conflict` with the reason `settings_stale`. The clear copy is bound to the sealed
+  settings by their author (`hub.event.author_kind` and `author_id` of that event, which the hub verified when it took
+  the event):
   - a person sets the row of an event only when the event's author is that person (`author_kind` `user`); any other
     person's publication only confirms the kept row, and without one it is `409 conflict` `not_settings_author`;
-  - a device sets the row of an event only while none is kept for that event, and otherwise only confirms it: it
-    never overrides what the author or another device published;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
     (`disputed_at`, audited as a `rejected` `workgroup.merge_constraints` row with `disputed`) and are answered
     `409 conflict` `constraints_mismatch`. A disputed row is never set again for its event: the check refuses the
@@ -306,8 +305,8 @@ def publish(
         )
         return None
     author = scope_seq == 0 or (found.author_kind == "user" and found.author_id == actor)
-    if actor_kind == "user" and not author:
-        # a person who did not write the settings event sets nothing for it; its author or a device does
+    if not author:
+        # a person who did not write the settings event sets nothing for it; only its author does
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
     values = (
         wg,
@@ -374,31 +373,6 @@ def publish_user(
         constraints=constraints,
         actor_kind="user",
         actor=user,
-        now=now,
-    )
-
-
-def publish_device(
-    connection: Connection,
-    device: UUID,
-    wg: UUID,
-    *,
-    scope_seq: int,
-    event_id: UUID | None,
-    constraints: Constraints,
-    now: datetime,
-) -> dict[str, Any] | None:
-    """`PUT /v1/device/workgroups/{wg}/merge-constraints` (`device:wg`: a device assigned to the workgroup, which holds
-    its key; module docstring, "Publish")."""
-    rights.require(connection, device, rights.DEVICE_WG, wg_id=wg, write=True)
-    return publish(
-        connection,
-        wg,
-        scope_seq=scope_seq,
-        event_id=event_id,
-        constraints=constraints,
-        actor_kind="device",
-        actor=device,
         now=now,
     )
 
