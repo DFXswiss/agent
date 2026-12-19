@@ -19,6 +19,8 @@ export interface VolumeData {
   readonly small_session: string;
   readonly deep_session: string;
   readonly whiteboard_entry: string;
+  /** The first topic by name (`topics` of the seed: work management, WM-18). */
+  readonly topic: string;
   readonly members: number;
   /** Covered ids the data set could not contain, with the reason (reported by the teardown, not measured). */
   readonly unseedable: Readonly<Record<string, string>>;

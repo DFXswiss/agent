@@ -53,6 +53,7 @@
   "category.platform": "Platform",
   "category.account": "Account",
   "page.tasks": "All tasks",
+  "page.topics": "Topics",
   "page.starts": "Who started whom",
   "page.repos": "Repositories",
   "page.open-pulls": "Open pull requests",

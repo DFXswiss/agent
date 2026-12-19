@@ -1,0 +1,518 @@
+// U-WEB-work-header (ADR-906 section 10, "Top bar" and "Create from everywhere"; WM-18): the search of the header - a key
+// through the hub's resolution, a number through the hub's query, a title to the title search of the task overview, the
+// keyboard of its listbox and the same words for a task that does not exist and one the reader cannot read - and
+// "Create", the one capture form preset from the page, with type and parent written after the capture; with work
+// management off the header shows neither and the capture form is as before.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createI18n } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setLog } from '../../../src/core/store/slices/orgs';
+import { setActiveOrg } from '../../../src/core/store/slices/session';
+import { idOf } from '../../core/log/world';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { headerItem, WorkActions } from '../../../src/ui/shell/header/work';
+import { SearchBox } from '../../../src/ui/work/HeaderWork';
+import { putSealed, sealed, TOPIC } from '../../core/work/fixtures';
+import { taskRow } from '../../core/tasks/world';
+import { held, named, titled, withoutOrgKey } from '../task-page/kit';
+import { workWorld, type WorkWorld } from './world';
+
+afterEach(cleanup);
+
+const E1 = '0190f000-0000-7000-8000-00000000e0e1';
+const S1 = '0190f000-0000-7000-8000-00000000e0f1';
+const OTHER = '0190f000-0000-7000-8000-00000000c0c2';
+
+function task(t: WorkWorld, id: string, fields: Record<string, unknown>, title: string): TaskRow {
+  const row = taskRow(t, { task_id: id, ...fields }) as TaskRow;
+  putTasks(t.store, [row]);
+  titled(t, id, title);
+  return row;
+}
+
+async function world(on: boolean | null = true) {
+  const t = await workWorld(on);
+  named(t);
+  putSealed(t.store, t.org, [
+    sealed(t.org, 600, 'topic.profile', TOPIC, { name: 'Payments' }),
+    sealed(t.org, 601, 'topic.profile', OTHER, { name: 'Onboarding' }),
+  ]);
+  setActiveOrg(t.store, t.org);
+  for (const scope of [t.org, t.wg])
+    t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({ types: [] }));
+  t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
+  const epic = task(
+    t,
+    E1,
+    { issue_type: 'epic', number: 21, topic_id: TOPIC, key: { topic_id: TOPIC, number: 21 } },
+    'Checkout',
+  );
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+    const where = JSON.parse(new URL(target, 'https://x').searchParams.get('query')!).where as Record<string, unknown>;
+    const number = (where as { value?: unknown }).value;
+    if ((where as { field?: string }).field === 'number')
+      return { tasks: number === 21 ? [epic] : [], next_before: null };
+    return { tasks: [epic], next_before: null };
+  });
+  return { t, epic };
+}
+
+/** `node` at `path`; with `frame` it stands beside every page, as the header does, and stays after a jump. */
+function mount(t: WorkWorld, path: string, node = <WorkActions />, frame = false) {
+  const pages = [
+    { path: '/o/:org/t/:task', element: <p data-testid="task.page" /> },
+    { path: '/o/:org/tasks', element: <p data-testid="tasks.page" /> },
+    { path: '*', element: frame ? <p data-testid="other.page" /> : node },
+  ];
+  const routes = frame
+    ? [
+        {
+          element: (
+            <>
+              {node}
+              <Outlet />
+            </>
+          ),
+          children: pages,
+        },
+      ]
+    : pages;
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  render(
+    <I18nProvider value={createI18n('en')}>
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <RouterProvider router={router} />
+      </AppEnvProvider>
+    </I18nProvider>,
+  );
+  return router;
+}
+
+const field = () => screen.getByTestId('work.search.field');
+const options = () => screen.queryAllByTestId('work.search.option');
+const type = (text: string) => {
+  fireEvent.focus(field());
+  fireEvent.change(field(), { target: { value: text } });
+};
+
+describe('the header item', () => {
+  it('shows the search and "Create" while work management is on, nothing while it is off', async () => {
+    expect(headerItem).toMatchObject({ id: 'work', order: 12 });
+    const { t } = await world();
+    mount(t, `/o/${t.org}/tasks/x`);
+    expect(await screen.findByTestId('work.header')).toBeInTheDocument();
+    expect(screen.getByTestId('work.create')).toHaveAccessibleName('Create');
+    expect(screen.getByTestId('work.search.open')).toHaveAccessibleName('Search tasks');
+    cleanup();
+    for (const on of [false, null]) {
+      const off = await world(on);
+      mount(off.t, `/o/${off.t.org}/x`);
+      await act(async () => undefined);
+      expect(screen.queryByTestId('work.header')).toBeNull();
+      cleanup();
+    }
+    // without an active organization neither
+    const none = await world();
+    setActiveOrg(none.t.store, null);
+    mount(none.t, '/x');
+    await act(async () => undefined);
+    expect(screen.queryByTestId('work.header')).toBeNull();
+  });
+});
+
+describe('the header search', () => {
+  it('opens a task by its key through the hub, with the keyboard', async () => {
+    const { t, epic } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: true }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('sec-21');
+    expect(field()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(options()).toHaveLength(1));
+    expect(options()[0]).toHaveTextContent('Open SEC-21 Checkout');
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true');
+    expect(field()).toHaveAttribute('aria-activedescendant', options()[0]!.id);
+    expect(screen.getByRole('listbox')).toHaveAccessibleName('Search results');
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    fireEvent.keyDown(field(), { key: 'ArrowUp' });
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${E1}`));
+  });
+
+  it('says a key of no task and one of a task the reader cannot read with the same words, and offers the titles', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/77`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('SEC-77');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent('SEC-77 names no task you can read.'),
+    );
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "SEC-77"']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('SEC-77 names no task'));
+  });
+
+  it('says a former key', async () => {
+    const { t, epic } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: false }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('SEC-21');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent('SEC-21 is a former key'));
+  });
+
+  it('opens a task by its number: the row the store holds, else the hub answers it', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('#21');
+    await waitFor(() => expect(options()).toHaveLength(1));
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    expect(options()[0]).toHaveTextContent('Open SEC-21 Checkout');
+    fireEvent.click(options()[0]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${E1}`));
+    cleanup();
+    // a number the store does not hold is the hub's query; none it answers is said, with the titles to search
+    const second = await world();
+    mount(second.t, `/o/${second.t.org}/x`, <SearchBox org={second.t.org} />);
+    type('5');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent('No task #5 that you can read.'),
+    );
+    expect(second.t.client.of(`GET /v1/workgroups/${second.t.wg}/tasks`)).toHaveLength(1);
+    expect(options()).toHaveLength(1);
+    second.t.client.on(`GET /v1/workgroups/${second.t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    type('6');
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent('The search failed'));
+    expect(options()).toHaveLength(0);
+    // a task the hub named that the store no longer holds (a sign-out meanwhile) is offered no more
+    const late = taskRow(second.t, { task_id: S1, number: 8 }) as TaskRow;
+    second.t.client.on(`GET /v1/workgroups/${second.t.wg}/tasks`, () => ({ tasks: [late], next_before: null }));
+    type('8');
+    await waitFor(() => expect(options()).toHaveLength(1));
+    act(() =>
+      second.t.store.update('tasks', (tasks) => {
+        const { [S1]: _gone, ...rest } = tasks.tasks;
+        return { ...tasks, tasks: rest };
+      }),
+    );
+    expect(options()).toHaveLength(0);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('0 results.');
+  });
+
+  it('leads a title to the title search of the task overview, and closes with Escape', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    // an empty field opens nothing and Enter does nothing
+    fireEvent.focus(field());
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.blur(field());
+    type('login form');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "login form"']);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('1 results.');
+    // other keys leave the listbox as it is
+    fireEvent.keyDown(field(), { key: 'a' });
+    expect(field()).toHaveAttribute('aria-expanded', 'true');
+    // a press on an option keeps the focus in the field (its default is prevented)
+    expect(fireEvent.mouseDown(options()[0]!)).toBe(false);
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    // a second Escape is the dialog's (on a phone): the field does not take it
+    expect(fireEvent.keyDown(field(), { key: 'Escape' })).toBe(true);
+    fireEvent.keyDown(field(), { key: 'ArrowDown' });
+    expect(field()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/tasks`));
+    expect(router.state.location.hash).toBe('#q=login+form');
+  });
+
+  it("searches a key as a title for a reader who cannot open the organization's names (invariant 16)", async () => {
+    const { t } = await world();
+    withoutOrgKey(t);
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('SEC-21');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "SEC-21"']);
+    expect(t.client.calls.filter((call) => call.target.includes('/keys/'))).toEqual([]);
+  });
+
+  it('opens the search in the dialog below sm and closes it after the jump', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <WorkActions />, true);
+    const opener = await screen.findByTestId('work.search.open');
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByTestId('work.search.dialog');
+    const inside = within(dialog).getByTestId('work.search.field');
+    expect(inside).toHaveFocus();
+    fireEvent.change(inside, { target: { value: 'invoices' } });
+    fireEvent.keyDown(inside, { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=invoices'));
+    expect(screen.queryByTestId('work.search.dialog')).toBeNull();
+    // the focus goes back to the button that opened the dialog, never to the body
+    expect(screen.getByTestId('work.search.open')).toHaveFocus();
+    cleanup();
+    // "Close" closes the dialog without a jump
+    const again = await world();
+    mount(again.t, `/o/${again.t.org}/x`);
+    fireEvent.click(await screen.findByTestId('work.search.open'));
+    fireEvent.click(screen.getByTestId('work.search.dialog.dismiss'));
+    expect(screen.queryByTestId('work.search.dialog')).toBeNull();
+  });
+});
+
+describe('"Create"', () => {
+  /** The hub of a capture: `fields` answers the write of the hub fields of the captured task. */
+  function capture(t: WorkWorld, fields: (id: string) => unknown = (id) => ({ task: taskRow(t, { task_id: id }) })) {
+    t.client.on('POST /v1/tasks', (body) => {
+      const id = (body as { task_id: string }).task_id;
+      t.client.on(`PUT /v1/tasks/${id}/fields`, () => fields(id));
+      return {
+        task: taskRow(t, { task_id: id, wg_id: t.wg, main_session_id: null }),
+        session: null,
+        events: [{ id: 'm', scope_id: t.wg, scope_seq: 1 }],
+      };
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${OTHER}/types`, () => ({
+      topic: { listed: true, types: [{ issue_type: 'bug', type_id: null, hidden: false }] },
+    }));
+  }
+
+  const open = async () => {
+    fireEvent.click(await screen.findByTestId('work.create'));
+    return screen.findByTestId('tickets.capture');
+  };
+
+  it('opens the one capture form preset with the topic of the page, writes type and parent after the capture', async () => {
+    const { t } = await world();
+    const fields = held<unknown>();
+    capture(t, () => fields.promise);
+    const router = mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    expect(screen.getByTestId('work.create.dialog')).toHaveAccessibleName('Create a task');
+    expect(screen.getByTestId('tickets.capture.topic')).toHaveValue(TOPIC);
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('tickets.capture.type'))
+          .getAllByRole('option')
+          .map((item) => item.textContent),
+      ).toEqual(['Epic', 'Story', 'Task', 'Bug', 'Sub-task']),
+    );
+    expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task ');
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    await waitFor(() => expect(screen.getAllByTestId('tickets.capture.parent.candidate')).toHaveLength(1));
+    // the hub was asked for the epics of the chosen workgroup, no task left out
+    const asked = new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x');
+    expect(JSON.parse(asked.searchParams.get('query')!)).toEqual({
+      where: { field: 'type', op: 'in', values: ['epic'] },
+    });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.parent.name')).toHaveTextContent('SEC-21 Checkout');
+    expect(screen.getByTestId('tickets.capture.parent.change')).toHaveFocus();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Pay by card' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(t.client.calls.some((call) => call.method === 'PUT')).toBe(true));
+    const put = t.client.calls.find((call) => call.method === 'PUT')!;
+    const created = t.client.of('POST /v1/tasks')[0]!.body as { task_id: string; topic_id: string };
+    expect(created.topic_id).toBe(TOPIC);
+    expect(put.target).toBe(`/v1/tasks/${created.task_id}/fields`);
+    expect(put.body).toEqual({ issue_type: 'story', parent_id: E1 });
+    await act(async () => fields.resolve({ task: taskRow(t, { task_id: created.task_id, issue_type: 'story' }) }));
+    expect(await screen.findByTestId('work.create.done')).toHaveTextContent('The task is captured.');
+    expect(screen.getByTestId('work.create.show')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('work.create.another'));
+    expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    void router;
+  });
+
+  it('needs a parent for a sub-task, takes its topic, and says a refusal of the hub that "Save" repairs', async () => {
+    const { t } = await world();
+    let refuse = true;
+    capture(t, (id) => {
+      if (refuse) throw new HubError('conflict', 409);
+      return { task: taskRow(t, { task_id: id }) };
+    });
+    task(t, S1, { issue_type: 'story', number: 31, topic_id: OTHER }, 'Card form');
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+      tasks: [t.store.getState().tasks.tasks[S1]],
+      next_before: null,
+    }));
+    mount(t, `/o/${t.org}/w/${t.wg}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type.note')).toHaveTextContent(''));
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Validate the card' } });
+    expect(screen.getByTestId('tickets.capture.parent.none')).toHaveTextContent('A sub-task needs a parent.');
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.topic')).toHaveValue(OTHER);
+    expect(screen.getByTestId('tickets.capture.topic')).toBeDisabled();
+    expect(screen.getByTestId('tickets.capture.topic.locked')).toHaveTextContent(
+      'A sub-task takes the topic of its parent.',
+    );
+    // the sub-task's offer is the parent's topic's list
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${OTHER}/types`).length).toBeGreaterThan(0));
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.work-error')).toHaveTextContent(
+      'the parent does not fit its type',
+    );
+    expect(screen.getByTestId('tickets.capture.submit')).toHaveTextContent('Save');
+    expect((t.client.of('POST /v1/tasks')[0]!.body as { topic_id: string }).topic_id).toBe(OTHER);
+    refuse = false;
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    const puts = t.client.calls.filter((call) => call.method === 'PUT');
+    expect(puts.map((call) => call.body)).toEqual([
+      { issue_type: 'subtask', parent_id: S1 },
+      { issue_type: 'subtask', parent_id: S1 },
+    ]);
+    fireEvent.click(screen.getByTestId('work.create.close'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+  });
+
+  it('says any other refusal, clears the parent with another workgroup or level, and writes nothing more for a Task', async () => {
+    const { t } = await world();
+    capture(t, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    expect(screen.getByTestId('tickets.capture.topic')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'epic ' } });
+    expect(screen.getByTestId('tickets.capture.parent.epic')).toHaveTextContent('An epic has no parent.');
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.parent.name')).toBeInTheDocument();
+    // another type of the same level keeps the parent, another level clears it
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    expect(screen.getByTestId('tickets.capture.parent.name')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    expect(screen.queryByTestId('tickets.capture.parent.name')).toBeNull();
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    // "Remove the parent" and "Cancel" of the picker give the focus back to its button
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.remove'));
+    expect(screen.getByTestId('tickets.capture.parent.none')).toHaveTextContent('No parent');
+    expect(screen.getByTestId('tickets.capture.parent.change')).toHaveFocus();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Broken link' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.work-error')).toHaveTextContent(
+      'The task is captured, but its type and parent were not set',
+    );
+    // "Cancel" keeps the captured task: the dialog shows it as done
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+  });
+
+  it('captures a Task without a parent with no further write, and says the types that could not be read', async () => {
+    const { t } = await world();
+    capture(t);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    expect(await screen.findByTestId('tickets.capture.type.note')).toHaveTextContent(
+      'The types of the topic could not be loaded',
+    );
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Plain' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.calls.filter((call) => call.method === 'PUT')).toEqual([]);
+  });
+
+  it('offers the built-in types only to a reader without the organization key, and says when nothing is writable', async () => {
+    const { t } = await world();
+    capture(t);
+    withoutOrgKey(t);
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} open />);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tickets.capture.type')).getAllByRole('option')).toHaveLength(5),
+    );
+    expect(t.client.of(`GET /v1/orgs/${t.org}/issue-types`)).toHaveLength(0);
+    cleanup();
+    const ro = await world();
+    // a log without a writable workgroup for the reader
+    ro.t.store.update('orgs', (orgs) => {
+      const entry = orgs.byId[ro.t.org]!;
+      type Log = NonNullable<typeof entry.log>;
+      const state = Object.create(entry.log!.state) as Log['state'];
+      state.canWriteWg = () => false;
+      const log = Object.create(entry.log!, { state: { value: state } }) as Log;
+      return { ...orgs, byId: { ...orgs.byId, [ro.t.org]: { ...entry, log } } };
+    });
+    mount(ro.t, `/o/${ro.t.org}/x`);
+    fireEvent.click(await screen.findByTestId('work.create'));
+    expect(await screen.findByTestId('work.create.none')).toHaveTextContent('You may not capture tasks');
+    fireEvent.click(screen.getByTestId('work.create.close'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+  });
+
+  it('waits for the log of the organization, and names a parent whose title is not read yet', async () => {
+    const pending = await world();
+    withoutOrgKey(pending.t);
+    mount(pending.t, `/o/${pending.t.org}/x`);
+    fireEvent.click(await screen.findByTestId('work.create'));
+    expect(await screen.findByTestId('work.create.loading')).toHaveTextContent('Loading the form');
+    cleanup();
+    // also while the signed-in person is not known yet
+    const anonymous = await world();
+    anonymous.t.store.update('me', (me) => ({ ...me, userId: null }));
+    mount(anonymous.t, `/o/${anonymous.t.org}/x`);
+    fireEvent.click(await screen.findByTestId('work.create'));
+    expect(await screen.findByTestId('work.create.loading')).toBeInTheDocument();
+    cleanup();
+    // a second workgroup without a name read is named "Unnamed", after the preset first
+    const two = await world();
+    const second = await idOf('second');
+    await two.t.world.batch(two.t.ada, [{ type: 'wg_create', wg: second, epoch: 1 }]);
+    setLog(two.t.store, two.t.org, two.t.world.log!);
+    mount(two.t, `/o/${two.t.org}/w/${second}`);
+    fireEvent.click(await screen.findByTestId('work.create'));
+    const wgs = within(await screen.findByTestId('tickets.capture.wg')).getAllByRole('option');
+    expect(wgs.map((item) => [item.getAttribute('value'), item.textContent])).toEqual([
+      [second, 'Unnamed workgroup'],
+      [two.t.wg, 'Research'],
+    ]);
+    cleanup();
+    const { t } = await world();
+    capture(t);
+    const bare = taskRow(t, { task_id: S1, issue_type: 'epic', number: 40 }) as TaskRow;
+    putTasks(t.store, [bare]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [bare], next_before: null }));
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.parent.name')).toHaveTextContent('#40 Loading title …');
+  });
+
+  it('leaves the capture form as before while work management is off', async () => {
+    const { t } = await world(false);
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    expect(screen.getByTestId('tickets.capture')).toBeInTheDocument();
+    expect(screen.queryByTestId('tickets.capture.work')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.topic')).not.toBeDisabled();
+  });
+});

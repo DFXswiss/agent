@@ -5100,6 +5100,8 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
+  While the hub has work management on, the category "Tasks" also holds the topics with the views of an open topic,
+  and the header the two actions search and "Create" (§12.1a).
   The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
@@ -5132,6 +5134,73 @@ The long-task monitor
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
+
+### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, its navigation entry, sidebar section and header actions do not render,
+and nothing of it is read.
+
+- **Topics.**
+  The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only
+  if the owner decides for a project).
+  `/o/:org/topics` is a page of the category "Tasks" (navigation entry `topics`, current on every page below it): the
+  first ten topics of the organization by name (code-point order, as the agent tool), each its name with its key prefix
+  as a link to its shell, and "Show all topics" to `/o/:org/topics/all`, the full list in the sub-page shell (list id
+  `topics`) with a search over key prefix and name.
+  A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
+  are opened by the reader's client, pulled once per sign-in like the topics of the capture form; the landing page
+  states no number (D-906-11, cases 2 and 5: the full list counts and searches what the reader opened).
+  A reader who cannot open the organization's sealed events has no topic (invariant 16).
+  A new topic is created in the capture form ("New topic"), as before.
+- **The shell of a topic.**
+  `/o/:org/topics/:topic` with the views of the topic as its child routes.
+  The views are one registry (`web/src/ui/work/topicViews.tsx`): a package adds
+  `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]` - `id`, `order`, `path` (one segment
+  of lower-case letters, digits and dashes; `''` is the summary, the index; `all` is reserved), `labelKey` (a key of the
+  lazy area `worknav`), `Screen` (a `lazyScreen`) and optionally `feature` (a switch of its own beside work management).
+  A view's screen reads the topic through `useTopicView()` of `web/src/ui/screens/topics/context.ts` (`org`, `topic`,
+  `name`, `prefix`) and renders its own page.
+  A path taken twice or out of form stops the app at its start.
+  This package registers the summary: the topic's name, its key prefix (or that its tasks are named by their number),
+  and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
+  A topic the organization does not hold is said in words with the way to the list; a failed pull with "Try again",
+  which keeps the focus while the topics are pulled again.
+- **Sidebar and page bar.**
+  From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
+  prefix, the open topic also beyond them (`aria-current="true"`) with its views as a further level (the view of the
+  address `aria-current="page"`), and "All topics".
+  Below `lg` the views of the open topic are the page bar of the topic, in the look of the sub-navigation of a
+  category, above the view.
+  The section is loaded on first use, so the first load of the app carries none of it.
+- **The header search** (`web/src/ui/work/HeaderWork.tsx`, `web/src/core/work/search.ts`).
+  A combobox in the header (from `sm`; below it an icon button that opens the same field in the dialog): a key is
+  resolved through the hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, then `GET /v1/tasks/{task}`), a number
+  (`12`, `#12`) through the hub's query `number = 12` on the task list of every workgroup the reader reads, one request
+  each; the task found is the one option and opens with Enter or a click.
+  A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2).
+  A title - and a key or a number that found nothing - offers the title search of the task overview
+  (`/o/:org/tasks#q=<text>`, §5.1a), the one place that searches titles: the header search jumps, the overview's search
+  filters its list, and both stay.
+  For a reader without the organization key a key is text.
+  The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
+  focus, and a polite live region says the state of a search once the typing rests.
+- **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
+  The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
+  the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's
+  topic filter, the workgroup and topic of a task's pages; the parent is never preset.
+  The form offers the workgroups the person may write, the preset one first, and gains two fields: the type (the types
+  the chosen topic offers, `GET /v1/orgs/{org}/topics/{topic}/types`; the five built-in types for a reader without the
+  organization key; a Task by default) and the parent (a task of the chosen workgroup one level above the type, chosen
+  in the parent picker of the task page; none for an epic; required for a sub-task, whose topic then is its parent's and
+  cannot change).
+  The task is captured with `POST /v1/tasks` as before; type and parent follow in one `PUT /v1/tasks/{task}/fields`
+  (nothing more for a Task without a parent).
+  A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
+  without a second capture.
+  After the capture the dialog says so, links the task (the focus moves there) and offers "Create another".
+  The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
+  on.
 
 ### 12.2 Performance budget
 

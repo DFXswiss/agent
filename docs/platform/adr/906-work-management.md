@@ -2525,6 +2525,70 @@ of work management").
   board's cards open this page (WM-20).
 - *Exceptions to the invariants:* none.
 
+**Built by WM-18: the navigation, the header search and "Create"** (pull request #1835; the specification is
+06-web.md §12.1a; ADR-765 decision 2 amended).
+
+- *What it is.*
+  The list of topics `/o/:org/topics` (a page of the category "Tasks", navigation entry `topics`) with its full list
+  `/o/:org/topics/all`; the shell of an open topic `/o/:org/topics/:topic` with the topic's views as child routes, its
+  summary as the index; the topics in the sidebar from `lg` with the views of the open topic as a further level, and the
+  views as the topic's page bar below `lg`; the header item `work` with the search and "Create"; type and parent in the
+  one capture form.
+  The parts are `web/src/ui/screens/topics/` (`TopicsScreen`, `TopicShell`, `TopicSummary`, `hooks.ts`, `context.ts`),
+  `web/src/ui/work/` (`topicViews.tsx`, `SidebarTopics.tsx`, `HeaderWork.tsx`, `CreateDialog.tsx`),
+  `web/src/ui/shell/header/work.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts` and
+  `capture.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls, in
+  these places, `GET /v1/workgroups/{wg}/tasks` with `query` (`number = n`, one request per readable workgroup),
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form,
+  `GET /v1/orgs/{org}/topics/{topic}/types` and `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
+- *The extension point of the views of a topic.*
+  A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
+  `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
+  (a `lazyScreen`), optionally `feature`.
+  The router adds each view as a child of the shell with its feature as its handle, the sidebar and the page bar list
+  the views whose feature is on, and a view reads its topic through `useTopicView()`.
+  A path taken twice or out of form stops the app at its start.
+  WM-13, WM-15, WM-19, WM-20, WM-21 and WM-22 hang their views here; WM-11 adds the query as a fourth kind of
+  `SearchText` of `core/work/search.ts`; WM-21 and WM-22 add their fields to `CaptureWork.tsx` and `captureFields`.
+- *Settled here because the design left it open.*
+  1. The word is "Topic" / "Thema": the Context table makes the statements about a project level change only if the
+     owner decides D-906-1 for a project, so this package changed neither the requirements R-2.10 and R-12.2, the
+     glossary, E2E-08 nor the title of the test in `web/e2e/whiteboard.spec.ts`; a decision for a project is a change of
+     the texts of the area `worknav` and of `shell.page.topics`, and of those statements.
+  2. The list of topics is a page of its own as well as a section of the sidebar: the sidebar is not shown on a phone
+     and on the icon rail, and the page is the one place of the list (C3: the sidebar shows eight, the landing page
+     ten, the full list all). A topic is a sealed object: the client orders the topics by name and the full list counts
+     and searches what the reader opened (D-906-11, cases 2 and 5); the landing page states no number.
+  3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
+     key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
+     second list of tasks.
+  4. The header search jumps: a key through the hub's resolution, a number through the hub's query on each readable
+     workgroup (the number is the organization's, so one task holds it), a title - and a key or number that found
+     nothing - to the title search of the task overview, the one place that searches titles (titles are sealed,
+     D-906-11, case 1). A key or a number of no task and one of a task the reader cannot read are said with the same
+     words (invariant 2); for a reader without the organization key a key is text (invariant 16).
+  5. "Create" presets the workgroup and the topic of the page, never the parent: a child is added by choice, as Jira's
+     "Create" does. Type and parent follow the capture in one write of the fields route (WM-03: `POST /v1/tasks` takes
+     neither), so a refusal leaves a captured task without them; the form says so in words and "Save" writes them again
+     without a second capture, as for the custom values. A sub-task takes its parent's topic in the form already, so the
+     capture names the topic the hub's trigger would give it.
+  6. The type is a native select in the form: choosing writes nothing until "Capture task", so WM-08's rule against a
+     select (a field that writes on every step) does not apply; the parent is chosen in the parent picker of the task
+     page, which serves both (`ParentPicker`).
+  7. The topics are the sealed `topic.profile` events pulled once per sign-in, as the capture form has always read
+     them; the topic pages are measured by the volume gate (`e2e/volume/topics.spec.ts`, the data set's 60 topics) but
+     not held to the page budget of 06-web.md §12.2a, whose check needs a hub read at every visit.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
+  header item do not render, nothing of this package is read, and the capture form is as before (type and parent are
+  not shown and not written).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 217.0
+  KiB with this package, budget 225 KiB).
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
