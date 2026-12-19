@@ -813,7 +813,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - On a shared 4-core work VM (#1417, below): one `GET /v1/device/notices` of the coordinator's kind 105.8 ms and one request of 2,000 at 100.9 ms.
 - On GitHub's runners in CI run 50440398002 (job 155635530774, head 5da633d of #1633): the kind `pull`'s `held` 155.8 ms and `delivered` 327.5 ms in single requests (below).
 - Until #1734 both routes were partly measured as P4 only, although those requests were over the bound.
-- The supervision and monitor cells are not repaired: no pull request names their cause yet.
+- The monitor cells and the supervision's first `delivered` are not repaired: no pull request names their cause yet.
 - Cause of the supervision's repeated `delivered`: the outcome took the task's row `FOR NO KEY UPDATE` (`lock_task`) before `store.delivered` found the wake delivered, so a report that changes nothing got a transaction ID and its commit waited for a flush of the write-ahead log.
 - Repair of the supervision's repeated `delivered`: #1676 answers it from a read without the lock (`store.was_delivered`); only the first `delivered` takes the task's row and reads the delivery again under it.
 - On one 4-core work VM (develop d5b9c6c, `test_supervision_timing.py`, max, p99 and median in ms): the repetition 4.3, 4.3, 3.5 → 3.0, 3.0, 2.7, and its transaction gets no ID any more (`test_supervision.py`); not measured on CI yet, so the call stays a violation.
