@@ -311,6 +311,7 @@ def play(
     cancel_after: float | None = None,
     no_source: bool = False,
     params: Mapping[str, Any] | None = None,
+    failing_source: bool = False,
 ) -> dict[str, Any]:
     """Run the scene's `test.run` once from `A`: placed through `hub`, or on `A` as built when `hub` is None."""
 
@@ -326,6 +327,7 @@ def play(
                     (device.world.image, START),
                 )
             device.vms = WorkVms(device.world.deps(db))
+            device.vms.deps.default_cpus = lambda: 1  # the hub's default size in the device state (KONZEPT E-84)
         try:
             keys = {device_id: device.keys() for device_id, device in devices.items()}
             if no_source:
@@ -370,7 +372,7 @@ def play(
                     await asyncio.sleep(0.01)
 
             loop = asyncio.ensure_future(reconcile())
-            runs = runs_of(origin, lambda _context: placed)
+            runs = runs_of(origin, lambda _context: FailingSource() if failing_source else placed)
 
             async def cancel() -> None:
                 assert cancel_after is not None
@@ -679,7 +681,7 @@ def test_a_result_kept_before_a_restart_is_offered_again_and_nothing_runs_again(
             async def record(result: Mapping[str, Any]) -> None:
                 recorded.append(result)
 
-            taken = await asyncio.wait_for(source._result(order, placement, DEVICE_B, record), 10)  # noqa: SLF001
+            taken = await asyncio.wait_for(source._result(order, placement, DEVICE_B, record), 10)
             for _ in range(100):
                 if not target.kept:
                     break
@@ -699,3 +701,64 @@ def test_a_result_kept_before_a_restart_is_offered_again_and_nothing_runs_again(
 
 def runs_of_vms(vms: WorkVms) -> Runs:
     return Runs(workvms=vms, store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log))
+
+
+class FailingSource:
+    """A source whose placement fails before any result (the hub away for good, a refused admission)."""
+
+    async def run(self, run_id: str, order: Any, exported: Path, **_kwargs: Any) -> dict[str, Any]:
+        from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
+
+        raise OperationFailed("timeout", retryable=True, message="No device could take the test run in time.")
+
+
+def test_a_placement_that_fails_ends_the_run_start_failed_and_runs_nothing(scene: dict[str, Device]) -> None:
+    """The source fails before a target's result (here without a named size: the hub's default is asked for): the run's
+    row ends `error` (`start_failed`), the failure reaches the operation, and no VM starts on either device. The size
+    is the hub's default of 1 core, judged by every class's table (the target's class decides at the hub)."""
+    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
+
+    params = {key: value for key, value in PARAMS.items() if key != "cpus"}
+    with pytest.raises(OperationFailed) as failed:
+        play(scene, FakeHub(choose=lambda refused: DEVICE_B), params=params, failing_source=True)
+    assert (failed.value.code, failed.value.retryable) == ("timeout", True)
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "start_failed")]
+    assert scene[DEVICE_A].world.started == scene[DEVICE_B].world.started == []
+
+
+@pytest.mark.parametrize("hub_answers", [True, False], ids=["cancelled", "hub-away"])
+def test_a_restart_of_the_session_device_ends_its_placed_run_and_cancels_the_attempt(
+    scene: dict[str, Device], hub_answers: bool
+) -> None:
+    """A placed run still `running` on A when its daemon restarts ends `error` (`restart`) like every run, and A asks
+    the hub to end its attempt (reason `restart`); a hub that does not answer is logged, the run still ends."""
+    play(scene, FakeHub(choose=lambda refused: DEVICE_B))
+    a = scene[DEVICE_A]
+    ((placement,),) = rows(a, "SELECT placement_id::text FROM runner.test_run")
+    cancelled: list[str] = []
+
+    async def cancel(found: str) -> None:
+        cancelled.append(found)
+        if not hub_answers:
+            raise ConnectionError("hub away")
+
+    async def main() -> int | None:
+        db = await open_pool(a.world.dsn)
+        try:
+            async with db.connection() as conn:
+                await conn.execute("UPDATE runner.test_run SET state = 'running', result = NULL")
+            vms = WorkVms(a.world.deps(db))
+            runs = Runs(
+                workvms=vms,
+                store=Store(db=db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
+                cancel_placement=cancel,
+            )
+            return await runs.reconcile()
+        finally:
+            await db.close()
+
+    assert asyncio.run(main()) == 1
+    assert cancelled == [placement]
+    assert rows(a, "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+    failed = [line for line in a.world.logs if "placement_cancel_failed" in line]
+    assert len(failed) == (0 if hub_answers else 1)

@@ -90,7 +90,7 @@ class Db:
     @contextlib.asynccontextmanager
     async def connection(self) -> AsyncIterator[Any]:
         async def execute(sql: str, params: Any = None) -> None:
-            self.statements.append(sql.split()[0])
+            self.statements.append(sql.split(maxsplit=1)[0])
 
         yield SimpleNamespace(execute=execute)
 
@@ -178,7 +178,9 @@ def carry(made: Target) -> None:
 
 @pytest.mark.usefixtures("quick")
 def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_means_the_attempt_is_gone(tmp_path: Path) -> None:
-    hub = Hub([HubTransportError("unreachable"), HubRefusal(503, "busy"), HubRefusal(429, "slow"), HubRefusal(404, "x")])
+    hub = Hub(
+        [HubTransportError("unreachable"), HubRefusal(503, "busy"), HubRefusal(429, "slow"), HubRefusal(404, "x")]
+    )
     made, _logs = make(tmp_path, hub)
     assert asyncio.run(made._report(PLACEMENT, "alive")) == {"state": "gone", "go": False}
     assert hub.events == ["alive"] * 4
@@ -302,7 +304,9 @@ def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:
 
 def test_a_part_of_another_form_breaks_the_stream(tmp_path: Path) -> None:
     record, _workspace = order_record(b"data", seal.new_key())
-    sockets = [Socket([stream.PAIRED, record, stream.STORED])] + [Socket([stream.PAIRED, stream.DONE]) for _ in range(80)]
+    sockets = [Socket([stream.PAIRED, record, stream.STORED])] + [
+        Socket([stream.PAIRED, stream.DONE]) for _ in range(80)
+    ]
     made, logs = make(tmp_path, Hub([{}]), connect=streams(*sockets))
     assert asyncio.run(made._receive(ORDER, tmp_path / "export.tar")) is None
     assert logs[0] == f"runner.runplace receive_broken placement_id={PLACEMENT} cause=record_invalid"

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import uuid
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -39,7 +38,9 @@ ORDER = Order(
 )
 OWN_KEM = X25519PrivateKey.generate()
 TARGET_SIG = Ed25519PrivateKey.generate()
-TARGET_KEYS = Keys(kem=X25519PrivateKey.generate().public_key().public_bytes_raw(), sig=TARGET_SIG.public_key().public_bytes_raw())
+TARGET_KEYS = Keys(
+    kem=X25519PrivateKey.generate().public_key().public_bytes_raw(), sig=TARGET_SIG.public_key().public_bytes_raw()
+)
 
 
 def placed(state: str, **extra: Any) -> dict[str, Any]:
@@ -163,7 +164,9 @@ def test_an_impossible_answer_without_a_message_names_the_size() -> None:
 
 
 def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_ends_the_run() -> None:
-    hub = Hub([HubTransportError("unreachable"), HubRefusal(503, "busy"), HubRefusal(429, "slow"), HubRefusal(403, "no")])
+    hub = Hub(
+        [HubTransportError("unreachable"), HubRefusal(503, "busy"), HubRefusal(429, "slow"), HubRefusal(403, "no")]
+    )
     made, _logs = make(hub)
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))

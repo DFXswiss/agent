@@ -238,3 +238,26 @@ def test_the_reconcile_step_follows_the_listed_orders(monkeypatch: pytest.Monkey
     run(reconcile.step(cast(Any, SimpleNamespace(desired={"run_placements": []}, context=None))))
     assert followed == [[{"placement_id": "p"}]]
     assert [step.name for step in reconcile.STEPS] == ["run_placements"]
+
+
+def test_the_work_vm_service_wires_the_source_and_the_restart_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agent_runner.workvm.service`: the session's side comes from `wiring.source_for`, and a placed run that ended in
+    a restart asks the hub to cancel its attempt with the reason `restart`."""
+    from agent_runner.workvm import service  # noqa: PLC0415
+
+    marker = object()
+    monkeypatch.setattr(wiring, "source_for", lambda found: (marker, found))
+    assert service._placed_source("ctx") == (marker, "ctx")
+    posted: list[tuple[Any, str, Any]] = []
+
+    class Link:
+        def __init__(self, context: Any) -> None:
+            self.context = context
+
+        async def post(self, path: str, body: Any) -> Any:
+            posted.append((self.context, path, body))
+            return {}
+
+    monkeypatch.setattr(service, "HubLink", Link)
+    run(service._placement_cancel("ctx")("p1"))
+    assert posted == [("ctx", "/v1/device/run-placements/cancel", {"placement_id": "p1", "reason": "restart"})]
