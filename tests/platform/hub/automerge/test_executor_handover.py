@@ -551,13 +551,17 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
     carrying auto-merge out; once a check of the kept constraints is in place, it hands over; without the shared
     provider it never does."""
     on = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
-    with_tokens = SimpleNamespace(github_tokens=object())
+    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    with_tokens = SimpleNamespace(github_tokens=provider)
     assert app._merging_started(with_tokens, cast(Any, on), run_jobs=False) is False
     assert policy.hands_over() is False
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
     app._merging_started(with_tokens, cast(Any, on), run_jobs=False)
     assert policy.hands_over() is True
     app._merging_started(SimpleNamespace(), cast(Any, on), run_jobs=False)
+    assert policy.hands_over() is False
+    # anything but a provider (here an object without `token` and `drop`) keeps the hand-over off as well
+    app._merging_started(SimpleNamespace(github_tokens=object()), cast(Any, on), run_jobs=False)
     assert policy.hands_over() is False
     app._merging_stopped(installed=False)
     assert policy.hands_over() is False
@@ -576,7 +580,8 @@ def test_the_hand_over_stays_off_while_a_switch_of_it_is_off(
     executor while `merge_criteria_hub` or `merge_executor` is off, so the device keeps carrying auto-merge out; a hub
     that handed over before hands nothing over once a switch is off at its next start."""
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
-    with_tokens = SimpleNamespace(github_tokens=object())
+    provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    with_tokens = SimpleNamespace(github_tokens=provider)
     both = SimpleNamespace(features=Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
     app._merging_started(with_tokens, cast(Any, both), run_jobs=False)
     assert policy.hands_over() is True
