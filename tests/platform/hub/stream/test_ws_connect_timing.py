@@ -2,7 +2,10 @@
 the removal of the device reader of ADR-1035 drops a statement from its opening (the check whether a device that
 announced `central.repo_overview` is a platform device). The opening - from the start of the upgrade until the
 device has the `hello` hint, which the proposal of section 5 measures - is taken for a runner that still announces the
-removed feature, among 2 000 further platform devices that announced it, at a volume like production's."""
+removed feature, among 2 000 further platform devices that announced it, at a volume like production's.
+
+The handling of one heartbeat on the open socket is timed as well (`HEARTBEATS` of them), for its figures before and
+after a change of its handler (#1776: the in-memory record of a sign of the device for placed runs)."""
 
 from __future__ import annotations
 
@@ -20,6 +23,8 @@ BOUND = 0.1
 """ADR-1191 section 1 and the proposal of section 5 for this call: the upgrade answered within 100 ms."""
 TRIES = 20
 DEVICES = 2_000
+HEARTBEATS = 200
+"""Heartbeats timed in one run of the heartbeat test (the figures of `docs/platform/hub-call-inventory.md` M60)."""
 SEEDED = ("hub.device", "hub.principal")
 """The tables `_DEVICES` fills, quieted before the first timed opening (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
@@ -100,7 +105,7 @@ def test_the_device_sockets_heartbeat_is_handled_within_100_ms_at_production_vol
     key = hub.keys.device()
     client = live.device(key, headers=signed_headers(key, live.clock, "/v1/device/ws"))
     assert json.loads(client.connection.recv(timeout=10))["type"] == "hello"
-    for index in range(TRIES):
+    for index in range(HEARTBEATS):
         client.heartbeat()
         assert wait_for(lambda: len(found) > index)  # noqa: B023
     client.close()
