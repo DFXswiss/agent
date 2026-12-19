@@ -153,6 +153,33 @@ def session_client(checkpoints: Checkpoints, user: str) -> Any:
     return agent.client(hub)
 
 
+def local_client(checkpoints: Checkpoints, user: str) -> Any:
+    """A client of a local agent of `user`: paired from a computer of the user, no session (ADR-1750 section 2)."""
+    hub = checkpoints.outbox.hub
+    return stored_agent(hub, UUID(user)).client(hub)
+
+
+def hosted_client(checkpoints: Checkpoints, user: str) -> Any:
+    """A client of the hosted orchestrator of `user`: an agent paired to a session whose task has the built-in profile
+    `orchestrator` (`agent_hub.agents.keys.resolve_agent`, ADR-763); each call a task and session of its own."""
+    task, session = checkpoints.outbox.session()
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    desk.execute(
+        "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s",
+        '{"name": "orchestrator", "operations": [], "reads": "all"}',
+        task,
+    )
+    agent = stored_agent(hub, UUID(user))
+    desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        secrets.token_bytes(64),
+        agent.agent_id,
+    )
+    return agent.client(hub)
+
+
 def switch_on(checkpoints: Checkpoints, enabled: bool = True) -> None:
     """The workgroup's auto-merge switch of ADR-695 (`hub.auto_merge_release`), on or off."""
     desk = checkpoints.outbox.desk
@@ -191,12 +218,14 @@ class Engine:
     method: str | None = "squash"
     assessed: list[str] = field(default_factory=list)
     during: Callable[[], None] | None = None
+    seen: list[Pinned] = field(default_factory=list)
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return self.version_now
 
     def assess(self, request: Pinned) -> Assessment:
         self.assessed.append(request.id)
+        self.seen.append(request)
         if self.during is not None:
             self.during()
         return Assessment(not self.refuse, request.head_sha, self.version_now, self.method, self.refuse)
@@ -212,9 +241,21 @@ class Writer:
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     on: bool = True
     during: Callable[[], None] | None = None
+    in_queue: bool = True
+    """What `queued` answers for an enqueued request (GitHub still holds it in the merge queue)."""
+    leaves: bool = True
+    """What `dequeue` answers (the request is known to be out of the merge queue)."""
+    dequeued: list[str] = field(default_factory=list)
 
     def available(self) -> bool:
         return self.on
+
+    def queued(self, request: Pinned) -> bool:
+        return self.in_queue
+
+    def dequeue(self, request: Pinned) -> bool:
+        self.dequeued.append(request.id)
+        return self.leaves
 
     def merged_at(self, request: Pinned) -> str | None:
         return self.done
@@ -225,4 +266,6 @@ class Writer:
             self.during()
         if self.answer == "merged":
             return Written("merged", merge_sha="c" * 40)
+        if self.answer == "enqueued":
+            return Written("enqueued")
         return Written(self.answer, code="upstream_error" if self.answer == "unclear" else "merge_refused")

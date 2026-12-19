@@ -2443,7 +2443,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er zum Schreiben eine zweite App hält, die nur er hat, ist der offene Entscheid D-1 des Auftraggebers ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)), und bis dahin gilt diese Regel ohne weitere Ausnahme.
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; zum Mergen hält er eine zweite App, die nur er hat (Entscheid D-1 des Auftraggebers vom 2026-12-18, [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) Abschnitt 7);
+  darüber hinaus gilt diese Regel ohne weitere Ausnahme.
   **Host des zentralen Ausführungsdienstes** (Entscheid des Auftraggebers vom 2026-12-16, ändert D-538-2 vom 2026-12-12): Er läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §1, §8 und §9).
   Wortlaut: „nein, zentrale stelle ist […], niemals ein runner“ und „auf […] löuft der agent api, das ist der hub, das ist die zentrale“.
   Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführungsdienstes und die Zugangsdaten, die sie öffnen.
@@ -3476,6 +3477,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Ein Runner-Gerät führt CI-Jobs, Sessions und VMs aus und nichts anderes; jede Koordination läuft auf dem Hub ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+  **Geschärft durch [E-92](#e-92)** (2026-12-19): Auch die VMs untereinander hängen an keinem gemeinsamen Gerät; jede VM wird für sich platziert und bei fehlendem Platz ohne Umzug ihrer Session neu zugeteilt ([ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)).
   **Ergänzt am 2026-12-16 (Auftraggeber, D-538-2 geändert):** Der zentrale Ausführungsdienst, der nach [A25](#a-25) die Schlüssel hält, mit denen man Inhalte lesen kann, läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([E-62](#e-62)).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
@@ -4018,8 +4020,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Ob der Hub zum Schreiben bei GitHub eine zweite App nur für sich erhält, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83), ist offen (ADR-1316, Entscheid D-1): Die Anweisung vom 2026-12-15 nahm alles aus, was Geheimnisse berührt, und darüber entscheidet nur der Auftraggeber.
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 offen); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Zum Mergen erhält der Hub eine zweite App nur für sich, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83): Entscheid D-1 des Auftraggebers vom 2026-12-18 (ADR-1316, ADR-1660); der Auftraggeber legt die App und ihren Schlüssel selbst an.
+  Schreibrechte für Checks, Status und Actions (P10, P11a) bleiben offen.
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 vom Auftraggeber am 2026-12-18 für den Merge entschieden); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md);
+  die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 <a id="e-89"></a>
@@ -4099,6 +4103,42 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ergänzt [E-74](#e-74) (die gehostete Session erreicht, was die lokale erreicht) für den gehosteten Orchestrator und [E-81](#e-81) (Codex und weitere Agentenprogramme).
   Erweitert nicht, was der Agent einer Task-Session darf ([E-72](#e-72)).
 - **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G7); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
+
+<a id="e-92"></a>
+
+### E-92 – Jede VM ist in sich geschlossen: ob zwei VMs auf einem Gerät laufen oder auf zweien, macht keinen Unterschied
+
+- **Datum:** 2026-12-19
+- **Regel:** Jede VM der Plattform ist in sich geschlossen, und ihre Platzierung hängt von keiner anderen VM ab.
+  1. **In sich geschlossen.**
+     Eine VM hat oder bekommt über festgelegte, geräteunabhängige Schnittstellen alles, was sie braucht: Image, Eingaben, Arbeitsverzeichnis, Zugangsdaten nach den bestehenden Regeln und den Weg ihrer Ergebnisse.
+     Sie braucht nichts, das nur da ist, weil eine andere VM, ihre Session oder ihr Hauptagent auf demselben Gerät läuft.
+  2. **Kein Unterschied.**
+     Für je zwei VMs – Session und Arbeits-VM, Session und Test-VM, Hauptagent und Subagent, Session und Browser-VM, CI-Job und Controller, Build und Verbraucher – macht es keinen Unterschied, ob sie auf einem Gerät laufen oder auf zweien: Schnittstellen, Daten, Berechtigungen, Isolation, Lebenszyklus und Ergebnisse sind gleich.
+     Ein Element, das einen Unterschied macht, ist ein Fehler.
+  3. **Unabhängige Platzierung durch den Hub.**
+     Der Hub platziert jede VM für sich auf dem am wenigsten ausgelasteten geeigneten Gerät ([E-71](#e-71), [E-76](#e-76)); ob eine verwandte VM auf einem Gerät läuft, ist nie eine Bedingung und nie eine Abkürzung.
+  4. **Automatische Neuzuteilung.**
+     Kann das gewählte Gerät die VM nicht aufnehmen, gibt der Hub sie ohne Handgriff einer Person einem anderen geeigneten Gerät mit Platz; nur diese VM geht anderswohin, keine andere VM und keine Session wird dafür verschoben, und auch die Aufgabe zieht nicht um.
+     Hat kein Gerät Platz, wartet sie sichtbar mit Grund.
+  5. **Keine Abkürzung über den Host.**
+     Keine VM hängt an gemeinsamen Pfaden des Hosts, an stillem Zugriff auf den Host oder eine Nachbar-VM, an lokalem Zustand des Runners, am Ort einer anderen VM oder an Zugangsdaten, die zufällig auf ihrem Host liegen.
+  6. **Dasselbe Arbeitsverzeichnis, genau einmal.**
+     Eine VM, die am Arbeitsverzeichnis einer Session arbeitet, sieht es auf einem anderen Gerät genau wie auf demselben, auch mit nicht committeten Änderungen; nichts läuft doppelt, nichts geht verloren, und keine Platzierung verlangt eine Handlung der Person (keinen Push, keinen Commit).
+  Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
+  die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
+  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
+  Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
+  Die Regel wählt keine Technik.
+- **Wortlaut:** „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
+  Zur Reihenfolge: „erst die regeln als pr, danach die umsetzung“.
+  (Entscheid des Auftraggebers vom 2026-12-19, über den Agenten erteilt.)
+- **Bezug:** Schärft [E-78](#e-78) Punkt 6 (keine Arbeit hängt an einem Gerät) für das Verhältnis der VMs untereinander und [E-71](#e-71) für die Platzierung jeder einzelnen VM.
+  Beantwortet den offenen Punkt des Nachtrags vom 2026-12-12 zu [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md): Die Bindung eines Testlaufs an das Gerät seiner Session wird nicht hingenommen; ein Testlauf zieht ohne Kopie am Hub auf ein Gerät mit Platz.
+  Die zurückgezogene Weitergabe über eine Kopie des Arbeitsverzeichnisses am Hub bleibt zurückgezogen ([E-67](#e-67)).
+  Ändert die Bindung der VMs einer Session an deren Gerät ([ADR-059](adr/059-work-vm-on-request.md) Entscheid 11, [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) „required affinity“) von einer Eigenschaft zu einer Lücke.
+  Gilt neben [E-90](#e-90) (vier Umgebungen) und [E-91](#e-91).
+- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V9, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4398,7 +4438,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
     Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
-    D-1 ist offen und wartet auf den Entscheid des Auftraggebers, denn jener Auftrag nahm alles aus, was Geheimnisse berührt; bis dahin warten P6, P10 und P11a, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden (P6: die Merge-App des Hubs, ADR-1660); P10 und P11a warten weiter auf ihn, und für sie entsteht kein Code, keine App und kein Schlüssel.
     Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
     D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
     D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
@@ -4416,8 +4456,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
   - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
     Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jede Option mit einem Pfad (`PATH_OPTIONS`), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
-    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen; kein Test hält die Gleichstellung fest, und `AGENTS.md` nennt die Regel noch nicht
+    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
+    Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
+  - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), der `test.run`, die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
+    Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
+    Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
+    Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
+  - Schließt: die Lücken V1 bis V9 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
@@ -4696,7 +4743,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät;
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
     ein `test.run` läuft auf dem Gerät seiner Session und ein CI-Check auf dem Gerät seines Controllers, kein anderes Gerät übernimmt sie, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12)
-  - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben;
+  - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben –
+    entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)), Paket noch nicht vergeben;
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis

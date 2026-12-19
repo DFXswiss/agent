@@ -1318,6 +1318,8 @@ until P6.
   also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
   - `registry_token`: `{secret, username, token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the host of the registry's token service; a removed one is `{secret: null}`.
   - `github_app`: `{secret, app_id}` - a private key of the dedicated GitHub App of the image builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (lines ended by `\n`, at most 60 lines of base64) and the App's numeric ID; a removed one is `{secret: null}`.
+    Since the owner's decision of 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)) no new App of the image builds is created; the single-App work retires it and decides what becomes of this record.
+    After that the central executor signs with a key of its own of "DFX Agent" (the App "agent CI"), delivered to it alone through the per-device process, with tokens narrowed to Contents read and Metadata read.
   - The operator CLI refuses before it seals, and the central executor refuses when it opens, a body of either kind that does not fit (`body_invalid`, `secretformat.body_refusal`, copied to the runner).
 - **Sealing.**
   The single-shot HPKE seal of §1 to the recipient's device `kem` from the verified platform log, empty

@@ -1367,12 +1367,30 @@ def daemon(hub_url: str | None, rounds: int, *, gate: bool = True, kind: str = "
     )
 
 
-def switched(monkeypatch: pytest.MonkeyPatch, *on: str) -> None:
+def switched(monkeypatch: pytest.MonkeyPatch, *on: str, real: bool = False) -> None:
     """The daemon's policy with environment switches of the test's own: the shipped policy with exactly the
     environments `on` switched on. Which environment the shipped file switches on is never a test's business
-    (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")."""
-    own = replace(POLICY, environments={name: name in on for name in approval_policy.ENVIRONMENTS})
+    (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"). It serves synthetic repositories of the
+    test's own unless `real`: outside production the gate never serves a real DFX repository (owner rule of
+    2026-12-19)."""
+    repositories = POLICY.repositories if real else ("example-org/*",)
+    own = replace(
+        POLICY, environments={name: name in on for name in approval_policy.ENVIRONMENTS}, repositories=repositories
+    )
     monkeypatch.setattr(approval_policy, "load", lambda: own)
+
+
+@pytest.mark.parametrize("environment", ["dev", "stg"])
+def test_the_task_stays_off_outside_production_for_real_dfx_repositories(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    """Owner rule of 2026-12-19: a DEV or STG device never judges a real DFX repository, even with its switch on in a
+    policy that did not come through the parser."""
+    switched(monkeypatch, *approval_policy.ENVIRONMENTS, real=True)
+    context = daemon(f"https://{environment}-agent.dfx.swiss", 1)
+    asyncio.run(approval_gate.run(context))
+    assert f"approval_gate off environment={environment}" in context.log.getvalue()
+    assert approval_gate.gate_for(context).active is False
 
 
 def test_the_gate_runs_only_where_the_operator_placed_it(monkeypatch: pytest.MonkeyPatch) -> None:
