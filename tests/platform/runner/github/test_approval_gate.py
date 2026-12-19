@@ -1416,6 +1416,8 @@ def test_the_task_runs_rounds_on_events_and_sweeps_where_its_switch_is_on(
     monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
     switched(monkeypatch, environment)
+    own = replace(approval_policy.load(), a38_inline=("DFXswiss/*", "DFXswiss/agent"))
+    monkeypatch.setattr(approval_policy, "load", lambda: own)
     sweeps: list[bool] = []
 
     async def run_once(context: Any, policy: Any, *, sweep: bool) -> int:
@@ -1442,7 +1444,10 @@ def test_the_task_runs_rounds_on_events_and_sweeps_where_its_switch_is_on(
     assert sweeps == [False, True]
     assert approval_gate.gate_for(context).active is True
     # the repositories it assesses itself are swept from the start: a new build may bring other attribution patterns
-    assert {name.lower() for name in POLICY.a38_inline} <= set(approval_gate.gate_for(context).known)
+    # an exact name only: a pattern names no repository the sweep could list
+    known = set(approval_gate.gate_for(context).known)
+    assert "dfxswiss/agent" in known
+    assert "dfxswiss/*" not in known
     log = context.log.getvalue()
     assert f"approval_gate on environment={environment}" in log
     assert "round_crashed error=RuntimeError" in log

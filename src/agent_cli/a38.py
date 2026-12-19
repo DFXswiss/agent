@@ -63,7 +63,9 @@ SCHEMA_ID = "a38/v1"
 STANDARD_ID = "A38"
 DOCUMENTATION_PATH = "docs/a38.md"
 MODES = frozenset({"enforce", "observe"})
-POLICY_KEYS = frozenset({"schema", "standard", "documentation", "mode", "jobs", "exclusions"})
+POLICY_KEYS = frozenset(
+    {"schema", "standard", "documentation", "mode", "jobs", "exclusions"}
+)
 JOB_COMMON_KEYS = frozenset({"id", "name", "timeout_s", "workflow", "job"})
 JOB_INPUT_KEYS = JOB_COMMON_KEYS | frozenset({"command", "executor", "lock"})
 _DOCKER_DEFAULT_LOCK_ADAPTERS = frozenset({"compose", "http-smoke"})
@@ -98,7 +100,9 @@ TOKEN_ENV_DROP = frozenset({"GITHUB_TOKEN", "GH_TOKEN"})
 # case-insensitive, because that is what GitHub resolves that way; the path to the action
 # inside the repository is a real file path and stays exact. A 40-hex revision in either
 # case names the same commit, so both are accepted and normalised to lower case.
-GUARD_ACTION_PIN_RE = re.compile(r"(?i:DFXswiss/agent)/\.github/actions/a38-guard@([0-9A-Fa-f]{40})")
+GUARD_ACTION_PIN_RE = re.compile(
+    r"(?i:DFXswiss/agent)/\.github/actions/a38-guard@([0-9A-Fa-f]{40})"
+)
 LOCAL_CI_REVISION_ENV = "A38_LOCAL_CI_REVISION"
 
 RunFn = Callable[[list[str], Path | None, Mapping[str, str] | None], subprocess.CompletedProcess[str]]
@@ -371,7 +375,9 @@ def load_policy(text: str) -> dict:
             else:
                 lock = None
         else:
-            command, lock = _executor_command_and_lock(item["executor"], f"jobs[{index}].executor")
+            command, lock = _executor_command_and_lock(
+                item["executor"], f"jobs[{index}].executor"
+            )
         jobs.append(
             {
                 "id": ident,
@@ -594,7 +600,11 @@ def _git(
     # GIT_DIR and its siblings replace repository discovery even against an explicit
     # -C, so a statement about this checkout must not inherit them from the caller.
     # The guard sanitises its own revision lookup the same way.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_") and key not in TOKEN_ENV_DROP}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("GIT_") and key not in TOKEN_ENV_DROP
+    }
     return run(["git", "-C", str(repo_path), *parts], None, env)
 
 
@@ -691,11 +701,9 @@ def _resolve_private(
     if not github_session:
         raise A38Error("visibility lookup requires an explicitly configured --github-session, or --private/--public")
     from .github_accounts import AccountError, load_accounts
-
     try:
         if config_home is None:
             from .main import home
-
             config_home = home()
         account = load_accounts(config_home).for_session(github_session)
         scoped = account.runner(lambda argv: run(argv, repo_path, None))
@@ -732,12 +740,18 @@ def _preflight_jobs(jobs: Sequence[Mapping[str, Any]], env: Mapping[str, str]) -
             argv = shlex.split(command)
         except ValueError:
             continue
-        if argv[:3] == ["agent", "a38", "job"] and len(argv) >= 6 and argv[4] == "--config":
+        if (
+            argv[:3] == ["agent", "a38", "job"]
+            and len(argv) >= 6
+            and argv[4] == "--config"
+        ):
             executors.append((job, argv))
 
     problems: list[str] = []
     if executors and shutil.which("agent", path=env.get("PATH")) is None:
-        problems.append('agent executable not found on PATH; executor jobs run "agent a38 job ..."')
+        problems.append(
+            'agent executable not found on PATH; executor jobs run "agent a38 job ..."'
+        )
 
     for job, argv in executors:
         if argv[3] != "compose":
@@ -856,7 +870,11 @@ def _build_report_dict(
 
 def _report_from_dict(payload: Mapping[str, Any]) -> LocalCiReport:
     # Re-parse through local_ci to keep a single schema authority.
-    block = f"{BEGIN_MARK}\n```json\n{json.dumps(payload, indent=2, sort_keys=True)}\n```\n{END_MARK}\n"
+    block = (
+        f"{BEGIN_MARK}\n```json\n"
+        f"{json.dumps(payload, indent=2, sort_keys=True)}\n"
+        f"```\n{END_MARK}\n"
+    )
     return parse_comment(block)
 
 
@@ -866,13 +884,11 @@ def _report_table_cell(value: str) -> str:
     return "".join(f"&#{ord(char)};" if char in "\\|`*_[]{}" else char for char in escaped)
 
 
-_OMIT_REASONS = frozenset(
-    {
-        "markdown-only change set",
-        "README-only change set",
-        "guard-docs change set",
-    }
-)
+_OMIT_REASONS = frozenset({
+    "markdown-only change set",
+    "README-only change set",
+    "guard-docs change set",
+})
 
 
 def _report_table(report: LocalCiReport) -> str:
@@ -910,9 +926,13 @@ def _report_facts(
         count = len(changed_paths)
         all_md = count > 0 and all(path.endswith(".md") for path in changed_paths)
         if all_md:
-            lines.append(f"Changed paths: {count}. Every path ends in `.md`, so the local run is not required.")
+            lines.append(
+                f"Changed paths: {count}. Every path ends in `.md`, so the local run is not required."
+            )
         else:
-            lines.append(f"Changed paths: {count}. Not every path ends in `.md`, so the local run is required.")
+            lines.append(
+                f"Changed paths: {count}. Not every path ends in `.md`, so the local run is required."
+            )
     if omit_reason in _OMIT_REASONS and any(run.result == "not_applicable" for run in report.runs):
         lines.append(f"Omitted: {omit_reason}.")
     return "\n".join(lines) + "\n\n"
@@ -1014,7 +1034,10 @@ def _span_negated(folded: str, start: int, end: int) -> bool:
     """
     prefix = re.split(r"[,.!;]", folded[:start])[-1]
     suffix = re.split(r"[,.!;]", folded[end:], maxsplit=1)[0]
-    return any(_NEGATION_WORD.search(part) is not None for part in (prefix, folded[start:end], suffix))
+    return any(
+        _NEGATION_WORD.search(part) is not None
+        for part in (prefix, folded[start:end], suffix)
+    )
 
 
 def _sha_line_ok(line: str, sha: str) -> bool:
@@ -1045,7 +1068,8 @@ def _md_claim(text: str) -> bool | None:
     """True when every path is markdown, False when not, None when unstated."""
     folded = _expand_negation_words(text.casefold().replace("`", ""))
     negative = bool(
-        re.search(r"\bnot every\b.{0,80}\.md\b", folded) or re.search(r"\bnot all\b.{0,80}markdown\b", folded)
+        re.search(r"\bnot every\b.{0,80}\.md\b", folded)
+        or re.search(r"\bnot all\b.{0,80}markdown\b", folded)
     )
     positive = False
     for pattern in (
@@ -1188,13 +1212,10 @@ def _column_map(cells: Sequence[str]) -> dict[str, int] | None:
 
 
 def _mentions_id(cell: str, run_id: str) -> bool:
-    return (
-        re.search(
-            rf"(?<![A-Za-z0-9_-]){re.escape(run_id)}(?![A-Za-z0-9_-])",
-            cell,
-        )
-        is not None
-    )
+    return re.search(
+        rf"(?<![A-Za-z0-9_-]){re.escape(run_id)}(?![A-Za-z0-9_-])",
+        cell,
+    ) is not None
 
 
 def _first_whole(cell: str) -> int | None:
@@ -1299,7 +1320,10 @@ def report_fact_reasons(
     inventory, not only when it is the runner's preferred sentence.
     """
     reasons: list[str] = []
-    if changed_paths is None or any(not isinstance(path, str) for path in changed_paths):
+    if (
+        changed_paths is None
+        or any(not isinstance(path, str) for path in changed_paths)
+    ):
         reasons.append("report changed paths unavailable")
     if not isinstance(base_sha, str) or HEAD_RE.fullmatch(base_sha) is None:
         reasons.append("report base is unavailable")
@@ -1322,7 +1346,10 @@ def report_fact_reasons(
         or not bases
         or any(not _sha_line_ok(line, base_sha) for line in bases)
         or not policies
-        or any(".github/a38.json" not in line or not _sha_line_ok(line, base_sha) for line in policies)
+        or any(
+            ".github/a38.json" not in line or not _sha_line_ok(line, base_sha)
+            for line in policies
+        )
         or not changed
         or any(not _changed_paths_ok(line, changed_paths) for line in changed)
         or not _table_covers_runs(prose, report)
@@ -1336,10 +1363,9 @@ def report_fact_reasons(
             _add_reason(reasons, "report states an omission without not_applicable")
     else:
         accepted = _accepted_omit_reasons(changed_paths)
-        if (
-            not omitted
-            or not accepted
-            or any(not (claimed := _omit_claims(line)) or not claimed <= accepted for line in omitted)
+        if not omitted or not accepted or any(
+            not (claimed := _omit_claims(line)) or not claimed <= accepted
+            for line in omitted
         ):
             _add_reason(reasons, "report omission does not match the change set")
     if report.schema == SCHEMA_V2:
@@ -1365,7 +1391,11 @@ def _add_v2_outcome_reasons(
     if (
         isinstance(base_sha, str)
         and HEAD_RE.fullmatch(base_sha) is not None
-        and (report.base != base_sha or report.policy_sha != base_sha or report.policy_path != ".github/a38.json")
+        and (
+            report.base != base_sha
+            or report.policy_sha != base_sha
+            or report.policy_path != ".github/a38.json"
+        )
     ):
         _add_reason(reasons, "report outcome does not match the pull request")
     if changed_paths is not None and all(isinstance(path, str) for path in changed_paths):
@@ -1548,7 +1578,9 @@ def _max_in_flight(env: Mapping[str, str]) -> int:
 
 
 def _await_in_flight_as_interrupted(
-    in_flight: dict[concurrent.futures.Future[Any], tuple[Mapping[str, Any], float]],
+    in_flight: dict[
+        concurrent.futures.Future[Any], tuple[Mapping[str, Any], float]
+    ],
     run_by_id: dict[str, dict[str, Any]],
     reasons: list[str],
 ) -> None:
@@ -1636,11 +1668,7 @@ def run_policy(
     output = Path(output)
     logs_dir = Path(logs_dir)
     root = _prepare_run_output(
-        repo_path,
-        output,
-        logs_dir,
-        policy_path=policy_path,
-        run=runner,
+        repo_path, output, logs_dir, policy_path=policy_path, run=runner,
     )
 
     # Revalidate the complete manifest for programmatic callers too.
@@ -1654,23 +1682,23 @@ def run_policy(
         log_path = logs_dir / f"{job['id']}.log"
         if log_path.resolve() == output.resolve():
             raise A38Error("output path must not collide with a job log")
-        if log_path.is_symlink() or (log_path.exists() and (not log_path.is_file() or log_path.stat().st_nlink > 1)):
+        if log_path.is_symlink() or (
+            log_path.exists() and (not log_path.is_file() or log_path.stat().st_nlink > 1)
+        ):
             raise A38Error("job log must be a regular file, not a symlink")
     if base_sha is None or base_sha == "":
         raise A38Error("base-sha is required")
-    if repository is not None and (not isinstance(repository, str) or REPO_RE.fullmatch(repository) is None):
+    if repository is not None and (
+        not isinstance(repository, str) or REPO_RE.fullmatch(repository) is None
+    ):
         raise A38Error("repository must be owner/name")
     _require_clean_tree(root, run=runner)
     head = _head_sha(root, run=runner)
     base = _ensure_commit_exists(root, base_sha, run=runner)
     repo = repository if repository is not None else _origin_repo(root, run=runner)
     is_private = _resolve_private(
-        root,
-        private,
-        run=runner,
-        repository=repo,
-        github_session=github_session,
-        config_home=config_home,
+        root, private, run=runner, repository=repo,
+        github_session=github_session, config_home=config_home,
     )
     logs_dir.mkdir(parents=True, exist_ok=True)
     omit = set(policy.get("readme_only_omit") or [])
@@ -1737,7 +1765,9 @@ def run_policy(
     if threading.current_thread() is threading.main_thread():
         previous_sigterm = signal.getsignal(signal.SIGTERM)
         signal.signal(signal.SIGTERM, _interrupt_run)
-    in_flight: dict[concurrent.futures.Future[dict[str, Any]], tuple[Mapping[str, Any], float]] = {}
+    in_flight: dict[
+        concurrent.futures.Future[dict[str, Any]], tuple[Mapping[str, Any], float]
+    ] = {}
     pending: list[Mapping[str, Any]] = []
     try:
         for job in jobs:
@@ -1757,105 +1787,108 @@ def run_policy(
                 pending.append(job)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_in_flight) as pool:
-            try:
-                while pending or in_flight:
-                    if not stop_starting:
-                        inflight_keys: set[str] = set()
-                        for running_job, _started in in_flight.values():
-                            inflight_keys.update(_job_conflict_keys(running_job))
-                        still_pending: list[Mapping[str, Any]] = []
-                        for job in pending:
-                            keys = _job_conflict_keys(job)
-                            if len(in_flight) >= max_in_flight or keys & inflight_keys:
-                                still_pending.append(job)
-                                continue
-                            started = time.monotonic()
-                            future = pool.submit(execute_job, job)
-                            in_flight[future] = (job, started)
-                            inflight_keys.update(keys)
-                        pending = still_pending
+          try:
+            while pending or in_flight:
+                if not stop_starting:
+                    inflight_keys: set[str] = set()
+                    for running_job, _started in in_flight.values():
+                        inflight_keys.update(_job_conflict_keys(running_job))
+                    still_pending: list[Mapping[str, Any]] = []
+                    for job in pending:
+                        keys = _job_conflict_keys(job)
+                        if (
+                            len(in_flight) >= max_in_flight
+                            or keys & inflight_keys
+                        ):
+                            still_pending.append(job)
+                            continue
+                        started = time.monotonic()
+                        future = pool.submit(execute_job, job)
+                        in_flight[future] = (job, started)
+                        inflight_keys.update(keys)
+                    pending = still_pending
 
-                    if not in_flight:
-                        break
+                if not in_flight:
+                    break
 
+                try:
+                    done, _pending_futs = concurrent.futures.wait(
+                        tuple(in_flight),
+                        return_when=concurrent.futures.FIRST_COMPLETED,
+                    )
+                except KeyboardInterrupt:
+                    interrupted = True
+                    stop_starting = True
+                    reasons.append("run interrupted")
+                    _terminate_active_job_procs()
+                    _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
+                    break
+
+                for future in done:
+                    job, started = in_flight.pop(future)
+                    ident = str(job["id"])
                     try:
-                        done, _pending_futs = concurrent.futures.wait(
-                            tuple(in_flight),
-                            return_when=concurrent.futures.FIRST_COMPLETED,
-                        )
+                        entry = future.result()
                     except KeyboardInterrupt:
                         interrupted = True
                         stop_starting = True
-                        reasons.append("run interrupted")
+                        entry = _run_entry(
+                            ident=ident,
+                            name=str(job["name"]),
+                            command=str(job["command"]),
+                            result="error",
+                            exit_code=-1,
+                            duration_s=time.monotonic() - started,
+                            timeout_s=float(job["timeout_s"]),
+                        )
+                        reasons.append(f"{ident}: interrupted")
+                        _terminate_active_job_procs()
+                        _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
+                        run_by_id[ident] = entry
+                        pending.clear()
+                        break
+                    except Exception as exc:
+                        entry = _run_entry(
+                            ident=ident,
+                            name=str(job["name"]),
+                            command=str(job["command"]),
+                            result="error",
+                            exit_code=-1,
+                            duration_s=time.monotonic() - started,
+                            timeout_s=float(job["timeout_s"]),
+                        )
+                        reasons.append(f"{ident}: execution failed ({type(exc).__name__})")
+                    run_by_id[ident] = entry
+                    if entry["result"] != "pass" or entry["exit_code"] != 0:
+                        if f"{ident}: result is {entry['result']}" not in reasons:
+                            reasons.append(f"{ident}: result is {entry['result']}")
+                    if interrupted:
+                        break
+                    try:
+                        _require_clean_tree(root, run=runner)
+                        after = _head_sha(root, run=runner)
+                    except A38Error as exc:
+                        drift = True
+                        stop_starting = True
+                        reasons.append(f"working tree or HEAD drifted: {exc}")
+                        pending.clear()
                         _terminate_active_job_procs()
                         _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
                         break
-
-                    for future in done:
-                        job, started = in_flight.pop(future)
-                        ident = str(job["id"])
-                        try:
-                            entry = future.result()
-                        except KeyboardInterrupt:
-                            interrupted = True
-                            stop_starting = True
-                            entry = _run_entry(
-                                ident=ident,
-                                name=str(job["name"]),
-                                command=str(job["command"]),
-                                result="error",
-                                exit_code=-1,
-                                duration_s=time.monotonic() - started,
-                                timeout_s=float(job["timeout_s"]),
-                            )
-                            reasons.append(f"{ident}: interrupted")
-                            _terminate_active_job_procs()
-                            _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
-                            run_by_id[ident] = entry
-                            pending.clear()
-                            break
-                        except Exception as exc:
-                            entry = _run_entry(
-                                ident=ident,
-                                name=str(job["name"]),
-                                command=str(job["command"]),
-                                result="error",
-                                exit_code=-1,
-                                duration_s=time.monotonic() - started,
-                                timeout_s=float(job["timeout_s"]),
-                            )
-                            reasons.append(f"{ident}: execution failed ({type(exc).__name__})")
-                        run_by_id[ident] = entry
-                        if entry["result"] != "pass" or entry["exit_code"] != 0:
-                            if f"{ident}: result is {entry['result']}" not in reasons:
-                                reasons.append(f"{ident}: result is {entry['result']}")
-                        if interrupted:
-                            break
-                        try:
-                            _require_clean_tree(root, run=runner)
-                            after = _head_sha(root, run=runner)
-                        except A38Error as exc:
-                            drift = True
-                            stop_starting = True
-                            reasons.append(f"working tree or HEAD drifted: {exc}")
-                            pending.clear()
-                            _terminate_active_job_procs()
-                            _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
-                            break
-                        if after != head:
-                            drift = True
-                            stop_starting = True
-                            reasons.append("HEAD drifted during run")
-                            pending.clear()
-                            _terminate_active_job_procs()
-                            _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
-                            break
-            except KeyboardInterrupt:
-                interrupted = True
-                stop_starting = True
-                reasons.append("run interrupted")
-                _terminate_active_job_procs()
-                _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
+                    if after != head:
+                        drift = True
+                        stop_starting = True
+                        reasons.append("HEAD drifted during run")
+                        pending.clear()
+                        _terminate_active_job_procs()
+                        _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
+                        break
+          except KeyboardInterrupt:
+            interrupted = True
+            stop_starting = True
+            reasons.append("run interrupted")
+            _terminate_active_job_procs()
+            _await_in_flight_as_interrupted(in_flight, run_by_id, reasons)
     except KeyboardInterrupt:
         interrupted = True
         reasons.append("run interrupted")
@@ -1944,7 +1977,11 @@ def run_policy(
     ok = (
         not interrupted
         and not drift
-        and all(run_item["exit_code"] == 0 and run_item["result"] in {"pass", "not_applicable"} for run_item in runs)
+        and all(
+            run_item["exit_code"] == 0
+            and run_item["result"] in {"pass", "not_applicable"}
+            for run_item in runs
+        )
     )
     status = "pass" if ok else "fail"
     if ok:
@@ -2131,7 +2168,9 @@ def _package_matches_revision(root: Path, revision: str, *, run: RunFn) -> bool:
 
     paths = sorted(recorded)
     try:
-        hashed = _git(root, "--no-replace-objects", "hash-object", "--no-filters", "--", *paths, run=run)
+        hashed = _git(
+            root, "--no-replace-objects", "hash-object", "--no-filters", "--", *paths, run=run
+        )
     except (subprocess.SubprocessError, OSError):
         return False
     if hashed.returncode != 0:
@@ -2151,7 +2190,9 @@ def local_ci_revision(
     source_env = env if env is not None else os.environ
     explicit = source_env.get(LOCAL_CI_REVISION_ENV)
     if explicit is not None and HEAD_RE.fullmatch(explicit) is None:
-        raise A38Error(f"{LOCAL_CI_REVISION_ENV} must be a 40- or 64-character lowercase hexadecimal commit SHA")
+        raise A38Error(
+            f"{LOCAL_CI_REVISION_ENV} must be a 40- or 64-character lowercase hexadecimal commit SHA"
+        )
 
     # Only this exact layout qualifies. Do not walk parents or the working directory:
     # a copied source snapshot must stay unprovable.
@@ -2257,7 +2298,10 @@ def ensure_local_ci_cli_satisfies_pin(
     pins = guard_action_pins(repo_path)
     if not pins:
         # A branch or tag ref is a legitimate pin, but it cannot be compared.
-        return f"could not read a guard revision pin from {GUARD_WORKFLOW_PATH}; no version comparison was possible"
+        return (
+            "could not read a guard revision pin from "
+            f"{GUARD_WORKFLOW_PATH}; no version comparison was possible"
+        )
     pin_text = ", ".join(pins)
     revision, root = local_ci_revision(env)
     if revision is None and root is not None:
@@ -2331,8 +2375,14 @@ def ensure_local_ci_cli_satisfies_pin(
                 "run again."
             )
     if len(pins) == 1:
-        return f"local CI CLI {revision} satisfies the guard revision {pins[0]} installed by this repository"
-    return f"local CI CLI {revision} satisfies every guard revision installed by this repository ({pin_text})"
+        return (
+            f"local CI CLI {revision} satisfies the guard revision {pins[0]} "
+            "installed by this repository"
+        )
+    return (
+        f"local CI CLI {revision} satisfies every guard revision installed by this "
+        f"repository ({pin_text})"
+    )
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -2350,9 +2400,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         # Establish a safe output destination before any policy/value preflight.
         # Unsafe/ambiguous paths and parser usage errors never delete files.
         _prepare_run_output(
-            Path(args.repo),
-            Path(args.output),
-            Path(args.logs_dir),
+            Path(args.repo), Path(args.output), Path(args.logs_dir),
             policy_path=Path(args.policy),
         )
         if args.private and args.public:

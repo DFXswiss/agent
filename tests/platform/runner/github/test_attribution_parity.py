@@ -4,8 +4,11 @@ marker, and no output - also not on an error - may contain it."""
 
 from __future__ import annotations
 
+import email.message
 import io
 import json
+import urllib.error
+import urllib.request
 from typing import Any
 
 import pytest
@@ -143,6 +146,69 @@ def test_the_command_reads_with_the_callers_token_and_prints_counts_only(
     assert "uncovered=1" in captured.out
     bad = a38.build_parser().parse_args(["attribution-parity", "--org", "not an org"])
     assert bad.func(bad) == 2
+
+
+class Opened:
+    """`urlopen`'s answer: a status and a body, as a context manager."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status, self.body = status, body
+
+    def __enter__(self) -> Opened:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.body
+
+
+def fetched(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> tuple[tuple[int | None, Any], list[Any]]:
+    """`github_fetch(token)(path)` with only `urllib.request.urlopen` replaced: it answers `outcome` (an `Opened`) or
+    raises it; the requests it was handed."""
+    requests: list[Any] = []
+
+    def urlopen(request: Any, timeout: float) -> Any:
+        requests.append((request, timeout))
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return parity.github_fetch("token-1")(ORG_PATH), requests
+
+
+def test_a_200_answer_is_its_json_read_with_the_callers_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    found, requests = fetched(monkeypatch, Opened(200, b'{"name": "x", "value": "y"}'))
+    assert found == (200, {"name": "x", "value": "y"})
+    ((request, timeout),) = requests
+    assert request.full_url == parity.API + ORG_PATH
+    assert request.get_method() == "GET"
+    assert request.get_header("Authorization") == "Bearer token-1"
+    assert timeout == parity.TIMEOUT_S
+
+
+@pytest.mark.parametrize("code", [404, 403])
+def test_a_refusal_is_its_status_and_nothing_of_its_body(monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    body = io.BytesIO(f'{{"message": "{MARKER}"}}'.encode())
+    refusal = urllib.error.HTTPError(parity.API + ORG_PATH, code, "refused", email.message.Message(), body)
+    found, _requests = fetched(monkeypatch, refusal)
+    assert found == (code, None)
+    assert body.closed  # closed unread
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        urllib.error.URLError("unreachable"),
+        OSError("reset"),
+        Opened(200, b"not json"),
+        Opened(200, b"\xff\xfe"),
+    ],
+)
+def test_no_answer_or_no_json_is_no_status(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> None:
+    assert fetched(monkeypatch, outcome)[0] == (None, None)
 
 
 def test_by_default_the_policys_repositories_of_the_organization_are_read() -> None:

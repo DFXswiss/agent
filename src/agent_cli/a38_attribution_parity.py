@@ -57,6 +57,7 @@ def github_fetch(token: str) -> Fetch:
             with urllib.request.urlopen(request, timeout=TIMEOUT_S) as answer:  # a fixed https URL
                 return int(answer.status), json.loads(answer.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
+            error.close()  # its body is never read
             return int(error.code), None
         except (urllib.error.URLError, OSError, ValueError):
             return None, None
