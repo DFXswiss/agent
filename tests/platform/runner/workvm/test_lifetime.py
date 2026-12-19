@@ -220,9 +220,9 @@ def ctx(params: dict[str, Any]) -> OperationContext:
 
 
 async def quick(_seconds: float) -> None:
-    """The bound's wait between two looks at the host clock: a moment of real time that moves no fake time, so only
-    the work (its polls, a stuck step) moves the clock."""
-    await asyncio.sleep(0.001)
+    """The bound's wait between two looks at the host clock: one turn of the event loop that moves no fake time, so
+    only the work (its polls, a stuck step) moves the clock and the bound looks after every step of it."""
+    await asyncio.sleep(0)
 
 
 def bound(vms: WorkVms, host: Host, limit: int | None) -> Runs:
