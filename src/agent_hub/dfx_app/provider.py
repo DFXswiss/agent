@@ -28,9 +28,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   its operation (`MUTATIONS`); a protected operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha`
   the authorized head) and the two queue mutations of ADR-1471.
 - **One quota**: every token of the installation shares one rate limit at GitHub, so the provider keeps one
-  `RateGuard` (the reader's rule of ADR-1137 section 3) for every mint and request; a rate-limit answer holds every
-  operation until the time GitHub names, and nothing is retried here - the callers keep their own retry rules (the
-  merge executor never retries an unclear write, ADR-1660 section 4).
+  `RateGuard` (the reader's rule of ADR-1137 section 3) for every mint and every request of its clients; a rate-limit
+  answer holds every operation until the time GitHub names, and nothing is retried here - the callers keep their own
+  retry rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer
+  sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
