@@ -316,7 +316,6 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
             "load_pct": round(capacity_module.cpu_load_per_core() * 100),
             "load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
             "disk_used_gib": disk_gib,
-            "disk_quota_gib": config.workvm_disk_quota_gib or "none",
         },
     )
 

@@ -882,7 +882,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         ssh_port_base=config.workvm_ssh_port_base,
         test_mode=config.test_mode,
         pool_size=config.workvm_pool_size,
-        disk_quota_gib=config.workvm_disk_quota_gib,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
         vm_class=config.vm_class,
         retired=frozenset()

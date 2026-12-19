@@ -145,7 +145,6 @@ NAMES = (
     "WORKVM_KEEP_STOPPED_SECONDS",
     "CPU_LOAD_MAX_PERCENT",
     "WORKVM_POOL_SIZE",
-    "WORKVM_DISK_QUOTA_GIB",
     "WORKVM_QUEUE_SECONDS",
     "WORKVM_SSH_PORT_BASE",
     "WORKVM_TEMPLATE",
@@ -187,11 +186,21 @@ NAMES = (
     "MAC_OPERATORS",
 )
 REMOVED_CAPACITY_SETTINGS = frozenset(
-    {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
+    {
+        "WORKVM_SLOTS",
+        "WORKVM_MAX_PER_TASK",
+        "WORKVM_MAX_PER_ORG",
+        "WORKVM_MAX_PER_OWNER",
+        "SESSIONS_PER_VM",
+        "MAX_VMS",
+        "WORKVM_DISK_QUOTA_GIB",
+    }
 )
 """Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2): set in an older
 `runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The
-retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
+retired setting `POOL_SIZE` is in `RETIRED_NAMES`. `WORKVM_DISK_QUOTA_GIB` (owner order of 2026-12-19, #1855): the
+device's whole usable disk is the hub's to allocate (rule E-76); no aggregate cap of the work VMs' disk stays on the
+device, which keeps only the physical last check of the measured free disk (`WorkVms._disk_fits`)."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
@@ -220,7 +229,6 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # the cores of the largest work VM of the device (`agent_runner.vm_size`; 16 only on class M5)
     "WORKVM_MAX_CPUS": (8, 1, 16),
     "WORKVM_POOL_SIZE": (1, 0, 16),
-    "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
     # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
     "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
@@ -414,7 +422,6 @@ class Config:
     workvm_idle_seconds: int = 600
     workvm_keep_stopped_seconds: int = 86_400
     workvm_pool_size: int = 1
-    workvm_disk_quota_gib: int = 0
     workvm_queue_seconds: int = 900
     log_max_mib: int = 256
     workvm_ssh_port_base: int = 47200
@@ -795,7 +802,6 @@ class _WorkVmSettings(TypedDict):
     workvm_idle_seconds: int
     workvm_keep_stopped_seconds: int
     workvm_pool_size: int
-    workvm_disk_quota_gib: int
     workvm_queue_seconds: int
     workvm_ssh_port_base: int
     workvm_template: Path | None
@@ -819,7 +825,6 @@ def _workvm(
         "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
         "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
         "workvm_pool_size": integers["WORKVM_POOL_SIZE"],
-        "workvm_disk_quota_gib": integers["WORKVM_DISK_QUOTA_GIB"],
         "workvm_queue_seconds": integers["WORKVM_QUEUE_SECONDS"],
         "log_max_mib": integers["LOG_MAX_MIB"],
         "workvm_ssh_port_base": integers["WORKVM_SSH_PORT_BASE"],
