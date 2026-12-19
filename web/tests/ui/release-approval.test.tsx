@@ -139,9 +139,16 @@ describe('the release action', () => {
         number: 2274,
         base: 'main',
         head_sha: '2'.repeat(40),
-        actor_kind: 'hub',
-        actor_id: null,
-        origin: 'api',
+        // the merge request of #1830's contract: a person's, origin release, with its further fields
+        actor_kind: 'user',
+        actor_id: made.t.me.id,
+        origin: 'release',
+        grant_id: '0193002d-0000-7000-8000-000000000081',
+        order_id: null,
+        policy_version: null,
+        idempotency_key: `release-${'a'.repeat(48)}`,
+        attempts: 0,
+        ended_at: null,
         state: 'queued',
         reason: null,
         created_at: '2026-12-19T10:00:00.000Z',
@@ -226,6 +233,8 @@ describe('the release action', () => {
     const refusals: [HubError, string][] = [
       [new HubError('conflict', 409, { reason: 'stale_head' }), 'Staging has a new head'],
       [new HubError('forbidden', 403, { reason: 'no_grant' }), 'no live release grant'],
+      [new HubError('forbidden', 403, { reason: 'key_not_allowlisted' }), 'does not allowlist it'],
+      [new HubError('conflict', 409, { reason: 'target_untrusted' }), 'not the production target'],
       [new HubError('conflict', 409, { reason: 'brand_new' }), 'reason brand_new'],
       [new HubError('signature_invalid', 400), 'The approval was not stored.'],
     ];

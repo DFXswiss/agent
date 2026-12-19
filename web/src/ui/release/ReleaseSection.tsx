@@ -70,6 +70,14 @@ const REASONS = [
   'key_used',
   'request_void',
   'not_open',
+  // the refusals of #1830 beyond the first draft of the route
+  'key_not_allowlisted',
+  'target_untrusted',
+  'trust_unavailable',
+  'facts_missing',
+  'request_ordered',
+  'frozen',
+  'duplicate',
 ];
 
 /** The release action once per workgroup that links the pull request (module comment). */
