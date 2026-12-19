@@ -98,6 +98,8 @@
   "preferences.loading": "Reading your choices …",
   "preferences.unread": "Your choices could not be read: they are shown once the hub answers.",
   "preferences.saved": "Saved",
+  "preferences.on": "On",
+  "preferences.off": "Off",
   "preferences.pending": "Saving …",
   "preference.assigned": "A task was assigned to me",
   "preference.status": "The status of a task I watch changed",

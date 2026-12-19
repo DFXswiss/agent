@@ -98,6 +98,8 @@
   "preferences.loading": "Deine Auswahl wird gelesen …",
   "preferences.unread": "Deine Auswahl konnte nicht gelesen werden: sie erscheint, sobald der Hub antwortet.",
   "preferences.saved": "Gespeichert",
+  "preferences.on": "Ein",
+  "preferences.off": "Aus",
   "preferences.pending": "Wird gespeichert …",
   "preference.assigned": "Mir wurde ein Task zugewiesen",
   "preference.status": "Der Status eines Tasks, den ich beobachte, hat sich geändert",

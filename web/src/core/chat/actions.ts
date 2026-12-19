@@ -111,6 +111,17 @@ export async function sendPrompt(
   text: string,
   attachments: readonly AttachmentRef[] = [],
 ): Promise<string> {
+  return (await sendPromptEvent(context, task, text, attachments)).session;
+}
+
+/** `sendPrompt`, answering also the ID of the stored prompt event: the writing client names whom the prompt mentions
+ *  to the hub by it (ADR-906 section 9, `core/work/watchers.ts` `postMentions`). */
+export async function sendPromptEvent(
+  context: TasksContext,
+  task: TaskRow,
+  text: string,
+  attachments: readonly AttachmentRef[] = [],
+): Promise<{ readonly session: string; readonly eventId: string | null }> {
   const kept = context.store.getState().chat.kept[task.task_id];
   const objects = attachments.map((ref) => ref.object);
   const same = kept !== undefined && kept.text === text && kept.attachments.join() === objects.join();
@@ -119,7 +130,8 @@ export async function sendPrompt(
   try {
     const session = await sendFollowUp(context, task, event);
     keepPrompt(context.store, task.task_id, null);
-    return session;
+    const header = isRecord(event) && isRecord(event.header) ? event.header : null;
+    return { session, eventId: header !== null && typeof header.id === 'string' ? header.id : null };
   } catch (error) {
     if (!RETRYABLE.has(sendErrorCode(error))) keepPrompt(context.store, task.task_id, null);
     throw error;
