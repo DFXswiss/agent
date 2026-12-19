@@ -1,8 +1,8 @@
 # ADR-1776: Placed test runs - the hub places a test run's VM by itself, and the workspace streams in flight
 
-Status: Accepted (2026-12-19); the implementation of rule E-92 (KONZEPT, pull request #1774) (ADR-1774, pull request #1774) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1 and V4 to V8 stay open (section 9).
+Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1 and V4 to V8 stay open (section 9).
 
-- [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
+- [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
 - Summary: The hub places every `test.run` on the least loaded eligible device of the task's workgroup, the session's own device judged like every other, and reassigns only that run when its device refuses or goes silent before the start; the session never moves.
   The order, the exported workspace and the result travel sealed end to end between the two devices through a paired WebSocket at the hub that holds one record in flight and keeps nothing; the run starts exactly once per operation, by the hub's authorization.
