@@ -99,8 +99,9 @@ PROMPT_SECONDS = 300
 """The maximum time a prompt waits undelivered for an idle or suspended main session (module docstring)."""
 HOLDING_REASONS = ("credit_exhausted", "budget_exceeded")
 """Reasons for which a waiting session holds its prompts on purpose (credit, budget; 12-billing.md). A model-quota wait
-(ADR-081) holds by its `wait_until` alone, never by its reason `model_quota_exhausted`, which outlives the wait (module
-docstring)."""
+(ADR-081) holds by its `wait_until`, by its waiting access order (`HOLDS_SQL`) or, credit first, while its
+organization's credit is used up (`_due`), never by its reason `model_quota_exhausted` alone, which outlives the wait
+(module docstring)."""
 RECONCILE_HINT = "reconcile"
 STALLED = recovery.STALLED
 SINCE_SQL = (

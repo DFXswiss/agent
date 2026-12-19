@@ -167,8 +167,10 @@ What existed (and is reused, not duplicated):
   person waits for the answer).
   A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
   credit or budget stop – is left alone.
-  A model-quota wait holds only while its `wait_until` is set (addendum of 2026-12-19): the reason
-  `model_quota_exhausted` stays on a session that is still `suspended` after the hub lifted the wait (an urgency hold
+  A model-quota wait holds only while it holds (addendum of 2026-12-19): while `wait_until` is set or the session's
+  current access order still waits (`hub.session_access.wait`; an order without an access keeps its wait in no
+  `wait_until`), and, credit first, while its organization's credit is used up. The reason `model_quota_exhausted`
+  alone holds nothing: it stays on a session that is still `suspended` after the hub lifted the wait (an urgency hold
   released, quota back), and read as a hold it kept the prompts of such sessions `waiting` for good (tasks #1718 and
   #2216).
 - **No "working" without a running agent** (addendum of the same night, measured on the device: at 21:40 CET the
