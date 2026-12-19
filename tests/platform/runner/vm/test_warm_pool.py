@@ -256,6 +256,33 @@ def test_the_applied_state_is_recorded_for_the_status_commands(harness: Harness)
     assert found == ["unknown", "off", "on"]
 
 
+def test_a_failed_record_is_written_by_the_next_pass(harness: Harness) -> None:
+    """A write of the applied state that fails (the store restarts) counts as no change seen: the next refill records
+    it, so the status commands never keep a stale state."""
+    harness.warm = False
+    harness.add_golden()
+
+    class Restarting:
+        def connection(self) -> Any:
+            raise psycopg.OperationalError("the store restarts")
+
+    async def body(manager: VmManager) -> tuple[str | None, list[str]]:
+        store = manager.env.db
+        manager.env.db = Restarting()
+        with pytest.raises(psycopg.OperationalError):
+            await manager.refill()
+        seen = manager.warm_seen
+        manager.env.db = store
+        await manager.refill()
+        async with store.connection() as conn:
+            cursor = await conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (WARM_POOL_KEY,))
+            rows = [str(row[0]) for row in await cursor.fetchall()]
+        return seen, rows
+
+    assert harness.run(body) == (None, ["off"])
+    assert warm_logs(harness) == ["off"]  # logged once, when it was recorded
+
+
 def test_the_daemon_reads_the_switch_from_its_device_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """`vm.tasks.warm_pool_of`: the newest device state of the session service; None before there is one."""
     found: list[Any] = [None]

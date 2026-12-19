@@ -1705,15 +1705,16 @@ class VmManager:
         warm = self.env.warm_pool()
         state = "on" if warm is True else "off" if warm is False else "unknown"
         if state != self.warm_seen:
-            self.warm_seen = state
-            self.env.log("vm.warm_pool", {"state": state})
-            # what `pool status` and `status` report, which run without the device state (one row, at a change only)
+            # what `pool status` and `status` report, which run without the device state (one row, at a change only);
+            # the change counts as seen only once it is recorded, so a failed write is retried by the next pass
             async with self.env.db.connection() as conn:
                 await conn.execute(
                     "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
                     " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
                     (WARM_POOL_KEY, state),
                 )
+            self.warm_seen = state
+            self.env.log("vm.warm_pool", {"state": state})
         golden = await records.ready_golden(self.env.db)
         await self.pool.purge(golden)
         if self.env.pool_size() == 0:
