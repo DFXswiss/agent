@@ -5,8 +5,8 @@ A release counts only with signatures of keys that the receiving device itself a
 an operator bound by hand: a key a person registered on the platform, or a target a member created through the API,
 never authorizes a release by itself.
 
-**The files.** The directory `AGENT_HUB_RELEASE_TRUST_DIR` (`HubConfig.release_trust_dir`) on the hub's host
-agent-core holds three files, each a copy an operator made by hand of the public data of the device of
+**The files.** The directory `AGENT_HUB_RELEASE_TRUST_DIR` (`HubConfig.release_trust_dir`) on the hub's
+production host holds three files, each a copy an operator made by hand of the public data of the device of
 `agent-core/agent-hub`:
 
 - `allowed_signers`: the gate's own `allowed_signers` of that target, unchanged (OpenSSH format);

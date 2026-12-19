@@ -52,7 +52,7 @@ def test_the_example_of_the_adr_parses_with_its_request_id() -> None:
     [
         ("repository DFXswiss/agent", "repository dfxswiss/agent"),
         ("environment prd", "environment stg"),
-        ("target agent-core/agent-hub", "target agent-core/other"),
+        ("target agent-core/agent-hub", "target other/agent-hub"),
         ("branch main", "branch develop"),
         ("head-branch staging", "head-branch develop"),
         ("artifact source", "artifact image"),
