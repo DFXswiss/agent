@@ -264,8 +264,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   agent_runner.subagents.rules:child_limits, agent_runner.subagents.rules:harness_line, agent_runner.sessions.lifetime:limits
 - kind: threshold, fallback, local-state
 - decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime; no runtime for the main session the hub marks `orchestrator_kept`, the hosted orchestrator, ADR-320 section 4), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
-- inputs: constants of the installed code, locally stored profile events, the verified log, the credential cache.
-- hub knows today: nothing of the limits; the hub sends only the subagent limits.
+- inputs: constants of the installed code, locally stored profile events, the verified log, the credential cache, the hub's mark `orchestrator_kept` in the device state, the guest changes of the session's VM.
+- hub knows today: nothing of the limits beyond its mark `orchestrator_kept`, which takes the runtime from the main session of the hosted orchestrator; the hub sends only the subagent limits.
 - two devices differ: two releases give sessions different memory and runtime limits; a session started on a device without the cached `github` record is told "not connected" while another device says "connected".
 - verdict: moves
 - why: session limits are a platform setting the hub should send with the start; the context text should be composed where the data is (ADR-538 moves the GitHub line and personal rules to the central executor).
@@ -480,7 +480,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   agent_runner.terminal.attached:touched, agent_runner.config:Config.session_idle_seconds, agent_runner.sessions.lifetime:marked_ids
 - kind: schedule, threshold, local-state
 - decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, the main session the hub marks `orchestrator_kept` also before its pairing, an attached terminal, an older guest).
-- inputs: idle times and attach counts kept in the daemon's memory, the device setting, local delivery rows.
+- inputs: idle times and attach counts kept in the daemon's memory, the device setting, local delivery rows, the hub's mark `orchestrator_kept` in the device state.
 - hub knows today: the outcome (`suspended`); the hub has no idle setting of its own (no match for it in `src/agent_hub`).
 - two devices differ: devices with different settings free memory at different times, so their capacity and the hub's placement differ; after a daemon restart every idle time starts again.
 - verdict: moves
