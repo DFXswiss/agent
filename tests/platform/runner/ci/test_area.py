@@ -1992,6 +1992,25 @@ def test_a_central_build_runs_from_the_head_file_and_leaves_the_image_for_the_up
     assert f"task_id={FIXED_TASK}" in log
 
 
+def test_a_central_build_runs_the_command_of_the_orders_context_and_dockerfile(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-865 section 7: the device passes the order's build context directory and Dockerfile path to the platform's
+    command unchanged; an order whose paths leave the head starts no VM and fails `error`."""
+    script = build_command(SHA, context="deploy/server", dockerfile="images/Dockerfile")
+    world.scripts[script] = (b"", "exited", 0)
+    world.built = BUILT
+    order = central_order(context="deploy/server", dockerfile="images/Dockerfile")
+    built, _log, _metered = _central(world, spool, order, monkeypatch)
+    assert built.outcome == "built"
+    assert world.started[-1]["command"] == script
+    started = len(world.started)
+    unsafe = central_order(context="deploy/../..")
+    with pytest.raises(ValueError, match="context"):
+        _central(world, spool, unsafe, monkeypatch)
+    assert len(world.started) == started  # nothing ran
+
+
 def test_a_central_build_vm_belongs_to_the_fixed_task_and_its_session(
     world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -13,7 +13,9 @@ and what happened, without a database, so every rule of the section is one funct
 - `start` - a waiting build goes to the executor's step `judge` once an executor serves it and no build of another
   rule of the same image runs on the same head (two rules whose branches stand on one commit build it once: the second
   waits and is judged once the first ended).
-- `on_step` - the executor reported a step: `judge` ends `unchanged` or `retagged`, or goes on to `fetch`; `fetch`
+- `on_step` - the executor reported a step: `judge` ends `unchanged` (with the executor's reason `paths_unchanged`
+  when the rule's path filter leaves the head unbuilt, ADR-865 amendment of 2026-12-18) or `retagged`, or goes on to
+  `fetch`; `fetch`
   goes on to `placing`; `publish` takes the image archive (`received`, then `publish`) and ends `published` or
   `failed`. `head_moved` ends any step `superseded`; `unreachable` (a GitHub or registry call that did not answer)
   keeps the step with that reason and orders nothing new; `error` ends it with the executor's reason.
@@ -184,7 +186,10 @@ def on_step(build: Build, step: str, outcome: str, reason: str | None = None) ->
     if step == "publish" and outcome == "failed":
         return ended(build, FAILED, reason)
     found = NEXT.get((step, outcome))
-    return None if found is None else replace(build, state=found, reason=None)
+    if found is None:
+        return None
+    # `unchanged` keeps the executor's reason: `paths_unchanged` when the rule's path filter left the head unbuilt
+    return replace(build, state=found, reason=reason if found == UNCHANGED else None)
 
 
 def retry(build: Build) -> Build | None:

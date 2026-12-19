@@ -82,6 +82,19 @@ SELECT {UUID7.format("'fixed-session-' || i")}, %(task)s, %(task)s, %(task)s, %(
 FROM generate_series(1, %(sessions)s) i
 """
 STORED = os.environ.get("E87_SEAMS") == "stored"
+OPTIONS = (
+    {
+        "context": "deploy/server",
+        "dockerfile": "Dockerfile",
+        "version_file": "build.conf",
+        "version_key": "IMAGE",
+        "paths": ["deploy/server"],
+    }
+    if os.environ.get("E87_OPTIONS") == "1"
+    else {}
+)
+"""With `E87_OPTIONS=1` every seeded rule names the optional fields of ADR-865 section 7, so the device's orders carry
+`context` and `dockerfile`."""
 VERSIONS = 10
 CHANNELS = 1000
 SEED_RULES = """
@@ -162,6 +175,7 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
         "cpus": 4,
         "timeout_seconds": 3600,
         "max_bytes": 8 * 1024**3,
+        **OPTIONS,
     }
     items: list[dict[str, Any]] = [
         {
@@ -183,7 +197,7 @@ def _figures(name: str, seconds: list[float]) -> None:
     ordered = sorted(seconds)
     p99 = ordered[max(0, round(0.99 * len(ordered)) - 1)] * 1000
     print(
-        f"GET {PATH} {name} base={BASE} stored={STORED}: rules={0 if BASE else RULES}"
+        f"GET {PATH} {name} base={BASE} stored={STORED} options={bool(OPTIONS)}: rules={0 if BASE else RULES}"
         f" rows={0 if BASE else RULES * BUILDS * ROWS}"
         f" audit={AUDIT_ROWS} runs={len(ordered)} p50_ms={statistics.median(ordered) * 1000:.2f} p99_ms={p99:.2f}"
         f" max_ms={ordered[-1] * 1000:.2f}"

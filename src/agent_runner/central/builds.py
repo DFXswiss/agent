@@ -20,6 +20,26 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   with the size and SHA-256 the device reported, the push of the blobs and the commit tag, and the channel tag only
   when it may move; then `published`, or `head_moved` when only the commit tag was written. A refused archive is
   `failed` with the check's reason.
+- **The optional fields of a rule** (ADR-865 amendment of 2026-12-18; a rule without them is published exactly as
+  above, and its **judge** reads only the labels of the commit tag's image in addition, see the build inputs):
+  - The build inputs: the device builds from the context directory and Dockerfile path of the hub's order, which
+    nobody signs, and writes both into image labels (`agent_runner.ci.build.inputs`). **publish** refuses an image whose
+    labels are not those of the signed rule (`failed` with `archive_inputs`), and **judge** builds again when the image
+    of the commit tag carries other ones than the rule (`build`), so neither the hub nor an older rule version decides
+    which Dockerfile of the head is published under the rule's tags. A rule without a context or Dockerfile path
+    expects no such label, as every image built before.
+  - `paths`: before the registry's state, **judge** compares the commit the channel tag names (its revision label,
+    `Registry.revision`) with the head; when the head is ahead of it and GitHub's complete list of the changed files
+    names no file at or below one of the rule's paths, and the image the channel tag names carries the rule's build
+    inputs, the head is not built: `unchanged` with the reason
+    `paths_unchanged`, and the channel tag stays where it is. Without such a commit, with another comparison or a list
+    GitHub may have cut (`Reads.changed` None), the head is judged as without the filter.
+  - `version_file` and `version_key`: **judge** and **publish** read the file at the head (in the rule's `context`,
+    `Reads.file`, at most `VERSION_BYTES`) and take its version tag (`buildrule.version_tag`); a file or key that
+    gives none is `error` with `version_invalid`, and a version tag that is the channel tag of another rule in force
+    of the same image is `error` with `version_taken`. The version tag is written wherever the channel tag names the
+    head - after the channel tag of a publish or a retag, and by **judge** when the channel tag already names the head
+    but the version tag does not (`retagged`) - so it moves only with the channel tag, forward along the branch.
 - **The channel tag moves only forward** (`may_move`): right before it is written the branch is read again and must
   still contain the built head (GitHub's comparison of the current head with it is `identical` or `behind`), and the
   commit the channel tag names now (the label `org.opencontainers.image.revision` of its image,
@@ -45,6 +65,8 @@ from typing import Any, Protocol
 
 from agent_runner.central import handover
 from agent_runner.ci import publish
+from agent_runner.ci.build import CONTEXT_LABEL, DOCKERFILE_LABEL, inputs
+from agent_runner.crypto.centralsecrets import buildrule
 
 FEATURE = "central.builds"
 HEAD_BYTES = 512 * 1024 * 1024
@@ -55,6 +77,29 @@ RULE_STALE = "rule_stale"
 15-prerequisites.md, whose check reads constants of this form only)."""
 RULE_INVALID = "rule_invalid"
 """The refusal of an order whose rule the platform root did not sign (module docstring, **The rule**)."""
+VERSION_INVALID = "version_invalid"
+"""The refusal of a rule whose version file or key at the head gives no version tag (module docstring)."""
+VERSION_TAKEN = "version_taken"
+"""The refusal of a version tag that is the channel tag of another rule in force of the same image."""
+PATHS_UNCHANGED = "paths_unchanged"
+"""The reason of `unchanged` when the rule's path filter leaves the head unbuilt (module docstring)."""
+VERSION_BYTES = 64 * 1024
+"""The largest version file a rule names."""
+ARCHIVE_INPUTS = "archive_inputs"
+"""The reason of `failed` for an image whose build-input labels are not those of the signed rule (module docstring)."""
+INPUT_LABELS = (CONTEXT_LABEL, DOCKERFILE_LABEL)
+
+
+def _inputs(labels: Mapping[str, str]) -> dict[str, str]:
+    """The build-input labels of an image (`agent_runner.ci.build.inputs`), the others left out."""
+    return {key: labels[key] for key in INPUT_LABELS if key in labels}
+
+
+def _wanted(rule: Mapping[str, Any]) -> dict[str, str]:
+    """The build-input labels an image of `rule` carries: none for a rule without a context or Dockerfile path."""
+    return inputs(rule.get("context"), rule.get("dockerfile"))
+
+
 WAITING = "waiting"
 """No outcome yet: the image archive is not complete; nothing is reported."""
 CONTAINED = frozenset({"identical", "behind"})
@@ -85,6 +130,14 @@ class Reads(Protocol):
     async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
         """The head's tarball into `target`, at most `limit` bytes; the bytes written."""
 
+    async def changed(self, repo: str, base: str, head: str) -> tuple[str, list[str]] | None:
+        """GitHub's comparison status of `base...head` with every file it names as changed (renamed files with their
+        former path too); None when one of them is no commit of the repository or the list may be cut."""
+
+    async def file(self, repo: str, sha: str, path: str, limit: int) -> bytes | None:
+        """The content of the regular file `path` at `sha`; None when it is missing, no regular file or above `limit`
+        bytes."""
+
 
 class Registry(Protocol):
     """The registry calls of a rule (`publish.Publisher` with the rule's `registry_token` record)."""
@@ -98,6 +151,8 @@ class Registry(Protocol):
     ) -> None: ...
 
     def revision(self, image: str, tag: str) -> str | None: ...
+
+    def labels(self, image: str, tag: str) -> dict[str, str] | None: ...
 
 
 def _no_refusal(*args: Any) -> str | None:
@@ -190,6 +245,15 @@ class Rules:
             raise Refused(reason)
         return verified
 
+    def channel_tags(self, image: str, label: str) -> set[str]:
+        """The channel tags of the other rules in force of `image` in the newest listing: no version tag may be one of
+        them (module docstring, `version_taken`)."""
+        return {
+            str(held["rule"]["tag"])
+            for name, held in self.seen.items()
+            if name != label and name in self.listed and not held["removed"] and held["rule"]["image"] == image
+        }
+
 
 @dataclass
 class Spool:
@@ -234,10 +298,10 @@ class Steps:
             rule = verified["rule"]
             step = order["step"]
             if step == "judge":
-                return await self._judge(rule, order)
+                return await self._judge(rule, order, str(verified["label"]))
             if step == "fetch":
                 return await self._fetch(rule, order)
-            return await self._publish(rule, order)
+            return await self._publish(rule, order, str(verified["label"]))
         except Refused as refused:
             if refused.code == HEAD_MOVED:
                 return HEAD_MOVED, None
@@ -269,18 +333,68 @@ class Steps:
             return True  # the built head contains it
         return await reads.compare(repo, current, tagged) not in CONTAINED  # no commit of the branch
 
-    async def _judge(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
+    async def version(self, rule: Mapping[str, Any], head: str, label: str) -> str | None:
+        """The rule's version tag at `head`, None for a rule without `version_file` (module docstring, **The optional
+        fields of a rule**); `Refused` with `version_invalid` or `version_taken`."""
+        if "version_file" not in rule:
+            return None
+        context, name = rule.get("context"), str(rule["version_file"])
+        path = f"{context}/{name}" if context is not None else name
+        data = await self.reads(rule).file(str(rule["repo"]), head, path, VERSION_BYTES)
+        try:
+            found = None if data is None else buildrule.version_tag(data.decode("utf-8"), str(rule["version_key"]))
+        except UnicodeDecodeError:
+            found = None
+        if found is None:
+            raise Refused(VERSION_INVALID)
+        if found in self.rules.channel_tags(str(rule["image"]), label):
+            raise Refused(VERSION_TAKEN)
+        return found
+
+    async def untouched(self, rule: Mapping[str, Any], head: str) -> bool:
+        """The rule's path filter leaves `head` unbuilt (module docstring, **The optional fields of a rule**)."""
+        if "paths" not in rule:
+            return False
+        image, tag = str(rule["image"]), str(rule["tag"])
+        tagged = await asyncio.to_thread(self.registry(rule).revision, image, tag)
+        if tagged is None or tagged == head:
+            return False
+        found = await self.reads(rule).changed(str(rule["repo"]), tagged, head)
+        if found is None or found[0] != "ahead":
+            return False
+        paths = [str(path) for path in rule["paths"]]
+        if any(file == path or file.startswith(path + "/") for file in found[1] for path in paths):
+            return False
+        # the image the channel tag names must be one of this rule's build inputs, else the head is built
+        built = await asyncio.to_thread(self.registry(rule).labels, image, tag)
+        return _inputs(built or {}) == _wanted(rule)
+
+    async def _judge(  # noqa: PLR0911 - one return per outcome
+        self, rule: Mapping[str, Any], order: Mapping[str, Any], label: str
+    ) -> tuple[str, str | None]:
         head = str(order["head"])
         await self._current(rule, head)
+        version = await self.version(rule, head, label)
+        if await self.untouched(rule, head):
+            return "unchanged", PATHS_UNCHANGED
         registry, image, tag = self.registry(rule), str(rule["image"]), str(rule["tag"])
         state = await asyncio.to_thread(registry.state, image, head, tag)
+        if state != publish.BUILD:
+            built = await asyncio.to_thread(registry.labels, image, head)
+            if _inputs(built or {}) != _wanted(rule):
+                return "build", None  # the image of the commit was built from another context or Dockerfile
         if state == publish.UNCHANGED:
-            return "unchanged", None
+            if version is None or await asyncio.to_thread(registry.state, image, head, version) == publish.UNCHANGED:
+                return "unchanged", None
+            await asyncio.to_thread(registry.retag, image, head, version)  # the channel tag names the head already
+            return "retagged", None
         if state == publish.BUILD:
             return "build", None
         if not await self.may_move(rule, head):
             return HEAD_MOVED, None
         await asyncio.to_thread(registry.retag, image, head, tag)
+        if version is not None:
+            await asyncio.to_thread(registry.retag, image, head, version)
         return "retagged", None
 
     async def _fetch(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
@@ -294,7 +408,7 @@ class Steps:
             raise
         return "fetched", None
 
-    async def _publish(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
+    async def _publish(self, rule: Mapping[str, Any], order: Mapping[str, Any], label: str) -> tuple[str, str | None]:
         archive = self.spool.image(str(order["build_id"]))
         if not archive.is_file():
             if order["state"] == "upload":
@@ -308,10 +422,15 @@ class Steps:
             )
         except publish.ArchiveRefused as refused:
             return "failed", refused.reason
+        if _inputs(checked.labels) != _wanted(rule):
+            return "failed", ARCHIVE_INPUTS  # built from another context or Dockerfile than the signed rule names
         head, image, tag = str(order["head"]), str(rule["image"]), str(rule["tag"])
+        version = await self.version(rule, head, label)  # before any push: a refused version pushes nothing
         moves = await self.may_move(rule, head)
         registry = self.registry(rule)
         await asyncio.to_thread(lambda: registry.publish(image, archive, checked, head, tag, channel=moves))
+        if moves and version is not None:
+            await asyncio.to_thread(registry.retag, image, head, version)  # after the channel tag, with it
         return ("published", None) if moves else (HEAD_MOVED, None)
 
 

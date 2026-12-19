@@ -114,13 +114,23 @@ class Blob:
 
 @dataclass(frozen=True)
 class Image:
-    """The checked image of an archive: its manifest as written, the manifest's media type and digest, and the blobs
-    it names (the configuration first)."""
+    """The checked image of an archive: its manifest as written, the manifest's media type and digest, the blobs it
+    names (the configuration first) and the text labels of its configuration (`_labels`)."""
 
     manifest: bytes
     media_type: str
     digest: str
     blobs: tuple[Blob, ...]
+    labels: Mapping[str, str] = field(default_factory=dict)
+
+
+def _labels(config: object) -> dict[str, str]:
+    """The labels of an image configuration whose name and value are text; empty without any."""
+    found = config.get("config") if isinstance(config, dict) else None
+    labels = found.get("Labels") if isinstance(found, dict) else None
+    if not isinstance(labels, dict):
+        return {}
+    return {key: value for key, value in labels.items() if isinstance(key, str) and isinstance(value, str)}
 
 
 # -- the checks of the archive -------------------------------------------------------------------------------------
@@ -263,7 +273,7 @@ def check_archive(path: Path, *, size: int, sha256: str) -> Image:
             raise ArchiveRefused("archive_platform")
     except (OSError, tarfile.TarError, EOFError):
         raise ArchiveRefused("archive_unreadable") from None
-    return Image(raw, media, digest, tuple(Blob(found, length) for _, found, length in named))
+    return Image(raw, media, digest, tuple(Blob(found, length) for _, found, length in named), _labels(config))
 
 
 def blob_content(path: Path, wanted: set[str]) -> Iterator[tuple[str, Iterator[bytes]]]:
@@ -462,6 +472,13 @@ class Publisher:
         """The commit the image of `tag` names in its label `org.opencontainers.image.revision`
         (`agent_runner.ci.build.REVISION_LABEL`): the manifest of the tag and its configuration blob are read; None
         when the tag, a single manifest, its configuration or the label is missing (ADR-538 section 4c point 2)."""
+        found = self.labels(image, tag)
+        commit = None if found is None else found.get(REVISION_LABEL)
+        return commit if commit is not None and SHA.fullmatch(commit) else None
+
+    def labels(self, image: str, tag: str) -> dict[str, str] | None:
+        """The text labels of the image of `tag` (`_labels`): the manifest of the tag and its configuration blob are
+        read; None when the tag, a single manifest or its configuration is missing."""
         with self._client() as client:
             url = self._url(image, f"manifests/{tag}")
             answer = self._send(client, "state", image, "GET", url, headers={"accept": ACCEPT})
@@ -480,10 +497,10 @@ class Publisher:
             if config.status_code != 200:
                 raise PublishError("state", _status_reason(config.status_code))
             try:
-                found = json.loads(config.content)["config"]["Labels"][REVISION_LABEL]
-            except (ValueError, KeyError, TypeError):
+                found = json.loads(config.content)
+            except ValueError:
                 return None
-        return found if isinstance(found, str) and SHA.fullmatch(found) else None
+        return _labels(found)
 
     def publish(self, image: str, archive: Path, checked: Image, sha: str, tag: str, *, channel: bool = True) -> None:
         """Push `checked` of `archive` under the commit tag `sha`, confirm it, then move `tag` (module docstring);

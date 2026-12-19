@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.build import BUILDKIT_IMAGE, IMAGE_PATH, command
+from agent_runner.ci.build import BUILDKIT_IMAGE, CONTEXT_LABEL, DOCKERFILE_LABEL, IMAGE_PATH, command, inputs
 from agent_runner.ci.repos import BUILD_KEYS, REGISTRY_KEY, ConfigError, parse
 
 from .kit import SHA, config_data
@@ -34,6 +34,66 @@ def test_the_command_is_the_platforms_and_builds_an_oci_archive_of_the_head() ->
     for bad in ("A" * 40, "a" * 39, "a" * 64, f"{SHA};rm -rf /"):
         with pytest.raises(ValueError, match="sha"):
             command(bad)
+
+
+def test_without_a_context_or_dockerfile_the_command_is_exactly_the_one_of_today() -> None:
+    """ADR-865 section 7: a rule without the optional fields builds exactly as before - the same text, byte for byte,
+    whether the device passes nothing or passes None for both."""
+    assert command(SHA, context=None, dockerfile=None) == command(SHA)
+    assert command(SHA).splitlines()[-1].endswith(f"--output type=oci,dest={IMAGE_PATH} .")
+    assert " --file Dockerfile " in command(SHA)
+
+
+@pytest.mark.parametrize(
+    ("context", "dockerfile", "file", "root"),
+    [
+        ("deploy/server", None, "deploy/server/Dockerfile", "deploy/server"),
+        ("deploy/server", "images/Dockerfile.arm", "deploy/server/images/Dockerfile.arm", "deploy/server"),
+        (None, "docker/Dockerfile", "./docker/Dockerfile", "."),
+        (".github", None, ".github/Dockerfile", ".github"),  # a segment may start with a dot, but is not `.` or `..`
+    ],
+)
+def test_the_command_builds_the_rules_context_and_dockerfile(
+    context: str | None, dockerfile: str | None, file: str, root: str
+) -> None:
+    last = command(SHA, context=context, dockerfile=dockerfile).splitlines()[-1]
+    named = f" --label {CONTEXT_LABEL}={root} --label {DOCKERFILE_LABEL}={dockerfile or 'Dockerfile'}"
+    assert last == (
+        f"docker buildx build --platform linux/arm64 --file {file} --build-arg GIT_COMMIT={SHA}"
+        f" --label org.opencontainers.image.revision={SHA}{named} --provenance=false"
+        f" --output type=oci,dest={IMAGE_PATH} -- {root}"  # `--`: the context is never read as an option
+    )
+    assert inputs(context, dockerfile) == {CONTEXT_LABEL: root, DOCKERFILE_LABEL: dockerfile or "Dockerfile"}
+    assert inputs(None, None) == {}
+
+
+@pytest.mark.parametrize(
+    ("context", "dockerfile", "field"),
+    [
+        ("/srv/server", None, "context"),
+        ("..", None, "context"),
+        ("deploy/../..", None, "context"),
+        ("deploy/./server", None, "context"),
+        ("deploy//server", None, "context"),
+        ("deploy/server/", None, "context"),
+        ("deploy/$(id)", None, "context"),
+        ("deploy server", None, "context"),
+        ("deploy\\server", None, "context"),
+        ("", None, "context"),
+        ("-", None, "context"),  # standard input to buildx
+        ("--push", None, "context"),  # an option to buildx
+        ("deploy/-x", None, "context"),
+        (None, "-f", "dockerfile"),
+        (None, "../Dockerfile", "dockerfile"),
+        (None, "/etc/passwd", "dockerfile"),
+        ("deploy", "a/../../b", "dockerfile"),
+    ],
+)
+def test_the_command_refuses_a_path_that_leaves_the_head(
+    context: str | None, dockerfile: str | None, field: str
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        command(SHA, context=context, dockerfile=dockerfile)
 
 
 def test_the_buildkit_image_is_pinned_by_digest_in_versions_json_and_the_work_image_has_buildx() -> None:

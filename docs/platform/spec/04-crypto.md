@@ -1463,7 +1463,8 @@ A build rule of the image builds of branch heads, signed by the platform root an
   `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, which belongs to one ID for good (a removed rule comes back under its own ID); `version` from 1; `created_at` a time of §1.
   `removed` is a boolean: true for the version that ends the rule (`--remove`, ADR-538 §4c point 1), whose `rule` is then null.
   For every other version `removed` is false and `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
-  Anything else is `header_invalid`.
+  A `rule` may also name the optional fields `context`, `dockerfile`, `version_file` with `version_key`, and `paths` (ADR-865 section 7); a rule without them is as before.
+  Fields of the item out of form are `header_invalid`; a `rule` with another field, without a field of the list above or with a field out of form (also a path of an optional field that `buildrule.path_fits` refuses) is refused `build_rule_invalid` (**Content**).
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.
   The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor verifies the signature of every rule it is ordered to build for (ADR-538 §4c point 1).

@@ -2201,6 +2201,30 @@
                                 "type": "integer",
                                 "minimum": 1048576,
                                 "maximum": 68719476736
+                              },
+                              "context": {
+                                "type": "string",
+                                "maxLength": 255
+                              },
+                              "dockerfile": {
+                                "type": "string",
+                                "maxLength": 255
+                              },
+                              "version_file": {
+                                "type": "string",
+                                "maxLength": 255
+                              },
+                              "version_key": {
+                                "type": "string",
+                                "maxLength": 64
+                              },
+                              "paths": {
+                                "type": "array",
+                                "maxItems": 32,
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 255
+                                }
                               }
                             },
                             "required": [
@@ -2397,6 +2421,30 @@
                             "type": "integer",
                             "minimum": 1048576,
                             "maximum": 68719476736
+                          },
+                          "context": {
+                            "type": "string",
+                            "maxLength": 255
+                          },
+                          "dockerfile": {
+                            "type": "string",
+                            "maxLength": 255
+                          },
+                          "version_file": {
+                            "type": "string",
+                            "maxLength": 255
+                          },
+                          "version_key": {
+                            "type": "string",
+                            "maxLength": 64
+                          },
+                          "paths": {
+                            "type": "array",
+                            "maxItems": 32,
+                            "items": {
+                              "type": "string",
+                              "maxLength": 255
+                            }
                           }
                         },
                         "required": [
@@ -2518,6 +2566,16 @@
                   "building",
                   "upload"
                 ]
+              },
+              "context": {
+                "type": "string",
+                "maxLength": 255,
+                "description": "ADR-865 amendment of 2026-12-18: the rule's build context directory in the head, only when the rule names one (absent: the head's root)"
+              },
+              "dockerfile": {
+                "type": "string",
+                "maxLength": 255,
+                "description": "ADR-865 amendment of 2026-12-18: the rule's Dockerfile path in the context, only when the rule names one (absent: Dockerfile)"
               }
             },
             "required": [

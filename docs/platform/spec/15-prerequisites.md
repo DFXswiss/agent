@@ -1060,6 +1060,18 @@ packages that add them.
   - Why it is needed: the record changed meanwhile
   - Handling: the step the platform starts (E-05): the client reads the newest version and writes again
   - Started by: client
+- Code: `version_invalid`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `input`
+  - Why it is needed: the build rule names a version file and key (ADR-865 section 7), but the file at the head is missing, is no regular file, or does not name exactly one value of the key that is a tag the build may write, so the central executor pushes nothing rather than an image without its version tag
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; the repository fixes the file in a new head, which is built, or the operator signs the rule again with another key (`agent-hub platform build-rule`)
+  - Started by: hub
+- Code: `version_taken`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `input`
+  - Why it is needed: the version tag the file at the head names is the channel tag of another build rule in force of the same image (ADR-865 section 7), so writing it would move that rule's channel
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; the repository changes the version in a new head, which is built
+  - Started by: hub
 - Code: `vm_start_failed`
   - Where: session failure
   - Class: `technical`

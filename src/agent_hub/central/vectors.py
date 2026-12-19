@@ -11,7 +11,8 @@ item of each kind of central secret of the image builds - `registry_token` and `
 real key, which a vector must not hold) - with the same fixed keys.
 
 The section `build-rule` (`contracts/vectors/build-rule.json`, 04-crypto.md section 4.15i) signs one build rule and its
-removal with the same root key (`agent_hub.central.buildrule`), and lists the rules the operator's command, the hub and
+removal with the same root key (`agent_hub.central.buildrule`), and a rule with the optional fields (ADR-865
+amendment of 2026-12-18), and lists the rules the operator's command, the hub and
 the central executor refuse with their codes (`buildrule.rule_refusal`, `buildrule.conflict`).
 """
 
@@ -81,6 +82,14 @@ RULE = {
     "max_bytes": MAX_BYTES_DEFAULT,
 }
 """The build rule of the vectors (placeholders only)."""
+OPTIONS = {
+    "context": "deploy/server",
+    "dockerfile": "Dockerfile",
+    "version_file": "build.conf",
+    "version_key": "IMAGE",
+    "paths": ["deploy/server"],
+}
+"""The optional fields of a build rule (ADR-865 amendment of 2026-12-18) in the vectors."""
 KEY_PLACEHOLDER = "-----BEGIN TEST PLACEHOLDER-----\nTk9UQUtFWQ==\n-----END TEST PLACEHOLDER-----"
 """A text of the PEM form that is no key: a vector never holds a private key, and its label names none."""
 
@@ -139,6 +148,13 @@ def build_rules() -> dict[str, Any]:
         "version": 1,
     }
     removed = {**fields, "created_at": "2026-12-16T11:00:00.000Z", "removed": True, "rule": None, "version": 2}
+    placed = {
+        **fields,
+        "created_at": "2026-12-18T10:00:00.000Z",
+        "id": "01a27e33-0000-7000-8000-0000000000c4",
+        "label": "example-server-beta",
+        "rule": {**RULE, **OPTIONS, "image": "example-org/example-server"},
+    }
     other = {**RULE, "branch": "staging", "tag": "stg"}
     return {
         "description": (
@@ -146,8 +162,13 @@ def build_rules() -> dict[str, Any]:
             "and the rules the operator's command, the hub and the central executor refuse"
         ),
         "root_public": b64u_encode(root.public_key().public_bytes_raw()),
-        "items": [sign(root, fields), sign(root, removed)],
+        "items": [sign(root, fields), sign(root, removed), sign(root, placed)],
         "refused_rules": [
+            {"rule": {**RULE, "context": "/srv/server"}, "code": RULE_INVALID},
+            {"rule": {**RULE, "context": "deploy/../.."}, "code": RULE_INVALID},
+            {"rule": {**RULE, "dockerfile": "../Dockerfile"}, "code": RULE_INVALID},
+            {"rule": {**RULE, "version_file": "build.conf"}, "code": RULE_INVALID},
+            {"rule": {**RULE, "paths": []}, "code": RULE_INVALID},
             {"rule": {**RULE, "branch": "main"}, "code": BRANCH_PRODUCTION},
             {"rule": {**RULE, "branch": "refs/heads/develop"}, "code": BRANCH_PRODUCTION},
             {"rule": {**RULE, "branch": "HEAD"}, "code": BRANCH_PRODUCTION},
