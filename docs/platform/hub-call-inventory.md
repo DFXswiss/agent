@@ -26,9 +26,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1745 from the route table on `develop` d5b9c6cc), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 111 rows - 76 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 112 rows - 77 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
-- Not measured: 321 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 320 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Since #1733: `GET /v1/platform/ui-health` holds, since #1734 as [M53](#m53) (#1733 had put it into M50 with `POST /v1/telemetry/ui`, the violation [V35](#v35) since #1734, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2).
@@ -46,7 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk.
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
-- Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too, the route without it stays not measured.
+- Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too and is since #1745 the violation [V49](#v49) (statements over 100 ms before #1709, which repairs it); the route without the filter is not measured.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -594,7 +594,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - A cancel over the bound waited for a stall of the runner disk's flush of that one commit (its `COMMIT` in the service's log); for the new merge order the work VM shows that the flush of its one commit is its only wait, and the CI log does not name it (above).
 - Measured by #1729 on one 4-core work VM with PostgreSQL 16 (`pg_walinspect`): the cancel 18 to 19 statements and 2,816 B of WAL (median), the revoke 20 to 21 statements and 2,344 B; slowest, p99 and median 9.4 / 7.1 / 4.5 ms and 6.1 / 6.0 / 4.1 ms.
 - #1729 removes the durable commit of their repetitions that change nothing ([M49](#m49)); the commit of a change stays, so these figures stay as they are.
-- Call, since #1741: `POST /v1/workgroups/{wg}/merge-orders/{order}/end`, until then held in M36 (its record below), at the volume of [M34](#m34).
+- #1741 changes `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (in this entry since #1738, at the volume of [M34](#m34)) as follows.
 - Its repetition, the end of an ended order, took the order `FOR UPDATE` before it found nothing to change, a durable commit of a row lock alone; #1741 answers it from a read, as #1729 does for the cancel and the revoke.
 - On a work VM whose disk delays each write by 60 ms (dm-delay under the WAL of PostgreSQL 16, 30 requests each) that repetition took 125.1 to 274.1 ms (median 141.6 ms) on develop 23f7b0cd and 1.6 to 2.9 ms (median 1.7 ms) with #1741, which writes only the replay nonce; on the plain disk 1.9 to 3.8 ms and 1.5 to 3.8 ms.
 - The end of an open order keeps its one durable commit (the order's update with its row in `hub.row_history` and the audit row, 2,488 B of WAL) and runs one statement more with #1741, the read before the lock: 21 statements instead of 20, 50 requests slowest 2.4 ms and median 2.2 ms (develop 23f7b0cd: 2.6 and 2.1 ms), on the plain disk of the same VM.
@@ -1275,6 +1275,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Until #1745 this entry was M53 (held), an ID #1734 had given to [M53](#m53) first; a request of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19).
 - Repair: none yet; a run of CI that measures the call within the bound decides.
 
+### V49
+
+- Call: `GET /v1/orgs/{org}/audit` with the filter `target`, alone and with `action`, `wg` or a cursor, as an admin and as a member; [M52](#m52) measured it beside the routes of the merge managers and carries every figure named here.
+- Cells over 100 ms, on work VMs, all on the code before #1709: Review 2 of #1687 197 to 206 ms (`?target=<org>&action=org.merge_freeze`, 1,000,000 rows of one target among 9,000,000).
+  - #1709's base statement at its production volume (11,800,000 audit rows): up to 2,053.7 ms (a member's organization target), first pages with the leaf or the group about 530 to 550 ms, behind a deep cursor up to 657.7 ms.
+  - The same at the committed default of 2,000,000 audit rows: up to 357.8 ms; an earlier head of #1709 97 to 257 ms (Review 2 of #1709).
+- Cause: the read walked every row of the target through `audit_org_target`; an earlier window of #1709 walked `audit_pkey` backwards over another organization's newest rows.
+- Repair: #1709, a window of at most 2,000 of the target's newest rows over `audit_org_target_newest` and `audit_org_target_action_newest`: every statement at most 5.6 ms and every call at most 7.1 ms on a work VM, 0 of 4,600 calls over 100 ms.
+- The repair is measured on work VMs only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19); the route without the filter `target` is not measured.
+- Measured: 2026-12-18 by #1687 and #1709 at the hub on work VMs, in `tests/platform/hub/merging/test_merge_managers_timing.py` (details in [M52](#m52)); the entry is V49 since #1745.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1472,6 +1483,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M52
 
 - Calls: the three routes of the merge managers and `GET /v1/orgs/{org}/audit` with the filter `target` (ADR-1660, owner decision of 2026-12-18), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 1,600 over 100 ms.
+- The read of the audit is since #1745 the violation [V49](#v49) by its figures over 100 ms below (before #1709); this entry holds for the three routes of the merge managers.
 - `GET /v1/orgs/{org}/merge-managers` (98 live and the newest 100 of 1,000 ended managers, `cut`): admin 14.3 / 12.4 / 4.0, member 5.6 / 5.3 / 3.9.
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
@@ -2046,7 +2058,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention/summary` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/audit` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/audit` | browser | plain | violation [V49](#v49) |
 | GET | `/v1/orgs/{org}/audit/verify` | browser | plain | violation [V41](#v41) |
 | GET | `/v1/orgs/{org}/billing` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/boards/{board}` | browser | plain | not measured |
