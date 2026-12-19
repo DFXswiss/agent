@@ -22,12 +22,14 @@ table, its `DROP` in this or another session -, and a changed catalog row is a r
 the comparison by table finds it. PostgreSQL counts only while `track_counts` is on (the default; a superuser's
 setting): with it off nothing is noted, the comparison is not true and every commit waits as before.
 
-A sequence's `nextval` or `setval` stores no row, but its new state reaches the disk with the commit's flush; so the
-note also holds the state of every sequence the role may read (`pg_sequence_last_value`), and a changed one - by this
-transaction or by another session in between - makes the commit wait. A sequence the role may advance but not read
-(`UPDATE` without `SELECT` or `USAGE`) would go unseen: while one exists, nothing is noted and every commit waits. The
-one other change without a row, a transactional `pg_logical_emit_message`, is not seen; the hub emits none, and a
-transaction that does must not be noted.
+A sequence's `nextval` stores no row, but its new state reaches the disk with the commit's flush; so the note also
+holds the value of every sequence the role may read (`pg_sequence_last_value`), and each `nextval` - of this
+transaction or of another session in between - changes it and makes the commit wait. A `setval` may leave that value
+as it was (`setval(s, n, false)` on a sequence never called reads null before and after), so the role must not be able
+to call it: while the role holds `UPDATE` on any sequence (what `setval` needs, and what lets a role advance a sequence
+it cannot read), nothing is noted and every commit waits. The hub's writer holds `USAGE` alone on its sequences; an
+owner or a superuser holds `UPDATE` on them and is never noted. The one other change without a row, a transactional
+`pg_logical_emit_message`, is not seen; the hub emits none, and a transaction that does must not be noted.
 
 Every transaction that stored a row or changed a sequence commits and waits for the flush exactly as before. A row lock
 or an advisory lock is no row, and a lock ends with the commit whether it reached the disk or not; a crash of the
@@ -57,30 +59,27 @@ _READABLE = (
 )
 """The row of `pg_class c` is a sequence the role may read (`CASE`: the privilege is asked of sequences alone, whatever
 order the planner evaluates the conditions in)."""
-_UNSEEN = (
-    "CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE')"
-    " AND NOT pg_catalog.has_sequence_privilege(c.oid, 'SELECT,USAGE') ELSE false END"
-)
-"""The row of `pg_class c` is a sequence the role may advance but not read."""
+_UNSEEN = "CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(c.oid, 'UPDATE') ELSE false END"
+"""The row of `pg_class c` is a sequence the role may `setval` (module docstring)."""
 _SEQUENCES = (
     "SELECT COALESCE(pg_catalog.jsonb_object_agg(s.oid::text, s.state), '{}'::jsonb) FROM (SELECT c.oid,"
     f" CASE WHEN {_READABLE} THEN pg_catalog.pg_sequence_last_value(c.oid) END AS state, {_READABLE} AS readable"
     " FROM pg_catalog.pg_class c) s WHERE s.readable"
 )
-"""The state of every sequence the role may read, per sequence (its OID as key; null before its first value): a
-sequence's `nextval` or `setval` is no row, but its new state is made durable by the commit (module docstring)."""
+"""The value of every sequence the role may read, per sequence (its OID as key; null before its first value): a
+sequence's `nextval` is no row, but its new state is made durable by the commit (module docstring)."""
 _COUNTED = f"SELECT pg_catalog.jsonb_build_object('rows', ({_ROWS}), 'sequences', ({_SEQUENCES}))"
 """What the transaction's backend stored so far, compared at the end (module docstring)."""
 _COUNTING = (
     "pg_catalog.current_setting('track_counts')::boolean"
     f" AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE {_UNSEEN})"
 )
-"""PostgreSQL counts rows, and the role reads every sequence it may advance (module docstring)."""
+"""PostgreSQL counts rows, and the role may `setval` no sequence (module docstring)."""
 NOTE = "agent_hub.rows_before"
 """The setting of the transaction that keeps the counts of `count_from_here` (`set_config` with `is_local`: it ends
 with the transaction)."""
 _MARK = f"SELECT pg_catalog.set_config('{NOTE}', CASE WHEN {_COUNTING} THEN ({_COUNTED})::text ELSE '' END, true)"
-"""The counts and the sequences' states, or an empty note while PostgreSQL counts nothing or a sequence is unseen."""
+"""The counts and the sequences' values, or an empty note while PostgreSQL counts nothing or the role may `setval`."""
 _SETTLE = (
     "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
     f" WHERE {_COUNTING} AND ({_COUNTED}) = NULLIF(pg_catalog.current_setting('{NOTE}', true), '')::jsonb"

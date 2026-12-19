@@ -57,46 +57,63 @@ def test_without_the_note_of_its_own_transaction_the_commit_waits(writer: psycop
     assert committed_with(writer, note=False) == "on"  # the note of the transaction before ended with it
 
 
-def test_counts_that_vanish_with_a_dropped_table_are_a_change(migrated_db: HubDatabase) -> None:
-    """A table whose uncounted rows of an earlier transaction disappear from the counters with its `DROP` is no equal
-    count: compared table by table, the vanished count and the catalog's changed rows make the commit wait, whatever
-    the sum of all counts (Review 1 of #1737: 18 rows of a dropped table against 5 new rows and the catalog's)."""
+def test_counts_that_vanish_with_a_dropped_table_are_a_change(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """A table whose uncounted rows of an earlier transaction disappear from the counters with its `DROP` - by another
+    session between the note and the settle - is no equal count: compared table by table, the vanished count makes the
+    commit wait, whatever the sum of all counts (Review 1 of #1737: 18 rows of a dropped table against 5 new rows). A
+    `TRUNCATE` changes the catalog's rows and waits as well."""
+    role = migrated_db.writer_role
     with migrated_db.admin() as admin:
         admin.execute("CREATE TABLE hub.counted_once (n int)")
         admin.execute("CREATE TABLE hub.counted_twice (n int)")
-        admin.execute("INSERT INTO hub.counted_once SELECT generate_series(1, 18)")
-        assert committed_with(admin) == "off"  # the 18 rows stay in the connection's counters, noted as they are
-        dropped = (
-            ("INSERT INTO hub.counted_twice SELECT generate_series(1, 5)", ()),
-            ("DROP TABLE hub.counted_once", ()),
-        )
-        assert committed_with(admin, *dropped) == "on"
-        assert committed_with(admin, ("TRUNCATE hub.counted_twice", ())) == "on"
+        admin.execute(f"GRANT INSERT, TRUNCATE ON hub.counted_once, hub.counted_twice TO {role}")
+        writer.execute("INSERT INTO hub.counted_once SELECT generate_series(1, 18)")
+        assert committed_with(writer) == "off"  # the 18 rows stay in the connection's counters, noted as they are
+        with writer.transaction():
+            stored.count_from_here(writer)
+            writer.execute("INSERT INTO hub.counted_twice SELECT generate_series(1, 5)")
+            admin.execute("DROP TABLE hub.counted_once")  # another session, between the note and the settle
+            stored.no_flush_unless_stored(writer)
+            found = writer.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
+        assert found == ("on",)
+        assert committed_with(writer, ("TRUNCATE hub.counted_twice", ())) == "on"
 
 
 def test_a_changed_sequence_is_a_change(migrated_db: HubDatabase, writer: psycopg.Connection[Any]) -> None:
-    """`nextval` and `setval` store no row, but the commit makes the sequence's new state durable, so it waits; a
-    sequence the role may advance but not read leaves nothing noted, so every commit waits (Review 2 of #1737)."""
+    """`nextval` stores no row, but the commit makes the sequence's new value durable, so it waits; a role that may
+    `setval` a sequence - `setval(s, n, false)` may leave the value it reads as it was - is never noted (Review 2 of
+    #1737), and neither is a superuser or an owner, who hold `UPDATE` on every sequence."""
+    role = migrated_db.writer_role
     with migrated_db.admin() as admin:
+        assert committed_with(admin) == "on"  # a superuser may `setval` every sequence
         admin.execute("CREATE SEQUENCE hub.counted_sequence")
-        assert committed_with(admin) == "off"
-        assert committed_with(admin, ("SELECT pg_catalog.nextval('hub.counted_sequence')", ())) == "on"
-        assert committed_with(admin, ("SELECT pg_catalog.setval('hub.counted_sequence', 5000)", ())) == "on"
-        assert committed_with(admin) == "off"
-        admin.execute(f"GRANT UPDATE ON SEQUENCE hub.counted_sequence TO {migrated_db.writer_role}")
-        assert committed_with(writer) == "on"  # the writer may advance it but cannot read it
-        assert committed_with(writer, ("SELECT pg_catalog.nextval('hub.counted_sequence')", ())) == "on"
-        admin.execute(f"GRANT SELECT ON SEQUENCE hub.counted_sequence TO {migrated_db.writer_role}")
+        admin.execute("CREATE SEQUENCE hub.never_called")
+        admin.execute(f"GRANT USAGE ON SEQUENCE hub.counted_sequence, hub.never_called TO {role}")
         assert committed_with(writer) == "off"
         assert committed_with(writer, ("SELECT pg_catalog.nextval('hub.counted_sequence')", ())) == "on"
+        assert committed_with(writer, ("SELECT pg_catalog.nextval('hub.never_called')", ())) == "on"  # its first value
+        assert committed_with(writer) == "off"
+        admin.execute("CREATE SEQUENCE hub.set_sequence")
+        admin.execute(f"GRANT UPDATE ON SEQUENCE hub.set_sequence TO {role}")
+        assert committed_with(writer) == "on"  # the writer may `setval` it: nothing is noted
+        setval = ("SELECT pg_catalog.setval('hub.set_sequence', 7000, false)", ())  # never called: reads null after it
+        assert committed_with(writer, setval) == "on"
+        admin.execute(f"REVOKE UPDATE ON SEQUENCE hub.set_sequence FROM {role}")
+        assert committed_with(writer) == "off"
 
 
-def test_while_postgresql_counts_nothing_every_commit_waits(migrated_db: HubDatabase) -> None:
-    """`track_counts` off (a superuser's setting): no row is counted, so nothing is noted and a transaction that stores
-    a row commits and waits as every commit (Review 1 of #1737)."""
+def test_while_postgresql_counts_nothing_every_commit_waits(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """`track_counts` off (a superuser's setting, here for the writer's new connections): no row is counted, so nothing
+    is noted and a transaction that stores a row commits and waits as every commit (Review 1 of #1737)."""
+    role, name = migrated_db.writer_role, migrated_db.name
+    assert committed_with(writer) == "off"
     with migrated_db.admin() as admin:
-        admin.execute("SET track_counts = off")
-        assert committed_with(admin) == "on"
-        assert committed_with(admin, (INSERT, (FIRST,))) == "on"
-        admin.execute("SET track_counts = on")
-        assert committed_with(admin) == "off"
+        admin.execute(f"ALTER ROLE {role} IN DATABASE {name} SET track_counts = off")
+        with migrated_db.connect(role, autocommit=True) as uncounted:
+            assert committed_with(uncounted) == "on"
+            assert committed_with(uncounted, (INSERT, (FIRST,))) == "on"
+        admin.execute(f"ALTER ROLE {role} IN DATABASE {name} RESET track_counts")
