@@ -342,7 +342,6 @@ The review does not change files.
 - **A moved target branch is never a reason to wait.**
   `develop` moves all the time.
   A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished.
-  Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it.
   "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
 - **Migrations** (`.agent/migrations.json` names the series; [ADR-386](docs/platform/adr/386-migration-numbers-of-parallel-pull-requests.md), [ADR-504](docs/platform/adr/504-migration-ids-instead-of-numbers.md)).
   A migration on `develop` is never edited, renamed or removed; a change is a new migration.
