@@ -53,6 +53,7 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.db import stored
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -734,11 +735,14 @@ async def close_task(context: Context, principal: CurrentPrincipal, task: str, b
 
 
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`)."""
+    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`).
+    The transaction's first statement notes the count of the rows it stores (`stored.count_from_here`), so a report that
+    stores none commits without waiting for the disk (`completion.report`)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     now, effects = context.clock(), Effects()
     with context.pool.connection() as connection, connection.transaction():
+        stored.count_from_here(connection)
         view = device_view(connection, device, context.config.platform_root_key)
         body = completion.report(
             connection, view, device, items, now=now, effects=effects, root_key=context.config.platform_root_key

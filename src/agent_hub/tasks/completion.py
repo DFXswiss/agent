@@ -103,6 +103,12 @@ re-reads); `core_repos` (only when there are some) lists the core repositories o
 and of the found items, whose pull requests the device names with `pull`; each answer names the whole list, also for a
 page of a report without an item of an organization. The device asks again for a task that stays open: the evaluation
 repeats at no cost of GitHub.
+
+**A report that stores nothing** (ADR-1191 section 4, violation V9 of `docs/platform/hub-call-inventory.md`): such a
+repetition still locks its tasks and their attention rows, as every report does, so it decides exactly as one that
+stores; but its commit waits for no flush of the write-ahead log when the transaction inserted, updated and deleted no
+row (`agent_hub.db.stored`, `report`). On GitHub's runners a stall of that flush - the locks were the only thing it
+wrote - put one repeated report at 417.4 ms.
 """
 
 from __future__ import annotations
@@ -123,6 +129,7 @@ from agent_hub.central import store as central
 from agent_hub.contexts.store import SessionRow, mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import stored
 from agent_hub.device.access import DeviceView
 from agent_hub.github.identities import is_member
 from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
@@ -646,9 +653,14 @@ def report(
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions). The statements go out in pipeline mode:
     a statement whose answer the request does not read (a kept row, an audit row, a notice) costs no wait of its own
-    (ADR-1191: a page of `MAX_ITEMS` items within 100 ms)."""
+    (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). Its commit waits for no flush when the transaction stored no
+    row since its caller noted the count with `stored.count_from_here` as the transaction's first statement (module
+    docstring, "A report that stores nothing"; the route does it before it reads the device's view); without that note
+    the commit waits as every commit."""
     with connection.pipeline():
-        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key)
+        answer = _report(connection, view, device, items, now=now, effects=effects, root_key=root_key)
+        stored.no_flush_unless_stored(connection)
+        return answer
 
 
 def _report(

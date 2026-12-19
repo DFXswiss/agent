@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import context
+from agent_hub.db import stored
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -205,6 +206,34 @@ def test_a_central_executor_reports_for_sessions_on_platform_devices(
     assert not found(_Serves(wg), root=None)  # a caller that does not judge central certificates
     assert found(_Serves(wg))
     assert task_row(checkpoints, task)["state"] == "working"
+
+
+def test_a_report_that_stores_nothing_commits_without_waiting_for_the_disk(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 4 (violation V9): the report's `synchronous_commit` at its commit - on for a report that stored
+    an outcome, its audit row or a close, off for the same report again, which locks its task and stores nothing
+    (`completion.report`, `agent_hub.db.stored`)."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    seen: list[str] = []
+    settle = stored.no_flush_unless_stored
+
+    def watched(connection: Any) -> None:
+        settle(connection)
+        found = connection.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
+        seen.append(found[0])
+
+    monkeypatch.setattr(stored, "no_flush_unless_stored", watched)
+    waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert report(checkpoints, item(session)) == waiting  # the outcome and its audit row are stored
+    assert report(checkpoints, item(session)) == waiting  # the same again: nothing stored
+    assert len(audit_rows(desk, "pr.outcome")) == 1
+    idle(checkpoints, task, session)
+    assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "completed")]})
+    assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
+    assert seen == ["on", "off", "on", "off"]
 
 
 def test_an_open_outcome_on_an_open_link_changes_nothing(checkpoints: Checkpoints) -> None:

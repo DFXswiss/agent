@@ -1,0 +1,56 @@
+"""A transaction that stores no row commits without waiting for the disk (agent_hub.db.stored, ADR-1191 section 4)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+
+from agent_hub.db import stored
+
+FIRST, SECOND = "0190f0f0-0000-7000-8000-000000000001", "0190f0f0-0000-7000-8000-000000000002"
+INSERT = "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', now())"
+
+
+def committed_with(writer: psycopg.Connection[Any], *statements: tuple[str, tuple[Any, ...]], note: bool = True) -> str:
+    """`synchronous_commit` at the commit of a transaction that runs the statements between the note and the settle."""
+    with writer.transaction():
+        if note:
+            stored.count_from_here(writer)
+        for statement, params in statements:
+            writer.execute(statement, params)
+        stored.no_flush_unless_stored(writer)
+        found = writer.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
+    assert found is not None
+    return str(found[0])
+
+
+def test_only_a_transaction_that_stores_no_row_waits_for_no_flush(writer: psycopg.Connection[Any]) -> None:
+    assert committed_with(writer) == "off"
+    assert committed_with(writer, (INSERT, (FIRST,))) == "on"
+    # rows the connection stored in the transaction before are no rows of this one (the counters hold them until the
+    # backend reports them)
+    assert committed_with(writer) == "off"
+    # a row lock is no stored row; an update and a delete are
+    lock = ("SELECT id FROM hub.principal WHERE id = %s FOR UPDATE", (FIRST,))
+    assert committed_with(writer, lock) == "off"
+    assert committed_with(writer, lock, ("UPDATE hub.principal SET kind = kind WHERE id = %s", (FIRST,))) == "on"
+    assert committed_with(writer, (INSERT, (SECOND,))) == "on"
+    assert committed_with(writer, ("DELETE FROM hub.principal WHERE id = %s", (SECOND,))) == "on"
+    # a row stored in a savepoint that was rolled back counts as well: the commit waits
+    with writer.transaction():
+        stored.count_from_here(writer)
+        try:
+            with writer.transaction():
+                writer.execute(INSERT, (FIRST,))  # the key exists: refused, its subtransaction rolled back
+        except psycopg.errors.UniqueViolation:
+            pass
+        stored.no_flush_unless_stored(writer)
+        found = writer.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
+    assert found == ("on",)
+
+
+def test_without_the_note_of_its_own_transaction_the_commit_waits(writer: psycopg.Connection[Any]) -> None:
+    assert committed_with(writer, note=False) == "on"  # never noted on this connection
+    assert committed_with(writer) == "off"
+    assert committed_with(writer, note=False) == "on"  # the note of the transaction before ended with it

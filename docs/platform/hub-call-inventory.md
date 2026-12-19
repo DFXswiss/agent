@@ -327,9 +327,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The wall time of the same pages (median 53.3 and 53.4 ms before, 49.8 and 51.1 ms after; slowest page 65.3 and 61.9 ms before, 54.6 and 54.8 ms after) moves inside the spread of that machine.
 - Measured as ADR-1191 section 2 says (the timer around the hub app's whole ASGI stack, `tests/platform/hub/autofix/test_autofix_timing.py` `Timer`), four pages per case on the same VM: slowest page of 50 tasks 54.0 and 62.8 ms with and without `reviews` before, 52.3 and 57.5 ms after.
 - #1631 deviates from ADR-1191 section 6: it is a partial gain and does not show the bound on the release runners; the API, the page size and the product behaviour stay as they are, and the remaining gain belongs to #1633 or a later change.
+- Platform-runner run 50440132617 (develop 23f7b0cd, job 155634379104): a repeated report of the same page took 417.4 ms (1 of 30, the others 22.2 to 38.1 ms) in `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms`.
+- The same job: a watched page of 50 tasks took 107.1 ms in `test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms`; in run 50440398002 on the head 5da633d3 of #1633 the part with both tests passed.
+- A repeated report stores no row, but it locks its 25 tasks and their attention rows: 50 row locks in the write-ahead log, one transaction ID and a commit that waited for the log's flush, the only one of the request (the replay nonce commits without that wait, `agent_hub.http.nonces`; measured with `pg_walinspect` on develop 23f7b0cd, 4-core work VM).
+- On a disk that delays each write by 60 ms (dm-delay under the WAL of PostgreSQL 16, `fdatasync` about 120 ms) the 30 repeated reports took 132.8 to 304.5 ms (median 165.4 and 164.1 ms in two runs) on develop 23f7b0cd: every one waited for that flush.
+- #1737 commits a report that stored no row without that wait (`agent_hub.db.stored`, its two statements 0.18 ms median each); on the same delayed disk the repeated reports took 5.7 to 38.3 ms after the first one (median 6.2 to 8.8 ms in four runs).
+- The first repeated report took 140.9 to 280.6 ms there: it writes the pipeline's audit row `request.write` of the first unchanged write of its key in 300 s (`agent_hub.http.writelog`), a stored row whose commit still waits.
+- On the plain disk of the same VM, three runs each: first reports 19.2 to 25.2 ms before and 20.5 to 25.7 ms after, repeated 5.6 to 10.6 ms before and 6.4 to 12.4 ms after.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
-- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner.
+- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner; #1737 takes the flush wait out of a repeated report that stores nothing, which no CI run has measured yet.
 
 ### V10
 
