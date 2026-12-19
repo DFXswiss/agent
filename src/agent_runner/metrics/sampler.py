@@ -37,7 +37,7 @@ from typing import Any
 from agent_runner import admission, procmem, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, cpu, device, memory, outbox, textfile, vm, vmdisk, workvm
+from agent_runner.metrics import counters, cpu, device, guestdisk, memory, outbox, textfile, vm, vmdisk, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
@@ -70,6 +70,21 @@ def queue_report(context: Any) -> dict[str, Any] | None:
     admission (the hub then shows the queue as not available)."""
     found = admission.existing(context)
     return None if found is None else found.report()
+
+
+def session_vm_disk(probed: bool, guest: GuestMetrics | None) -> guestdisk.Reading:
+    """The guest disk of a workgroup VM (#1865) from its `GET /v1/metrics`: the root file system's total and used bytes
+    as the guest reports them (`statvfs`); what the workload can still write and the free inodes are not in that answer
+    yet, so they stay null - never derived. `not_running` for a VM that is not probed, `failed` when its guest did not
+    answer."""
+    if not probed:
+        return guestdisk.Reading(guestdisk.NOT_RUNNING)
+    if guest is None:
+        return guestdisk.Reading(guestdisk.FAILED)
+    total, used = guest.vm["disk_total_bytes"], guest.vm["disk_used_bytes"]
+    return guestdisk.Reading(
+        guestdisk.OK, guestdisk.GuestDisk(guestdisk.FileSystem("", total, used, None, None, None), None)
+    )
 
 
 class Sampler:
@@ -157,6 +172,8 @@ class Sampler:
             disk=self.disk.judge(
                 row.id, row.wg_id, guest.vm if guest is not None else None, self.context.config.vm_disk_free_min_mib
             ),
+            guest_disk=session_vm_disk(row.state in PROBED_STATES, guest),
+            disk_host_probe=guestdisk.HOST_NOT_RUNNING if host is None else host.disk_host_probe,
         )
 
     def _workvm_cpu(self, entries: tuple[workvm.WorkvmEntry, ...]) -> tuple[workvm.WorkvmEntry, ...]:

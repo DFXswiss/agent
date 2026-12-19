@@ -888,6 +888,18 @@ class MetricSample(Strict):
     cpu_psi_some_total_usec: Count | None = None
     load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
     cpu_probe: Literal["ok", "unavailable"] | None = None
+    # DISK-SERIES (#1865): optional (an older runner sends none), the status of each disk read and the guest's file
+    # systems of a VM or work VM (`agent_runner.metrics.guestdisk`)
+    disk_host_probe: Literal["ok", "no_permission", "not_running", "failed"] | None = None
+    disk_guest_probe: Literal["ok", "not_running", "timeout", "failed", "no_channel"] | None = None
+    guest_root_total_bytes: Count | None = None
+    guest_root_used_bytes: Count | None = None
+    guest_root_avail_bytes: Count | None = None
+    guest_root_inodes_free: Count | None = None
+    guest_task_total_bytes: Count | None = None
+    guest_task_used_bytes: Count | None = None
+    guest_task_avail_bytes: Count | None = None
+    guest_task_inodes_free: Count | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
 
@@ -898,6 +910,38 @@ class MetricSample(Strict):
         which a `real` column refuses (the whole `metrics` item would be refused) or keeps as a subnormal whose
         average underflows in the rollup; rounded it is 0.0."""
         return None if value is None else round(value, REAL_DECIMALS)
+
+    @model_validator(mode="after")
+    def _guest_disk(self) -> MetricSample:
+        """The guest's file systems (DISK-SERIES): only on a VM or work VM sample, only with the guest read `ok`, the
+        root's total and used together, used and available at most the total; the task volume only on a work VM."""
+        root = (self.guest_root_total_bytes, self.guest_root_used_bytes)
+        task = (self.guest_task_total_bytes, self.guest_task_used_bytes)
+        rest = (self.guest_root_avail_bytes, self.guest_root_inodes_free, self.guest_task_avail_bytes)
+        figures = [*root, *task, *rest, self.guest_task_inodes_free]
+        if any(value is not None for value in figures):
+            if self.entity_kind not in ("vm", "workvm") or self.disk_guest_probe != "ok":
+                raise ValueError("the guest's disk comes only with a VM or work VM sample whose guest read is ok")
+            if None in root:
+                raise ValueError("the guest's root file system comes with its total and used bytes")
+            task_given = any(
+                value is not None for value in (*task, self.guest_task_avail_bytes, self.guest_task_inodes_free)
+            )
+            if task_given and (self.entity_kind != "workvm" or None in task):
+                raise ValueError("a task volume comes only with a work VM sample, with its total and used bytes")
+        elif self.disk_guest_probe == "ok":
+            raise ValueError("a guest read that is ok carries the guest's root file system")
+        if self.disk_guest_probe is not None and self.entity_kind not in ("vm", "workvm"):
+            raise ValueError("only a VM or work VM sample has a guest read")
+        for total, part in (
+            (self.guest_root_total_bytes, self.guest_root_used_bytes),
+            (self.guest_root_total_bytes, self.guest_root_avail_bytes),
+            (self.guest_task_total_bytes, self.guest_task_used_bytes),
+            (self.guest_task_total_bytes, self.guest_task_avail_bytes),
+        ):
+            if total is not None and part is not None and part > total:
+                raise ValueError("a file system's used or available bytes are at most its total")
+        return self
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:

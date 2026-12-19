@@ -153,7 +153,22 @@ MEMORY_COLUMNS = (
 """Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration `0072_sample_vm_values`): in
 `latest` only when the runner reported them (a device or session sample, an older runner or a VM whose guest did not
 answer has none)."""
-LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+DISK_COLUMNS = (
+    "disk_host_probe",
+    "disk_guest_probe",
+    "guest_root_total_bytes",
+    "guest_root_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_total_bytes",
+    "guest_task_used_bytes",
+    "guest_task_avail_bytes",
+    "guest_task_inodes_free",
+)
+"""The disk reads of a sample and the guest's file systems (DISK-SERIES, #1865, migration
+`20261219200000_disk_series`): in `latest` only when the runner reported a read status (an older runner sends none;
+its sample is a gap, never a zero)."""
+LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS, *DISK_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
 
@@ -259,7 +274,8 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`, with the
     network rates since `previous` (`net_rates`), the shares of memory and disk in use (`share`: `mem_share`,
     `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
-    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set)."""
+    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set), the disk
+    columns only when it has a read status (`DISK_COLUMNS`)."""
     found: dict[str, Any] = {"ts": format_time(ts)}
     named = dict(zip(LATEST_COLUMNS, values, strict=True))
     if named["cpus"] is not None:
@@ -277,6 +293,10 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     found["disk_share"] = share(named["disk_used_bytes"], named["disk_limit_bytes"])
     # null without the memory inside the VM (its columns are null then)
     found["guest_mem_available_share"] = share(named["guest_mem_available_bytes"], named["guest_mem_total_bytes"])
+    # DISK-SERIES (#1865): the disk reads and the guest's file systems only when the runner reported a read status;
+    # a null figure beside a status other than `ok` is the gap with its reason
+    if named["disk_host_probe"] is not None or named["disk_guest_probe"] is not None:
+        found.update({name: named[name] for name in DISK_COLUMNS})
     found["stale_at"] = stale_at(ts)
     return found
 

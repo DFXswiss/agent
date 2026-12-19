@@ -938,6 +938,129 @@
           "maxItems": 3,
           "description": "each alarm at most once (the hub refuses a repeated one)"
         },
+        "disk_host_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "no_permission",
+                "not_running",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = not read, the VM lies in an isolated slot account's home; not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
+        },
+        "disk_guest_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "not_running",
+                "timeout",
+                "failed",
+                "no_channel"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok, else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+        },
+        "guest_root_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (vm, workvm; with disk_guest_probe ok): the size of the guest's root file system"
+        },
+        "guest_root_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes (total less free blocks)"
+        },
+        "guest_root_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes a process without root's reserve can still write there (f_bavail); null where the source does not report it"
+        },
+        "guest_root_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes; null where the source does not report it"
+        },
+        "guest_task_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (workvm only): the size of the task volume (/workspace) when it is a file system of its own; never the root counted again"
+        },
+        "guest_task_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes"
+        },
+        "guest_task_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes the workload can still write there (f_bavail)"
+        },
+        "guest_task_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes"
+        },
         "vm_queue": {
           "$ref": "#/$defs/vm_queue",
           "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"

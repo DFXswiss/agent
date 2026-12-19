@@ -1,0 +1,43 @@
+# DISK-SERIES – contract changes
+
+Owner order of 2026-12-19 (#1865): every device and every VM has its disk measured, stored and logged beside its CPU and
+RAM. `docs/platform/spec/08-monitoring.md` section 1, 02-data-model.md section 2.8.
+Storage: hub migration `20261219200000_disk_series.sql` (the disk columns of `metric_sample`, the disk rollups and the
+same columns in the removal archives; additive).
+
+Why: no work VM sample since 2 December carried `disk_used_bytes` (2,037,845 samples of 44,935 work VMs). The runner read
+a work VM's disk only from the host (the allocated blocks of its disk file), which lies in its slot account's home of
+mode 0700, so the read failed every time and the sample said nothing, not even why. The isolation stays; the guest is
+asked instead (`agent_runner.metrics.guestdisk`).
+
+## Metric samples: the disk reads and the guest's file systems (additive)
+
+`outbox/objects.json#/$defs/metric_sample` and `api/objects.json#/$defs/metric_sample` (the overview's `latest` and the
+live `metrics` frames) get optional properties:
+
+- `disk_host_probe`: the host's read of the entity's disk (`disk_used_bytes`): `ok`, `no_permission` (a VM in an
+  isolated slot account's home: never read), `not_running`, `failed`; null for a session and from an older runner.
+- `disk_guest_probe` (vm and workvm): the read of the guest's file systems over its control channel - one bounded
+  `stat -f`, no file content, no scan: `ok`, `not_running`, `timeout`, `failed`, `no_channel`.
+- `guest_root_total_bytes`, `guest_root_used_bytes`, `guest_root_avail_bytes` (what a process without root's reserve can
+  still write, `f_bavail`), `guest_root_inodes_free`: the guest's root file system.
+- `guest_task_total_bytes`, `guest_task_used_bytes`, `guest_task_avail_bytes`, `guest_task_inodes_free` (workvm only):
+  the task volume (`/workspace`) when it is a file system of its own - never the root again, never a bind mount again.
+  On the host `/var/lib/workvm-task` preallocates that volume (13-work-vm.md); the host's figures and the guest's are
+  reported apart and never added.
+
+The hub refuses a sample whose guest figures come without a VM or work VM, without `disk_guest_probe` `ok`, without the
+root's total and used bytes, with a task volume outside a work VM, or with used or available bytes above the total.
+A null figure beside a status other than `ok` is the gap with its reason; a sample without any status (an older runner)
+is a gap as well, never a zero. A workgroup VM's guest reports its root's total and used bytes today; its available
+bytes and free inodes stay null until its own `GET /v1/metrics` carries them (the guest's slice, a linked pull request).
+
+An older runner sends none of the properties; an older hub refuses a `metrics` item that carries them
+(`request_invalid`), so the hub is rolled out before the runner.
+
+## Rollups (additive)
+
+The 5-minute rollups keep the peak used bytes (`guest_root_used_bytes_max`, `guest_task_used_bytes_max`), the lowest
+available bytes and free inodes (`guest_root_avail_bytes_min`, `guest_task_avail_bytes_min`,
+`guest_root_inodes_free_min`, `guest_task_inodes_free_min`) and the coverage of the bucket: how many samples had the
+guest's disk (`disk_probed`) and how many did not (`disk_missing`). Peaks, low watermarks and gaps survive compaction.

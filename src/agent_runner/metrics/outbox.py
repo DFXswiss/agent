@@ -40,6 +40,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics import guestdisk
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
@@ -74,6 +75,8 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "state": "active",
         "free_vm_slots": None,
         "free_mem_bytes": None,
+        "disk_host_probe": None,
+        **guestdisk.NONE_FIELDS,
         **NO_CPU,
     }
     base.update(values)
@@ -152,6 +155,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             uptime_seconds=values.uptime_seconds,
             state="sync_fatal" if device.sync_fatal else "active",
             free_vm_slots=capacity.slots_free,
+            # the device's own volume (`device.values`): read or not, never a silent gap (#1865)
+            disk_host_probe=guestdisk.HOST_FAILED if values.disk_used_bytes is None else guestdisk.HOST_OK,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )
@@ -175,6 +180,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 state="broken" if vm.broken else vm.state,
                 **_cpus(vm.cpus),
                 **_memory(vm.memory),
+                disk_host_probe=vm.disk_host_probe,
+                **vm.guest_disk.fields(),
             )
         )
     for entry in snapshot.workvms:
@@ -196,6 +203,8 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 state=entry.state,
                 **_cpus(entry.cpus),
                 **_memory(entry.memory),
+                disk_host_probe=entry.disk_host_probe,
+                **entry.disk.fields(),
             )
         )
     found.extend(_session(entry, ts) for entry in sessions)

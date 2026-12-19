@@ -22,7 +22,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import identity as github_identity
 from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, loopwatch, memory, outbox, textfile, vmdisk
+from agent_runner.metrics import counters, guestdisk, loopwatch, memory, outbox, textfile, vmdisk
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
@@ -426,6 +426,9 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "free_mem_bytes": None,
         "cpus": 4,
         **outbox.NO_CPU,  # a stopped work VM is not probed: its CPU health fields are null (CPU-HEALTH)
+        # DISK-SERIES (#1865): a stopped work VM's guest cannot answer, and its host read says why it has no figure
+        "disk_host_probe": "not_running",
+        **guestdisk.Reading(guestdisk.NOT_RUNNING).fields(),
     }
     assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 
