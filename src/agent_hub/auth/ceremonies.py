@@ -238,8 +238,9 @@ def consumed(
     work runs in a savepoint after the consumption: when it raises, the savepoint is rolled back, the consumption alone
     is committed and the error leaves the block, so a failed assertion or registration still consumes its challenge
     (one attempt per challenge) and leaves nothing else behind. The row is locked with `SKIP LOCKED`: a ceremony that
-    another request is consuming at this moment is `ceremony_invalid` at once, never waited for (ADR-1191 section 7) -
-    that request commits the consumption whatever its work does.
+    another request holds at this moment is `ceremony_invalid` at once, never waited for (ADR-1191 section 7): that
+    request commits the consumption whatever its work does, unless its `check` refuses the ceremony first (then
+    nothing is consumed and the ceremony stays open for its owner).
 
     The caller's principal row is locked first (`user_lock`), before the ceremony's row and every row of the work: the
     release of an unfinished registration (`agent_hub.auth.jobs._release`) locks the principal first and then deletes
