@@ -181,17 +181,20 @@ def _full_phase(
         state.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
     figures["GET /v1/device/state (parent's device)"] = state
-    # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2)
+    # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2):
+    # releasing the task's chosen device (`device_id` null, which the writer may) re-runs it like any choice
+    waiting = ops.desk.rows(
+        "SELECT count(*) FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s", ops.desk.wg
+    )[0][0]
     chosen: list[float] = []
     browser = ops.scene.writer.browser
-    for index in range(TRIES):
+    for _ in range(TRIES):
         before = len(hub_time.seconds)
-        device = ops.device.id if index % 2 == 0 else None
-        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": device, "vm_id": None})
+        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
         assert response.status_code == 200, response.text
         chosen.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
-    figures[f"PUT /v1/tasks/{{task}}/placement ({TRIES} children waiting)"] = chosen
+    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = chosen
 
 
 @pytest.mark.timing
