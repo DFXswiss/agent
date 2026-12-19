@@ -4,7 +4,7 @@ Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amend
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another result: another number of defects, for Review 2 also another `blocks_merge`.
+- Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another result: another number of defects, for Review 2 also another `blocks_merge`, or as a Review 2 of another known model (addendum 2026-12-19).
   The hub refuses a repetition (`review_duplicate`) on the facts the runner reads at GitHub, and refuses when a fact is unknown or a registration names none (fail closed).
   The platform sets the label `ci` on a draft right before it posts a defect-free Review 1 comment there, and dispatches the gate of the light checks when it adds `ci` after the comment, so the comment is never repeated to start the light checks.
   Every refusal the hub decides names its reason in the runner's answer, `label_forbidden` the missing fact.
