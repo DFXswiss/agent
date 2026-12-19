@@ -10,16 +10,18 @@ second end of a role is refused, a role the device does not hold is refused, an 
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
+from uuid import UUID
 
 import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
-from agent_hub.runplace import store
+from agent_hub.runplace import store, stream
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operation, placed, run
+from tests.platform.hub.capacity.test_run_placement import REPORT, ROOMY, busy, operation, placed, run
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.conftest import HubHarness, SigningKey
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -169,3 +171,41 @@ def test_a_phase_that_is_not_open_and_a_lapsed_lease_are_refused(
     hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 1)
     _refused(live, _key(scene, scene.short), _path(placement, "source"))
     _refused(live, _key(scene, target), _path(placement, "target"))
+
+
+@pytest.mark.parametrize("same_device", [True, False], ids=["one-device", "two-devices"])
+def test_the_workspace_closes_with_the_start_and_the_result_closes_after_its_keep(
+    hub: HubHarness, live: LiveHub, scene: Moves, same_device: bool
+) -> None:
+    """Once the run started its workspace can no longer be sent; its result is open while it runs and for
+    `store.RESULT_KEEP` after it ended, and then refused (the target's kept copy lasts as long)."""
+    placement, target = _placement(scene, same_device=same_device)
+    client = scene.fleet.client(target)
+    client.post(REPORT, json={"placement_id": placement, "event": "accepted"})
+    client.post(REPORT, json={"placement_id": placement, "event": "started", "token": "a" * 32})
+    _refused(live, _key(scene, scene.short), _path(placement, "source"))
+    for ended in (False, True):  # while it runs, then after its end
+        if ended:
+            client.post(REPORT, json={"placement_id": placement, "event": "ended", "outcome": "passed"})
+        source = _joined(live, _key(scene, scene.short), _path(placement, "source", "result"))
+        target_end = _joined(live, _key(scene, target), _path(placement, "target", "result"))
+        _relayed(source, target_end)
+        source.close()
+        target_end.close()
+    hub.clock.advance(int(store.RESULT_KEEP.total_seconds()) + 1)
+    _refused(live, _key(scene, target), _path(placement, "target", "result"))
+
+
+def _joined(live: LiveHub, key: SigningKey, path: str) -> ClientConnection:
+    """A stream end once the hub let the ends of the stream before go (it tears a tunnel down after both left)."""
+    for _ in range(50):
+        try:
+            return _connect(live, key, path)
+        except InvalidStatus:
+            time.sleep(0.05)
+    return _connect(live, key, path)
+
+
+def test_a_tunnel_key_names_a_known_phase() -> None:
+    with pytest.raises(ValueError, match="phase_invalid"):
+        stream.pair_id(UUID(int=1), "other")

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.capacity import disk, starts
+from agent_hub.errors import HubError
 from agent_hub.runplace import store
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
@@ -351,3 +353,88 @@ def test_the_target_reads_its_orders_in_its_desired_state(scene: Moves) -> None:
     assert scene.fleet.client(target).get("/v1/device/state").json()["run_placements"] == []
     scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed') WHERE id = %s", target.id)
     assert "run_placements" not in scene.fleet.client(target).get("/v1/device/state").json()
+
+
+def _target_of(scene: Moves, answer: dict[str, Any]) -> Actor:
+    return scene.short if answer["device_id"] == scene.short.id else scene.room
+
+
+def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves) -> None:
+    """The report walks the attempt through its states and answers every other report from the state it is in: only
+    its target reports, a repeated `accepted` renews, a start needs its token, a started run ends only with `ended` and
+    its outcome, and an ended attempt answers its state to everything (the target stops)."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    other = scene.fleet.client(scene.room if _target_of(scene, answer) is scene.short else scene.short)
+    pid = answer["placement_id"]
+
+    def report(event: str, **extra: Any) -> Any:
+        return target.post(REPORT, json={"placement_id": pid, "event": event, **extra})
+
+    assert other.post(REPORT, json={"placement_id": pid, "event": "alive"}).status_code == 404
+    assert report("alive").json() == {"state": "placed", "go": False}
+    assert report("accepted").json() == {"state": "accepted", "go": False}
+    assert report("accepted").json() == {"state": "accepted", "go": False}
+    assert report("ended").status_code == 400  # no outcome, and not running
+    assert report("started").status_code == 400  # no token
+    assert report("started", token="c" * 32).json() == {"state": "running", "go": True}
+    assert report("refused", reason="late").status_code == 400  # a started run is never refused
+    assert report("ended", outcome="passed").json() == {"state": "ended", "go": False}
+    assert report("alive").json() == {"state": "ended", "go": False}
+    cancel = {"placement_id": pid, "reason": "operation_ended"}
+    assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "ended"}
+    assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
+
+
+def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(scene: Moves) -> None:
+    """Defence in depth of the one authorization per operation: should a second attempt of an operation that started
+    under another one ever exist, its start is answered `go: false` and the attempt ends `cancelled` (`duplicate`)."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "d" * 32})
+    scene.desk.execute("UPDATE hub.run_placement SET state = 'lost', ended_at = %s WHERE id = %s", scene.now(), pid)
+    second = new_id()
+    scene.desk.execute(
+        "INSERT INTO hub.run_placement SELECT (jsonb_populate_record(NULL::hub.run_placement, to_jsonb(p)"
+        " || jsonb_build_object('id', %s::text, 'state', 'accepted', 'started_at', NULL, 'start_token', NULL,"
+        " 'ended_at', NULL, 'reason', NULL, 'created_at', %s::text))).* FROM hub.run_placement p WHERE p.id = %s",
+        second,
+        (scene.now() + timedelta(seconds=1)).isoformat(),
+        pid,
+    )
+    started = {"placement_id": second, "event": "started", "token": "e" * 32}
+    assert target.post(REPORT, json=started).json() == {"state": "cancelled", "go": False}
+    assert scene.desk.rows("SELECT state, reason FROM hub.run_placement WHERE id = %s", second) == [
+        ("cancelled", "duplicate")
+    ]
+
+
+def test_the_stores_own_checks_refuse_what_no_route_sends(scene: Moves) -> None:
+    """The store checks its inputs itself (the routes' models already do): an unknown event, an unknown cancel reason;
+    and a live attempt whose lease ran out while running ends `lost` and closes its ticket (never placed again)."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = _target_of(scene, answer)
+    pid = answer["placement_id"]
+    client = scene.fleet.client(target)
+    client.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    client.post(REPORT, json={"placement_id": pid, "event": "started", "token": "f" * 32})
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        with pytest.raises(HubError, match="request_invalid"):
+            store.report(connection, UUID(target.id), attempt_id=UUID(pid), event="paused", now=scene.now())
+        with pytest.raises(HubError, match="request_invalid"):
+            store.cancel(connection, UUID(scene.short.id), attempt_id=UUID(pid), reason="bored", now=scene.now())
+        attempt = store.of_target(connection, UUID(target.id), UUID(pid))
+        later = scene.now() + store.ATTEMPT_LEASE + timedelta(seconds=1)
+        assert store.settle(connection, attempt, later) is None
+    assert attempts(scene, session) == [(answer["device_id"], "lost", store.REASON_LOST)]
+    assert scene.desk.rows(
+        "SELECT closed_at IS NOT NULL, target FROM hub.work_start WHERE seq = %s", attempt.work_start
+    ) == [(True, None)]
