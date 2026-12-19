@@ -4136,7 +4136,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die zurückgezogene Weitergabe über eine Kopie des Arbeitsverzeichnisses am Hub bleibt zurückgezogen ([E-67](#e-67)).
   Ändert die Bindung der VMs einer Session an deren Gerät ([ADR-059](adr/059-work-vm-on-request.md) Entscheid 11, [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) „required affinity“) von einer Eigenschaft zu einer Lücke.
   Gilt neben [E-90](#e-90) (vier Umgebungen) und [E-91](#e-91).
-- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V9, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
+- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V10, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4462,7 +4462,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
-  - Schließt: die Lücken V1 bis V9 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben
+    `AGENTS.md` nennt die Regel noch nicht.
+  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
