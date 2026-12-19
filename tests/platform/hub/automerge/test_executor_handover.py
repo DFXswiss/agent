@@ -210,6 +210,7 @@ def test_a_repository_outside_the_organizations_scope_keeps_the_devices_way(
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'invented-org/invented-core'"
     )
+    kept(checkpoints)  # the workgroup's defaults are kept, so only the scope sends the link the device's way
     policy.set_hand_over(True)
     [found] = decided(checkpoints, merge_item(facts()))
     assert found["attempt"] is not None
