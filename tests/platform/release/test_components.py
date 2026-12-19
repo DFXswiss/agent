@@ -257,6 +257,22 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             expect("golden", "workvm", "own_device"),
         ),
         ({"images/versions.json": '{"node": "22.2.0"}\n'}, expect("runner", "golden", "workvm", "own_device")),
+        # every pin of the work image's source tag counts for the runner, also one the golden does not read
+        *(
+            (
+                {"images/versions.json": f'{{"node": "22.1.0", "claude_code": "2.1.0", "{pin}": "changed"}}\n'},
+                expect("runner", "golden", "workvm", "own_device"),
+            )
+            for pin in (
+                "node24",
+                "node24_tarball_url",
+                "node24_tarball_sha256",
+                "postgresql",
+                "rust",
+                "rustup_init_url",
+                "rustup_init_sha256",
+            )
+        ),
         ({"images/versions.json": "[]\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"images/no-auto-updates-check.sh": "exit 0\n"}, expect("runner", "golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
