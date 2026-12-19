@@ -12,7 +12,8 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - They decide nothing: every state, reason and right is the hub's answer, shown as the hub sent it (KONZEPT E-58).
 - A control a person may not use is not shown; the hub refuses it again whatever a client shows.
 - Everything is behind the switch `merge_requests` of ADR-1660 (`features.merge_requests` of `GET /v1/config`); a hub that names no such switch is read as off.
-- A session never asks for a merge, never sets or revokes a grant and never freezes: the agent tool refuses these commands in session mode (`agent_platform.relay`), and ADR-1660 refuses the routes to a session's agent.
+- A session never asks for a merge, never sets or revokes a grant and never freezes: ADR-1660 refuses the routes to an agent acting as a session (`modes.choice.session_agent`).
+- The user's hosted orchestrator acts for its user there, like the user's local agents (ADR-1528, ADR-1750): the agent tool in session mode refuses none of these commands and leaves the decision to the hub.
 
 ## The exact target
 

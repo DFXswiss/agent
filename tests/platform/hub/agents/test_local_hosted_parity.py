@@ -1,0 +1,290 @@
+"""The parity of a user's local agents and the user's hosted orchestrator (KONZEPT E-91, ADR-1750; gap G6).
+
+For the same user, every platform action is available to a locally connected agent and to the hosted orchestrator
+alike. This guard reads every place where the built code can treat the two differently and fails on each difference
+that is neither an open gap of ADR-1750 section 4 (`GAPS`) nor a function of the local computer or of the hosted
+orchestrator's own sandbox, which ADR-1750 section 2 leaves out of scope (`OUT_OF_SCOPE`):
+
+- the hub's gate: every registered route, decided for an active agent paired to no session and for one paired to a
+  session (`agents.scope.agent_allowed`);
+- the handlers: every call of a predicate on the connection origin in `src/agent_hub` (`ORIGIN_BRANCHES`);
+- the agent tool: every entry of the session's deny-list, of its options of the local computer and of its path
+  options (`agent_platform.relay`), and the MCP server's own refusals;
+- the platform operations (gap G3): every operation type is either one the hosted orchestrator's profile allows, the
+  same agent tool command for both sides (`TOOL_EQUIVALENT`, which must exist and run in a session), or an operation of
+  a session's own work that no local agent has as a platform action (`SESSION_WORK`).
+
+A new route, handler branch, command, option or operation type that differs between the two sides fails here until
+the change offers it to both sides or names its gap. A gap closed by a change is removed from `GAPS` in that change:
+the guard also fails on an entry that no longer differs, so the list only shrinks.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from agent_hub.agents import scope
+from agent_hub.profiles import model
+from agent_platform import cli, connector, relay
+from tests.platform.hub.agents.test_scope import routes
+from tests.platform.hub.conftest import HubHarness
+
+ROOT = Path(__file__).resolve().parents[4]
+G1 = "G1"
+"""ADR-1750 gap G1: a step of the account's security or a person's approval that a local agent takes with its signed
+request and the hosted orchestrator is refused. Closed only by one requirement for both sides (ADR-1750 section 3)."""
+
+GAPS: dict[tuple[str, str], str] = dict.fromkeys(scope.ORCHESTRATOR_EXCEPTIONS, G1)
+"""The routes the gate admits for a local agent and refuses an agent paired to a session: exactly the open gap G1."""
+
+TOOL_GAPS: dict[tuple[str, ...], str] = {
+    ("passkey", "remove"): G1,
+    ("recovery", "new"): G1,
+    ("agents", "confirm"): G1,
+    ("agents", "revoke"): G1,
+    ("credentials", "rotate"): G1,
+    ("vault", "confirm"): G1,
+    ("vault", "decide"): G1,
+    ("vault", "send"): G1,
+    ("vault", "vm"): G1,
+    ("mailbox", "write"): G1,
+    ("vnc",): G1,
+}
+"""The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1."""
+
+OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
+    ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
+    ("register",): "registering this computer's agent (ADR-1750 section 2)",
+    ("recover",): "taking the account to this computer (ADR-1750 section 2)",
+    ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
+    ("host", "on"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
+    ("host", "off"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
+    ("host", "release"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
+    ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
+    ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
+    ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",
+    ("claude",): "the Claude Code login and service of this computer (ADR-1750 section 2)",
+    ("program", "login"): "a program login of this computer (ADR-1750 section 2)",
+    ("vault", "telegram"): "a Telegram sign-in with this computer's terminal (ADR-1750 section 2)",
+    ("window",): "terminal windows of this computer (ADR-1750 section 2)",
+    ("mcp",): "serving the tool on this computer (ADR-1750 section 2)",
+    ("install-connector",): "a chat program's configuration on this computer (ADR-1750 section 2)",
+    ("community", "serve"): "a long-running service on this computer (ADR-1750 section 2)",
+    ("rules", "sync"): "this computer's Claude Code configuration (ADR-1750 section 2)",
+    ("mailbox", "signin"): "a listener and a browser on this computer (ADR-1750 section 2)",
+    ("device", "add"): "making this computer a device (ADR-1750 section 2)",
+    ("device", "remove"): "unpairing this computer's device (ADR-1750 section 2)",
+    ("device", "profile"): "profile files in a directory of this computer (ADR-1750 section 2)",
+    ("telegram-prompt",): "the guest's own command; no agent of either side runs it",
+}
+"""The commands of `relay.SESSION_REFUSED` that are no platform action (ADR-1750 section 2)."""
+
+LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
+    ("github", "connect"): {"--from-gh": "local", "--private-key": "local"},
+    ("subscriptions", "add"): {"--vnc": G1},
+    ("subscriptions", "login"): {"--vnc": G1},
+    ("subscriptions", "check"): {"--click": G1},
+    ("subscriptions", "mailbox"): {"--from-kas": G1},
+    ("org", "catch-up"): {"--trust": G1},
+}
+"""Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
+platform action itself, connecting with a token on stdin, stays with both) or an open gap."""
+
+PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
+
+ORIGIN_PREDICATE = re.compile(
+    r"\b(session_paired|orchestrator_agent|session_agent|require_personal)\(|attributes\.get\(\"(in_session|orchestrator)\"\)"
+)
+ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
+    "agents/scope.py": (5, "the definitions of the predicates"),
+    "http/pipeline.py": (1, "the gate of `GAPS`"),
+    "orgs/routes.py": (1, "G1: the person's confirmation of an organization (`org catch-up --trust`)"),
+    "hostbridge/routes.py": (4, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
+    "hostbridge/service.py": (1, "out of scope: the definition of the laptop bridge's check"),
+    "modes/choice.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+}
+"""Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason
+the branch is no parity defect. A session rule tells an agent acting as a session (an orchestrator made from a
+session, E-72) from its user; it treats the hosted orchestrator and a local agent alike."""
+
+TOOL_EQUIVALENT: dict[str, list[str]] = {
+    "github.list_identities": ["github", "accounts"],
+    "github.request_connection": ["github", "connect", "--token", "-"],
+    "milestone.link_pr": ["milestone", "link-pr", "--milestone", "m", "--pr", "o/r#1"],
+    "milestone.link_task": ["milestone", "link-task", "--milestone", "m", "--task", "t"],
+    "milestone.list": ["milestone", "list", "--org", "o"],
+    "milestone.show": ["milestone", "show", "--milestone", "m"],
+    "monitor.result": ["monitor", "show", "--task", "t"],
+    "person.request": ["task", "capture", "--wg", "w", "--title", "t", "--assignee", "p"],
+    "task.mode": ["task", "mode", "on", "--task", "t", "--mode", "auto_merge"],
+    "task.set_title": ["task", "edit", "--task", "t", "--title", "x"],
+}
+"""Operation types the hosted orchestrator's profile refuses whose platform action a local agent reaches through an
+agent tool command: the hosted orchestrator runs the same command (gap G3, no difference)."""
+
+SESSION_WORK = frozenset(
+    {
+        "cloudflare.pages_deploy",
+        "cloudflare.pages_rollback",
+        "dfx.debug",
+        "github.bundle",
+        "github.comment",
+        "github.commit",
+        "github.create_branch",
+        "github.create_issue",
+        "github.create_pull_request",
+        "github.merge",
+        "github.merge_base",
+        "github.push",
+        "github.rebase",
+        "github.rerun",
+        "github.update_issue",
+        "github.update_pull_request",
+        "github.workflow_dispatch",
+        "host.applescript",
+        "host.browser.click",
+        "host.browser.evaluate",
+        "host.browser.navigate",
+        "host.browser.screenshot",
+        "host.browser.snapshot",
+        "host.browser.type",
+        "host.exec",
+        "host.file",
+        "human.approval",
+        "human.question",
+        "loki.query",
+        "mac.release",
+        "mac.request",
+        "mail.draft",
+        "mail.find",
+        "mail.label",
+        "mail.send",
+        "monitor.configure",
+        "monitor.mute",
+        "monitor.set_check",
+        "review.verdict",
+        "security.report",
+        "subagent.instruct",
+        "subagent.request",
+        "subagent.stop",
+        "task.complete",
+        "telegram.find",
+        "telegram.send",
+        "test.run",
+        "web.request",
+        "workvm.release",
+        "workvm.request",
+        "browser.input",
+    }
+)
+"""Operation types (and rights) of a session's own work that no local agent has as a platform action: no Agent API
+route or agent tool command of a local agent does them (gap G3 inventory of 2026-12-19). Neither side has them as an
+agent of its user; a task session does them under its task's profile."""
+
+
+def leaf_commands() -> set[tuple[str, ...]]:
+    found: set[tuple[str, ...]] = set()
+
+    def walk(current: Any, path: tuple[str, ...]) -> None:
+        children = [a.choices for a in current._actions if getattr(a, "choices", None) and isinstance(a.choices, dict)]
+        if not children:
+            found.add(path)
+            return
+        for name, child in children[0].items():
+            walk(child, (*path, name))
+
+    walk(cli.build_parser(), ())
+    return found
+
+
+# --- the hub's gate --------------------------------------------------------------------------------------------------
+
+
+def test_the_gate_differs_between_the_two_sides_only_by_the_open_gaps(hub: HubHarness) -> None:
+    differing = {
+        (method, path)
+        for method, path, spec in routes(hub)
+        if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE)
+        != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True)
+    }
+    assert differing == set(GAPS), "a route differs for the two sides without a gap of ADR-1750, or a gap closed"
+    assert all(scope.ORCHESTRATOR_EXCEPTIONS[key] for key in differing)
+
+
+def test_the_hosted_orchestrator_is_never_admitted_where_a_local_agent_is_not(hub: HubHarness) -> None:
+    """Parity in the other direction: no route admits the session's agent and refuses a local one."""
+    for method, path, spec in routes(hub):
+        if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True):
+            assert scope.agent_allowed(method, path, spec.auth, scope.ACTIVE), (method, path)
+
+
+# --- the handlers ----------------------------------------------------------------------------------------------------
+
+
+def test_every_handler_branch_on_the_connection_origin_is_classified() -> None:
+    base = ROOT / "src" / "agent_hub"
+    found: dict[str, int] = {}
+    for path in sorted(base.rglob("*.py")):
+        count = len(ORIGIN_PREDICATE.findall(path.read_text(encoding="utf-8")))
+        if count:
+            found[path.relative_to(base).as_posix()] = count
+    assert found == {name: count for name, (count, _reason) in ORIGIN_BRANCHES.items()}, (
+        "a handler branches on the connection origin: offer its action to both sides, or classify it with its reason"
+    )
+
+
+# --- the agent tool --------------------------------------------------------------------------------------------------
+
+
+def test_every_command_refused_in_a_session_is_a_gap_or_out_of_scope() -> None:
+    refused = set(relay.SESSION_REFUSED)
+    assert refused == set(TOOL_GAPS) | set(OUT_OF_SCOPE)
+    assert not set(TOOL_GAPS) & set(OUT_OF_SCOPE)
+    assert all(reason for reason in OUT_OF_SCOPE.values())
+
+
+def test_every_local_option_is_a_gap_or_this_computers() -> None:
+    assert {words: set(options) for words, options in relay.LOCAL_OPTIONS.items()} == {
+        words: set(classes) for words, classes in LOCAL_OPTION_CLASSES.items()
+    }
+    assert {value for classes in LOCAL_OPTION_CLASSES.values() for value in classes.values()} <= {"local", G1}
+
+
+def test_the_path_options_are_this_computers_only() -> None:
+    """The path options name paths of the tool's own account (its keys among them); `PATH_OPTION_REASON`."""
+    assert set(relay.PATH_OPTIONS) == {"--output", "--config", "--file"}
+    assert PATH_OPTION_REASON
+
+
+def test_the_mcp_server_offers_both_sides_the_same_tools() -> None:
+    """One `TOOLS` list for a local MCP client and the session's server; its own refusals hold for both."""
+    names = [tool["name"] for tool in connector.TOOLS]
+    assert names == ["search", "run", "set_task_mode", "send_direct_message"]
+    assert all(words[0] in {"mcp", "install-connector", "claude", "telegram-prompt"} for words in connector.REFUSED)
+
+
+# --- the platform operations (gap G3) --------------------------------------------------------------------------------
+
+
+def test_every_operation_type_is_classified_for_both_sides() -> None:
+    every = set(model.CLASSES) | set(model.RIGHTS)
+    allowed = set(model.ORCHESTRATOR_OPERATIONS)
+    classified = allowed | set(TOOL_EQUIVALENT) | set(SESSION_WORK)
+    assert every == classified, "classify every operation type for ADR-1750 (gap G3)"
+    assert not allowed & set(TOOL_EQUIVALENT)
+    assert not allowed & SESSION_WORK
+    assert not set(TOOL_EQUIVALENT) & SESSION_WORK
+
+
+def test_each_tool_equivalent_exists_and_runs_in_a_session() -> None:
+    commands = leaf_commands()
+    for op_type, argv in TOOL_EQUIVALENT.items():
+        words = tuple(relay.command_words(argv))
+        assert any(words[: len(command)] == command for command in commands), op_type
+        assert relay.refused_in_session(argv) is False, op_type

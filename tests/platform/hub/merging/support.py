@@ -153,6 +153,33 @@ def session_client(checkpoints: Checkpoints, user: str) -> Any:
     return agent.client(hub)
 
 
+def local_client(checkpoints: Checkpoints, user: str) -> Any:
+    """A client of a local agent of `user`: paired from a computer of the user, no session (ADR-1750 section 2)."""
+    hub = checkpoints.outbox.hub
+    return stored_agent(hub, UUID(user)).client(hub)
+
+
+def hosted_client(checkpoints: Checkpoints, user: str) -> Any:
+    """A client of the hosted orchestrator of `user`: an agent paired to a session whose task has the built-in profile
+    `orchestrator` (`agent_hub.agents.keys.resolve_agent`, ADR-763); each call a task and session of its own."""
+    task, session = checkpoints.outbox.session()
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    desk.execute(
+        "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s",
+        '{"name": "orchestrator", "operations": [], "reads": "all"}',
+        task,
+    )
+    agent = stored_agent(hub, UUID(user))
+    desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        secrets.token_bytes(64),
+        agent.agent_id,
+    )
+    return agent.client(hub)
+
+
 def switch_on(checkpoints: Checkpoints, enabled: bool = True) -> None:
     """The workgroup's auto-merge switch of ADR-695 (`hub.auto_merge_release`), on or off."""
     desk = checkpoints.outbox.desk

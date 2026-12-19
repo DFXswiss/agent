@@ -78,14 +78,10 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     "approval",
     ("mailbox", "write"): "releases sending from the mailbox and sets whether the owner confirms each mail: the "
     "person's approval",
-    # merges (ADR-1660, contracts/changes/HUB-MERGE-REQUESTS.md): a session never merges, so it never asks the hub
-    # to merge and never grants a merge; reading, following and cancelling stay allowed (the hub refuses these
-    # routes to a session's agent as well)
-    ("merge", "request"): "asks the hub to merge a confirmed head: the person's decision, never a session's",
-    ("merge", "grant-set"): "grants a person merges: the decision of a person with the right, never a session's",
-    ("merge", "grant-revoke"): "revokes a merge grant: the decision of a person with the right, never a session's",
-    ("merge", "manager-set"): "makes a person a merge manager: an admin's decision, never a session's",
-    ("merge", "manager-end"): "ends a merge manager's right: an admin's decision, never a session's",
+    # Merges (ADR-1660) are no entry since ADR-1750 (gap of the merge controls): the hub decides every merge write by
+    # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
+    # acts for its user like the user's local agents, and an orchestrator made from a session is refused there as a
+    # session (`mode_needs_instruction`); a session never merges, the hub does (ADR-1433).
     # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
     ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
     ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
@@ -121,9 +117,6 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # the person's confirmation of an organization (ADR-082 section 9.1, `agent_platform.trust`): the hub refuses its
     # `trust` entry to an agent paired to a session as well (`agent_hub.orgs.routes.post_log`)
     ("org", "catch-up"): ("--trust",),
-    # freezing or thawing every merge of an organization (ADR-1660 section 6): a person's decision, never a session's;
-    # showing the freeze stays allowed
-    ("merge", "freeze"): ("--on", "--off"),
 }
 """Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs

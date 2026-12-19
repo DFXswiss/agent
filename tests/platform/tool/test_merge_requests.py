@@ -683,10 +683,13 @@ def test_merge_managers_are_listed_set_and_ended(tool: Tool, hub: HubFake, accou
     assert all(p.startswith("/v1/") for p in asked_paths(hub))
 
 
-# --- a session never asks for a merge ---
+# --- the hub, not the tool, decides who asks for a merge (ADR-1750) ---
 
 
-def test_a_session_never_asks_for_or_grants_a_merge() -> None:
+def test_the_hosted_orchestrator_has_the_merge_controls_of_its_user() -> None:
+    """ADR-1750: the agent tool in a session refuses no merge command; the hub admits the hosted orchestrator for its
+    user like the user's local agents and refuses an orchestrator made from a session as a session
+    (`agent_hub.merging.routes`, `tests/platform/hub/merging`), so neither side has a merge path the other lacks."""
     wg, org = uuid7(), uuid7()
     for argv in (
         ["merge", "request", PULL, "--wg", wg, "--base", "develop", "--head", HEAD],
@@ -696,9 +699,6 @@ def test_a_session_never_asks_for_or_grants_a_merge() -> None:
         ["merge", "freeze", "--org", org, "--off"],
         ["merge", "manager-set", "--org", org, "--person", uuid7()],
         ["merge", "manager-end", uuid7(), "--org", org],
-    ):
-        assert relay.refused_in_session(argv) is True, argv
-    for argv in (
         ["merge", "target", PULL, "--wg", wg],
         ["merge", "list", "--wg", wg],
         ["merge", "show", uuid7(), "--wg", wg, "--follow"],
