@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -182,13 +182,23 @@ _DUE = (
 )
 
 
-def due(connection: Connection, now: datetime, found: Mapping[str, tuple[str, ...]], take: int = TAKE) -> list[Due]:
+def due(
+    connection: Connection,
+    now: datetime,
+    found: Mapping[str, tuple[str, ...]],
+    take: int = TAKE,
+    permits: Callable[[Any, str], bool] | None = None,
+) -> list[Due]:
     """The pull requests to check now (module docstring, point 2), in the order of their need: never checked (the
     newest merge first), then those whose branch head moved or whose branch got a newly stored release since the
-    check, then the oldest check first."""
+    check, then the oldest check first. `permits` (the installation's `Scope.permits`, ADR-1778) leaves out every
+    repository outside the organization's scope before the statement, so `take` counts only pull requests the pass
+    may check and none outside it holds the top of the order."""
     repos: dict[UUID, tuple[UUID, str, tuple[str, ...]]] = {}
     keys: list[str] = []
     for repo_id, org_id, full_name, alias in connection.execute(_REPOS).fetchall():
+        if permits is not None and not permits(org_id, str(full_name)):
+            continue
         flow = _flow(found, str(full_name), alias)
         repos[repo_id] = (org_id, str(full_name), flow)
         keys += [f"{repo_id}:{branch}" for branch in flow[:-1]]
@@ -388,9 +398,8 @@ def run_pass(context: Any, app: App | None) -> list[UUID]:
         with transaction(context.pool) as connection:
             if STATE.scope is not None:
                 STATE.scope.refresh(connection)  # one keyed statement per pass (ADR-1778)
-            pulls = due(connection, now, flows())
-        if STATE.scope is not None:
-            pulls = [pull for pull in pulls if STATE.scope.permits(pull.org_id, pull.full_name)]
+            # the scope before the statement's limit, never after it (ADR-1778)
+            pulls = due(connection, now, flows(), permits=None if STATE.scope is None else STATE.scope.permits)
         for pull in pulls:
             if not _spare(app, context.clock()):
                 LOG.info("glance.stages yields: the GitHub App's budget is below its slow mark")

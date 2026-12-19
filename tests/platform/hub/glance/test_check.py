@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_access
 from agent_hub.features import Switches
 from agent_hub.glance import check
 from agent_hub.glance.github import AppSource, parse, query_of
@@ -311,6 +312,46 @@ def test_more_due_pull_requests_than_a_pass_takes_are_checked_by_need_and_none_s
     assert run(check.PASS_SECONDS) == set(newest[: check.TAKE])
     assert run(check.PASS_SECONDS) == set(newest[check.TAKE :])
     assert run(check.PASS_SECONDS) == set()
+
+
+def test_pull_requests_outside_the_scope_never_take_the_places_of_a_pass(
+    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1778: the scope applies before the statement's limit. A listed repository the installation does not reach
+    keeps `read_error` empty (the reader no longer reads it), so its merged pull requests stay due and, never checked,
+    would hold the top of the order forever; with `TAKE` newer ones there, the one in-scope pull request is still
+    checked in the first pass, and nothing of the other repository is asked or written."""
+    task, core, repo_id = _scene(ops)
+    [(org,)] = ops.desk.rows("SELECT org_id FROM hub.task WHERE id = %s", task)
+    outside = core.repo("synthetic-org/outside")
+    flow = ("develop", "staging", "main")
+    monkeypatch.setattr(check, "flows", lambda: {"dfxswiss/agent": flow, "synthetic-org/outside": flow})
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    core.branch(repo_id, "staging", git.head("staging"))
+    core.branch(repo_id, "main", git.head("main"))
+    core.pull(repo_id, 1, state="merged")
+    core.link(repo_id, 1, task)
+    newer = list(range(2, check.TAKE + 2))
+    for number in newer:  # newer merges, never checked: without the scope first in the order
+        core.pull(outside, number, state="merged")
+        core.link(outside, number, task)
+    with ops.hub.pool.connection() as connection:
+        unscoped = [d.number for d in check.due(connection, FIXED_NOW, check.flows())]
+    assert sorted(unscoped) == newer  # the statement alone would take only the outside ones
+    scope = github_access.Scope(str(org))
+    scope.set_installed(frozenset({"dfxswiss/agent"}))  # the installation does not reach `synthetic-org/outside`
+    with ops.hub.pool.connection() as connection:
+        scope.refresh(connection)
+        assert [d.number for d in check.due(connection, FIXED_NOW, check.flows(), permits=scope.permits)] == [1]
+    source = GitSource(git, {1: merge})
+    _use(monkeypatch, source)
+    check.STATE.scope = scope
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: FIXED_NOW, config=ops.hub.app.state.hub.config)
+    check.run_pass(context, _App())
+    assert _checked(source, 0) == [1]
+    assert _stages(ops, repo_id, 1)["main"][0] == "outstanding"
+    assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_stage WHERE repo_id = %s", outside) == [(0,)]
 
 
 def test_an_unknown_stage_is_checked_again_after_recheck_and_an_outstanding_one_only_when_its_head_moved(
