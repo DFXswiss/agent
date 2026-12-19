@@ -178,7 +178,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Command: `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION`
   - Purpose: §3.1
 - Command: `agent-runner pool status`
-  - Purpose: pool VMs and refill state
+  - Purpose: pool VMs and refill state, and the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown`, `refill=off` while it is off; ADR-1824)
 - Command: `agent-runner vm replace VM_ID`
   - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`

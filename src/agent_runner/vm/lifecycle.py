@@ -190,7 +190,15 @@ from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
 from agent_runner.vm.lima import LimaError, LimaNotFound
 from agent_runner.vm.on_demand import OnDemand
-from agent_runner.vm.pool import HEALTH_CALL_S, Pool, Provisioner, VmEnv, failure_fields, has_size
+from agent_runner.vm.pool import (
+    HEALTH_CALL_S,
+    WARM_POOL_KEY,
+    Pool,
+    Provisioner,
+    VmEnv,
+    failure_fields,
+    has_size,
+)
 from agent_runner.vm.records import GoldenRef, VmRow
 from agent_runner.vm.room import HOLD_S, Room
 
@@ -1699,6 +1707,13 @@ class VmManager:
         if state != self.warm_seen:
             self.warm_seen = state
             self.env.log("vm.warm_pool", {"state": state})
+            # what `pool status` and `status` report, which run without the device state (one row, at a change only)
+            async with self.env.db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"
+                    " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                    (WARM_POOL_KEY, state),
+                )
         golden = await records.ready_golden(self.env.db)
         await self.pool.purge(golden)
         if self.env.pool_size() == 0:

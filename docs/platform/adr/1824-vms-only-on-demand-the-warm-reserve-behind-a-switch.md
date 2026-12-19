@@ -70,7 +70,9 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 
 ### 5. Restart
 
-- After a daemon start the runner has no device state until the first answer of the hub: the pool is unknown, so neither a warm VM of before is thrown away nor a new one cloned.
+- After a daemon start the runner has no device state until the first answer of the hub: the switch is unknown, so the switch neither clones nor deletes a warm VM.
+- A warm session VM of before is kept by the reconciliation and stays until the hub named the switch.
+- The work VM pool entries of the earlier daemon go with the first reconciliation of the work VMs, as before this change (13-work-vm.md §7); while the switch is unknown none is started again.
 - With the switch off, the first device state gives back what is left; a restart, a reconnection, an upgrade and a recovery clone nothing ahead of demand.
 
 ### 6. No new runner version
@@ -81,7 +83,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 ## Rollout and rollback
 
 - Rollout: the switch reaches an environment with the merge that releases that environment (`develop` to DEV, `staging` to STG, `main` to production, ADR-758), and acts on each device once its runner runs this change.
-- Check on a device: `agent-runner vm pool status` shows `ready` 0, the log shows `runner.vm.warm_pool state=off` and `runner.workvm warm_pool state=off`, and the heartbeat's `pool_ready` is 0.
+- Check on a device: `agent-runner pool status` shows `size=0 ready=0 refill=off warm=off` (the state the daemon applied last, `runner.sync_state` key `warm_pool`), `agent-runner status` shows `runner.status.pool size=0 warm=off`, the log shows `runner.vm.warm_pool state=off` and `runner.workvm warm_pool state=off`, and the heartbeat's `pool_ready` is 0.
 - Check of the drain: the `vm_state` items of the former warm VMs end `deleted`; goldens, bases and every assigned VM stay.
 - Rollback: the line of the environment in `src/agent_hub/features.json` set to true, through a pull request and the usual release of that environment; within a minute of the hub's next device state each device keeps its warm VMs again.
 - No script, no loop of deletions and no device setting is part of the switch.
@@ -103,6 +105,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 - `tests/platform/runner/workvm/test_manager.py`:
   - the default of the seam, zero entries at rest with a cold request, and concurrent cold requests;
   - the drain that keeps the work VM taken from the pool, and entries kept while the volume is away;
-  - the pool held before the first device state, an entry whose start ends after the switch went off, and on again.
+  - the pool held while the switch is unknown, an entry whose start ends after the switch went off, and on again.
+- `tests/platform/runner/vm/test_pool_cli.py` and `tests/platform/runner/doctor/test_doctor.py`: `pool status` and `status` report the size and the state of the switch the daemon applied last (`warm=on|off|unknown`).
 - `tests/platform/runner/workvm/test_service.py`: the wiring from the device state.
 - `tests/platform/hub/sessions/test_device_state.py`, `tests/platform/hub/device/test_state.py`, `tests/platform/hub/core/test_features.py`: the device state carries the switch off and on, and the feature is known.

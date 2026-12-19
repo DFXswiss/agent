@@ -15,7 +15,8 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
         supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
-    runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
+    runner.status.pool size=<n> ready=<n> warm=on|off|unknown    (the fixed POOL_SIZE while the hub's switch
+        `warm_vm_pool` is on, else 0, ADR-1824; 0 as well under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         load_pct=… load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
@@ -60,6 +61,7 @@ from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.pool import WARM_POOL_KEY, warm_pool_size
 from agent_runner.workvm import accounts, firewall
 from agent_runner.workvm.records import SLOT_STATES
 
@@ -241,7 +243,10 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         vm_memory_mib=config.vm_pool_memory_mib,
         vms=slots,
     )
-    out.fact("status.pool", {"size": config.pool_size, "ready": capacity.pool_ready})
+    warm = state.get(WARM_POOL_KEY, "unknown")  # the hub's switch as the daemon applied it last (ADR-1824)
+    out.fact(
+        "status.pool", {"size": warm_pool_size(config.pool_size, warm), "ready": capacity.pool_ready, "warm": warm}
+    )
     out.fact(
         "capacity",
         {

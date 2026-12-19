@@ -12,12 +12,13 @@ import asyncio
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.model import gateways
 from agent_runner.vm import records, tasks
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import WARM_POOL_FIELD, VmEnv, VmSettings, warm_pool_named
+from agent_runner.vm.pool import WARM_POOL_FIELD, WARM_POOL_KEY, VmEnv, VmSettings, warm_pool_named, warm_pool_size
 from agent_runner.vm.records import TokenStore
 
 from .guests import GOLDEN, ORG, SETTINGS, WG_A, WG_B, Harness
@@ -50,6 +51,10 @@ def warm_logs(harness: Harness) -> list[str]:
 def test_the_device_state_names_the_warm_pool(desired: dict[str, Any] | None, expected: bool | None) -> None:
     assert WARM_POOL_FIELD == "warm_pool"
     assert warm_pool_named(desired) is expected
+
+
+def test_the_recorded_state_gives_the_size() -> None:
+    assert [warm_pool_size(1, warm) for warm in ("on", "off", "unknown", None)] == [1, 0, 0, 0]
 
 
 def test_without_the_hubs_word_the_env_keeps_no_warm_vm(tmp_path: Any) -> None:
@@ -228,6 +233,27 @@ def test_off_the_first_session_starts_normally(harness: Harness) -> None:
     assert first.state == "running"
     assert again.id == first.id  # reuse of the workgroup's VM is unchanged
     assert pool_rows(harness) == []
+
+
+def test_the_applied_state_is_recorded_for_the_status_commands(harness: Harness) -> None:
+    """`pool status` and `status` run without the device state: the refill records each change of the switch."""
+    harness.add_golden()
+
+    def recorded() -> str | None:
+        with psycopg.connect(harness.dsn, autocommit=True) as conn:
+            row = conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (WARM_POOL_KEY,)).fetchone()
+        return None if row is None else str(row[0])
+
+    async def refill(manager: VmManager) -> int:
+        return await manager.refill()
+
+    assert recorded() is None
+    found = []
+    for warm in (None, False, True):
+        harness.warm = warm
+        harness.run(refill)
+        found.append(recorded())
+    assert found == ["unknown", "off", "on"]
 
 
 def test_the_daemon_reads_the_switch_from_its_device_state(monkeypatch: pytest.MonkeyPatch) -> None:

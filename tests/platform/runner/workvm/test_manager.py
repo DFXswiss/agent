@@ -2185,7 +2185,8 @@ def test_switched_off_entries_stay_while_the_volume_is_away(world: World) -> Non
 
 
 def test_before_the_first_device_state_the_pool_is_held(world: World) -> None:
-    """Restart: until the hub named `warm_pool` an entry is neither dropped nor started, and none is handed out."""
+    """While the switch is unknown (no device state named it yet) the switch neither drops nor starts an entry, and
+    none is handed out; the entries of an earlier daemon go with its reconciliation anyway (13-work-vm.md §7)."""
     pooled(world, size=2, slots=3)
 
     async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:

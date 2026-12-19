@@ -170,6 +170,16 @@ def _no_warm_pool() -> bool | None:
 
 WARM_POOL_FIELD = "warm_pool"
 """The field of the device state that names whether this device keeps warm reserve VMs (ADR-1824)."""
+WARM_POOL_KEY = "warm_pool"
+"""The `runner.sync_state` key with the state of the hub's `warm_pool` the VM manager applied last (`on`, `off` or
+`unknown`; written at each change by `VmManager.refill`, absent before its first pass): what `pool status` and `status`
+report, since they run without the daemon's device state."""
+
+
+def warm_pool_size(size: int, warm: str | None) -> int:
+    """The warm VMs a device keeps by the recorded state of the hub's switch (`WARM_POOL_KEY`): `size` only while it is
+    `on`, none otherwise (ADR-1824)."""
+    return size if warm == "on" else 0
 
 
 def warm_pool_named(desired: Mapping[str, Any] | None) -> bool | None:

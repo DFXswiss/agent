@@ -3,13 +3,16 @@
 Facts (codes, counts and names of the runner itself; never a token or hash):
 
     runner.pool.vm vm_id=... lima_name=... golden_version=... created_at=... instance=Running|Stopped|missing
-    runner.pool size=1 ready=<n> golden=<version|none> refill=<state>
+    runner.pool size=<n> ready=<n> golden=<version|none> refill=<state> warm=on|off|unknown
     runner.capacity budget_mib=... used_mib=... slots_total=... slots_free=... pool_ready=... capacity_low=yes|no
 
-`size` is the fixed `POOL_SIZE` (1, ADR-009 addendum; 0 only while an E2E test holds the pool empty with
-`TEST_POOL_EMPTY` in test mode). `refill` is `disabled` (held empty), `no_golden` (no ready golden), `full` (pool
-complete), `no_capacity` (no free slot) or `pending` (the daemon will add VMs). The command reads the store like
-`image list` (a stopped cluster is started for the command) and needs no hub configuration.
+`size` is the warm VMs the device keeps now: the fixed `POOL_SIZE` (1, ADR-009 addendum) while the hub's switch
+`warm_vm_pool` is on, else 0 (ADR-1824); 0 as well while an E2E test holds the pool empty with `TEST_POOL_EMPTY` in
+test mode. `warm` is the switch's state the daemon applied last (`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
+`unknown` before the daemon saw a device state). `refill` is `disabled` (held empty), `off` (the hub's switch is off:
+VMs only on demand), `held` (the switch is not known yet), `no_golden` (no ready golden), `full` (pool complete),
+`no_capacity` (no free slot) or `pending` (the daemon will add VMs). The command reads the store like `image list` (a
+stopped cluster is started for the command) and needs no hub configuration.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from agent_runner.config import Config
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as image_cli
 from agent_runner.vm import golden
+from agent_runner.vm.pool import WARM_POOL_KEY, warm_pool_size
 
 EXIT_OK = 0
 
@@ -33,9 +37,13 @@ def register(subparsers: Any) -> None:
     status.set_defaults(handler=cmd_status)
 
 
-def refill_state(size: int, ready: int, golden_version: str | None, slots_free: int) -> str:
+def refill_state(size: int, ready: int, golden_version: str | None, slots_free: int, warm: str = "on") -> str:
+    """The refill state of the module docstring; `size` is the device's `POOL_SIZE`, `warm` the recorded state of the
+    hub's switch (ADR-1824)."""
     if size == 0:
         return "disabled"
+    if warm != "on":
+        return "off" if warm == "off" else "held"
     if golden_version is None:
         return "no_golden"
     if ready >= size:
@@ -50,8 +58,11 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             rows: list[dict[str, Any]] = []
             slots: list[tuple[str, int]] = []
             ready = None
+            warm = "unknown"
         else:
             with golden.connect(dsn) as conn:
+                found = conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (WARM_POOL_KEY,)).fetchone()
+                warm = "unknown" if found is None else str(found["value"])
                 rows = conn.execute(
                     "SELECT id, lima_name, golden_version, created_at FROM runner.vm WHERE state = 'pool'"
                     " ORDER BY created_at, id"
@@ -85,10 +96,11 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     ctx.out.fact(
         "pool",
         {
-            "size": config.pool_size,
+            "size": warm_pool_size(config.pool_size, warm),
             "ready": len(rows),
             "golden": version or "none",
-            "refill": refill_state(config.pool_size, len(rows), version, capacity.slots_free),
+            "refill": refill_state(config.pool_size, len(rows), version, capacity.slots_free, warm),
+            "warm": warm,
         },
     )
     ctx.out.fact(
