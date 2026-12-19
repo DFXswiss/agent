@@ -246,7 +246,7 @@ is chosen freely and may hold a word the rule of ADR-657 refuses in every text t
 NEW_HEAD = (
     " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
     " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
-    " branch is never a reason to wait: never wait for it to stop moving, and never merge it again without a conflict."
+    " branch is never a reason to wait: never wait for it to stop moving."
 )
 """Every notice of a merge says exactly what the new head needs and that nothing else is to be done (ADR-497)."""
 TEXTS = {

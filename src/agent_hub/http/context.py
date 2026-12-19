@@ -36,6 +36,10 @@ class HubContext:
     resolvers: Mapping[str, KeyResolver]
     limiter: RateLimiter
     read_log: ReadLog
+    github_tokens: Any = None
+    """The merge writer's tokens of the one GitHub App of DFX Agent (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759),
+    put in place by the hub's start before the merge assessment and before any job; None without the App's settings,
+    so the merge executor's writer stays fail-closed."""
 
 
 def hub_context(request: HTTPConnection) -> HubContext:

@@ -245,7 +245,7 @@
       "environments": {
         "dev": true,
         "stg": true,
-        "prd": false,
+        "prd": true,
         "local": false
       }
     },

@@ -29,6 +29,7 @@ from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
 from tests.platform.hub.automerge import reasons_timing as rt
 from tests.platform.hub.automerge.support import LINK_ONLY
 from tests.platform.hub.automerge.test_decision import facts, merge_item
+from tests.platform.hub.automerge.test_executor_handover import kept as kept_constraints
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_watch import TARGET
@@ -131,6 +132,7 @@ def handed_over(
         owner.execute(FRESH, {**values, "at": hub.clock()})
         return rt.ok(device.post(TARGET, json=body, extensions=NOT_CONTRACT))
 
+    kept_constraints(checkpoints)  # the workgroup's defaults, so the executor can judge it (ADR-1316 D-7, #1751)
     policy.set_hand_over(True)
     for _ in range(count):  # two hand-overs per report: at most `count` reports until all of them wait
         report()

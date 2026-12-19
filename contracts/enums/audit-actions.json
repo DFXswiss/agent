@@ -1258,6 +1258,10 @@
       "group": "credential"
     },
     {
+      "action": "github.installation",
+      "group": "credential"
+    },
+    {
       "action": "logs.release",
       "group": "settings"
     },
@@ -1291,6 +1295,10 @@
     },
     {
       "action": "org.merge_manager_end",
+      "group": "settings"
+    },
+    {
+      "action": "workgroup.merge_constraints",
       "group": "settings"
     },
     {
@@ -1343,6 +1351,10 @@
     },
     {
       "action": "read.org.pr_intents",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_constraints",
       "group": "read"
     },
     {
