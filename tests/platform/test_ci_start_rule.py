@@ -573,8 +573,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "issue_comment": {"types": ["created", "edited", "deleted"]},
         "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
-        # GitHub promises no `workflow_run` for a run the workflow token dispatched: the schedule judges a suite the
-        # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
+        # the fallback for a delayed or dropped event: the schedule judges the head again within about 15 minutes,
+        # off the full hour (ADR-1065 sections 8 and 11)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
     # by hand only (default CI budget, ADR-1065 section 11)
