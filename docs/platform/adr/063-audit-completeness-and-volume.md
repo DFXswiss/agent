@@ -144,8 +144,9 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   and the placement filled in and `at` the time of the read - is stored in `hub.audit_read_wait` in the read's own
   transaction, which commits before the answer leaves (`agent_hub.audit.readwait`).
   The read log's sweeper of every hub process tries every 5 s to append the waiting rows to the chain, in their order,
-  at most 200 per pass and pass after pass while the lock stays free, and sets `chained_seq` once; a sweep takes the
-  lock only when it is free at that moment, except the two background cases below that wait for it.
+  at most 200 per pass and pass after pass while the lock stays free, and sets `chained_seq` once; these passes take
+  the lock only when it is free at that moment, except the two background cases below that wait for it.
+  The sweep's `audit.repeat` rows wait for the lock as they always did: background work, never a request.
   So a waiting row reaches the chain at the first sweep of any process that finds the lock free, which under lasting
   contention or a backlog can be many sweeps later; `reads_waiting` shows how long the oldest one has waited.
   What holds as before: no read leaves without a committed record (a failed store is `503`); the chain stays gapless

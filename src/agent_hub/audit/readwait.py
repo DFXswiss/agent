@@ -11,12 +11,13 @@ leaves. So no read leaves without a committed record, and no read waits for a wr
 each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs
 `chain_all` without `wait` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass after pass while the
 lock is free, each taking it only when a row waits (`_WAITING`, a read of the waiting rows by an index) and then with
-`pg_try_advisory_xact_lock`, so no request and no regular sweep waits for it, and the backlog does not grow while the
-lock is free. The read log's final flush at a stop and a sweep with more waiting windows than the read log's
-bound run `chain_all` with `wait=True` instead: passes that wait for the lock until every row that waited when they
-began is appended (`upto`), so they end also while new reads keep waiting - background work, never a request
-(`agent_hub.http.readlog`). Because the rows are read after the lock is held, two
-processes never append the same row. A row stored by a process that stopped is appended by any other or the next one.
+`pg_try_advisory_xact_lock`, so no request and no pass of a regular sweep waits for it, and the backlog does not grow
+while the lock is free (the sweep's `audit.repeat` rows still wait for it as before, `agent_hub.http.readlog`). The
+read log's final flush at a stop and a sweep with more waiting windows than the read log's bound run `chain_all` with
+`wait=True` instead: passes that wait for the lock until every row that waited when they began is appended (`upto`),
+so they end also while new reads keep waiting - background work, never a request (`agent_hub.http.readlog`). Because
+the rows are read after the lock is held, two processes never append the same row. A row stored by a process that
+stopped is appended by any other or the next one.
 
 A pass reads only the rows whose action this release knows (`_READ_ACTIONS`), and checks each again before it appends
 it (`validate_row`, the check of every append). A row of an action this release does not know - stored by a newer
