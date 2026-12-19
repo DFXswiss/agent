@@ -4249,14 +4249,25 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
   - Auth, right: browser, `wg:read` (an agent paired to a session is refused, ADR-1750 G1)
   - Request → Response: one entry of the kind `signature` (boxes `device` and `reader`) → `201 {seq}` or `200 {seq}` as above
 
-The hub's checks of an entry are those of ADR-849 section 3.4 (`agent_hub.deploy.mailbox.check_entry`): exact key sets, formats, the endpoint's kind, the path's target, exactly the boxes of the kind of at least 48 bytes each, and for a proposal a `meta.not_after` after the hub's time and at most 24 hours and 5 minutes ahead (`400 header_invalid`; a string outside printable ASCII `400 non_ascii`; a body above 65536 bytes `413 size_exceeded`).
+The hub's checks of an entry are those of ADR-849 section 3.4 (`agent_hub.deploy.mailbox.check_entry`): exact key sets, formats, the endpoint's kind and the path's target.
+It also checks exactly the boxes of the kind, each of at least 48 bytes, and for a proposal a `meta.not_after` after the hub's time and at most 24 hours and 5 minutes ahead (`400 header_invalid`).
+A string outside printable ASCII is `400 non_ascii`, a body above 65536 bytes `413 size_exceeded`.
 
-Device authentication (ADR-849 section 3.6): the headers `X-Deploy-Time`, `X-Deploy-Nonce` and `X-Deploy-Signature`, checked in this order: present (`401 signature_missing`), their forms and the request line's (`400 header_invalid`), the target exists and is not retired (`404 not_found`), at most 300 seconds from the hub's time (`401 time_skew`), the signature in `dfx-deploy-hub` with the target's device key over the text rebuilt from the request as received (`401 signature_invalid`), the nonce not used for the target within 600 seconds (`401 nonce_replayed`; kept in `hub.request_nonce` under `deploy-target.<target>`).
+Device authentication (ADR-849 section 3.6) uses the headers `X-Deploy-Time`, `X-Deploy-Nonce` and `X-Deploy-Signature`, checked in this order:
+
+- present (`401 signature_missing`), and they and the request line have their forms (`400 header_invalid`);
+- the target exists and is not retired (`404 not_found`);
+- at most 300 seconds from the hub's time (`401 time_skew`);
+- the signature in `dfx-deploy-hub` with the target's device key over the text rebuilt from the request as received (`401 signature_invalid`);
+- the nonce was not used for the target within 600 seconds (`401 nonce_replayed`), kept in `hub.request_nonce` under `deploy-target.<target>`.
+
 The device's requests are unsigned for the hub's gate, so the anonymous limit of their source (30 per minute) applies before them.
 
 Rate limits per target, counted only after the authentication: entry reads 60 per minute, proposals 30 per hour, status 120 per hour, signatures 30 per hour and person (`429 rate_limited` with `Retry-After`).
 
-Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}` (`by` the person of a signature or `device`; `request` of a status its `meta.deployed`), `deploy.auth_refused {target, reason}` at most once per target and minute, and the three reads; never a text, a signature, a label or a repository.
+Audit (ADR-849 section 8): `deploy.target {target, wg, action: created|people_changed|retired, by}`, `deploy.entry {target, seq, kind, request, fingerprint?, by}`, `deploy.auth_refused {target, reason}` and the three reads.
+In `deploy.entry`, `by` is the person of a signature or `device`, and `request` of a status is its `meta.deployed`; `deploy.auth_refused` is written at most once per target and minute.
+No audit row holds a text, a signature, a label or a repository.
 
 ## 5. Browser live channel
 
