@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
 import time
 from pathlib import Path
 
@@ -174,6 +175,29 @@ def test_the_deadline_spans_the_connect_and_every_read_and_the_buffer_is_wiped(
     assert trickle.closed
     assert timeouts == pytest.approx([1.0, 1.0, 0.6, 0.2])
     assert wiped == [b"\x00\x00\x00"]
+
+
+def test_a_deadline_spent_before_the_connect_ends_without_a_connection() -> None:
+    """The deadline is taken before the first step: once it is spent before the connect, no connection is made and
+    the read ends with `delivery_timeout`, with a clock that has moved on and with no time at all."""
+    now = [0.0]
+    connects: list[str] = []
+
+    def clock() -> float:
+        now[0] += 1.0  # every look at the clock takes a second: the 0.5 s are spent before the connect
+        return now[0]
+
+    def connect(path: str, _seconds: float) -> socket.socket:
+        connects.append(path)
+        raise AssertionError("no connect after the deadline")
+
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=0.5, connect=connect, clock=clock)
+    assert raised.value.code == "delivery_timeout"
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=0.0, connect=connect)
+    assert raised.value.code == "delivery_timeout"
+    assert connects == []
 
 
 def test_a_normal_answer_and_a_retry_after_a_trickled_one_succeed(key: rsa.RSAPrivateKey) -> None:
