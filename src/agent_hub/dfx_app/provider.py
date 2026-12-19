@@ -18,14 +18,15 @@ the merge writer, the coordination writes and the approval check - takes its tok
   and exactly the operation's `permissions`; GitHub's answer must echo exactly those permissions, the selection
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
-  App. Tokens are kept in memory only, per `TokenKey` (App, installation, tenant, repository, permission set), and
+  App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
   renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key.
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` is never one), refuses a commit status named like the approval check outside the role `approval`
-  (`approval_forgery`), and sends GraphQL only for an operation that allows it; a protected operation sends only its
-  merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue mutations of ADR-1471.
+  (`approval_forgery`), and sends GraphQL only for an operation that allows it, a mutation only from the fixed texts of
+  its operation (`MUTATIONS`); a protected operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha`
+  the authorized head) and the two queue mutations of ADR-1471.
 - **One quota**: every token of the installation shares one rate limit at GitHub, so the provider keeps one
   `RateGuard` (the reader's rule of ADR-1137 section 3) for every mint and request; a rate-limit answer holds every
   operation until the time GitHub names, and nothing is retried here - the callers keep their own retry rules (the
@@ -96,8 +97,18 @@ ENQUEUE = (
     " { mergeQueueEntry { id } } }"
 )
 DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
-"""The only GraphQL mutations of a protected operation (ADR-1471, the merge writer's queue); the enqueue only with
-`head` the authorized head."""
+"""The queue mutations of the merge writer (ADR-1471); the enqueue only with `head` the authorized head."""
+READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
+"""The lifecycle mutations of the hub's pull request orchestration (ADR-1661, `prflow.live`)."""
+MUTATIONS: Mapping[str, frozenset[str]] = {
+    "merge": frozenset({" ".join(ENQUEUE.split()), " ".join(DEQUEUE.split())}),
+    "merge.workflows": frozenset({" ".join(ENQUEUE.split()), " ".join(DEQUEUE.split())}),
+    "pull.lifecycle": frozenset({" ".join(READY.split()), " ".join(DRAFT.split())}),
+}
+"""The only GraphQL mutations each operation may send, compared as whole texts with folded whitespace; an operation
+not named sends none. No `updateRef`, `createCommitOnBranch` or `mergePullRequest` is ever among them, so no token that
+holds `contents: write` moves a ref through GraphQL."""
 _MUTATION_RE = re.compile(r"\bmutation\b", re.IGNORECASE)
 
 
@@ -151,10 +162,12 @@ class Authorization:
 
 @dataclass(frozen=True)
 class TokenKey:
-    """What a kept token is for: the App (principal), the installation, the tenant, the exact repository and the exact
-    permission set; two keys never share a token."""
+    """What a kept token is for: the App and the hub component's role (the principal), the installation, the tenant,
+    the exact repository and the exact permission set; two keys never share a token, so two roles with the same
+    permissions (the merge writer and the lifecycle writes) still hold tokens of their own."""
 
     app_id: int
+    role: str
     installation_id: int
     tenant: str
     repo: str
@@ -408,6 +421,7 @@ class DfxAppProvider:
                 raise DfxAppError("permission_missing", message=permission)
         key = TokenKey(
             self._app.app_id,
+            operation.role,
             self._app.installation_id,
             tenant,
             canonical.lower(),
@@ -557,21 +571,18 @@ class ScopedClient:
         return self._sent(method, path, json=json, params=params)
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
-        """One GraphQL request, only for an operation that allows it: a reader sends no mutation, a protected
-        operation only `ENQUEUE` (with `head` the authorized head) and `DEQUEUE`."""
+        """One GraphQL request, only for an operation that allows it, and a mutation only from `MUTATIONS` of its
+        operation; the enqueue of a protected operation only with `head` the authorized head."""
         if not self.operation.graphql:
             raise DfxAppError("graphql_refused")
         found = dict(variables or {})
         if _MUTATION_RE.search(query) is not None:
             folded = _folded(query)
-            if not self.operation.protected:
+            if folded not in MUTATIONS.get(self.operation.name, frozenset()):
                 raise DfxAppError("graphql_refused")
             authorization = self._authorization
-            if folded == _folded(ENQUEUE):
-                if authorization is None or found.get("head") != authorization.head_sha:
-                    raise DfxAppError("authorization_mismatch")
-            elif folded != _folded(DEQUEUE):
-                raise DfxAppError("graphql_refused")
+            if folded == _folded(ENQUEUE) and (authorization is None or found.get("head") != authorization.head_sha):
+                raise DfxAppError("authorization_mismatch")
         return self._sent("POST", "/graphql", json={"query": query, "variables": found})
 
     def _sent(

@@ -63,6 +63,15 @@
         "actions": "write"
       }
     },
+    "pull.lifecycle": {
+      "role": "coordinator",
+      "graphql": true,
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "pull_requests": "write"
+      }
+    },
     "pull.comment": {
       "role": "coordinator",
       "permissions": {
