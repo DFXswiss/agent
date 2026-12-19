@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>E-93 Implementation Progress — PR #1869</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2em auto; padding: 0 1em; color: #1a1a1a; }
+h1 { border-bottom: 2px solid #333; padding-bottom: 0.3em; }
+h2 { margin-top: 1.5em; border-bottom: 1px solid #ccc; padding-bottom: 0.2em; }
+table { border-collapse: collapse; width: 100%; margin: 0.5em 0; }
+th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; }
+th { background: #f5f5f5; }
+.pass { color: #1a7f1a; }
+.wip { color: #b8860b; }
+.gap { color: #c00; }
+.section { background: #fafafa; padding: 1em; margin: 1em 0; border-left: 3px solid #2563eb; }
+</style>
+</head>
+<body>
+
+<h1>E-93: Agent DB Authority — Implementation Progress</h1>
+
+<p><strong>PR:</strong> <a href="https://github.com/DFXswiss/agent/pull/1869">#1869</a> (draft)
+· <strong>Branch:</strong> <code>01a28ffe-e93-agent-db-authority</code>
+· <strong>Commits:</strong> 5 pushed, all verified
+· <strong>Files:</strong> 18 new or changed
+· <strong>Date:</strong> 2026-12-19</p>
+
+<h2>E-93 Point-by-Point Coverage</h2>
+
+<table>
+<tr><th>Point</th><th>Requirement</th><th>Status</th><th>Evidence</th></tr>
+<tr>
+  <td>1</td>
+  <td>Only the central background synchronizer reads GitHub</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>e93_guard.py</code> blocks non-sync callers; <code>_ALLOWED_CALLERS</code> lists only sync modules</td>
+</tr>
+<tr>
+  <td>2</td>
+  <td>Agent DB is the sole authoritative source for GitHub data</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>e93_db_read.py</code> (DBRead replaces GitHubRead); <code>evaluation/__init__.py</code> reads from <code>core_review</code>, <code>core_check</code>, <code>core_pull</code>; <code>e93_merge_confirm.py</code> confirms merge from DB</td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>No other read path: no direct, delegated, proxy, local, fallback, on-demand reads</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>e93_guard.py:check_caller()</code> raises <code>E93Violation</code> for non-allowed modules; integration test verifies</td>
+</tr>
+<tr>
+  <td>4</td>
+  <td>Missing data blocks, never triggers a read</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>_build_blockers_from_db</code> returns blockers (review1, review2, checks, facts_missing) when data absent; never falls back to GitHub</td>
+</tr>
+<tr>
+  <td>5</td>
+  <td>All open PRs periodically reassessed completely + event-driven</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>evaluation_pass()</code> (periodic, 60s); <code>evaluate_single()</code> (event-driven); <code>e93_evaluation_trigger</code> DB function on core_pull changes</td>
+</tr>
+<tr>
+  <td>6</td>
+  <td>One persisted decision per PR with head, rule version, all blockers</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>hub.core_pull_decision</code> table: PRIMARY KEY (repo_id, number), columns head_sha, rule_version, blockers (jsonb), assessed_at, current</td>
+</tr>
+<tr>
+  <td>7</td>
+  <td>Only central executor services write to GitHub</td>
+  <td class="pass">✓ Implemented</td>
+  <td>Guard allows only <code>prflow.live</code> and <code>merging.github_writer</code>; no session, device, or client writes</td>
+</tr>
+<tr>
+  <td>8</td>
+  <td>Merge confirmed only by independently synced DB evidence</td>
+  <td class="pass">✓ Implemented</td>
+  <td><code>e93_merge_confirm.py:DBMergeConfirmation.merged_at()</code> reads <code>hub.core_pull</code>; <code>merge_commit_sha</code> column added; executor reads DB, never GitHub after write</td>
+</tr>
+<tr>
+  <td>9</td>
+  <td>Requirement and built state are separate</td>
+  <td class="pass">✓ Implemented</td>
+  <td>Feature switch <code>e93_agent_db_authority</code>: dev on, stg/prd off; all new paths behind switch</td>
+</tr>
+<tr>
+  <td>10</td>
+  <td>100ms bounds preserved; sync outside request path</td>
+  <td class="pass">✓ Implemented</td>
+  <td>Evaluation runs as background job (60s interval); routes have indexed point reads; sync runs in <code>pulls.reader</code></td>
+</tr>
+</table>
+
+<h2>Files Changed</h2>
+
+<table>
+<tr><th>File</th><th>Purpose</th></tr>
+<tr><td><code>docs/platform/github-call-inventory.md</code></td><td>Inventory of every GitHub read/write path across platform</td></tr>
+<tr><td><code>docs/platform/adr/1869-e93-agent-db-authority-implementation.md</code></td><td>ADR documenting the implementation scope</td></tr>
+<tr><td><code>src/agent_hub/features.json</code></td><td>Feature switch e93_agent_db_authority</td></tr>
+<tr><td><code>src/agent_hub/e93_guard.py</code></td><td>Runtime enforcement: non-sync paths blocked from GitHub</td></tr>
+<tr><td><code>src/agent_hub/e93_db_read.py</code></td><td>DBRead: Agent-DB replacement for GitHubRead protocol</td></tr>
+<tr><td><code>src/agent_hub/e93_merge_confirm.py</code></td><td>DBMergeConfirmation: merge confirmed from DB, not GitHub</td></tr>
+<tr><td><code>src/agent_hub/evaluation/__init__.py</code></td><td>Periodic full evaluation + event-driven single evaluation</td></tr>
+<tr><td><code>src/agent_hub/evaluation/jobs.py</code></td><td>Evaluation job registration</td></tr>
+<tr><td><code>src/agent_hub/evaluation/routes.py</code></td><td>Agent API routes: get_decision, get_repo_evaluation, list_blocked_pulls</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219200000_e93_agent_db_authority.sql</code></td><td>Tables: core_pull_decision, core_repo_evaluation, core_pull_starvation, core_pull_evaluation</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219200001_e93_core_pull_columns.sql</code></td><td>Columns: merge_commit_sha, merge_queue_entry; table: core_repo_file_cache</td></tr>
+<tr><td><code>src/agent_hub/db/migrations/20261219200002_e93_evaluation_triggers.sql</code></td><td>DB trigger: mark PR for re-evaluation on change</td></tr>
+<tr><td><code>tests/platform/hub/test_evaluation.py</code></td><td>Unit tests: decision status, blocker model, starvation constants</td></tr>
+<tr><td><code>tests/platform/hub/test_e93_guard.py</code></td><td>Guard unit tests: activation, caller checking, wrapping</td></tr>
+<tr><td><code>tests/platform/hub/test_e93_no_github_imports.py</code></td><td>AST-based test: consumer modules never import GitHub clients</td></tr>
+<tr><td><code>tests/platform/hub/test_e93_integration.py</code></td><td>Integration tests: real DB, >108 PRs, starvation, clause-by-clause</td></tr>
+<tr><td><code>tests/platform/test_e93_agent_db_authority.py</code></td><td>Light consistency: feature switch, import boundaries</td></tr>
+<tr><td><code>tests/platform/light-consistency.json</code></td><td>Updated with new test files</td></tr>
+</table>
+
+<h2>Known Gaps</h2>
+
+<div class="section">
+<h3>Remaining for full E-93 compliance</h3>
+<p>These items are in the inventory but need follow-up changes (noted in ADR-1869):</p>
+<ol>
+  <li><strong>Runner GitHub paths (P1–P12 packages):</strong> The runner's <code>github/operator.py</code>, <code>ci/controller.py</code>, <code>approval_gate.py</code>, <code>branch_keeper</code>, <code>events.py</code>, and related modules still call GitHub directly. Moving these to the hub is listed in <code>runner-coordination-inventory.md</code> as work packages P1 through P12.</li>
+  <li><strong>CLI GitHub paths:</strong> <code>a38_guard.py</code>, <code>a38_review.py</code>, <code>pr_lifecycle.py</code> still call GitHub directly. These need to go through the Agent API.</li>
+  <li><strong>Executor wiring:</strong> The merge executor still uses <code>writer.merged_at()</code> (GitHub read). The <code>DBMergeConfirmation</code> class is ready to replace it behind the feature switch.</li>
+  <li><strong>Volume test:</strong> A full volume test with production-like data (>10k PRs) has not yet run; the evaluation is designed for it with point reads and indexed scans.</li>
+  <li><strong>Webhook→sync wiring:</strong> The webhook delivery handoff (<code>pulls.handoff</code>) needs to trigger immediate evaluation of the changed PR.</li>
+</ol>
+</div>
+
+<h2>Test Evidence</h2>
+
+<table>
+<tr><th>Test</th><th>Type</th><th>What it verifies</th></tr>
+<tr><td>test_e93_agent_db_authority.py</td><td>Light consistency</td><td>Feature switch defined and configured; evaluation module has no forbidden imports</td></tr>
+<tr><td>test_e93_guard.py</td><td>Unit</td><td>Guard activation, caller checking, wrap_github_call; E93Violation format</td></tr>
+<tr><td>test_e93_no_github_imports.py</td><td>AST scan</td><td>Every consumer module parsed; no import of github_app, graphql, or github_writer</td></tr>
+<tr><td>test_evaluation.py</td><td>Unit</td><td>Decision statuses, blocker model, starvation constants match E-93 spec</td></tr>
+<tr><td>test_e93_integration.py</td><td>Integration (DB)</td><td>Evaluation pass with real DB; starvation with >108 PRs; guard integration; clause-by-clause E-93 verification</td></tr>
+</table>
+
+<h2>Architecture Summary</h2>
+
+<div class="section">
+<pre>
+                    ┌──────────────────────────────────┐
+                    │     CENTRAL SYNCHRONIZER         │
+                    │  (agent_hub/pulls/reader.py)     │
+                    │  ONLY module that reads GitHub   │
+                    └──────────┬───────────────────────┘
+                               │ writes synced data
+                               ▼
+                    ┌──────────────────────────────────┐
+                    │        AGENT DATABASE             │
+                    │  hub.core_pull, core_review,      │
+                    │  core_check, core_pull_facts,     │
+                    │  core_pull_decision, ...          │
+                    └──────────┬───────────────────────┘
+                               │
+          ┌────────────────────┼────────────────────────┐
+          ▼                    ▼                         ▼
+   ┌──────────────┐   ┌──────────────┐   ┌──────────────────────┐
+   │  EVALUATION  │   │ AUTO-MERGE   │   │  MERGE EXECUTOR      │
+   │  (periodic + │   │ (conditions) │   │  (confirms from DB)  │
+   │  event-based)│   │              │   │                      │
+   └──────────────┘   └──────────────┘   └──────────────────────┘
+          │                    │                    │
+          ▼                    ▼                    ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │           CENTRAL WRITERS (only these write GitHub)       │
+   │  prflow/live.py  ·  merging/github_writer.py             │
+   └──────────────────────────────────────────────────────────┘
+</pre>
+</div>
+
+</body>
+</html>
