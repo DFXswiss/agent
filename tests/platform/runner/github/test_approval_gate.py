@@ -1237,30 +1237,52 @@ def daemon(hub_url: str | None, rounds: int, *, gate: bool = True, kind: str = "
     )
 
 
-def switched(monkeypatch: pytest.MonkeyPatch, *on: str, real: bool = False) -> None:
+def switched(monkeypatch: pytest.MonkeyPatch, *on: str) -> None:
     """The daemon's policy with environment switches of the test's own: the shipped policy with exactly the
     environments `on` switched on. Which environment the shipped file switches on is never a test's business
-    (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"). It serves synthetic repositories of the
-    test's own unless `real`: outside production the gate never serves a real DFX repository (owner rule of
-    2026-12-19)."""
-    repositories = POLICY.repositories if real else ("example-org/*",)
-    own = replace(
-        POLICY, environments={name: name in on for name in approval_policy.ENVIRONMENTS}, repositories=repositories
-    )
+    (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")."""
+    own = replace(POLICY, environments={name: name in on for name in approval_policy.ENVIRONMENTS})
     monkeypatch.setattr(approval_policy, "load", lambda: own)
 
 
-@pytest.mark.parametrize("environment", ["dev", "stg"])
-def test_the_task_stays_off_outside_production_for_real_dfx_repositories(
-    monkeypatch: pytest.MonkeyPatch, environment: str
-) -> None:
-    """Owner rule of 2026-12-19: a DEV or STG device never judges a real DFX repository, even with its switch on in a
-    policy that did not come through the parser."""
-    switched(monkeypatch, *approval_policy.ENVIRONMENTS, real=True)
-    context = daemon(f"https://{environment}-agent.dfx.swiss", 1)
-    asyncio.run(approval_gate.run(context))
-    assert f"approval_gate off environment={environment}" in context.log.getvalue()
-    assert approval_gate.gate_for(context).active is False
+def test_the_organizations_record_decides_access_never_a_name_in_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner clarification of 2026-12-19: the same code and the same inventory on devices whose hubs released other
+    organizations' records. Each device acts only through its own organization's installation, is denied every other
+    organization's repository (`no_app`, nothing read or written), and no organization is denied by its name. A round
+    takes no environment at all: an environment is isolated by the records its hub holds, not by the gate."""
+    inventory = replace(POLICY, repositories=("DFXswiss/*", "example-org/*", "other-org/*"))
+    acted: list[tuple[str, str]] = []
+
+    @asynccontextmanager
+    async def app_client(_context: Any, found: app.App, scope: app.Scope) -> AsyncIterator[Any]:
+        acted.append((found.installations[0][1], scope.repo))
+        yield scope.repo
+
+    async def judge_repo(_context: Any, _client: Any, _policy: Any, _name: str, **_kwargs: Any) -> int:
+        return 1
+
+    monkeypatch.setattr(ops, "app_client", app_client)
+    monkeypatch.setattr(approval_gate, "judge_repo", judge_repo)
+    named = ["DFXswiss/agent", "example-org/app", "other-org/app"]
+    for held in (["DFXswiss"], ["example-org"], ["example-org", "other-org"], []):
+        records = [app_record(account) for account in held]
+
+        async def apps(_context: Any, records: list[app.App] = records) -> list[app.App]:
+            return records
+
+        monkeypatch.setattr(approval_gate, "apps", apps)
+        context = round_context()
+        approval_gate.gate_for(context).wanted = {(name, 1, None) for name in named}
+        acted.clear()
+        judged = asyncio.run(approval_gate.run_once(context, inventory, sweep=False))
+        owners = {owner.lower() for owner in held}
+        assert judged == len(owners)
+        expected = [(repo.split("/")[0], repo.lower()) for repo in named if repo.split("/")[0].lower() in owners]
+        assert sorted(acted) == sorted(expected)
+        log = context.log.getvalue()
+        for repo in named:
+            denied = f"no_app repo={repo.lower()}" in log
+            assert denied is (repo.split("/")[0].lower() not in owners), (held, repo)
 
 
 def test_the_gate_runs_only_where_the_operator_placed_it(monkeypatch: pytest.MonkeyPatch) -> None:
