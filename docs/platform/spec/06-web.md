@@ -663,13 +663,19 @@ code per §3.3) → load `GET /v1/me`, verify logs of all orgs (§11.3), fetch w
 → route.
 Unlock failure after a valid login (`decrypt_failed`) shows §3.3 options.
 
-Below the button the checkbox **"Stay signed in"** (rule E-40, [ADR-102](../adr/102-stay-signed-in.md); `login.stay`),
-on by default, with one line on what it does and "not on shared devices".
+The page shows the heading, one line of instruction and the button, nothing else; its header has the brand but no
+"Sign in" link (the other signed-out pages keep that link).
+Only after a sign-in the user started has failed (the passkey dialog dismissed, or the sign-in refused) does the page
+show the link **"Recover your account"** (`/recover`, §3.5; `login.recover`) beside the error; a new attempt, a
+success and a freshly loaded page hide it again, and a check of the session in the background never shows it.
+
+**"Stay signed in"** (rule E-40, [ADR-102](../adr/102-stay-signed-in.md)) has no switch on the page: it is on by default.
 The choice is kept for this browser
-(`localStorage`, `Prefs.staySignedIn`) and applies to every unlock, also the sign-ins of invitations and recovery: on,
-the device key of §3.3 keeps the identity and the session renews itself (§2.6), so a reload, a new tab, a closed and
-reopened tab and a browser restart open unlocked without the passkey until the user signs out; off, this browser's
-entry is deleted and a reload is `locked` as before.
+(`localStorage`, `Prefs.staySignedIn`; only a choice "off" kept from before switches it off, and "Stay signed in on
+this browser" in `/settings` turns it on again) and applies to every unlock, also the sign-ins of invitations and
+recovery: on, the device key of §3.3 keeps the identity and the session renews itself (§2.6), so a reload, a new tab,
+a closed and reopened tab and a browser restart open unlocked without the passkey until the user signs out; off, this
+browser's entry is deleted and a reload is `locked` as before.
 
 ### 3.5 Recovery (`/recover`)
 
