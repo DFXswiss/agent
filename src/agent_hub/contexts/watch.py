@@ -599,6 +599,17 @@ def _wake(
     )
 
 
+_RESTART_FACTS = (
+    "SELECT s.state, s.state_reason, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
+    " AND t.seq = 1), EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = s.task_id AND a.action = 'task.close'"
+    " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s"
+)
+"""The facts `_may_restart` decides on: the session's state and reason, the reason of its first transition, and
+whether the task was closed after the session started - read through the partial index `audit_task_rare` (migration
+`20261219184500_audit_task_rare`, the action a literal), so a task with a long history is not walked row by row
+(production 2026-12-19: 37 executions over 100 ms, at most 989.6 ms, while it walked `audit_task`)."""
+
+
 def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
@@ -612,12 +623,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     starts)."""
     from agent_hub.sessions import recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
 
-    row = connection.execute(
-        "SELECT s.state, s.state_reason, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
-        " AND t.seq = 1), EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = s.task_id AND a.action = 'task.close'"
-        " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s",
-        (session,),
-    ).fetchone()
+    row = connection.execute(_RESTART_FACTS, (session,)).fetchone()
     if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON) or row[3]:
         # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
