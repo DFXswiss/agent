@@ -902,17 +902,27 @@ The week of both judging that section 8 step 6 asks was not held; the owner's or
 The owner decided on 2026-12-19 (task 01a28a0d, hub-only merge 6) that the live App 6 080 269 ("DFX Agent") keeps its permissions: no permission, App, installation, secret or key changes.
 The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBUTION_PATTERNS`, and every inline assessment failed closed (addendum of 2026-12-18).
 
-- Section 8 step 2 no longer needs Variables read (repository or organization) for the gate, and follow-up 7 keeps only the webhook.
-  The rows Repository: Variables and Organization: Variables of section 10 are optional: with them the gate also reads the variable, without them it does not.
+- Section 8 step 2 no longer needs Variables read (repository or organization) for the gate, and follow-up 7 keeps only the webhook; in its place stands the acknowledgement below.
+  The rows Repository: Variables and Organization: Variables of section 10 are optional: with them the gate also reads the variable, without them an unreadable one needs the acknowledgement.
   `app.WANTED` still names both; the App's token is narrowed to what the installation grants (`app.narrowed`), so asking for them costs nothing.
 - Source: the gate's patterns are derived from the reviewed list of AI vendor and model names the platform already keeps for its own texts (`vendor_names`, ADR-657), in the pure module `agent_runner.github.attribution`, once at import: `tool_tokens` are its names, `session_headers` are `<Name>-Session` for each, and `noreply_emails` are `noreply@` and `no-reply@` at each of its mail domains.
   The guard compares an address as a whole, so an entry is a whole address, never a domain.
   A change of the list is a reviewed pull request of this repository.
 - Variable: where the repository's (else the organization's) variable is readable, its entries are added key by key without duplicates (`attribution.merged`).
   A variable the guard refuses, or a union over the guard's limits (50 entries per key), is handed to the guard as it is and fails every assessment with the guard's reason: nothing of it is dropped silently.
-  A 403 or 404 leaves the trusted patterns; any other failure of the read fails the judgment as before.
-  The trusted patterns are never empty.
-- No stale verdict: the gate keeps the SHA-256 of the exact pattern value with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
+- Absent and unverifiable are kept apart (`approval_gate.patterns_of`).
+  Read-only facts of an organization admin on 2026-12-19, no content accessed: the repository variable answers 404 on all seven repositories, the organization's answers the App 403, so an organization variable may exist with rules the gate cannot see.
+  A 404 is a variable verified absent; when both are absent, the trusted patterns judge alone.
+  A 403 or 401, or an answer without a value, is unverifiable: the gate's assessment keeps the reason `the prior attribution policy is unverifiable: the <repository|organization> variable A38_ATTRIBUTION_PATTERNS answered <status>` and never passes; any other failure of the read fails the judgment as before.
+- Acknowledgement: the optional policy entry `a38.attribution` (`{"org_variable": "covered", "verified_digest": "<64 lower-case hex>"}`, `Policy.a38_org_covered`) is parsed alike in the runner's `approval_policy` and the hub's copy `agent_hub.automerge.rules.policy`.
+  It lifts that reason for a 403 of the organization's variable only, and only while `verified_digest` equals the digest of the trusted set now (`attribution.TRUSTED_PATTERNS.version`, the SHA-256 of its canonical JSON).
+  Any change of the trusted set re-opens the question and fails closed until a person verifies again; a 401 and a repository's variable are never covered; a readable variable is always added.
+  Without the entry (the shipped policy) a 403 fails closed.
+  This pull request does not set it: it is the decision of a person with access.
+- Evidence: `agent a38 attribution-parity --org DFXswiss` (`agent_cli.a38_attribution_parity`), run by an organization admin with the admin's own token, reads the organization's variable and the variables of the repositories of `a38.inline`, parses each with the guard's parser and counts per key the entries the trusted set does not cover as the guard matches them (`attribution.uncovered`).
+  It prints only counts, the state of each source and the trusted digest, never an entry or part of a variable, and exits 0 only on full coverage.
+  The owner step is now: an organization admin runs it and, on a pass, records the entry with the printed digest in a reviewed pull request of `approval-policy.json` and the hub's copy.
+- No stale verdict: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
   A sweep reads the repository's patterns once and judges again every open pull request whose last verdict used other ones, also within `REJUDGE_S`; when the variable cannot be read, it judges every one again, and those judgments fail closed.
   A new daemon (a new build may derive other patterns) puts every repository of `a38.inline` into the sweep from its start, so its first sweep (at most `SWEEP_S` after the start) judges every open pull request there, also without an event.
   A verdict that changes publishes a new check run as before; one that stays the same is not posted again.

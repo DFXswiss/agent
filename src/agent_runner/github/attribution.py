@@ -1,8 +1,8 @@
 """The attribution patterns of the approval gate's own A38 assessment (ADR-871, addendum of 2026-12-19): pure, no I/O.
 
 The A38 guard's attribution scan needs its patterns (`docs/a38-guard.md`, "Attribution patterns"): one JSON object with
-`tool_tokens`, `session_headers` and `noreply_emails`. The guard workflows of the adopters take them from the Actions
-variable `A38_ATTRIBUTION_PATTERNS`; the gate cannot read that variable with the live App (no permission Variables
+`tool_tokens`, `session_headers` and `noreply_emails`. The guard workflows of the adopters took them from the Actions
+variable `A38_ATTRIBUTION_PATTERNS`; the live App cannot read the organization's variable (no permission Variables
 read, and the owner decided on 2026-12-19 that no permission, App, installation, secret or key changes). So the gate
 takes its patterns from a reviewed, versioned source of this repository: the list of AI vendor and model names that
 the platform already keeps for its own texts (`vendor_names`, ADR-657, the owner's permanent rule).
@@ -15,11 +15,17 @@ alone. Stricter than needed is safe here: an extra match only flags attribution 
 **Merged** (`merged`): a variable the gate can read is added to the trusted lists, key by key, without duplicates (the
 guard ignores case, so duplicates are found ignoring case). A variable that is not valid for the guard, or a union that
 exceeds the guard's limits, is handed to the guard as it is, which then refuses every assessment with its own reason:
-nothing of a readable variable is dropped silently, and nothing passes on a pattern source the guard refuses. An
-unreadable variable leaves the trusted lists alone; they are never empty.
+nothing of a readable variable is dropped silently, and nothing passes on a pattern source the guard refuses.
 
-**Version** (`Patterns.version`): the SHA-256 of the exact value handed to the guard. The gate keeps it with every
-verdict (`approval_gate.Facts.patterns_version`, `Gate.judged`), so a verdict never outlives a change of its patterns.
+**Unverifiable** (`unverified`, `acknowledged`): a variable that may exist but cannot be read (403, 401) is no absent
+variable. The gate then fails closed with the reason `Patterns.unverifiable`, unless the approval policy records that
+a person with access verified the organization's variable is covered by exactly this trusted set (`a38.attribution`,
+`verified_digest` equal to `TRUSTED_PATTERNS.version`). The evidence for that record is a passing run of `agent a38
+attribution-parity`, which counts what `uncovered` finds and never shows an entry.
+
+**Version** (`Patterns.version`): the SHA-256 of the exact value handed to the guard, with the state of an unverifiable
+or acknowledged source. The gate keeps it with every verdict (`approval_gate.Facts.patterns_version`, `Gate.judged`),
+so a verdict never outlives a change of its patterns.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from agent_runner.github import vendor_names
 
@@ -39,10 +46,12 @@ MAILBOXES = ("noreply", "no-reply")
 
 @dataclass(frozen=True)
 class Patterns:
-    """The value handed to the guard (`A38_ATTRIBUTION_PATTERNS`) and its version (`version_of`)."""
+    """The value handed to the guard (`A38_ATTRIBUTION_PATTERNS`), its version, and why the source of the patterns is
+    unverifiable (empty: verified, or acknowledged by the policy)."""
 
     value: str
     version: str
+    unverifiable: str = ""
 
 
 def version_of(value: str) -> str:
@@ -78,12 +87,13 @@ def derived() -> dict[str, list[str]]:
 TRUSTED = derived()
 """The trusted pattern lists, derived once at import."""
 TRUSTED_PATTERNS = Patterns(canonical(TRUSTED), version_of(canonical(TRUSTED)))
-"""The patterns of the gate when no variable is readable."""
+"""The patterns of the gate when every variable is verified absent; its version is the digest an acknowledgement
+names (`a38.attribution.verified_digest`)."""
 
 
 def merged(variable: str | None) -> Patterns:
     """The patterns of one assessment: `TRUSTED_PATTERNS` with the readable variable `variable` added (module
-    docstring, "Merged"); None: no variable was readable."""
+    docstring, "Merged"); None: every variable is verified absent."""
     if variable is None:
         return TRUSTED_PATTERNS
     from agent_cli.a38_guard import AttributionPatternsError, parse_attribution_patterns  # noqa: PLC0415
@@ -97,3 +107,36 @@ def merged(variable: str | None) -> Patterns:
     value = canonical({key: _unique([*TRUSTED[key], *data[key]]) for key in KEYS})
     # a union over the guard's limits is refused by the guard with its own reason, like an invalid variable
     return Patterns(value, version_of(value))
+
+
+def unverified(reason: str) -> Patterns:
+    """The trusted patterns with the reason the gate fails closed with: a variable may exist but cannot be read."""
+    value = TRUSTED_PATTERNS.value
+    return Patterns(value, version_of(f"{value}\nunverifiable: {reason}"), reason)
+
+
+def acknowledged(digest: str) -> Patterns:
+    """The trusted patterns where the policy records that the unreadable organization variable is covered by the
+    trusted set of `digest` (the caller checked that it is the current one)."""
+    value = TRUSTED_PATTERNS.value
+    return Patterns(value, version_of(f"{value}\nacknowledged: {digest}"))
+
+
+def uncovered(variable: Mapping[str, Any]) -> dict[str, tuple[int, int]]:
+    """Per key of a variable the guard accepts (`parse_attribution_patterns`, the caller's check): how many entries it
+    has and how many of them the trusted set does not cover, as the guard matches them - a token whose every match
+    the trusted `tool_tokens` also match (a trusted token inside it at word boundaries), a header the trusted headers
+    match, an address the trusted addresses match as a whole. Counts only: no entry leaves this function."""
+    from agent_cli.a38_guard import parse_attribution_patterns  # noqa: PLC0415
+
+    trusted = parse_attribution_patterns(TRUSTED_PATTERNS.value)
+    checks = {
+        "tool_tokens": lambda entry: trusted.tool_word.search(entry) is not None,
+        "session_headers": lambda entry: trusted.session_header.search(f"{entry}:") is not None,
+        "noreply_emails": lambda entry: trusted.noreply_email.fullmatch(entry) is not None,
+    }
+    found: dict[str, tuple[int, int]] = {}
+    for key in KEYS:
+        entries = [entry for entry in variable[key] if isinstance(entry, str)]
+        found[key] = (len(entries), sum(1 for entry in entries if not checks[key](entry)))
+    return found

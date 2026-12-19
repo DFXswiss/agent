@@ -110,6 +110,70 @@ def test_the_derivation_is_pure() -> None:
         "json",
         "collections.abc",
         "dataclasses",
+        "typing",
         "agent_runner.github",
         "agent_cli.a38_guard",
+    }
+
+
+# -- every rule the guard enforces on the patterns, and every rule of the vendor list ----------------------------------
+
+
+def test_the_trusted_set_meets_every_rule_the_guard_enforces_on_attribution_patterns() -> None:
+    """The guard's rules one by one (`agent_cli.a38_guard._attribution_entries`, `docs/a38-guard.md`), not only its
+    parser's verdict."""
+    data = json.loads(attribution.TRUSTED_PATTERNS.value)
+    assert set(data) == set(a38_guard._ATTRIBUTION_PATTERN_KEYS)  # every key, no other
+    for key in a38_guard._ATTRIBUTION_PATTERN_KEYS:
+        entries = data[key]
+        assert isinstance(entries, list), key
+        assert entries, key  # a non-empty list
+        assert len(entries) <= a38_guard._MAX_ATTRIBUTION_ENTRIES, key
+        for entry in entries:
+            assert isinstance(entry, str), (key, entry)
+            assert entry, key
+            assert len(entry) <= a38_guard._MAX_ATTRIBUTION_ENTRY_CHARS, (key, entry)
+            assert not any(char.isspace() for char in entry), (key, entry)
+    assert all(a38_guard._ATTRIBUTION_TOKEN_SHAPE_RE.fullmatch(token) for token in data["tool_tokens"])
+    assert all(":" not in header for header in data["session_headers"])
+    assert all("@" in address for address in data["noreply_emails"])
+
+
+def test_every_rule_of_the_vendor_list_is_represented() -> None:
+    """Each name of `vendor_names.TERMS` (prefix names, word names and the chat model family) is a token and a session
+    header, and each of `vendor_names.AI_DOMAINS` has its no-reply addresses - matched as the guard matches them."""
+    patterns = a38_guard.parse_attribution_patterns(attribution.TRUSTED_PATTERNS.value)
+    assert set(vendor_names.TERMS) == {*vendor_names.PREFIX_TERMS, *vendor_names.WORD_TERMS, "gpt"}
+    for term in vendor_names.TERMS:
+        assert patterns.tool_word.search(f"Co-Authored-By {term.upper()}"), term
+        assert patterns.session_header.search(f"{term.capitalize()}-Session: x"), term
+    for domain in vendor_names.AI_DOMAINS:
+        for box in attribution.MAILBOXES:
+            assert patterns.noreply_email.fullmatch(f"{box}@{domain}".upper()), domain
+
+
+def test_an_unverifiable_or_acknowledged_source_has_a_version_of_its_own() -> None:
+    trusted = attribution.TRUSTED_PATTERNS
+    hidden = attribution.unverified("why")
+    covered = attribution.acknowledged(trusted.version)
+    assert (hidden.value, hidden.unverifiable, covered.value, covered.unverifiable) == (
+        trusted.value,
+        "why",
+        trusted.value,
+        "",
+    )
+    assert len({trusted.version, hidden.version, covered.version, attribution.acknowledged("0" * 64).version}) == 4
+
+
+def test_uncovered_counts_entries_as_the_guard_matches_them() -> None:
+    variable = {
+        "tool_tokens": ["claude", "OPENAI", "my-codex-helper", "claudex", "zorbtool"],
+        "session_headers": ["CLAUDE-SESSION", "Zorb-Session", "Claude-Session-Id"],
+        "noreply_emails": ["noreply@anthropic.com", "bot@anthropic.com", "@anthropic.com"],
+    }
+    # covered: a trusted token at word boundaries inside the entry; an equal header; an equal address
+    assert attribution.uncovered(variable) == {
+        "tool_tokens": (5, 2),
+        "session_headers": (3, 2),
+        "noreply_emails": (3, 2),
     }

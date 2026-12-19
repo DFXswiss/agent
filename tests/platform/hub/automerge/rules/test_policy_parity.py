@@ -80,6 +80,15 @@ MUTATIONS: list[tuple[tuple[Any, ...], Any]] = [
     (("a38", "guard_removed"), []),
     (("a38", "accounts"), []),
     (("a38", "accounts"), ["bad login!"]),
+    (("a38", "attribution"), {"org_variable": "covered", "verified_digest": "a" * 64}),
+    (("a38", "attribution"), None),
+    (("a38", "attribution"), {}),
+    (("a38", "attribution"), {"org_variable": "covered"}),
+    (("a38", "attribution"), {"org_variable": "absent", "verified_digest": "a" * 64}),
+    (("a38", "attribution"), {"org_variable": "covered", "verified_digest": "A" * 64}),
+    (("a38", "attribution"), {"org_variable": "covered", "verified_digest": "a" * 63}),
+    (("a38", "attribution"), {"org_variable": "covered", "verified_digest": 5}),
+    (("a38", "attribution"), {"org_variable": "covered", "verified_digest": "a" * 64, "extra": 1}),
     (("bases",), []),
     (("bases",), {}),
     (("bases",), {f"b{n}": {"heads": "feature", "reviews": "a38", "merge": "agent"} for n in range(65)}),
@@ -130,6 +139,7 @@ def fields(found: Any) -> tuple[Any, ...]:
         found.a38_guard_removed,
         found.a38_accounts,
         found.check_app_id,
+        found.a38_org_covered,
     )
 
 

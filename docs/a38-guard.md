@@ -257,9 +257,23 @@ Its patterns are derived from the reviewed list of AI vendor and model names tha
 - `session_headers`: `<Name>-Session` for every name.
 - `noreply_emails`: `noreply@<domain>` and `no-reply@<domain>` for every mail domain of that list.
 
-Where the gate can read the repository's or the organization's variable `A38_ATTRIBUTION_PATTERNS`, it adds the variable's entries to these lists, key by key and without duplicates.
-A variable the guard refuses, or a union over the limits above, fails every assessment with the guard's reason; a variable the gate cannot read (403 or 404) leaves the derived lists, which are never empty.
-The gate keeps the SHA-256 of the patterns it used with each verdict and judges a head again when they change.
+The gate reads the repository's variable `A38_ATTRIBUTION_PATTERNS`, else the organization's, as a workflow's `vars.` would:
+
+- Readable: its entries are added to these lists, key by key and without duplicates; a variable the guard refuses, or a union over the limits above, fails every assessment with the guard's reason.
+- 404 on both: verified absent; the derived lists alone judge.
+- 403 or 401 (the variable may exist and the gate cannot see it), or an answer without a value: unverifiable, and every assessment fails closed with the reason `the prior attribution policy is unverifiable: ...`.
+- The one exception: a 403 of the organization's variable while the approval policy (`src/agent_runner/github/approval-policy.json`) carries `"a38": {"attribution": {"org_variable": "covered", "verified_digest": "<digest>"}}` and `<digest>` is the SHA-256 of the derived lists as they are now.
+  Any change of the derived lists changes the digest and fails closed again until a person verifies again.
+  A readable variable is always added, also with the entry.
+- Any other failure of the read fails the judgment of the pull request, which withdraws an earlier success.
+
+The entry is recorded by a person with access, in a reviewed pull request, with the evidence of `agent a38 attribution-parity --org <org>`.
+That command reads the organization's variable and the variables of the repositories the policy names in `a38.inline` (or `--repo owner/name`) with the caller's own token (`GH_TOKEN` or `GITHUB_TOKEN`, read only).
+It parses each with the guard's parser and checks that the derived lists cover every entry as the guard matches it: a token that contains a derived token at word boundaries, a header equal to a derived header, an address equal to a derived address.
+It prints only the state of each source (read, absent, invalid, unreadable with its HTTP status), the number of entries and of uncovered entries per key, the digest of the derived lists and `result: pass` or `result: fail`; it never prints an entry or any part of a variable, also not on an error.
+It exits 0 only when every source was read or is absent, each parses and nothing is uncovered; the digest it prints on a pass is the `verified_digest` of the entry.
+
+The gate keeps the SHA-256 of the patterns it used, with the state of an unverifiable or acknowledged source, with each verdict, and judges a head again when they change.
 The composite action and the example workflow are unchanged: an adopter's guard still takes its patterns from the input `attribution_patterns`, and the action ships no tool names.
 
 ### Company accounts need a human co-author

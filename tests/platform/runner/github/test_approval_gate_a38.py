@@ -121,8 +121,9 @@ class World:
     threads: list[dict[str, Any]] = field(default_factory=list)
     permissions: dict[str, str] = field(default_factory=lambda: {"author": "read"})
     patterns: str | None = PATTERNS
-    patterns_denied: bool = False
-    """GitHub answers 403 for the Actions variables (the App holds no permission Variables read)."""
+    org_answer: str | GitHubError | None = None
+    """The organization's variable: its value, GitHub's refusal (403: the App holds no permission Variables read), or
+    None for GitHub's 404 (verified absent)."""
     statuses: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
     unanswered: list[str] = field(default_factory=list)
@@ -274,8 +275,12 @@ class World:
         parts = urlsplit(path)
         if method == "POST" and parts.path == f"/repos/{REPO}/check-runs":
             return Answer({"id": 1})
-        if self.patterns_denied and parts.path.endswith(f"/actions/variables/{approval_gate.PATTERNS_VARIABLE}"):
-            raise GitHubError("forbidden", status=403)
+        if parts.path == f"/orgs/DFXswiss/actions/variables/{approval_gate.PATTERNS_VARIABLE}":
+            if isinstance(self.org_answer, GitHubError):
+                raise self.org_answer
+            if self.org_answer is None:
+                raise GitHubError("not_found", status=404)
+            return Answer({"name": approval_gate.PATTERNS_VARIABLE, "value": self.org_answer})
         found = self._get(parts.path, parse_qs(parts.query)) if method == "GET" else None
         if found is None:
             found = self._list(parts.path) if method == "GET" else None
@@ -617,15 +622,33 @@ VENDOR_REASONS = [
 ]
 
 
-@pytest.mark.parametrize("unreadable", ["missing", "denied"])
-def test_an_unreadable_variable_leaves_the_trusted_patterns_which_flag_a_vendors_attribution(unreadable: str) -> None:
-    """The live App holds no permission Variables read (403), or no variable exists (404): the gate scans with the
-    trusted patterns derived from the vendor list, never with none (ADR-871, addendum of 2026-12-19)."""
+VERIFIED = attribution.TRUSTED_PATTERNS.version
+HIDDEN = (
+    f"- A38: {approval_gate.UNVERIFIABLE}: the organization variable {approval_gate.PATTERNS_VARIABLE} answered 403"
+)
+
+
+def acknowledging(digest: str) -> approval_policy.Policy:
+    """The shipped policy with the acknowledgement `a38.attribution` of `digest` (`org_variable` `covered`)."""
+    return replace(SHIPPED, a38_org_covered=digest)
+
+
+def hidden_world() -> World:
+    """Today's facts (2026-12-19): no repository variable (404), the organization's answers the App 403."""
     world = meeting_a38()
     world.statuses = []
     world.patterns = None
-    world.patterns_denied = unreadable == "denied"
-    assert judged(world, SHIPPED) == ("success", f"{APPROVED}\n{FOOTER}")  # a clean pull request still passes
+    world.org_answer = GitHubError("forbidden", status=403)
+    return world
+
+
+def test_both_variables_verified_absent_leave_the_trusted_patterns_which_flag_a_vendors_attribution() -> None:
+    """Repository 404 and organization 404: the gate scans with the trusted patterns derived from the vendor list,
+    never with none (ADR-871, addendum of 2026-12-19)."""
+    world = meeting_a38()
+    world.statuses = []
+    world.patterns = None
+    assert judged(world, SHIPPED) == ("success", f"{APPROVED}\n{FOOTER}")  # a clean pull request passes
     world.commit_messages[HEAD] = VENDOR_ATTRIBUTION
     conclusion, summary = judged(world, SHIPPED)
     assert conclusion == "failure"
@@ -633,6 +656,58 @@ def test_an_unreadable_variable_leaves_the_trusted_patterns_which_flag_a_vendors
     world.commit_messages[HEAD] = "Make the change.\n\nCo-Authored-By: Claude <someone@example.com>\n"
     conclusion, summary = judged(world, SHIPPED)
     assert summary.splitlines()[:-1] == [f"- A38: commit {HEAD[:7]} message: AI co-author trailer"]
+
+
+def test_an_unreadable_organization_variable_fails_closed_without_the_acknowledgement() -> None:
+    world = hidden_world()
+    conclusion, summary = judged(world, SHIPPED)  # the shipped policy carries no acknowledgement
+    assert conclusion == "failure"
+    assert summary.splitlines()[:-1] == [f"{HIDDEN}; no a38.attribution covers it"]
+
+
+def test_the_acknowledgement_of_the_current_trusted_set_lets_the_trusted_patterns_judge_alone() -> None:
+    world = hidden_world()
+    assert judged(world, acknowledging(VERIFIED)) == ("success", f"{APPROVED}\n{FOOTER}")
+    world.commit_messages[HEAD] = VENDOR_ATTRIBUTION  # the trusted patterns still scan
+    assert judged(world, acknowledging(VERIFIED))[1].splitlines()[:-1] == VENDOR_REASONS
+
+
+def test_an_acknowledgement_of_another_trusted_set_fails_closed() -> None:
+    """Any change of the trusted set changes its digest: the question is open again until a person re-verifies."""
+    conclusion, summary = judged(hidden_world(), acknowledging("0" * 64))
+    assert conclusion == "failure"
+    assert summary.splitlines()[:-1] == [f"{HIDDEN}; a38.attribution names another trusted set"]
+
+
+def test_an_unauthorized_or_failed_read_never_passes() -> None:
+    world = hidden_world()
+    world.org_answer = GitHubError("unauthorized", status=401)
+    conclusion, summary = judged(world, acknowledging(VERIFIED))  # an acknowledgement covers a 403 only
+    assert conclusion == "failure"
+    assert summary.splitlines()[0].startswith(f"- A38: {approval_gate.UNVERIFIABLE}")
+    world.org_answer = GitHubError("server_error", status=500, retryable=True)
+    world.calls.clear()
+    with pytest.raises(GitHubError):  # the round fails and withdraws a success of the pull request (`judge_repo`)
+        asyncio.run(
+            approval_gate.judge(world, approval_gate.Gate(), SHIPPED, RULE, repo=REPO, number=NUMBER)  # type: ignore[arg-type]
+        )
+    assert not [path for method, path, _ in world.calls if method == "POST"]  # nothing published
+
+
+def test_a_readable_organization_variable_is_added_also_with_an_acknowledgement() -> None:
+    world = hidden_world()
+    world.org_answer = PATTERNS
+    world.commit_messages[HEAD] = "Make the change.\n\nZorbtool-Session: https://zorbtool.example/s/1\n"
+    assert refused_with(world, acknowledging(VERIFIED)) == [f"- A38: commit {HEAD[:7]} message: AI session header"]
+    world.org_answer = '{"tool_tokens": []}'
+    (reason,) = refused_with(world, SHIPPED)
+    assert reason.startswith("- A38: AI attribution patterns are invalid")
+
+
+def refused_with(world: World, policy: approval_policy.Policy) -> list[str]:
+    conclusion, summary = judged(world, policy)
+    assert conclusion == "failure", summary
+    return summary.splitlines()[:-1]
 
 
 def test_a_readable_variable_adds_to_the_trusted_patterns() -> None:
@@ -685,6 +760,12 @@ def test_a_verdict_does_not_outlive_a_change_of_the_patterns() -> None:
     world.patterns = PATTERNS  # the variable becomes readable and names the tool
     assert judge() == ("failure", f"- A38: commit {HEAD[:7]} message: AI session header\n{FOOTER}")
     assert gate.judged[(REPO.lower(), NUMBER)][2] == attribution.merged(PATTERNS).version
+    assert gate.published[(REPO.lower(), HEAD)] != approval_gate.digest("success", (), HEAD)
+    # the variable goes and the organization's becomes unreadable: no success is kept from before
+    world.patterns = None
+    world.commit_messages[HEAD] = "Make the change.\n"
+    world.org_answer = GitHubError("forbidden", status=403)
+    assert judge()[0] == "failure"
     assert gate.published[(REPO.lower(), HEAD)] != approval_gate.digest("success", (), HEAD)
 
 
