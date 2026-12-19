@@ -98,13 +98,14 @@ SPLIT_RE = re.compile(r"[\t\v\f\r ]+")
 HEREDOC_RE = re.compile(r"<<")
 """A heredoc of `RUN`, `COPY` or `ADD`: its lines are no instructions to BuildKit, so a recipe takes none."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
-CARGO_RE = re.compile(r"(?<![\w-])cargo(?![\w/-])")
-CARGO_BUILD_RE = re.compile(r"(?<![\w/-])(?:build|install|b)(?![\w/-])")
+CARGO_RE = re.compile(r"(?<![\w.=:,+@%^~-])cargo(?![\w./=:,+@%^~-])")
+CARGO_BUILD_RE = re.compile(r"(?<![\w./=:,+@%^~-])(?:build|install|b)(?![\w./=:,+@%^~-])")
 """A cargo build of one command (`cargo_build`): the word `cargo` (`CARGO_RE`) and, anywhere after it, the word
 `build`, `install` or `b` - fail closed, so global options before the subcommand (`cargo -q build`, `cargo --color never
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
-of its own (`LOCKED_WORDS`). A path part is no such word: `cargo/` names a directory, `/build` or `/b` a path's part
-(Review 1 at 8af9a164), while `/usr/local/cargo/bin/cargo` stays the program cargo."""
+of its own (`LOCKED_WORDS`). A part of a longer word is no such word - every character `LITERAL_RE` takes other than
+a blank belongs to the word: `cargo/` names a directory, `/build`, `--out=build` or `build.docs` are no subcommand
+(Reviews of #1771 at 8af9a164 and 1302ad69) - while `/usr/local/cargo/bin/cargo` stays the program cargo."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
 COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
@@ -113,6 +114,9 @@ LITERAL_RE = re.compile(r"[A-Za-z0-9_./=:,+@%^~ \t-]*")
 """A literal command or word (`_check_cargo`): no quote, backslash, `$`, redirection, backtick, glob, bracket, brace or
 comment - nothing the shell would read other than as plain words split at blanks."""
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+SHELL_PATH_RE = re.compile(r"/(?:usr/)?bin/(?:sh|bash|ash|dash)")
+SHELL_OPTIONS = frozenset({"-e", "-u", "-x", "-eu", "-ex", "-ux", "-eux", "-o"})
+"""The shells and fixed options a `SHELL` may name (`_check_shell`); `-o` only as `-o pipefail`."""
 USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
 """The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
 taken - its uid is whatever the image's own `/etc/passwd` says, so `toor` may be uid 0 - nor a sign or a space."""
@@ -432,10 +436,28 @@ def check_dockerfile(raw: bytes) -> None:
         if word == "FROM":
             _check_from(rest, stages, count)
             count += 1
+        elif word == "SHELL":
+            _check_shell(rest)
         else:
             _check_instruction(word, rest, stages)
     if count == 0:
         raise Refused(CONF_INVALID)  # no FROM: nothing a recipe builds
+
+
+def _check_shell(rest: str) -> None:
+    """A `SHELL` (`check_dockerfile`): BuildKit v0.29.0 runs a shell-form `RUN` as the `SHELL` words followed by its
+    text, so the literal command contract holds only under a POSIX shell that runs that text as given (Review 2 of
+    #1771): a JSON array of `/bin/` or `/usr/bin/` with `sh`, `bash`, `ash` or `dash`, then only options of
+    `SHELL_OPTIONS` (`-o` only before `pipefail`), and `-c` as its last word; any other is `build_conf_invalid`."""
+    words = exec_words(rest)
+    if words is None or len(words) < 2 or SHELL_PATH_RE.fullmatch(words[0]) is None or words[-1] != "-c":
+        raise Refused(CONF_INVALID)
+    options = words[1:-1]
+    for index, option in enumerate(options):
+        if option == "pipefail" and index > 0 and options[index - 1] == "-o":
+            continue
+        if option not in SHELL_OPTIONS or (option == "-o" and options[index + 1 : index + 2] != ["pipefail"]):
+            raise Refused(CONF_INVALID)
 
 
 def _check_from(rest: str, stages: set[str], count: int) -> None:

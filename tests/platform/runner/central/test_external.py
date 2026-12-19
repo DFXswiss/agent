@@ -926,9 +926,67 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "cp -r /usr/local/cargo/bin /out/b",
         "cp -r ~/.cargo/registry build",  # a directory `cargo`, then a plain word `build`
         "cargo fetch --manifest-path /src/build/Cargo.toml",  # the program cargo, then a path part `build`
+        # Review 2 of #1771: a part of a longer word is no subcommand
+        "cargo run --locked --bin migrate -- --out=build",
+        "cargo test --no-run --locked --target-dir=build",
+        "cargo doc --no-deps --locked --target-dir build.docs",
+        "cargo fetch --locked && cargo metadata --format-version=1 --manifest-path=b.toml",
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
     with pytest.raises(Refused, match=external.CARGO_UNLOCKED):  # the program cargo by its path still is one
         external.check_dockerfile(f"FROM rust{PIN}\nRUN /usr/local/cargo/bin/cargo build\n".encode())
+
+
+@pytest.mark.parametrize(
+    "shell",
+    [
+        '["cargo", "build"]',  # the shell form's text becomes cargo's arguments
+        '["/bin/sh", "-c", "cargo build; true"]',  # a script of its own before the text
+        '["/bin/sh", "-e"]',  # no `-c` last
+        '["/bin/bash", "-o", "-c"]',  # `-o` without `pipefail`
+        '["/usr/local/bin/sh", "-c"]',  # not a shell of the system's bin directories
+        '["/bin/zsh", "-c"]',
+        "/bin/sh -c",  # the shell form, which BuildKit does not take for SHELL
+    ],
+)
+@pytest.mark.parametrize("instruction", ["SHELL", "shell"])
+def test_a_shell_that_may_not_run_the_text_as_given_is_no_recipe(instruction: str, shell: str) -> None:
+    """Review 2 of #1771: BuildKit runs a shell-form `RUN` as the `SHELL` words followed by its text."""
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(f"FROM rust{PIN}\n{instruction} {shell}\nRUN --release\nRUN x\n".encode())
+
+
+@pytest.mark.parametrize(
+    "shell",
+    ['["/bin/bash", "-o", "pipefail", "-c"]', '["/bin/sh", "-c"]', '["/usr/bin/dash", "-eux", "-c"]'],
+)
+def test_a_posix_shell_with_fixed_options_passes(shell: str) -> None:
+    external.check_dockerfile(f"FROM rust{PIN}\nSHELL {shell}\nRUN cargo build --locked --release\n".encode())
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cargo build --target-dir ' --locked '",  # a quote
+        "cargo build --target-dir x\\ --locked",  # a backslash
+        "cargo build < --locked",
+        "cargo build --locked --target-dir t*",
+        "cargo build --locked --target-dir t?",
+        "cargo build --locked --target-dir t[1]",
+        "cargo build --locked --target-dir t{a,b}",
+        "cargo build --locked --target-dir t(",
+        "cargo build --locked --target-dir t)",
+        "cargo build --locked --target-dir !x",
+        "cargo build --target-dir x\v--locked",  # Python's split takes these for blanks, the shell does not
+        "cargo build --target-dir x\f--locked",
+        "cargo build --target-dir x\xa0--locked",
+        "a-b=c cargo build --locked",  # a word with `=` that is no assignment: another program runs cargo
+    ],
+)
+def test_each_character_class_the_contract_excludes_is_refused(command: str) -> None:
+    """Review 2 of #1771: one refusal per class `LITERAL_RE` excludes and for a word with `=` that `ASSIGNMENT_RE` does
+    not take; each passes when its class is allowed."""
+    with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+        external.check_dockerfile(f"FROM rust{PIN}\nRUN {command}\n".encode())
