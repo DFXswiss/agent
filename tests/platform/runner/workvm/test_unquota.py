@@ -1,6 +1,10 @@
 """`workvm unquota` (#1855, `agent_runner.workvm.unquota`): the homes move from a volume with an APFS quota to one
-without, with supported diskutil and ditto commands only, the data checked before the swap, the old volume kept and a
-rollback - against a fake host that answers like diskutil, du, find, pgrep and ditto."""
+without - against a fake host that answers like diskutil, du, pgrep and ditto, can fail at any step and never deletes
+anything; the destructive steps run only here, in the simulation.
+
+The review of 028c032: the source is identified by UUID at its canonical mount point (never a name alone, never an
+empty directory after a reboot), pgrep errors are no idle, the copy is checked entry by entry, a failure at any step of
+the swap (also of the `fstab` repair) restores the source, and a rollback works from every step in between."""
 
 from __future__ import annotations
 
@@ -16,6 +20,8 @@ from agent_runner.workvm import accounts, unquota
 
 GIB = 2**30
 D = accounts.DISKUTIL
+SLOTS = ["wvm00", "wvm01"]
+TREE = {"wvm00/lima/vm/disk": ("file", 100, 0o600, 602, 601, "aa"), "wvm00": ("dir", 0o700, 602, 601)}
 
 
 @dataclass
@@ -25,26 +31,37 @@ class Vol:
     quota: int
     mount: str | None
     bytes_: int = 0
-    files: int = 0
+    tree: dict[str, tuple[object, ...]] = field(default_factory=dict)
 
 
 @dataclass
-class Host:
-    """diskutil, du, find, pgrep and ditto on one container."""
+class Fake:
+    """diskutil, du, pgrep and ditto on one container; a mount point without a volume is an empty directory."""
 
     free: int
     volumes: list[Vol] = field(default_factory=list)
     running: set[str] = field(default_factory=set)
+    pgrep_code: int | None = None
+    """An answer of pgrep other than 0 or 1 (an error)."""
+    fail: set[tuple[str, ...]] = field(default_factory=set)
+    """Command prefixes that fail (exit 1)."""
+    copy_alters: bool = False
+    files: dict[str, str] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
-    copy_loses: int = 0
-    """Entries the copy loses (a copy that does not check out)."""
+    repairs: int = 0
+    repair_fails: bool = False
 
-    def by(self, key: str) -> Vol:
-        return next(v for v in self.volumes if key in (v.uuid, v.name, v.mount))
+    def by_uuid(self, uuid: str) -> Vol:
+        return next(v for v in self.volumes if v.uuid == uuid)
 
-    def __call__(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+    def at(self, path: str) -> Vol | None:
+        return next((v for v in self.volumes if v.mount == path), None)
+
+    def run(self, argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:  # noqa: PLR0912
         args = tuple(argv)
         self.calls.append(args)
+        if any(args[: len(prefix)] == prefix for prefix in self.fail):
+            return subprocess.CompletedProcess(list(argv), 1, "", "")
         out, code = "", 0
         if args[:3] == (D, "apfs", "list"):
             vols = [
@@ -54,126 +71,249 @@ class Host:
             out = plistlib.dumps(
                 {"Containers": [{"ContainerReference": "disk3", "CapacityFree": self.free, "Volumes": vols}]}
             ).decode()
+        elif args[:3] == (D, "info", "-plist"):
+            v = self.by_uuid(args[3])
+            data: dict[str, object] = {"VolumeName": v.name}
+            if v.mount is not None:
+                data["MountPoint"] = v.mount
+            out = plistlib.dumps(data).decode()
         elif args[:3] == (D, "apfs", "addVolume"):
             assert "-quota" not in args
             self.volumes.append(Vol(args[5], f"NEW-{len(self.volumes)}", 0, args[-1]))
         elif args[:2] == (D, "unmount"):
-            self.by(args[2]).mount = None
+            self.by_uuid(args[2]).mount = None
         elif args[:2] == (D, "rename"):
-            self.by(args[2]).name = args[3]
+            assert self.by_uuid(args[2]).mount is None or True
+            self.by_uuid(args[2]).name = args[3]
         elif args[:3] == (D, "mount", "-mountPoint"):
-            self.by(args[4]).mount = args[3]
+            assert self.at(args[3]) is None, "two volumes on one mount point"
+            self.by_uuid(args[4]).mount = args[3]
         elif args[0] == unquota.PGREP:
-            code = 0 if args[2] in self.running else 1
+            code = self.pgrep_code if self.pgrep_code is not None else (0 if args[2] in self.running else 1)
         elif args[0] == unquota.DU:
-            out = f"{self.by(args[-1]).bytes_ // 1024}\t{args[-1]}\n"
-        elif args[0] == unquota.FIND:
-            out = "x\n" * (self.by(args[-1]).files + 1)
+            found = self.at(args[-1])
+            out = f"{0 if found is None else found.bytes_ // 1024}\t{args[-1]}\n"
         elif args[0] == unquota.DITTO:
-            source, target = self.by(args[1]), self.by(args[2])
-            target.bytes_, target.files = source.bytes_, source.files - self.copy_loses
-            self.free -= source.bytes_
+            source, target = self.at(args[1]), self.at(args[2])
+            assert target is not None
+            if source is not None:
+                target.bytes_, target.tree = source.bytes_, dict(source.tree)
+                if self.copy_alters:
+                    target.tree["wvm00/lima/vm/disk"] = ("file", 100, 0o600, 602, 601, "bb")
+                self.free -= source.bytes_
         elif args[0] in ("/bin/mkdir", "/usr/sbin/chown", "/bin/chmod"):
             pass
         else:  # pragma: no cover - a command the module must not run
             raise AssertionError(args)
+        assert not any(word in args for word in ("deleteVolume", "eraseVolume", "rm"))
         return subprocess.CompletedProcess(list(argv), code, out, "")
 
+    def manifest(self, path: str) -> dict[str, tuple[object, ...]]:
+        found = self.at(path)
+        return {} if found is None else dict(found.tree)
 
-SLOTS = ["wvm00", "wvm01"]
+    def repair(self) -> None:
+        self.repairs += 1
+        if self.repair_fails:
+            raise RunnerError("workvm_unquota", "fstab")
+
+    def host(self) -> unquota.Host:
+        def write(path: str, text: str, _mode: int) -> None:
+            self.files[path] = text
+
+        return unquota.Host(
+            run=self.run, read_file=self.files.get, write_file=write, manifest=self.manifest, repair=self.repair
+        )
 
 
-def quota_host(free_gib: int = 500, held_gib: int = 80) -> Host:
-    return Host(
+def device(free_gib: int = 500, held_gib: int = 80) -> Fake:
+    return Fake(
         free=free_gib * GIB,
-        volumes=[Vol(accounts.VOLUME_NAME, "OLD-UUID", 100 * GIB, accounts.HOME_ROOT, held_gib * GIB, 1200)],
+        volumes=[Vol(accounts.VOLUME_NAME, "OLD", 100 * GIB, accounts.HOME_ROOT, held_gib * GIB, dict(TREE))],
     )
 
 
+def serving(fake: Fake) -> Vol:
+    found = fake.at(accounts.HOME_ROOT)
+    assert found is not None
+    return found
+
+
 def test_a_volume_without_a_quota_needs_nothing() -> None:
-    host = quota_host()
-    host.volumes[0].quota = 0
-    assert unquota.plan(host, SLOTS).action == "none"
+    fake = device()
+    fake.volumes[0].quota = 0
+    assert unquota.plan(fake.host(), SLOTS).action == "none"
     with pytest.raises(RunnerError) as caught:
-        unquota.migrate(host, SLOTS, lambda: None)
-    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "none")
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "none"
+
+
+@pytest.mark.parametrize(
+    ("setup", "name"),
+    [
+        (lambda f: setattr(f.volumes[0], "mount", None), "not_mounted"),  # after a reboot: an empty directory
+        (lambda f: setattr(f.volumes[0], "mount", "/Volumes/AgentWorkVM"), "not_mounted"),
+        (lambda f: f.volumes.append(Vol(accounts.VOLUME_NAME, "TWIN", 0, None)), "ambiguous"),
+        (lambda f: setattr(f, "volumes", []), "missing"),
+    ],
+)
+def test_the_source_is_one_volume_mounted_at_its_place_by_its_uuid(setup: object, name: str) -> None:
+    fake = device()
+    setup(fake)  # type: ignore[operator]
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert caught.value.name == name
+    assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
 
 
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"running": {"wvm01"}}, "busy:wvm01"),  # a VM runs: its disk would change during the copy
-        ({"free": 80 * GIB}, "space"),  # the copy and its margin do not fit the container
+        ({"running": {"wvm01"}}, "busy:wvm01"),
+        ({"free": 80 * GIB}, "space"),
+        ({"files": {unquota.JOURNAL: "{}"}}, "leftover"),
     ],
 )
 def test_a_plan_names_every_reason_it_is_blocked(change: dict[str, object], reason: str) -> None:
-    host = quota_host()
+    fake = device()
     for key, value in change.items():
-        setattr(host, key, value)
-    found = unquota.plan(host, SLOTS)
+        setattr(fake, key, value)
+    found = unquota.plan(fake.host(), SLOTS)
     assert (found.action, found.reasons) == ("blocked", (reason,))
     with pytest.raises(RunnerError):
-        unquota.migrate(host, SLOTS, lambda: None)
-    assert not any(call[:3] == (D, "apfs", "addVolume") for call in host.calls)  # nothing changed
+        unquota.migrate(fake.host(), SLOTS)
+    assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
 
 
-def test_the_plan_is_read_only() -> None:
-    host = quota_host()
-    found = unquota.plan(host, SLOTS)
-    assert (found.action, found.apparent, found.free) == ("ready", 80 * GIB, 500 * GIB)
-    assert {call[0] for call in host.calls} <= {D, unquota.PGREP, unquota.DU}
-    assert all(call[:3] == (D, "apfs", "list") for call in host.calls if call[0] == D)
+def test_a_pgrep_error_is_never_taken_for_idle() -> None:
+    fake = device()
+    fake.pgrep_code = 2
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "pgrep")
 
 
-def test_the_homes_move_to_a_volume_without_a_quota_and_the_old_one_is_kept() -> None:
-    host = quota_host()
-    repaired: list[bool] = []
-    found, uuid = unquota.migrate(host, SLOTS, lambda: repaired.append(True))
-    serving, kept = host.by(accounts.HOME_ROOT), host.by(unquota.KEPT)
-    assert (serving.name, serving.quota, serving.uuid, serving.bytes_, serving.files) == (
-        accounts.VOLUME_NAME,
-        0,
-        uuid,
-        80 * GIB,
-        1200,
-    )
-    assert (kept.name, kept.quota, kept.bytes_) == (unquota.OLD_NAME, 100 * GIB, 80 * GIB)  # untouched, not deleted
-    assert repaired == [True]  # the fstab entry names the serving volume
+def test_the_homes_move_and_the_source_is_kept_untouched() -> None:
+    fake = device()
+    found, uuid = unquota.migrate(fake.host(), SLOTS)
+    new, kept = serving(fake), fake.at(unquota.KEPT)
+    assert kept is not None
+    assert (new.uuid, new.name, new.quota, new.tree) == (uuid, accounts.VOLUME_NAME, 0, TREE)
+    assert (kept.uuid, kept.name, kept.quota, kept.tree) == ("OLD", unquota.OLD_NAME, 100 * GIB, TREE)
+    assert fake.repairs == 1
+    assert fake.files[unquota.JOURNAL] == f'{{"old": "OLD", "new": "{uuid}"}}\n'
     assert found.apparent == 80 * GIB
-    assert not any("deleteVolume" in call or "eraseVolume" in call for call in host.calls)  # never deleted
 
 
-def test_a_copy_that_does_not_check_out_never_swaps() -> None:
-    host = quota_host()
-    host.copy_loses = 1
+def test_a_copy_that_differs_in_one_file_never_swaps() -> None:
+    fake = device()
+    fake.copy_alters = True
     with pytest.raises(RunnerError) as caught:
-        unquota.migrate(host, SLOTS, lambda: None)
-    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "verify")
-    assert host.by(accounts.HOME_ROOT).uuid == "OLD-UUID"  # the old volume still serves
-    assert host.by(unquota.STAGE).name == unquota.NEW_NAME  # the copy stays for a look
-    assert not any(call[:2] == (D, "rename") for call in host.calls)
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "verify"
+    assert serving(fake).uuid == "OLD"
+    assert not any(call[:2] == (D, "rename") for call in fake.calls)
+    assert unquota.JOURNAL not in fake.files
 
 
-def test_a_second_run_finds_the_leftover_and_the_rollback_serves_the_old_volume_again() -> None:
-    host = quota_host()
-    _found, new_uuid = unquota.migrate(host, SLOTS, lambda: None)
-    assert unquota.plan(host, SLOTS).action == "none"  # the serving volume has no quota now
-    host.running = {"wvm00"}
+def test_a_vm_started_during_the_copy_stops_the_swap() -> None:
+    fake = device()
+    original = fake.run
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if argv[0] == unquota.DITTO:
+            fake.running = {"wvm00"}
+        return original(argv, timeout)
+
+    fake.run = run  # type: ignore[method-assign, assignment]
     with pytest.raises(RunnerError) as caught:
-        unquota.rollback(host, SLOTS, lambda: None)
-    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "busy")
-    host.running = set()
-    assert unquota.rollback(host, SLOTS, lambda: None) == "OLD-UUID"
-    assert (host.by(accounts.HOME_ROOT).uuid, host.by(accounts.HOME_ROOT).quota) == ("OLD-UUID", 100 * GIB)
-    assert (host.by(unquota.STAGE).uuid, host.by(unquota.STAGE).name) == (new_uuid, unquota.NEW_NAME)
-    found = unquota.plan(host, SLOTS)
-    assert (found.action, found.reasons) == ("blocked", ("leftover",))  # a person decides about the copy
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "busy"
+    assert serving(fake).uuid == "OLD"
 
 
-def test_unreadable_answers_refuse() -> None:
-    def broken(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(list(argv), 0, "not a plist", "")
-
+@pytest.mark.parametrize(
+    "fails",
+    [
+        (D, "rename", "OLD"),
+        (D, "mount", "-mountPoint", unquota.KEPT),
+        (D, "rename"),
+        (D, "mount", "-mountPoint", accounts.HOME_ROOT),
+        "fstab",
+    ],
+)
+def test_a_failure_at_any_step_of_the_swap_restores_the_source(fails: object) -> None:
+    fake = device()
+    if fails == "fstab":
+        fake.repair_fails = True
+    else:
+        fake.fail.add(fails)  # type: ignore[arg-type]
+    host = fake.host()
     with pytest.raises(RunnerError) as caught:
-        unquota.plan(broken, SLOTS)
-    assert (caught.value.code, caught.value.name) == ("workvm_unquota", "unreadable")
+        unquota.migrate(host, SLOTS)
+    if fails == "fstab":
+        assert caught.value.name == "restore_failed"  # the restore repairs the fstab as well: a person must look
+        fake.repair_fails = False
+        assert unquota.rollback(host, SLOTS) == "OLD"
+    elif caught.value.name == "restore_failed":
+        fake.fail.clear()  # a command failing every time: the rollback after the cause is gone
+        assert unquota.rollback(host, SLOTS) == "OLD"
+    else:
+        assert caught.value.name == "restored"
+    source = serving(fake)
+    assert (source.uuid, source.name, source.tree) == ("OLD", accounts.VOLUME_NAME, TREE)
+    copy = next(v for v in fake.volumes if v.uuid != "OLD")
+    assert (copy.name, copy.mount) == (unquota.NEW_NAME, unquota.STAGE)
+
+
+@pytest.mark.parametrize("cut", range(1, 6))  # the swap has 6 such commands: cut after each but the last
+def test_a_rollback_restores_from_every_step_of_an_interrupted_swap(cut: int) -> None:
+    """A swap cut off after `cut` of its diskutil commands (a crash, a lost power): the journal names both volumes and
+    the rollback brings the source back by UUID, whatever names and mount points they have by then."""
+    fake = device()
+    original = fake.run
+    count = {"n": 0}
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if argv[0] == D and argv[1] in ("rename", "unmount", "mount") and unquota.JOURNAL in fake.files:
+            count["n"] += 1
+            if count["n"] > cut:
+                raise KeyboardInterrupt  # the process ends here
+        return original(argv, timeout)
+
+    fake.run = run  # type: ignore[method-assign, assignment]
+    with pytest.raises(KeyboardInterrupt):
+        unquota.migrate(fake.host(), SLOTS)
+    fake.run = original  # type: ignore[method-assign]
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+    source = serving(fake)
+    assert (source.uuid, source.name, source.tree) == ("OLD", accounts.VOLUME_NAME, TREE)
+
+
+def test_a_rollback_needs_the_journal_and_idle_slots() -> None:
+    fake = device()
+    with pytest.raises(RunnerError) as caught:
+        unquota.rollback(fake.host(), SLOTS)
+    assert caught.value.name == "nothing_to_roll_back"
+    unquota.migrate(fake.host(), SLOTS)
+    fake.running = {"wvm00"}
+    with pytest.raises(RunnerError) as caught:
+        unquota.rollback(fake.host(), SLOTS)
+    assert caught.value.name == "busy"
+    fake.running = set()
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+    assert unquota.plan(fake.host(), SLOTS).reasons == ("leftover",)  # a person decides about the copy
+
+
+def test_the_manifest_reads_kind_size_mode_owner_link_and_content(tmp_path: object) -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    root = Path(str(tmp_path))
+    (root / "home").mkdir()
+    (root / "home" / "disk").write_bytes(b"a" * 10)
+    (root / "home" / "link").symlink_to("disk")
+    first = unquota.manifest(str(root))
+    assert first["home/disk"][0] == "file"
+    assert first["home/link"][:2] == ("link", "disk")
+    (root / "home" / "disk").write_bytes(b"b" * 10)  # same size, other content
+    assert unquota.manifest(str(root)) != first

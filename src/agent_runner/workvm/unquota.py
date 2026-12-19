@@ -2,65 +2,79 @@
 
 Owner order of 2026-12-19: no aggregate disk quota of the work VMs; the hub allocates by the measured free space. A
 volume made before (`diskutil apfs addVolume ... -quota`) keeps its quota: diskutil has no supported command that
-removes or changes the quota of an existing volume, and macOS 27 changes none in place. So its content moves:
+removes or changes the quota of an existing volume. So its content moves, and the original data is never deleted:
 
-1. `plan` (the default, read-only): the volume, its quota, what it holds (its apparent bytes, `du -skA`, so a sparse VM
-   disk counts with its full size, as a copy may write it), the container's free space, the slot accounts that still
-   run processes, a volume left by an earlier run. It says `none` (no quota: nothing to do), `blocked` with every
-   reason, or `ready`.
-2. `run` (root): only when `ready` - no slot account runs a process (every work VM is stopped: a VM that runs would
-   change its disk during the copy), the container holds the copy and `MARGIN_BYTES` beside it, no leftover volume.
-   It adds the volume `NEW_NAME` without a quota at `STAGE`, copies the homes with `ditto` (owners, modes, ACLs and
-   extended attributes kept), and checks the copy: the same number of entries and the same apparent bytes. A copy
-   that does not check out stops here: the old volume was never touched and still serves at `HOME_ROOT`; the new one
-   stays at `STAGE` for a look. Then it swaps them - the old volume is renamed `OLD_NAME` and mounted at `KEPT`, the
-   new one is renamed `VOLUME_NAME` and mounted at `HOME_ROOT` - and makes the `fstab` entry name the new volume
-   (`volume.repair`).
-3. `rollback` (root): the swap back, while `OLD_NAME` exists and no slot account runs a process: the old volume serves
-   at `HOME_ROOT` again, the new one is renamed `NEW_NAME` at `STAGE`. Data a work VM wrote after the swap stays on
-   the new volume.
+1. `plan` (the default, read-only): the source must be exactly one volume named `accounts.VOLUME_NAME` with a quota,
+   mounted at `accounts.HOME_ROOT` by its own UUID (`diskutil info -plist UUID`: a source that is missing, named twice
+   or mounted elsewhere - after a reboot `HOME_ROOT` may be the empty directory beneath it - refuses, so an empty
+   directory is never copied and taken for the data). It names what the homes hold (apparent bytes, `du -skA`, as a
+   copy may write them), the container's free space, the slot accounts that run a process (`pgrep -u`: exit 0 runs,
+   1 idle, anything else an error, never idle), a volume or journal left by an earlier run, and says `none` (no quota:
+   nothing to do), `blocked` with every reason, or `ready`.
+2. `run` (root, only when `ready`): it adds the volume `NEW_NAME` without a quota at `STAGE` and checks that exactly
+   that new volume hangs there without a quota, copies the homes with `ditto` (owners, modes, ACLs and extended
+   attributes kept) and compares a manifest of both trees entry by entry - each path with its kind, size, mode, owner,
+   group, link target and, for a regular file, its SHA-256 (`manifest`) -, and checks again that no slot account runs
+   a process. A difference stops before the swap: the source still serves, untouched, and the copy stays at `STAGE`.
+   Then it writes the journal `JOURNAL` (both UUIDs) and swaps by UUID: the source is renamed `OLD_NAME` and mounted at
+   `KEPT`, the copy is renamed `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`, and the `fstab` entry names it
+   (`volume.repair`). Any failure from the journal on - a command, a check of a step or the `fstab` repair - restores
+   the source (`restore`) and reports `restored` or, when that fails too, `restore_failed` with the journal kept.
+3. `rollback` (root): `restore` from the journal - each step only where the state differs (by UUID, so also from any
+   step in between): the copy unmounted and renamed `NEW_NAME`, mounted at `STAGE`; the source renamed
+   `accounts.VOLUME_NAME` and mounted at `HOME_ROOT`; the `fstab` entry names it again. It refuses while a slot account
+   runs a process. Data a work VM wrote after the swap stays on the copy.
 
-Nothing here deletes, erases or reformats a volume. The old volume stays as `OLD_NAME` until a person removes it with
-`diskutil apfs deleteVolume` after checking the new one (runbook work-vms.md); until then its blocks stay used. After
-`run` and after `rollback`, `workvm install` writes the sudoers rule again, which names the serving volume's UUID
-(`volume.daemon_commands`).
+Nothing here deletes, erases or reformats a volume. The source stays as `OLD_NAME` until a person removes it with
+`diskutil apfs deleteVolume` after checking the copy (runbook work-vms.md). After `run` and `rollback`, `workvm install`
+writes the sudoers rule again, which names the serving volume's UUID (`volume.daemon_commands`).
 
 macOS facts (verified = read in the man pages of macOS 27; assumed = not run on a device):
-- verified (diskutil(8)): `apfs list -plist`, `apfs addVolume CONTAINER APFS NAME -mountpoint PATH`, `rename DEVICE
-  NAME`, `unmount DEVICE`, `mount -mountPoint PATH DEVICE`; a device may be a volume's UUID. No verb removes a quota.
+- verified (diskutil(8)): `apfs list -plist`, `info -plist DEVICE`, `apfs addVolume CONTAINER APFS NAME -mountpoint
+  PATH`, `rename DEVICE NAME`, `unmount DEVICE`, `mount -mountPoint PATH DEVICE`; a device may be a volume's UUID. No
+  verb removes a quota.
 - verified (ditto(1)): `ditto SRC DST` copies the contents of SRC into DST and keeps ownership (as root), modes, ACLs
   and extended attributes.
-- verified (du(1)): `-A` reports the apparent size of a file, not its allocated blocks.
+- verified (du(1)): `-A` reports the apparent size; verified (pgrep(1)): exit 0 when a process matched, 1 when none, 2
+  and 3 for an error.
 - assumed: the keys `ContainerReference`, `CapacityFree`, `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and
-  `CapacityInUse` of `diskutil apfs list -plist` (a missing key refuses: `workvm_unquota unreadable`).
+  `CapacityInUse` of `diskutil apfs list -plist`, and `VolumeName` and `MountPoint` of `diskutil info -plist` (a
+  missing key refuses: `workvm_unquota unreadable`).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import plistlib
-from collections.abc import Callable, Sequence
+import stat
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
-from agent_runner.workvm import accounts
+from agent_runner.workvm import accounts, volume
 
 Run = Callable[[Sequence[str], float], object]
+Manifest = Mapping[str, tuple[object, ...]]
 
 NEW_NAME = accounts.VOLUME_NAME + "Open"
-"""The new volume before the swap (and after a rollback)."""
+"""The copy before the swap (and after a rollback)."""
 OLD_NAME = accounts.VOLUME_NAME + "Quota"
-"""The old volume after the swap: kept, never deleted here."""
+"""The source after the swap: kept, never deleted here."""
 STAGE = accounts.HOME_ROOT + ".open"
 KEPT = accounts.HOME_ROOT + ".quota"
+JOURNAL = "/var/db/agent-workvm-unquota.json"
+"""Both UUIDs, written before the first rename; `rollback` reads it."""
 MARGIN_BYTES = 2**30
 """Free space the container keeps beside the copy."""
 COPY_TIMEOUT = 12 * 3600.0
 """The longest the copy may take (hundreds of GiB of VM disks)."""
 DU = "/usr/bin/du"
 DITTO = "/usr/bin/ditto"
-FIND = "/usr/bin/find"
 PGREP = "/usr/bin/pgrep"
+CHUNK = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -76,7 +90,10 @@ class Volume:
 class Apfs:
     container: str
     free: int
-    volumes: dict[str, Volume] = field(default_factory=dict)
+    volumes: tuple[Volume, ...] = ()
+
+    def named(self, name: str) -> list[Volume]:
+        return [found for found in self.volumes if found.name == name]
 
 
 @dataclass(frozen=True)
@@ -89,6 +106,17 @@ class Plan:
     free: int = 0
 
 
+@dataclass
+class Host:
+    """What the migration touches (`agent_runner.workvm.cli.Machine` on a device, a fake in the tests)."""
+
+    run: Run
+    read_file: Callable[[str], str | None]
+    write_file: Callable[[str, str, int], None]
+    manifest: Callable[[str], Manifest] = field(default=lambda path: manifest(path))  # noqa: PLW0108 - defined below
+    repair: Callable[[], object] = field(default=lambda: None)
+
+
 def _out(result: object) -> tuple[int, str]:
     return int(getattr(result, "returncode", 1)), str(getattr(result, "stdout", ""))
 
@@ -99,22 +127,30 @@ def _int(value: object) -> int:
     return value
 
 
-def apfs(run: Run) -> Apfs:
-    """The container that holds `accounts.VOLUME_NAME` and its volumes (`diskutil apfs list -plist`)."""
-    code, text = _out(run([accounts.DISKUTIL, "apfs", "list", "-plist"], accounts.COMMAND_TIMEOUT))
+def _plist(host: Host, argv: Sequence[str]) -> dict[str, object]:
+    code, text = _out(host.run(argv, accounts.COMMAND_TIMEOUT))
     if code != 0:
         raise RunnerError("workvm_unquota", "diskutil")
     try:
         data = plistlib.loads(text.encode())
     except (ValueError, ExpatError):
         raise RunnerError("workvm_unquota", "unreadable") from None
-    containers = data.get("Containers") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise RunnerError("workvm_unquota", "unreadable")
+    return data
+
+
+def apfs(host: Host) -> Apfs:
+    """The container that holds the volumes of the migration and those volumes (`diskutil apfs list -plist`)."""
+    data = _plist(host, [accounts.DISKUTIL, "apfs", "list", "-plist"])
+    containers = data.get("Containers")
     if not isinstance(containers, list):
         raise RunnerError("workvm_unquota", "unreadable")
+    found: Apfs | None = None
     for container in containers:
         if not isinstance(container, dict) or not isinstance(container.get("Volumes"), list):
             raise RunnerError("workvm_unquota", "unreadable")
-        volumes: dict[str, Volume] = {}
+        volumes: list[Volume] = []
         for entry in container["Volumes"]:
             if not isinstance(entry, dict) or not isinstance(entry.get("Name"), str):
                 raise RunnerError("workvm_unquota", "unreadable")
@@ -123,132 +159,218 @@ def apfs(run: Run) -> Apfs:
             uuid = entry.get("APFSVolumeUUID")
             if not isinstance(uuid, str) or not uuid:
                 raise RunnerError("workvm_unquota", "unreadable")
-            volumes[entry["Name"]] = Volume(
-                entry["Name"], uuid, _int(entry.get("CapacityQuota", 0)), _int(entry.get("CapacityInUse"))
+            volumes.append(
+                Volume(entry["Name"], uuid, _int(entry.get("CapacityQuota", 0)), _int(entry.get("CapacityInUse")))
             )
         if volumes:
+            if found is not None:
+                raise RunnerError("workvm_unquota", "ambiguous")  # the volumes in two containers
             reference = container.get("ContainerReference")
             if not isinstance(reference, str) or not reference:
                 raise RunnerError("workvm_unquota", "unreadable")
-            return Apfs(reference, _int(container.get("CapacityFree")), volumes)
-    raise RunnerError("workvm_volume", "missing")
+            found = Apfs(reference, _int(container.get("CapacityFree")), tuple(volumes))
+    if found is None:
+        raise RunnerError("workvm_volume", "missing")
+    return found
 
 
-def apparent_bytes(run: Run, path: str) -> int:
-    """The apparent size of everything under `path` (`du -skA`, one volume)."""
-    code, text = _out(run([DU, "-skA", "-x", path], COPY_TIMEOUT))
+def info(host: Host, uuid: str) -> tuple[str, str | None]:
+    """The name and the mount point (None: not mounted) of the volume `uuid` (`diskutil info -plist`)."""
+    data = _plist(host, [accounts.DISKUTIL, "info", "-plist", uuid])
+    name, mount = data.get("VolumeName"), data.get("MountPoint")
+    if not isinstance(name, str) or not (mount is None or isinstance(mount, str)):
+        raise RunnerError("workvm_unquota", "unreadable")
+    return name, (mount or None)
+
+
+def at(host: Host, uuid: str, path: str) -> bool:
+    """The volume `uuid` is mounted at `path` (`/var` and `/private/var` count alike, `volume.same_place`)."""
+    mount = info(host, uuid)[1]
+    return mount is not None and volume.same_place(mount, path)
+
+
+def source(host: Host, state: Apfs) -> Volume:
+    """The one volume `accounts.VOLUME_NAME`, mounted at `HOME_ROOT` by its UUID; else refused."""
+    named = state.named(accounts.VOLUME_NAME)
+    if not named:
+        raise RunnerError("workvm_volume", "missing")
+    if len(named) > 1:
+        raise RunnerError("workvm_unquota", "ambiguous")
+    if not at(host, named[0].uuid, accounts.HOME_ROOT):
+        raise RunnerError("workvm_unquota", "not_mounted")
+    return named[0]
+
+
+def apparent_bytes(host: Host, path: str) -> int:
+    """The apparent size of everything under `path` (`du -skA -x`, one volume)."""
+    code, text = _out(host.run([DU, "-skA", "-x", path], COPY_TIMEOUT))
     first = text.split()[0] if text.split() else ""
     if code != 0 or not first.isdigit():
         raise RunnerError("workvm_unquota", "du")
     return int(first) * 1024
 
 
-def entries(run: Run, path: str) -> int:
-    """The number of entries under `path` on its own volume (`find -x`)."""
-    code, text = _out(run([FIND, "-x", path], COPY_TIMEOUT))
-    if code != 0:
-        raise RunnerError("workvm_unquota", "find")
-    return len(text.splitlines())
+def busy(host: Host, slot_accounts: Sequence[str]) -> list[str]:
+    """The slot accounts that run a process (`pgrep -u`: 0 runs, 1 none; any other answer is an error)."""
+    found: list[str] = []
+    for name in slot_accounts:
+        code = _out(host.run([PGREP, "-u", name], accounts.COMMAND_TIMEOUT))[0]
+        if code == 0:
+            found.append(name)
+        elif code != 1:
+            raise RunnerError("workvm_unquota", "pgrep")
+    return found
 
 
-def busy(run: Run, accounts_: Sequence[str]) -> list[str]:
-    """The slot accounts that run a process (`pgrep -u`: exit 0 when one runs)."""
-    return [name for name in accounts_ if _out(run([PGREP, "-u", name], accounts.COMMAND_TIMEOUT))[0] == 0]
+def manifest(root: str) -> dict[str, tuple[object, ...]]:
+    """Every entry below `root` on its own volume: kind, size, mode, owner, group, link target and, for a regular file,
+    its SHA-256 - what a copy must reproduce exactly."""
+    found: dict[str, tuple[object, ...]] = {}
+    device = os.lstat(root).st_dev
+    for top, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if os.lstat(os.path.join(top, name)).st_dev == device]
+        for name in [*dirs, *files]:
+            path = os.path.join(top, name)
+            info_ = os.lstat(path)
+            relative = os.path.relpath(path, root)
+            mode = stat.S_IMODE(info_.st_mode)
+            if stat.S_ISLNK(info_.st_mode):
+                found[relative] = ("link", os.readlink(path), info_.st_uid, info_.st_gid)
+            elif stat.S_ISDIR(info_.st_mode):
+                found[relative] = ("dir", mode, info_.st_uid, info_.st_gid)
+            elif stat.S_ISREG(info_.st_mode):
+                digest = hashlib.sha256()
+                with open(path, "rb") as handle:
+                    while chunk := handle.read(CHUNK):
+                        digest.update(chunk)
+                found[relative] = ("file", info_.st_size, mode, info_.st_uid, info_.st_gid, digest.hexdigest())
+            else:
+                found[relative] = ("other", stat.S_IFMT(info_.st_mode), mode, info_.st_uid, info_.st_gid)
+    return found
 
 
-def plan(run: Run, slot_accounts: Sequence[str]) -> Plan:
-    """What `run` would do (module docstring, 1), read-only."""
-    found = apfs(run)
-    serving = found.volumes.get(accounts.VOLUME_NAME)
-    if serving is None:
-        raise RunnerError("workvm_volume", "missing")
+def plan(host: Host, slot_accounts: Sequence[str]) -> Plan:
+    """What `migrate` would do (module docstring, 1), read-only."""
+    state = apfs(host)
+    serving = source(host, state)
     if serving.quota == 0:
-        return Plan("none", volume=serving, free=found.free)
+        return Plan("none", volume=serving, free=state.free)
     reasons: list[str] = []
-    if NEW_NAME in found.volumes or OLD_NAME in found.volumes:
+    if state.named(NEW_NAME) or state.named(OLD_NAME) or host.read_file(JOURNAL) is not None:
         reasons.append("leftover")
-    running = busy(run, slot_accounts)
+    running = busy(host, slot_accounts)
     if running:
         reasons.append("busy:" + ",".join(running))
-    apparent = apparent_bytes(run, accounts.HOME_ROOT)
-    if found.free < apparent + MARGIN_BYTES:
+    apparent = apparent_bytes(host, accounts.HOME_ROOT)
+    if state.free < apparent + MARGIN_BYTES:
         reasons.append("space")
-    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, apparent, found.free)
+    return Plan("blocked" if reasons else "ready", tuple(reasons), serving, apparent, state.free)
 
 
-def _all(run: Run, commands: Sequence[Sequence[str]], timeout: float = accounts.COMMAND_TIMEOUT) -> None:
-    for argv in commands:
-        if _out(run(argv, timeout))[0] != 0:
-            raise RunnerError("workvm_unquota", argv[1] if argv[0] == accounts.DISKUTIL else argv[0].rsplit("/", 1)[-1])
+def _must(host: Host, argv: Sequence[str], timeout: float = accounts.COMMAND_TIMEOUT) -> None:
+    if _out(host.run(argv, timeout))[0] != 0:
+        raise RunnerError("workvm_unquota", argv[1] if argv[0] == accounts.DISKUTIL else argv[0].rsplit("/", 1)[-1])
 
 
-def swap_commands(old_uuid: str, new_uuid: str) -> list[list[str]]:
-    """The old volume to `OLD_NAME` at `KEPT`, the new one to `VOLUME_NAME` at `HOME_ROOT`."""
-    d = accounts.DISKUTIL
-    return [
-        [d, "unmount", old_uuid],
-        [d, "rename", old_uuid, OLD_NAME],
-        [d, "unmount", new_uuid],
-        [d, "rename", new_uuid, accounts.VOLUME_NAME],
-        [d, "mount", "-mountPoint", accounts.HOME_ROOT, new_uuid],
-        ["/bin/mkdir", "-p", KEPT],
-        [d, "mount", "-mountPoint", KEPT, old_uuid],
-    ]
+def _place(host: Host, uuid: str, name: str, path: str) -> None:
+    """The volume `uuid` named `name` and mounted at `path`, each step only where the state differs (idempotent)."""
+    current, mount = info(host, uuid)
+    if current != name:
+        if mount is not None:
+            _must(host, [accounts.DISKUTIL, "unmount", uuid])
+            mount = None
+        _must(host, [accounts.DISKUTIL, "rename", uuid, name])
+    if mount is not None and not volume.same_place(mount, path):
+        _must(host, [accounts.DISKUTIL, "unmount", uuid])
+        mount = None
+    if mount is None:
+        _must(host, ["/bin/mkdir", "-p", path])
+        _must(host, [accounts.DISKUTIL, "mount", "-mountPoint", path, uuid])
+    now, where = info(host, uuid)  # each step is checked, never assumed
+    if now != name or where is None or not volume.same_place(where, path):
+        raise RunnerError("workvm_unquota", "place")
 
 
-def rollback_commands(old_uuid: str, new_uuid: str) -> list[list[str]]:
-    """The swap back: the old volume serves at `HOME_ROOT` again, the new one stays as `NEW_NAME` at `STAGE`."""
-    d = accounts.DISKUTIL
-    return [
-        [d, "unmount", new_uuid],
-        [d, "rename", new_uuid, NEW_NAME],
-        [d, "unmount", old_uuid],
-        [d, "rename", old_uuid, accounts.VOLUME_NAME],
-        [d, "mount", "-mountPoint", accounts.HOME_ROOT, old_uuid],
-        ["/bin/mkdir", "-p", STAGE],
-        [d, "mount", "-mountPoint", STAGE, new_uuid],
-    ]
+def _away(host: Host, uuid: str) -> None:
+    """The volume `uuid` out of `HOME_ROOT` (unmounted when it hangs there), so the other can be mounted."""
+    mount = info(host, uuid)[1]
+    if mount is not None and volume.same_place(mount, accounts.HOME_ROOT):
+        _must(host, [accounts.DISKUTIL, "unmount", uuid])
 
 
-def migrate(run: Run, slot_accounts: Sequence[str], repair: Callable[[], object]) -> tuple[Plan, str]:
+def _swap(host: Host, old_uuid: str, new_uuid: str) -> None:
+    _away(host, old_uuid)
+    _place(host, old_uuid, OLD_NAME, KEPT)
+    _away(host, new_uuid)
+    _place(host, new_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
+    host.repair()
+
+
+def restore(host: Host, old_uuid: str, new_uuid: str) -> None:
+    """The source serves again (module docstring, 3), from whatever step the swap reached."""
+    _away(host, new_uuid)
+    _place(host, new_uuid, NEW_NAME, STAGE)
+    _away(host, old_uuid)
+    _place(host, old_uuid, accounts.VOLUME_NAME, accounts.HOME_ROOT)
+    host.repair()
+
+
+def migrate(host: Host, slot_accounts: Sequence[str]) -> tuple[Plan, str]:
     """`run` (module docstring, 2): the plan must be `ready`; returns it and the serving volume's new UUID."""
-    found = plan(run, slot_accounts)
+    found = plan(host, slot_accounts)
     if found.action == "none":
         raise RunnerError("workvm_unquota", "none")
     if found.action != "ready":
         raise RunnerError("workvm_unquota", found.reasons[0].split(":", 1)[0])
-    state = apfs(run)
-    _all(
-        run,
-        [
-            ["/bin/mkdir", "-p", STAGE],
-            [accounts.DISKUTIL, "apfs", "addVolume", state.container, "APFS", NEW_NAME, "-mountpoint", STAGE],
-            ["/usr/sbin/chown", "root:wheel", STAGE],
-            ["/bin/chmod", "0755", STAGE],
-        ],
-    )
-    _all(run, [[DITTO, accounts.HOME_ROOT, STAGE]], COPY_TIMEOUT)
-    copied = (entries(run, STAGE) - 1, apparent_bytes(run, STAGE))
-    if copied != (entries(run, accounts.HOME_ROOT) - 1, apparent_bytes(run, accounts.HOME_ROOT)):
-        raise RunnerError("workvm_unquota", "verify")  # the old volume still serves, untouched
-    new = apfs(run).volumes.get(NEW_NAME)
-    if new is None or new.quota != 0:
-        raise RunnerError("workvm_unquota", "verify")
     assert found.volume is not None
-    _all(run, swap_commands(found.volume.uuid, new.uuid))
-    repair()
-    return found, new.uuid
+    old_uuid = found.volume.uuid
+    state = apfs(host)
+    for argv in (
+        ["/bin/mkdir", "-p", STAGE],
+        [accounts.DISKUTIL, "apfs", "addVolume", state.container, "APFS", NEW_NAME, "-mountpoint", STAGE],
+        ["/usr/sbin/chown", "root:wheel", STAGE],
+        ["/bin/chmod", "0755", STAGE],
+    ):
+        _must(host, argv)
+    created = apfs(host).named(NEW_NAME)
+    if len(created) != 1 or created[0].quota != 0 or not at(host, created[0].uuid, STAGE):
+        raise RunnerError("workvm_unquota", "stage")
+    new_uuid = created[0].uuid
+    _must(host, [DITTO, accounts.HOME_ROOT, STAGE], COPY_TIMEOUT)
+    if host.manifest(STAGE) != host.manifest(accounts.HOME_ROOT):
+        raise RunnerError("workvm_unquota", "verify")  # the source still serves, untouched
+    if busy(host, slot_accounts) or not at(host, old_uuid, accounts.HOME_ROOT):
+        raise RunnerError("workvm_unquota", "busy")  # something changed during the copy: no swap
+    host.write_file(JOURNAL, json.dumps({"old": old_uuid, "new": new_uuid}) + "\n", 0o600)
+    try:
+        _swap(host, old_uuid, new_uuid)
+    except Exception as error:
+        try:
+            restore(host, old_uuid, new_uuid)
+        except Exception:
+            raise RunnerError("workvm_unquota", "restore_failed") from error
+        raise RunnerError("workvm_unquota", "restored") from error
+    return found, new_uuid
 
 
-def rollback(run: Run, slot_accounts: Sequence[str], repair: Callable[[], object]) -> str:
-    """`rollback` (module docstring, 3); returns the serving volume's UUID."""
-    state = apfs(run)
-    old, new = state.volumes.get(OLD_NAME), state.volumes.get(accounts.VOLUME_NAME)
-    if old is None or new is None:
+def journal(host: Host) -> tuple[str, str]:
+    """The UUIDs of the last swap (`JOURNAL`)."""
+    text = host.read_file(JOURNAL)
+    if text is None:
         raise RunnerError("workvm_unquota", "nothing_to_roll_back")
-    running = busy(run, slot_accounts)
-    if running:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise RunnerError("workvm_unquota", "unreadable") from None
+    if not isinstance(data, dict) or not all(isinstance(data.get(key), str) for key in ("old", "new")):
+        raise RunnerError("workvm_unquota", "unreadable")
+    return str(data["old"]), str(data["new"])
+
+
+def rollback(host: Host, slot_accounts: Sequence[str]) -> str:
+    """`rollback` (module docstring, 3); returns the serving volume's UUID."""
+    old_uuid, new_uuid = journal(host)
+    if busy(host, slot_accounts):
         raise RunnerError("workvm_unquota", "busy")
-    _all(run, rollback_commands(old.uuid, new.uuid))
-    repair()
-    return old.uuid
+    restore(host, old_uuid, new_uuid)
+    return old_uuid

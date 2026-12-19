@@ -574,18 +574,19 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     names = [account for _, account, _ in _slot_accounts(config)]
-
-    def repair() -> object:
-        return volume.repair(machine.run, machine.read_file, machine.write_file)
-
+    host = unquota.Host(
+        run=machine.run,
+        read_file=lambda path: _read_or_none(machine, path),
+        write_file=machine.write_file,
+        repair=lambda: _repaired(machine),
+    )
     out = ctx.out
     if args.rollback:
-        uuid = unquota.rollback(machine.run, names, repair)
+        uuid = unquota.rollback(host, names)
         out.fact("workvm.unquota", {"action": "rolled_back", "serving": uuid, "next": "workvm install"})
         return EXIT_OK
     if args.run:
-        found, uuid = unquota.migrate(machine.run, names, repair)
-        assert found.volume is not None
+        found, uuid = unquota.migrate(host, names)
         out.fact(
             "workvm.unquota",
             {
@@ -598,7 +599,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
             },
         )
         return EXIT_OK
-    found = unquota.plan(machine.run, names)
+    found = unquota.plan(host, names)
     volume_ = found.volume
     fact: dict[str, object] = {
         "action": found.action,
@@ -610,6 +611,22 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
         fact["reasons"] = ",".join(found.reasons)
     out.fact("workvm.unquota.plan", fact)
     return EXIT_FAILURE if found.action == "blocked" else EXIT_OK
+
+
+def _read_or_none(machine: Machine, path: str) -> str | None:
+    try:
+        return machine.read_file(path)
+    except FileNotFoundError:
+        return None
+
+
+def _repaired(machine: Machine) -> volume.Repair:
+    """The `fstab` entry and mount point of the volume named `accounts.VOLUME_NAME` (`volume.repair`); a repair that
+    finds no such volume is an error of the swap (`unquota` then restores)."""
+    found = volume.repair(machine.run, machine.read_file, machine.write_file)
+    if found is None:
+        raise RunnerError("workvm_unquota", "fstab")
+    return found
 
 
 def cmd_uninstall(args: argparse.Namespace, ctx: Any) -> int:
