@@ -5,8 +5,9 @@ to the organization and workgroup of the route, the repository, number, base and
 covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
 when the hub's own records (ADR-1137, no GitHub read) show:
 
-- the repository is in the organization's authorized scope - the hub keeps it for the organization's own
-  installation, listed and coordinated (`PULL`; no list of repositories decides); the pull request is linked to a
+- the repository is in the organization's scope - the hub keeps it for the organization, listed and coordinated
+  (`PULL`; no list of repositories in the merge path decides, the reader of ADR-1137 keeps the set); the pull request
+  is linked to a
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;

@@ -100,6 +100,10 @@ def test_the_same_name_in_two_organizations_reaches_only_the_requesting_ones(che
     [(org,)] = checkpoints.outbox.desk.rows("SELECT org_id::text FROM hub.merge_request")
     assert org == str(checkpoints.outbox.desk.org)
     assert org != other
+    # a pull request that only the other organization's `dfxswiss/agent` has is not found for the scene
+    pull(checkpoints, 35, org=other)
+    status, made = ask(checkpoints, checkpoints.scene.writer, 35)
+    assert (status, made["error"]) == (404, "not_found"), made
 
 
 def test_a_repository_read_only_for_the_overview_or_unknown_is_refused(checkpoints: Checkpoints) -> None:

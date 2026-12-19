@@ -846,9 +846,9 @@ class Kept:
     base: str = ""
     """The pull request's base branch, read with the facts (`kept_many`), likewise."""
     in_scope: bool = False
-    """Whether the repository is in its organization's authorized scope for the hub's merges: kept by the hub for the
-    organization's own installation, listed and coordinated (the same scope `merging.requests` admits), read with the
-    facts (`kept_many`); False where a caller builds `Kept` itself."""
+    """Whether the repository is in its organization's scope for the hub's merges: kept by the hub for the organization,
+    listed and coordinated (the same scope `merging.requests` admits; the reader of ADR-1137 keeps the set), read with
+    the facts (`kept_many`); False where a caller builds `Kept` itself."""
 
 
 _KEPT_MANY = (
