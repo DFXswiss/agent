@@ -1272,7 +1272,7 @@ def untold_scan(
     then in a transaction of its own (`untold_link`), and the tasks whose attention record to derive again, chosen from
     the stored state in every pass (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up.
 
-    A link whose reason the scan finds audited already since the time it counts from (`_AUDITED`, one statement for
+    A link whose reason the scan finds audited already since the time it counts from (`_audited`, one statement for
     all of them) is left out: `untold_link` would lock its row, find the same audit and write nothing, so each such
     link cost a write transaction with a durable commit of its own and nothing else (ADR-1191 section 4; develop
     82805c81 measured 403 such commits in every pass after the first over 401 links). Audit rows are never changed
@@ -1291,19 +1291,32 @@ def untold_scan(
     return sorted(links), tasks
 
 
+_LAST_AUDITED = (
+    "SELECT task_id, target_id, (detail ->> 'epoch')::int, detail ->> 'reason', max(at) FROM hub.audit"
+    " WHERE task_id = ANY(%s::uuid[]) AND action = %s AND detail ->> 'event' = %s GROUP BY 1, 2, 3, 4"
+)
+"""The newest `untold` audit of each link and reason of the scan's tasks (`_audited`): one read of the tasks' rows of
+the action by the index `audit_task_action`, grouped, so its time grows with those rows alone - never with candidates
+times audits, as one `_AUDITED` for all candidates could where the planner chose a nested loop for it (Review 1 of
+#1725: 100.1 and 103.8 ms over 2,001 links)."""
+
+
 def _audited(connection: Connection, candidates: list[tuple[tuple[Any, ...], dict[str, Any]]]) -> set[int]:
     """The positions (from 1) of the candidates `(row, untold)` of a scan whose reason was audited since the time they
-    count from (`_AUDITED`); none for no candidate."""
+    count from - the decision of `_AUDITED`, from `_LAST_AUDITED`; none for no candidate."""
     if not candidates:
         return set()
-    columns = (
-        [row[14] for row, _shown in candidates],
-        [row[2] for row, _shown in candidates],
-        [row[1] for row, _shown in candidates],
-        [shown["reason"] for _row, shown in candidates],
-        [_since(row) for row, _shown in candidates],
-    )
-    return {found[0] for found in connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall()}
+    tasks = sorted({str(row[14]) for row, _shown in candidates})
+    newest = {
+        (str(task), tag, epoch, reason): at
+        for task, tag, epoch, reason, at in connection.execute(_LAST_AUDITED, (tasks, AUDIT, UNTOLD_EVENT))
+    }
+    found = set()
+    for n, (row, shown) in enumerate(candidates, 1):
+        at = newest.get((str(row[14]), row[2], row[1], shown["reason"]))
+        if at is not None and at >= _since(row):
+            found.add(n)
+    return found
 
 
 def untold_link(
