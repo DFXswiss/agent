@@ -3,5 +3,6 @@
   "ticket": "00000000000000a1",
   "cpus": 2,
   "kind": "run",
-  "action": "poll"
+  "action": "poll",
+  "declared": null
 }

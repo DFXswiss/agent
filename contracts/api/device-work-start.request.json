@@ -68,6 +68,52 @@
         },
         "operation_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "declared": {
+          "description": "the resource declaration of the run's command (ADR-390): its cores and, where it names them, its RAM and disk; the hub places the run only on a class whose table holds all three (ADR-1776); null without one",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "cpus": {
+                  "$ref": "../common.json#/$defs/vm_cpus"
+                },
+                "memory_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1048576
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "disk_gib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65536
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "cpus",
+                "memory_mib",
+                "disk_gib"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [
@@ -76,7 +122,8 @@
         "cpus",
         "kind",
         "action",
-        "operation_id"
+        "operation_id",
+        "declared"
       ],
       "additionalProperties": false
     }

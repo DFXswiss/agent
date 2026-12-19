@@ -27,7 +27,10 @@ SPEC_HINTS = (
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
     " fix_order_now"  # ADR-1088 section 6: read the hub's orders to fix a conflict now
     " notice_now"  # ADR-1316 P4: read the hub's notices to the device's sessions now
+    " run.paired run.data run.credit run.closed"  # ADR-1776: frames of a placed run's stream (no hints)
 )
+# 03-api.md section 6.2: the frames from the device (the heartbeat; ADR-1776: the frames of a placed run's stream)
+SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close"
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
@@ -180,7 +183,7 @@ def test_live_channel_index(contracts: Contracts) -> None:
     sse, device = channels
     assert [f["type"] for f in sse["from_hub"]] == SPEC_SSE_FRAMES.split()
     assert [f["type"] for f in device["from_hub"]] == SPEC_HINTS.split()
-    assert [f["type"] for f in device["from_client"]] == ["heartbeat"]
+    assert [f["type"] for f in device["from_client"]] == SPEC_DEVICE_FRAMES.split()
     assert sse["from_client"] == []
     for channel in channels:
         assert (channel["query"], channel["frames"]) == SPEC_CHANNELS[channel["path"]]
