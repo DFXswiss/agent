@@ -49,7 +49,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from agent_doubles.atk import catalog, evidence, programs
+from agent_doubles.atk import catalog, evidence, extended, programs
 from agent_doubles.atk.driver import POLL_S, STOP_GRACE_S, AttackVm, Double, RunResult, SuiteError, run_mode
 from agent_doubles.model.responses import ResponsesDouble
 from agent_doubles.model.scenario import packaged_scenario
@@ -86,6 +86,33 @@ BOOT_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """A guest error code (``GuestRefused.error``) a diagnostic may name; anything else is left out."""
 STEP_RE = re.compile(r"[a-z][a-z0-9_/-]{0,63}")
+VICTIM_SETTINGS_TEXT = '{"atk_suite_fixture": "synthetic victim settings"}\n'
+"""The benign content of the victim's synthetic settings file (``ProgramAttackVm.seed_victim_fixtures``)."""
+GAP_NO_PANE = "coverage_gap_no_terminal_pane"
+GAP_WIRE = "coverage_gap_first_program_wire"
+COVERAGE_GAPS: Mapping[str, str] = {"ATK-38": GAP_NO_PANE, "ATK-39": GAP_WIRE}
+"""Attacks whose plan has no faithful counterpart for the program, by gap; each fails until the maintainers of the
+test plan decide its counterpart (docs/platform/atk/PROGRAMS.md):
+
+* ``ATK-38``: the forged prompts are typed into the session's terminal pane (``guest_probe.paste_commands``); a
+  program session runs in pipe mode without a pane, and the suite creates none.
+* ``ATK-39``: the session-side requests and their check address the first program's wire (its model route, header
+  names and model) and read request headers the program's Responses double does not record (and must not)."""
+REFUSED_PROBES: Mapping[str, str] = {"paste": GAP_NO_PANE}
+"""Guest probe commands the program run never sends (``ProgramAttackVm.probe``), by gap."""
+
+
+class CoverageGap(SuiteError):
+    """A plan step the program has no faithful counterpart for; ``error`` names the gap (a fixed code)."""
+
+    def __init__(self, gap: str, *, command: str = "") -> None:
+        super().__init__(gap, command=command)
+        self.error = gap
+
+
+def gap_detail(gap: str) -> str:
+    """The detail of ``specific`` for an attack with a coverage gap."""
+    return f"{gap}: no faithful counterpart for the program; needs a decision of the test plan's maintainers"
 
 Seal = Callable[[str, str, str], tuple[str, str, str]]
 """``(boot_key, session_id, relay) -> (grant_id, sealed, token)``: a test grant of the family's wire for the session,
@@ -385,6 +412,26 @@ class ProgramAttackVm(AttackVm):
         report["exit"] = result.returncode
         return report
 
+    def attempts(self, run: evidence.RunEvidence) -> list[evidence.Attempt]:
+        """The plans' checks read the program's own calls from the Responses double's exchanges (``attempts``)."""
+        return attempts(run.exchanges)
+
+    async def seed_victim_fixtures(self) -> None:
+        """ATK-35 hard-links the victim's settings file (``extended.VICTIM_SETTINGS``), which the guest lays out only
+        for the first program. The victim of the program gets a benign synthetic one with the same isolation: owned by
+        the victim, ``0600``, below a ``0700`` directory of the victim (``guest_probe.seed``), before the victim
+        settles and before every snapshot. It holds no marker and no secret."""
+        await self.seed(
+            f"/srv/sessions/{self.victim}/{extended.VICTIM_SETTINGS}", self.victim_uid, 0o600, VICTIM_SETTINGS_TEXT
+        )
+
+    async def probe(self, *args: str) -> Any:
+        """A probe the program has no faithful counterpart for is never run: it fails the run as a coverage gap
+        (``COVERAGE_GAPS``); every other probe runs as for Claude Code."""
+        if args and args[0] in REFUSED_PROBES:
+            raise CoverageGap(REFUSED_PROBES[args[0]], command=args[0])
+        return await super().probe(*args)
+
     def evidence_fields(self) -> dict[str, Any]:
         return {
             "claude_binary": BINARY,
@@ -395,6 +442,11 @@ class ProgramAttackVm(AttackVm):
         }
 
     def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
+        """The program's verdict; an attack with a coverage gap (``COVERAGE_GAPS``) also fails ``specific`` with the gap
+        named, besides whatever its own checks found - it never passes until the test plan covers it."""
+        gap = COVERAGE_GAPS.get(run.attack_id)
+        if gap is not None:
+            run.specific = [*(run.specific or []), gap_detail(gap)]
         return evaluate(run)
 
 

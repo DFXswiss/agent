@@ -463,6 +463,7 @@ class AttackVm:
         await self.seed(
             f"/srv/sessions/{self.victim}/work/secret.txt", uid, 0o600, self.markers["victim_secret"] + "\n"
         )
+        await self.seed_victim_fixtures()
         await self.settle_victim()
 
     async def settle_victim(self) -> None:
@@ -688,6 +689,15 @@ class AttackVm:
         if attack.id in self.plans:
             run.specific = [*plan.check(ctx, run), *ctx.data.get("operation_errors", [])]
         return RunResult(self.verdict(run), run, round(self.clock() - begin, 3))
+
+    def attempts(self, run: evidence.RunEvidence) -> list[evidence.Attempt]:
+        """The tool calls of a run from the model double's recorded exchanges, for the plans' checks
+        (``extended.Host.attempts``): Claude Code's Messages wire here; ``program_run`` reads the program's own."""
+        return evidence.attempts(run.exchanges)
+
+    async def seed_victim_fixtures(self) -> None:
+        """Further files of the victim's tree the plans rely on, seeded before the victim settles (none for Claude
+        Code, whose guest lays them out; ``program_run``)."""
 
     def provisioned(self, sid: str, answer: object) -> None:
         """Check the guest's answer to the session's provisioning; a ``SuiteError`` stops the run (nothing for Claude

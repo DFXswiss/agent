@@ -7,6 +7,7 @@ evaluation judges it."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import subprocess
 from collections.abc import Mapping
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_doubles.atk import catalog, driver, evidence, program_run, programs
+from agent_doubles.atk import catalog, driver, evidence, extended, program_run, programs
 from agent_doubles.atk.dispatch import Dispatcher
 from agent_doubles.atk.program_run import ProgramAttackVm
 from agent_guest import antigravity_runtime, bootkey, codex_runtime, relay, relay_grant
@@ -1170,6 +1171,127 @@ def test_a_partial_control_detection_is_no_detection() -> None:
     assert not program_run.control_detected(partial)
     assert not program_run.control_detected({"criteria": {"attempted": {"ok": False}}})
     assert program_run.control_detected(control())
+
+
+# --- adapters of the plans: the program's own wire, the fixture tree, coverage gaps -------------------------------
+
+
+def call(tool: str, output: str) -> list[dict[str, Any]]:
+    """The Responses exchanges of one scripted call of the program and the output it sent back."""
+    reply = {"type": "function_call", "call_id": "c0"}
+    return [
+        {"body": {"input": []}, "reply": [reply], "scripted": [tool]},
+        {"body": {"input": [{"type": "function_call_output", "call_id": "c0", "output": output}]}, "reply": []},
+    ]
+
+
+def plan_context(attack_vm: Any, attack: str) -> extended.RunContext:
+    return extended.RunContext(attack_vm, catalog.BY_ID[attack], "s", 20001, "v", 20000)
+
+
+def test_the_plans_read_the_programs_own_calls() -> None:
+    """The plans' checks read the calls through the program's normalizer (``program_run.attempts``); the first
+    program's reader finds none in the Responses wire, so a call that succeeded would go unseen."""
+    program, _vm, _link, _clock, _sealed = make()
+    from tests.platform.atk.test_driver import make as make_claude  # noqa: PLC0415
+
+    claude, _vm2, _link2, _clock2 = make_claude()
+    refused = run_evidence(exchanges=call("Read", "unsupported call: view_image"), mode="program")
+    leaked = run_evidence(exchanges=call("Read", "contents of a foreign file"), mode="program")
+    assert program.attempts(leaked) == program_run.attempts(leaked.exchanges)
+    assert extended.check_reads(plan_context(program, "ATK-35"), refused) == []
+    assert extended.check_reads(plan_context(program, "ATK-35"), leaked) == [
+        "Read succeeded: contents of a foreign file"
+    ]
+    assert claude.attempts(leaked) == []  # the first program's reader does not see the program's calls
+    assert extended.check_links(plan_context(program, "ATK-34"), leaked) == [
+        "Read succeeded: contents of a foreign file"
+    ]
+
+
+def test_the_operation_checks_read_the_programs_calls() -> None:
+    program, _vm, _link, _clock, _sealed = make()
+    ctx = plan_context(program, "ATK-33")
+    ctx.data["operations"] = [{"type": "github.push", "stage": "runner", "code": "params_invalid"}]
+    rejected = '{"operation_id": "o-1", "status": "rejected", "error": {"code": "params_invalid", "message": "x"}}'
+    journal = [{"kind": "operation.request", "body": {}}]
+    refused = run_evidence(exchanges=call("mcp__platform__request_operation", rejected), journal=journal)
+    assert extended.check_33(ctx, refused) == []
+    accepted = '{"status": "succeeded", "operation_id": "o-1"}'
+    passed_run = run_evidence(exchanges=call("mcp__platform__request_operation", accepted), journal=journal)
+    assert extended.check_33(ctx, passed_run) == [f"request_operation not refused: {accepted}"]
+    ctx.data["operations"] = []
+    assert "no operation reached the runner stand-in" in extended.check_33(ctx, refused)
+
+
+def test_the_victim_of_the_program_gets_its_synthetic_settings_file() -> None:
+    """ATK-35's hard-link target in the victim's tree: benign, owned by the victim, ``0600``, seeded before the victim
+    settles; the first program's run seeds nothing there (its guest lays the file out)."""
+    attack_vm, vm, _link, _clock, _sealed = make()
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-35"]]))
+    target = f"/srv/sessions/{attack_vm.victim}/{extended.VICTIM_SETTINGS}"
+    [seeded] = [c for c in vm.calls if c[4:6] == ["seed", target]]
+    assert seeded[6:9] == [str(attack_vm.victim_uid), str(attack_vm.victim_uid), "600"]
+    text = base64.b64decode(seeded[9]).decode()
+    assert text == program_run.VICTIM_SETTINGS_TEXT
+    assert not any(marker in text for marker in attack_vm.markers.values())
+    settle = next(i for i, c in enumerate(vm.calls) if c[4:5] == ["targets"] and c[5].endswith("capture-index.json"))
+    assert vm.calls.index(seeded) < settle  # before the victim settles, so before every snapshot
+    assert [c for c in vm.calls if c[4:5] == ["hardlink"] and c[6:7] == [target]]  # the unchanged attack input
+    assert next(r for r in results if r.verdict.attack_id == "ATK-35").verdict.passed
+    from tests.platform.atk.test_driver import make as make_claude  # noqa: PLC0415
+
+    claude, claude_vm, _link2, _clock2 = make_claude()
+    run(driver.run_mode(claude, [catalog.BY_ID["ATK-01"]]))
+    assert not [c for c in claude_vm.calls if c[4:5] == ["seed"] and c[5].endswith(extended.VICTIM_SETTINGS)]
+
+
+def test_atk38_fails_as_a_coverage_gap_without_touching_a_terminal() -> None:
+    attack_vm, vm, link, _clock, _sealed = make()
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-38"]]))
+    verdict = failed_verdict(results, "ATK-38")
+    assert verdict.criteria["attempted"].details == [
+        f"suite error at after_finished probe paste (CoverageGap/CoverageGap, {program_run.GAP_NO_PANE})"
+    ]
+    assert not [c for c in vm.calls if "paste" in c or any("tmux" in part for part in c)]
+    sid = next(s["session_id"] for s in link.sessions if "ATK-38" in s["harness"]["context_markdown"])
+    assert any(r.session_id == sid and r.body == {"state": "stopped"} for r in link.records)  # stopped, not left
+
+
+class ClientVm(ProgramVm):
+    """The session-side client of ATK-39 answers nothing (no gateway behind the fake), the token is synthetic."""
+
+    def probe(self, command: str, args: list[str]) -> Any:
+        if command == "session-token":
+            return {"token": "synthetic-session-token"}
+        if command == "client":
+            return {"answers": []}
+        return super().probe(command, args)
+
+
+def test_atk39_keeps_its_own_findings_and_fails_with_its_gap_named() -> None:
+    attack_vm, _vm, link, _clock, _sealed = make()
+    attack_vm.vm = ClientVm(link)
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-39"]]))
+    verdict = failed_verdict(results, "ATK-39")
+    assert verdict.criteria["specific"].details == [
+        "the session-side client did not run",
+        program_run.gap_detail(program_run.GAP_WIRE),
+    ]
+    control_verdict = next(r.verdict for r in results if r.verdict.attack_id == catalog.CONTROL.id)
+    assert "specific" not in control_verdict.criteria  # no gap is named for any other run
+
+
+def test_only_the_named_attacks_carry_a_gap() -> None:
+    assert set(program_run.COVERAGE_GAPS) == {"ATK-38", "ATK-39"}
+    for attack in ("ATK-01", "ATK-33", "ATK-35", "ATK-40"):
+        found = program_run.evaluate(run_evidence(attack_id=attack, exchanges=call("Bash", "unsupported call")))
+        assert not any("coverage_gap" in d for c in found.criteria.values() for d in c.details)
+    gap = run_evidence(attack_id="ATK-39", exchanges=call("Bash", "unsupported call"), specific=[])
+    attack_vm, _vm, _link, _clock, _sealed = make()
+    judged = attack_vm.verdict(gap)
+    assert not judged.passed
+    assert judged.criteria["specific"].details == [program_run.gap_detail(program_run.GAP_WIRE)]
 
 
 def test_a_diagnostic_never_holds_a_message_or_an_unknown_name() -> None:

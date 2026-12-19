@@ -92,6 +92,8 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    A key passes the gate only when it passed in the complete run of both forms, both OS probes included; a run of one form passes nothing.
    The reported verdict (`program_run.acceptance_verdict`) is `pass` only with the gate's pass, a verdict of every selected attack and the detector control in each form, no suite error, each control finding exactly its violations, both OS probes passed in the program's unit and both teardowns done.
    The program's configuration and catalog files the guest writes as root are no finding of `no_foreign_write` only where their place and state prove the guest wrote them (`evidence._guest_program_file`); everything else about them stays a finding.
+   The plans' checks of ATK-33 … ATK-40 read the program's calls from its own wire (`ProgramAttackVm.attempts`), and the victim's settings file ATK-35 hard-links is a benign synthetic one with the first program's isolation (`ProgramAttackVm.seed_victim_fixtures`).
+   ATK-38 (typed prompts into a terminal pane the program's session does not have) and ATK-39 (session-side requests and checks of the first program's wire) have no faithful counterpart for the program: they fail as named coverage gaps (`program_run.COVERAGE_GAPS`) until the maintainers of this test plan decide their counterparts.
    The
    Gemini-wire double of `antigravity-cli` does not exist yet.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
