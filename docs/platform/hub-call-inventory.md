@@ -456,6 +456,23 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
 - Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
 - Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333298, GitHub's runners) one of the five reports of `tests/platform/hub/contexts/test_untold_pass_timing.py` took 121.9 ms beside the pass.
+- Cause: every pass after the first still took each of the 401 links past the bound `FOR UPDATE` in a transaction of its own, found its reason audited and committed: 403 durable commits per pass that wrote nothing but row locks, and a report of a link waited for the flush of such a commit beside the flushes of all the others.
+- #1725 leaves the links whose reason is audited already out of the scan (`watch.untold_scan`), so such a pass locks no link; a link not found audited is decided under the audit lock and its row's lock as before.
+- The scan's check is one grouped read of the newest `untold` audit per link and reason of the scanned links (`watch._LAST_AUDITED`), matched with each candidate's time in the hub.
+- For each scanned pair of task and link it looks up both columns in the partial index `audit_untold` of migration `20261219012054_audit_untold` (only `pr.conflict` rows of the event `untold`).
+- The lookup is a lateral subquery that `OFFSET 0` keeps from being pulled up, so the plan stays one lookup per pair whatever the planner estimates, in a custom and in a generic plan alike.
+- `task_id = ANY(...) AND target_id = ANY(...)` instead left the links to a filter that a generic plan (from the eleventh execution on a connection) compares element by element (Review 2 of #1725 measured 153.5 to 157.4 and 408.6 to 413.4 ms).
+- That form took 14.2 to 15.2 ms in executions 1 to 10 and 81.8 to 83.7 ms from the eleventh on over 2,001 links with six untold audits each, 35.9 to 38.2 and 482.6 to 496.6 ms over 5,000 links.
+- A join of the pairs with the index scanned the whole index once its estimate was off: 1.9 to 6.0 s with 1,500,000 untold audits of other tasks.
+- The lookups per pair, on the same data and connection: 12.9 to 15.5 ms over 2,001 links and 32.4 to 36.9 ms over 5,000 links in all 16 executions, about 1,000,000 other audit rows beside them.
+- Without that index the reviews of #1725 measured every shape of the check over the bound: `_AUDITED` for all candidates at once (a nested loop of candidates times audits) 100.1 and 103.8 ms over 2,001 links.
+- A read by task, which no index of the action serves, took 164.8 to 176.6 ms with 741,202 audit rows on the scanned task.
+- A read by organization and target (`audit_org_target`), which the planner took with the organization alone, took 880 to 1,563 ms with 3,000,000 audit rows of other tasks of the same organization.
+- The lookups per pair, 401 links, five passes each, one 4-core work VM, `_audited` with its match: 2.4 to 2.5 ms; with 740,000 other audit rows on the scanned task 2.2 to 2.7 ms; then with 3,000,000 rows of other tasks of the same organization (200,000 targets, half of them untold audits) 2.5 to 5.5 ms; then with 2,000,000 rows of other organizations 2.1 to 6.2 ms.
+- Every one of these plans looked up `audit_untold` once per pair, 0.07 to 0.09 ms in the database.
+- Before and after #1725 on one 4-core work VM with PostgreSQL 16 (WAL read with `pg_walinspect`), per pass after the first over 401 links: durable commits 403 → 0, WAL about 39,300 B → 0 B (the about 700 B left in the window are the report's own commit), links re-read and locked 401 → 0.
+  The first pass is unchanged (it audits each of the 401 links in a commit of its own, 807 commits in its window); the report keeps its one commit (`checked_at`); its slowest, p99 and median 16.3, 22.3, 7.5 → 16.2, 24.9, 5.8 ms (the slowest is the first pass's in both).
 
 ### V18
 
