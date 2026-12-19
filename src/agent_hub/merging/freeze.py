@@ -25,6 +25,9 @@ from agent_hub.orgs import rights
 Connection = psycopg.Connection[Any]
 AUDIT = "org.merge_freeze"
 _COLUMNS = "frozen, set_by, set_at"
+_ONE = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"
+"""The organization's freeze row; `put` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
+`tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
 
 
 def _view(row: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -68,12 +71,11 @@ def put(
     did, the row is locked and read again like any other, so two first freezes at the same time write once and audit
     once, and the later one is answered unchanged with the row the first one wrote (Review 2 of #1729)."""
     managers.require(connection, user, org, session=session)
-    read = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"
-    row = connection.execute(read, (org,)).fetchone()
+    row = connection.execute(_ONE, (org,)).fetchone()
     if _same(row, frozen_):
         unchanged()
         return _view(row)
-    row = connection.execute(f"{read} FOR UPDATE", (org,)).fetchone()
+    row = connection.execute(f"{_ONE} FOR UPDATE", (org,)).fetchone()
     written = None
     if row is None:  # the first freeze of the organization, unless another one inserts its row now
         written = connection.execute(
@@ -82,7 +84,7 @@ def put(
             (org, frozen_, user, now),
         ).fetchone()
         if written is None:  # another first freeze committed its row: lock and read it
-            row = connection.execute(f"{read} FOR UPDATE", (org,)).fetchone()
+            row = connection.execute(f"{_ONE} FOR UPDATE", (org,)).fetchone()
     if written is None:
         if _same(row, frozen_):
             unchanged()  # set between the read and the lock
