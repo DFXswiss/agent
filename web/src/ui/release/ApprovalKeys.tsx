@@ -37,7 +37,7 @@ type Load =
   | { readonly kind: 'ready'; readonly keys: readonly ApprovalKey[] };
 
 const QUIET =
-  'self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+  'inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
 /** The technical data of the keys, for an operator; closed by default. */
 function OperatorDetails({ keys }: { readonly keys: readonly ApprovalKey[] }) {

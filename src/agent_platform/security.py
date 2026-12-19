@@ -53,7 +53,7 @@ from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, seal_bundle
-from agent_runner.crypto.encoding import P, b64u_decode, is_b64u
+from agent_runner.crypto.encoding import P, b64u_decode, is_b64u, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf, kek_from_recovery_code
 from agent_runner.crypto.keys import Identity, ed25519_seed
@@ -141,8 +141,12 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
     credential, public, created = item["credential_id"], item["public_key"], item["created_at"]
     if not (isinstance(credential, str) and is_b64u(credential) and 0 < len(b64u_decode(credential)) <= 1023):
         raise unverified("response_invalid")
-    if not (isinstance(public, str) and is_b64u(public) and isinstance(created, str)):
+    if not (isinstance(public, str) and is_b64u(public)):
         raise unverified("response_invalid")
+    try:
+        parse_time(created)  # the strict header time, as the web client's `parseTime`
+    except CryptoError:
+        raise unverified("response_invalid") from None
     point = b64u_decode(public)
     if len(point) != 65 or point[0] != 0x04:
         raise unverified("response_invalid")

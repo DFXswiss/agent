@@ -74,6 +74,8 @@ def test_counts_distinct_keys_up_to_two(tool: Tool, hub: HubFake, account: User)
         {"rp_id": RP, "approval_passkeys": [_key(b"\x04" + bytes(64), "")]},
         {"rp_id": RP, "approval_passkeys": [_key(b"\x04" + bytes(64), "not b64u!")]},
         {"rp_id": RP, "approval_passkeys": [{**_key(b"\x04" + bytes(64)), "created_at": 7}]},
+        {"rp_id": RP, "approval_passkeys": [{**_key(b"\x04" + bytes(64)), "created_at": "today"}]},
+        {"rp_id": RP, "approval_passkeys": [{**_key(b"\x04" + bytes(64)), "created_at": "2026-12-19T10:00:00Z"}]},
         {"rp_id": RP, "approval_passkeys": [{**_key(b"\x04" + bytes(64)), "public_key": 7}]},
         {"rp_id": RP, "approval_passkeys": [_key(b"\x04" + bytes(64)), _key(b"\x04" + bytes(64))]},
         {"rp_id": RP, "approval_passkeys": [_key(b"\x04" + bytes(64), f"a2V5{n:02d}") for n in range(21)]},
