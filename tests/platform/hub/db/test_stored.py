@@ -81,6 +81,48 @@ def test_counts_that_vanish_with_a_dropped_table_are_a_change(
         assert committed_with(writer, ("TRUNCATE hub.counted_twice", ())) == "on"
 
 
+SUM = (
+    "SELECT COALESCE(sum(pg_catalog.pg_stat_get_xact_tuples_inserted(c.oid)"
+    " + pg_catalog.pg_stat_get_xact_tuples_updated(c.oid) + pg_catalog.pg_stat_get_xact_tuples_deleted(c.oid)), 0)"
+    " FROM pg_catalog.pg_class c WHERE c.relkind IN ('r', 't', 'm')"
+)
+"""The single sum of every table's count, which #1737's first head compared (Review 1 of #1737)."""
+
+
+def summed(writer: psycopg.Connection[Any]) -> int:
+    found = writer.execute(SUM).fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+def test_a_dropped_table_is_a_change_where_a_single_sum_would_match(
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any]
+) -> None:
+    """The case a single sum of all counts misses (Review 1 of #1737): the transaction's own `DROP` of a table with K
+    counted rows removes K from the counters while 5 new rows and the D catalog rows of the drop add exactly K - the sum
+    is the same before and after, the counts of the tables are not."""
+    role = migrated_db.writer_role
+    with migrated_db.admin() as admin:
+        for table in ("hub.scratch", "hub.counted_once", "hub.counted_twice"):
+            admin.execute(f"CREATE TABLE {table} (n int)")
+            admin.execute(f"ALTER TABLE {table} OWNER TO {role}")
+    with writer.transaction():  # D: the catalog rows one such drop counts
+        before = summed(writer)
+        writer.execute("DROP TABLE hub.scratch")
+        catalog = summed(writer) - before
+    assert catalog > 0
+    with writer.transaction():
+        writer.execute("INSERT INTO hub.counted_once SELECT generate_series(1, %s)", (5 + catalog,))
+        stored.count_from_here(writer)
+        noted = summed(writer)
+        writer.execute("INSERT INTO hub.counted_twice SELECT generate_series(1, 5)")
+        writer.execute("DROP TABLE hub.counted_once")
+        assert summed(writer) == noted  # a single sum would match
+        stored.no_flush_unless_stored(writer)
+        found = writer.execute("SELECT pg_catalog.current_setting('synchronous_commit')").fetchone()
+    assert found == ("on",)
+
+
 def test_a_changed_sequence_is_a_change(migrated_db: HubDatabase, writer: psycopg.Connection[Any]) -> None:
     """`nextval` stores no row, but the commit makes the sequence's new value durable, so it waits; a role that may
     `setval` a sequence - `setval(s, n, false)` may leave the value it reads as it was - is never noted (Review 2 of
