@@ -293,7 +293,7 @@ def test_the_light_job_stays_light() -> None:
     job = check_job()
     assert job["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
-        "github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 5 || github.ref == 'refs/heads/develop' && 6 || 7 }}"
     )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}

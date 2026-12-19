@@ -80,7 +80,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && 5 || 7 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.ref == 'refs/heads/staging' && 5 || github.ref == 'refs/heads/develop' && 6 || 7 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -153,9 +153,8 @@ jobs:
       # tsc of web/ and e2e/platform, ruff and mypy of e2e/platform; no build, test, service or browser). Those of web/
       # ran only in the heavy suite platform-web, those of e2e/platform in no workflow at all (only the local
       # `make platform-e2e`), so formatting and type errors reached develop unnoticed and turned the release red
-      # (#1434, #1482). Every run runs them, without a condition. Their four parts run side by side on the runner's
-      # four cores (`-j4`): one after the other they took 120 s and pushed the job over the five minutes of a light
-      # check.
+      # (#1434, #1482). Every run runs them, without a condition. Make schedules the independent checks on four cores.
+      # Run ESLint and Prettier independently so formatting can start while lint is still running.
       - name: The static checks of the web client and the E2E harness
         run: make -j4 --output-sync=target PYTHON=python3 platform-static-web
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A

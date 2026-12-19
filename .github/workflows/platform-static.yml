@@ -12,7 +12,8 @@
 # dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
 # the gate dispatches it only when the change touches the platform paths its script lists); a dispatch whose head is no
 # longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs it
-# (no paths filter, so a newer commit of the branch starts a newer run in the same group, which cancels the older one).
+# (no paths filter). On develop a new push replaces the pending check and lets the running check finish.
+# On staging and main the new push cancels the older check.
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
 # pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
@@ -116,4 +117,4 @@ jobs:
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
       # Share the same runner and installation. Neither target consumes output from the other.
-      - run: make -j2 --output-sync=target PYTHON=python3 platform-lint platform-types
+      - run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-lint platform-types

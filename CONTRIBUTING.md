@@ -228,7 +228,7 @@ The review does not change files.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
   For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the older head.
   No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
-  The light checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs them and cancels the older push run, with or without a merge conflict.
+  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces the pending run and a push on `staging` cancels the older run.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
   The gate dispatches nothing for such a branch.
@@ -590,9 +590,9 @@ Required checks remain required even when run manually.
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
-- Push to `develop` — 5 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — the same 9 plus 1 for judging the release PR into `main`.
-- Push to `main` — 5 for `check` and 2 for `static`.
+- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `main` — 7 for `check` and 2 for `static`.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.

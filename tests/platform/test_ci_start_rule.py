@@ -821,8 +821,8 @@ RELEASE_CONFLICT_RULE = (
     "branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this "
     "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
     "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
-    "are the push runs of its head's commit (ADR-957): the push of the newer commit runs them and cancels the older "
-    "push run, with or without a merge conflict."
+    "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
+    "the pending run and a push on `staging` cancels the older run."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
@@ -6446,7 +6446,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
-        "github.event_name == 'push' && 5 || 7 }}"
+        "github.ref == 'refs/heads/staging' && 5 || github.ref == 'refs/heads/develop' && 6 || 7 }}"
     )
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -6485,9 +6485,10 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 
 WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
-"""Four independent parts side by side: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
+"""Four workers for independent checks: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
 WEB_STATIC_RECIPES = {
-    "platform-static-web-lint": ("\tcd web && npm run lint",),
+    "platform-static-web-lint": ("\tcd web && ./node_modules/.bin/eslint . --max-warnings 0",),
+    "platform-static-web-format": ("\tcd web && ./node_modules/.bin/prettier --check .",),
     "platform-static-web-types": ("\tcd web && npm run typecheck",),
     "platform-static-e2e-js": (
         "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
@@ -6499,8 +6500,8 @@ WEB_STATIC_RECIPES = {
         "\t\t&& MYPYPATH=.:tests $(PYTHON) -m mypy --strict orchestrator perf checks live tests test_traceability.py",
     ),
 }
-"""The four parts of `make platform-static-web` with their recipes: the static parts of `platform-web` and
-`platform-e2e`, nothing else; the target itself has only these four as prerequisites and no recipe."""
+"""The five parts of `make platform-static-web` with their recipes: the static parts of `platform-web` and
+`platform-e2e`, nothing else; the target itself has only these five as prerequisites and no recipe."""
 
 
 def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
@@ -6531,6 +6532,9 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     for target, recipe in WEB_STATIC_RECIPES.items():
         assert _make_rule(makefile, target) == ("", recipe), target
     assert "npm run lint && npm run typecheck" in _make_rule(makefile, "platform-web")[1][0]
+    # Splitting the commands must never lose a check from the normal web lint target.
+    scripts = json.loads((ROOT / "web/package.json").read_text(encoding="utf-8"))["scripts"]
+    assert scripts["lint"] == "eslint . --max-warnings 0 && prettier --check ."
     # the same commands as the local `make platform-e2e`, so the light job checks what that target checks
     e2e = _make_rule(makefile, "platform-e2e")[1]
     assert WEB_STATIC_RECIPES["platform-static-e2e-js"][1] in e2e

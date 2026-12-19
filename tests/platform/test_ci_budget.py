@@ -32,22 +32,29 @@ FANOUT = {
 LIMIT = 600
 
 
-def automatic_minutes(name: str, job: dict[str, Any], *, push: bool) -> int:
+def automatic_minutes(name: str, job: dict[str, Any], *, event: str) -> int:
     """Read the actual job limits. Fail on an unfamiliar expression instead of guessing its upper bound."""
     value = job["timeout-minutes"]
     if name in (CHECK, STATIC):
-        match = re.fullmatch(
-            r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
-            r"(?:github.event_name == 'push' && (\d+) \|\| )?(\d+) \}\}",
-            str(value),
-        )
+        prefix = r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
+        if name == CHECK:
+            match = re.fullmatch(
+                prefix
+                + r"github.ref == 'refs/heads/staging' && (\d+) \|\| github.ref == 'refs/heads/develop' && (\d+) \|\| "
+                + r"(\d+) \}\}",
+                str(value),
+            )
+            assert match, value
+            extended, staging, develop, ordinary = map(int, match.groups())
+            assert 0 < extended <= 9
+            assert min(staging, develop, ordinary) > 0
+            return {"staging": staging, "develop": develop}.get(event, ordinary)
+        match = re.fullmatch(prefix + r"(\d+) \}\}", str(value))
         assert match, value
-        extended, on_push, ordinary = match.groups()
-        assert 0 < int(extended) <= 9
-        assert int(ordinary) > 0
-        if on_push is not None:
-            assert int(on_push) > 0
-        return int(on_push if push and on_push else ordinary)
+        extended, ordinary = map(int, match.groups())
+        assert 0 < extended <= 9
+        assert ordinary > 0
+        return ordinary
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 2 }}"
         return 1  # Only the pull_request event belongs to this push.
@@ -65,7 +72,7 @@ def seconds(files: dict[str, Any], event: str) -> int:
         assert "strategy" not in job, name
         assert "uses" not in job, name
         assert not job.get("continue-on-error"), name
-        total += 60 * automatic_minutes(name, job, push=event in {"develop", "staging", "main"})
+        total += 60 * automatic_minutes(name, job, event=event)
     return total
 
 
@@ -77,7 +84,7 @@ def files() -> dict[str, Any]:
 def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) -> None:
     spent = {event: seconds(files, event) for event in FANOUT}
     assert all(0 < total <= LIMIT for total in spent.values()), spent
-    assert spent == {"feature": 600, "develop": 540, "staging": 600, "main": 420, "merge_group": 420}
+    assert spent == {"feature": 600, "develop": 600, "staging": 600, "main": 540, "merge_group": 420}
     # Increasing just the PR opener by one minute must exceed the combined staging budget.
     larger = {**files, OPEN: {"jobs": {"open": {"timeout-minutes": 2}}}}
     assert seconds(larger, "staging") > LIMIT

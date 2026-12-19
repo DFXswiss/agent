@@ -228,8 +228,8 @@ and the pull request through the API, check out no code of it and build or test 
    No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new
    `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
    The light
-   checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs
-   them and cancels the older push run, with or without a merge conflict.
+   checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces the pending
+   run and a push on `staging` cancels the older run.
    A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
    the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
    The gate dispatches nothing for such a branch.
