@@ -1595,8 +1595,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The statement after the right's check reads the organization's newest 201 intents along `core_pull_intent_org_recorded (org_id, recorded_at DESC, id DESC)` (hub migration `20261219082502_core_pull_intent_org_recorded`), each run's outcome along `core_pull_intent_run_key` and the repository's name from `hub.core_repo`.
 - The route never prepares it (`view.read`, `prepare=False`), so PostgreSQL plans each execution with the organization's value; a forced generic plan walks `core_pull_intent_recorded` backwards across the other organizations' newer intents.
 - Volume: 50,000 intents, 30,000 of the measured organization (the oldest) and 20,000 newer ones of 8 other organizations; every second one `live` with its claim, about three in four of those with an outcome as well (25,000 claims and about 18,700 outcomes).
-- Calls, the slower of two runs: admin 4.2 / 4.0 / 3.3, member 4.1 / 4.0 / 3.2.
-- Statement, slowest of the first 5 executions on a new connection and of the 15 after them: without column statistics 5.1 / 3.4 (a bitmap read of the organization's rows and a sort), analyzed 1.7 / 0.9 (the index in its order); the forced generic plan 2.2.
+- Every figure below is the largest of the three runs of the test with this volume (the before figures of two of them).
+- Calls: admin 4.6 / 4.1 / 3.3, member 7.6 / 7.4 / 3.2.
+- Statement, slowest of the first 5 executions on a new connection and of the 15 after them: without column statistics 5.7 / 3.6 (a bitmap read of the organization's rows and a sort), analyzed 2.0 / 0.9 (the index in its order); the forced generic plan 2.2.
 - Before, without the new index (analyzed): 2.3 / 1.1 along `core_pull_intent_recorded`, which walks the other organizations' 20,000 newer intents first and grows with them.
 - Measured: 2026-12-19 by #1754 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_pr_intents_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
