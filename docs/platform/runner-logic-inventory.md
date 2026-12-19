@@ -4259,8 +4259,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: fallback, choose
-  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
-  - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).
+  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
+  - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
   - Package: -
 - ID: SE-14
   - Risk: low
