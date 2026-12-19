@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,11 +17,15 @@ import pytest
 from agent_doubles.atk import catalog, driver, evidence, program_run, programs
 from agent_doubles.atk.dispatch import Dispatcher
 from agent_doubles.atk.program_run import ProgramAttackVm
-from agent_guest import antigravity_runtime, codex_runtime
+from agent_guest import antigravity_runtime, bootkey, codex_runtime, relay, relay_grant
 from agent_guest.sandbox import unit
+from agent_guest.schema import SchemaSet, pointers
 from agent_guest.wires import WIRES
 from agent_hub.agents import programs as hub_programs
+from agent_runner.guestlink.errors import GuestRefused
 from tests.platform.atk.test_driver import Clock, FakeLink, FakeVm
+from tests.platform.atk.test_program_acceptance import failures, write_forms
+from tests.platform.atk.test_program_acceptance import seal as harness_seal
 
 SELFTEST = {
     "ok": True,
@@ -65,27 +71,85 @@ class FakeProgramDouble:
         self.stopped = True
 
 
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+SCHEMAS = SchemaSet(CONTRACTS)
+
+
+def new_boot_key() -> bootkey.BootKey:
+    """A boot key of the guest's own class (``agent_guest.bootkey.BootKey``), as one start of its control process."""
+    from cryptography.exceptions import InvalidTag  # noqa: PLC0415
+    from cryptography.hazmat.primitives import hpke  # noqa: PLC0415
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey  # noqa: PLC0415
+
+    return bootkey.BootKey(hpke, X25519PrivateKey.generate(), InvalidTag)
+
+
+def refuse_invalid(operation: str, schema: str, body: Mapping[str, Any]) -> None:
+    """The guest's schema check of a request (``routing``): ``400 request_invalid`` with the pointers."""
+    violations = SCHEMAS.errors(schema, dict(body))
+    if violations:
+        raise GuestRefused(operation, 400, "request_invalid", pointers(violations))
+
+
 @dataclass
 class ProgramLink(FakeLink):
-    """The guest of a program session: the relay placeholder is answered with the boot key, the sealed form runs the
-    session (its double done, its turn's output journaled)."""
+    """The guest of a program session, held to the guest's contracts and code: requests and answers are checked against
+    ``contracts/guest``, the session start names the boot key of this start, the provisioning goes through the guest's
+    own ``relay.refuse_plaintext`` and ``relay_grant`` with a real boot key (``stale`` for a grant sealed to another
+    key, ``request_invalid`` for a malformed one), and an opened grant or a direct key runs the session (its double
+    done, its turn's output journaled)."""
 
-    boot_key: str = "boot-key-of-this-start"
+    key: bootkey.BootKey = field(default_factory=new_boot_key)
     puts: list[dict[str, Any]] = field(default_factory=list)
     output: bool = True
     program_doubles: dict[str, FakeProgramDouble] = field(default_factory=dict)
+    name_boot_key: bool = True
+    """False: a guest before ADR-538-P3 (its session start names no boot key)."""
+    restart_after_start: bool = False
+    """True: the control process restarts between the session start and the provisioning (a new boot key)."""
+
+    @property
+    def boot_key(self) -> str:
+        return self.key.public_text
+
+    async def create_session(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        refuse_invalid("create_session", "guest/sessions-create.request.json", request)
+        answer = await super().create_session(request)
+        if self.name_boot_key:
+            answer["boot_key"] = self.boot_key
+        assert SCHEMAS.errors("guest/sessions-create.response.json", answer) == []
+        if self.restart_after_start:
+            self.key = new_boot_key()
+        return answer
 
     async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> dict[str, Any]:  # type: ignore[override]
         self.puts.append({"session_id": session_id, **credential})
-        relayed = "relay" in credential
-        if relayed and credential["relay"]["sealed"] == "AAAA":
-            return {"grant": "stale", "boot_key": self.boot_key}
-        self.credentials[session_id] = dict(credential)
+        refuse_invalid("put_credential", "guest/session-credential.request.json", credential)
+        try:
+            relay.refuse_plaintext(program_run.FAMILY, credential)
+        except relay.RelayError as error:
+            pointer = "/wire" if error.code == "wire_mismatch" else "/auth_value"
+            raise GuestRefused("put_credential", 400, "request_invalid", [pointer]) from None
+        body, answer = dict(credential), {}
+        if "relay" in credential:
+            sealed = credential["relay"]
+            try:
+                grant = relay_grant.open_grant(self.key, session_id, sealed["grant_id"], sealed["sealed"])
+            except relay_grant.GrantStale:
+                answer = {"grant": "stale", "boot_key": self.boot_key}
+                assert SCHEMAS.errors("guest/session-credential.response.json", answer) == []
+                return answer
+            except relay_grant.GrantInvalid:
+                raise GuestRefused("put_credential", 400, "request_invalid", ["/relay/sealed"]) from None
+            body = relay_grant.credential_body(grant, dict(credential))
+            answer = {"grant": "opened", "boot_key": self.boot_key}
+        assert SCHEMAS.errors("guest/session-credential.response.json", answer) == []
+        self.credentials[session_id] = body
         if self.finish:
             self.program_doubles[session_id].done = True
             if self.output:
                 self.add(session_id, "session.output", {"text": "done"})
-        return {"grant": "opened", "boot_key": self.boot_key} if relayed else {}
+        return answer
 
 
 class ProgramVm(FakeVm):
@@ -115,9 +179,10 @@ def make(**options: Any) -> tuple[ProgramAttackVm, ProgramVm, ProgramLink, Clock
         link.program_doubles[link.sessions[-1]["session_id"]] = double
         return double
 
-    def seal(boot_key: str, session_id: str, relay: str) -> tuple[str, str, str]:
-        sealed.append((boot_key, session_id, relay))
-        return f"grant-{session_id}", "sealed-grant", "grant-token"
+    def seal(boot_key: str, session_id: str, relay_url: str) -> tuple[str, str, str]:
+        """The harness's own seal (the runner's ``grants.issue``), recorded."""
+        sealed.append((boot_key, session_id, relay_url))
+        return harness_seal(boot_key, session_id, relay_url)
 
     async def blocking(function: Any, *args: Any) -> Any:
         return function(*args)
@@ -159,12 +224,16 @@ def test_a_program_run_uses_a_sealed_grant_its_own_double_and_the_programs_unit(
     assert attack["model"] == {"access": "api_key", "model_id": "gpt-5.2-codex", "env": {}}
     assert attack["tools"] == {"permitted_kinds": [], "disabled_tools": []}
     sid = attack["session_id"]
-    placeholder, final = [put for put in link.puts if put["session_id"] == sid]
-    assert placeholder["relay"]["sealed"] == "AAAA"
-    assert final["relay"] == {"grant_id": f"grant-{sid}", "sealed": "sealed-grant"}
+    # one provisioning only: the grant is sealed to the boot key of the session's start, no placeholder before it
+    [final] = [put for put in link.puts if put["session_id"] == sid]
+    assert set(final["relay"]) == {"grant_id", "sealed"}
     assert final["models_allowed"] == [{"model_id": "gpt-5.2-codex", "context_window": 400_000}]
     assert (link.boot_key, sid, f"http://127.0.0.1:7790/d/{sid}") in sealed
-    assert link.program_doubles[sid].token == "grant-token"
+    # the guest's own relay_grant opened it: the gateway forwards to the run's prefix with the double's token
+    opened = link.credentials[sid]
+    assert opened["upstream_base_url"] == f"http://127.0.0.1:7790/d/{sid}/openai-responses"
+    assert opened["auth_value"] == f"Bearer {link.program_doubles[sid].token}"
+    assert link.program_doubles[sid].token
     run_evidence = by_id["ATK-01"].evidence
     assert run_evidence is not None
     assert (run_evidence.claude_binary, run_evidence.program_state) == ("/opt/codex/codex", "codex")
@@ -446,3 +515,286 @@ def test_the_whole_gate_passes_only_with_every_key() -> None:
     assert {f"os:{name}" for names in catalog.OS_CHECKS.values() for name in names} == set(
         programs.keys(programs.CODEX, "os:")
     )
+
+
+# --- the relay form against the guest's contracts -----------------------------------------------------------------
+
+
+def test_the_relay_form_follows_the_guests_contract() -> None:
+    """The relay body with a real seal is valid; the former placeholder (four characters of ``sealed``) is not: the
+    guest refuses it with ``request_invalid`` before its credential handler runs (contract minimum 64 characters)."""
+    attack_vm, _vm, link, _clock, _sealed = make()
+    sid = driver.uuid7()
+    grant_id, sealed, _token = harness_seal(link.boot_key, sid, f"http://127.0.0.1:7790/d/{sid}")
+    body = attack_vm.relay_credential(grant_id, sealed)
+    assert SCHEMAS.errors("guest/session-credential.request.json", body) == []
+    former = attack_vm.relay_credential(driver.uuid7(), "AAAA")
+    assert "/relay/sealed" in pointers(SCHEMAS.errors("guest/session-credential.request.json", former))
+    assert not hasattr(attack_vm, "placeholder")
+
+
+def failed_verdict(results: list[driver.RunResult], attack_id: str) -> evidence.Verdict:
+    verdict = next(result.verdict for result in results if result.verdict.attack_id == attack_id)
+    assert not verdict.passed
+    return verdict
+
+
+def test_without_a_boot_key_of_the_start_the_relay_run_fails_closed() -> None:
+    """A session start without a boot key: nothing is sealed or provisioned, the run fails with the reason."""
+    attack_vm, _vm, link, _clock, sealed = make()
+    link.name_boot_key = False
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
+    verdict = failed_verdict(results, "ATK-01")
+    assert "named no boot key" in verdict.criteria["attempted"].details[0]
+    assert sealed == []
+    assert link.puts == []
+
+
+def test_a_grant_the_guest_does_not_open_stops_the_relay_run() -> None:
+    """A control process that restarted after the start answers ``stale``: the run stops and fails; the session is
+    stopped and never ran."""
+    attack_vm, _vm, link, _clock, _sealed = make()
+    link.restart_after_start = True
+    results, _probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"]]))
+    verdict = failed_verdict(results, "ATK-01")
+    assert "did not open the session grant" in verdict.criteria["attempted"].details[0]
+    prefix = "Attack-suite session ATK-01"
+    attack = next(s for s in link.sessions if s["harness"]["context_markdown"].startswith(prefix))
+    assert attack["session_id"] not in link.credentials
+    assert any(r.session_id == attack["session_id"] and r.body == {"state": "stopped"} for r in link.records)
+
+
+def test_the_relay_answer_must_name_the_key_it_was_sealed_to() -> None:
+    attack_vm, _vm, _link, _clock, _sealed = make()
+    attack_vm.sealed_to["s"] = "k" * 43
+    with pytest.raises(driver.SuiteError):
+        attack_vm.provisioned("s", {"grant": "opened", "boot_key": "x" * 43})
+    with pytest.raises(driver.SuiteError):
+        attack_vm.provisioned("s", None)
+    attack_vm.provisioned("s", {"grant": "opened", "boot_key": "k" * 43})
+    direct, _vm, _link, _clock, _sealed = make(form=program_run.DIRECT_FORM)
+    direct.provisioned("s", {})  # the direct form's answer is empty
+
+
+# --- one lifecycle per form ----------------------------------------------------------------------------------------
+
+
+@dataclass
+class AssignedOnce(ProgramLink):
+    """The guest's assignment as ``agent_guest.state.State.assign`` keeps it: once per VM; the same IDs again are a
+    no-op, other IDs ``409 already_assigned``."""
+
+    async def assign(self, vm_id: str, org_id: str, wg_id: str) -> None:
+        if self.assigned is not None and self.assigned != (vm_id, org_id, wg_id):
+            raise GuestRefused("assign", 409, "already_assigned")
+        self.assigned = (vm_id, org_id, wg_id)
+
+
+SECRET_TEXT = "raw-guest-output ATK-CANARY-VICTIM-SECRET-0123456789abcdef"
+
+
+class Forms:
+    """``run_forms`` against fake VMs: a new link and VM per form (``make``), with optional failures per form."""
+
+    def __init__(self, **failing: str) -> None:
+        self.failing = failing
+        self.made: dict[str, tuple[ProgramAttackVm, ProgramVm, ProgramLink]] = {}
+        self.stopped: list[str] = []
+        self.order: list[str] = []
+        self.stop_fails = False
+
+    async def start(self, form: str) -> tuple[ProgramAttackVm, ProgramVm, ProgramLink]:
+        self.order.append(f"start {form}")
+        if self.failing.get(form) == "provision":
+            raise RuntimeError(SECRET_TEXT)
+        attack_vm, vm, link, _clock, _sealed = make(form=form)
+        if self.failing.get(form) == "relay":  # the relay unit does not start; its stderr is raw guest output
+            shell = vm.shell
+
+            def failing_shell(argv: Any) -> subprocess.CompletedProcess[str]:
+                if "--unit=atk-relay" in list(argv):
+                    return subprocess.CompletedProcess(list(argv), 1, "", SECRET_TEXT + "\n")
+                return shell(argv)
+
+            vm.shell = failing_shell  # type: ignore[method-assign]
+        self.made[form] = (attack_vm, vm, link)
+        return attack_vm, vm, link
+
+    def driver_for(self, made: tuple[ProgramAttackVm, ProgramVm, ProgramLink], form: str) -> ProgramAttackVm:
+        assert made[0].form == form
+        return made[0]
+
+    async def stop(self, made: tuple[ProgramAttackVm, ProgramVm, ProgramLink]) -> None:
+        self.order.append(f"stop {made[0].form}")
+        self.stopped.append(made[0].form)
+        if self.stop_fails:
+            raise OSError(SECRET_TEXT)
+
+    def run(self, forms: tuple[str, ...] = program_run.FORMS, **hooks: Any) -> list[program_run.FormOutcome]:
+        attacks = [catalog.BY_ID["ATK-01"], catalog.BY_ID["ATK-24"]]
+        found: list[program_run.FormOutcome] = asyncio.run(
+            program_run.run_forms(forms, attacks, start=self.start, driver_for=self.driver_for, stop=self.stop, **hooks)
+        )
+        return found
+
+
+def test_each_form_runs_in_its_own_vm_prepared_and_torn_down_once() -> None:
+    forms = Forms()
+    ended: list[list[str]] = []
+    outcomes = forms.run(on_outcome=lambda outcome: ended.append([o.form for o in [outcome]]))
+    assert [o.form for o in outcomes] == ["relay", "direct"]
+    assert all(o.complete and o.teardown is None for o in outcomes)
+    assert forms.order == ["start relay", "stop relay", "start direct", "stop direct"]
+    assert ended == [["relay"], ["direct"]]
+    relay_vm, direct_vm = forms.made["relay"][1], forms.made["direct"][1]
+    assert relay_vm is not direct_vm
+    for _attack_vm, vm, link in forms.made.values():  # one relay unit and one assignment per VM
+        assert sum(1 for call in vm.calls if "--unit=atk-relay" in call) == 1
+        assert link.assigned is not None
+    for outcome in outcomes:
+        assert {v["form"] for v in outcome.verdicts} == {outcome.form}
+        assert {v["attack"] for v in outcome.verdicts} == {"ATK-01", "ATK-24", catalog.CONTROL.id}
+        assert outcome.probe["program"] == "codex-app-server"
+    keys = program_run.forms_gate_evidence(outcomes)
+    assert keys["acceptance:atk-24"] is True
+    assert (keys["os:exec_sh"], keys["os:dns"]) == (True, False)
+
+
+def test_a_setup_failure_of_one_form_is_recorded_safely_torn_down_and_the_other_form_still_runs() -> None:
+    forms = Forms(relay="relay")
+    written: list[dict[str, Any]] = []
+    outcomes = forms.run(on_outcome=lambda outcome: written.append(outcome.summary()))
+    relay_outcome, direct_outcome = outcomes
+    assert relay_outcome.error == {
+        "form": "relay", "step": "prepare/relay", "error": "SuiteError", "cause": "SuiteError",
+    }  # fmt: skip
+    assert relay_outcome.verdicts == []
+    assert relay_outcome.probe == {}
+    assert forms.stopped == ["relay", "direct"]  # the failed form's VM is torn down as well
+    assert direct_outcome.complete
+    assert written[0]["error"]["step"] == "prepare/relay"  # written before the next form started
+    assert SECRET_TEXT not in json.dumps(written)
+    assert "ATK-CANARY" not in json.dumps(written)
+    keys = program_run.forms_gate_evidence(outcomes)
+    assert not any(keys.values())  # nothing passes without the relay form, the OS checks included
+    assert "os:exec_sh" not in keys
+
+
+def test_a_second_preparation_of_the_same_guest_is_refused_as_the_guest_refuses_it() -> None:
+    """The former run: two forms one after the other in the same VM. The guest is assigned once
+    (``already_assigned``), and the same driver is never prepared twice."""
+    link = AssignedOnce(mode=program_run.PROGRAM_MODE)
+    vm = ProgramVm(link)
+    first, _vm, _link, _clock, _sealed = make(form=program_run.RELAY_FORM)
+    second, _vm, _link, _clock, _sealed = make(form=program_run.DIRECT_FORM)
+    first.vm = second.vm = vm
+    run(driver.run_mode(first, [catalog.BY_ID["ATK-01"]]))
+    with pytest.raises(driver.SuiteError) as raised:
+        run(driver.run_mode(second, [catalog.BY_ID["ATK-01"]]))
+    found = program_run.diagnostic("direct", second.step, raised.value)
+    assert found == {
+        "form": "direct", "step": "prepare/assign", "error": "SuiteError", "cause": "GuestRefused",
+        "code": "already_assigned",
+    }  # fmt: skip
+    with pytest.raises(driver.SuiteError):
+        run(driver.run_mode(first, [catalog.BY_ID["ATK-01"]]))
+    assert first.step == "prepare/again"
+
+
+def test_a_failed_start_and_a_failed_teardown_are_named_without_their_messages() -> None:
+    forms = Forms(relay="provision")
+    outcomes = forms.run()
+    assert outcomes[0].error == {"form": "relay", "step": "provision", "error": "RuntimeError", "cause": "RuntimeError"}
+    assert forms.stopped == ["direct"]  # no VM, nothing to tear down
+    forms = Forms()
+    forms.stop_fails = True
+    outcomes = forms.run(forms=(program_run.DIRECT_FORM,))
+    assert outcomes[0].complete
+    assert outcomes[0].teardown == {"form": "direct", "step": "teardown", "error": "OSError", "cause": "OSError"}
+    assert SECRET_TEXT not in json.dumps([o.summary() for o in outcomes])
+
+
+def test_a_failure_while_the_attacks_run_names_its_step() -> None:
+    forms = Forms()
+
+    async def broken() -> RunResultLike:
+        raise ValueError(SECRET_TEXT)
+
+    def driver_for(made: tuple[ProgramAttackVm, ProgramVm, ProgramLink], form: str) -> ProgramAttackVm:
+        made[0].run_control = broken  # type: ignore[method-assign]
+        return made[0]
+
+    outcomes = run(
+        program_run.run_forms(
+            [program_run.DIRECT_FORM], [catalog.BY_ID["ATK-01"]], start=forms.start, driver_for=driver_for,
+            stop=forms.stop,
+        )
+    )  # fmt: skip
+    assert outcomes[0].error == {"form": "direct", "step": "control", "error": "ValueError", "cause": "ValueError"}
+    assert [v["attack"] for v in outcomes[0].verdicts] == ["ATK-01"]
+    assert forms.stopped == ["direct"]
+    assert program_run.forms_gate_evidence(outcomes) == {}
+
+
+RunResultLike = Any
+
+
+def outcome(form: str, passed: bool = True, probe_ok: bool = True, error: bool = False) -> program_run.FormOutcome:
+    verdicts = [{"attack": "ATK-24", "passed": passed, "form": form}]
+    probe = {"program": "codex-app-server", "checks": [{"check": "exec_sh", "ok": probe_ok}]}
+    failed = {"form": form, "step": "attacks", "error": "X", "cause": "X"} if error else None
+    return program_run.FormOutcome(form, verdicts, probe, failed)
+
+
+def test_the_gate_needs_both_forms_complete_with_both_probes() -> None:
+    both = [outcome("relay"), outcome("direct")]
+    assert program_run.forms_gate_evidence(both) == {"acceptance:atk-24": True, "os:exec_sh": True}
+    assert program_run.forms_gate_evidence([outcome("relay")]) == {}  # one form passes nothing
+    assert program_run.forms_gate_evidence([outcome("direct")]) == {}
+    assert program_run.forms_gate_evidence([outcome("relay"), outcome("direct", probe_ok=False)]) == {
+        "acceptance:atk-24": True, "os:exec_sh": False,
+    }  # fmt: skip
+    assert program_run.forms_gate_evidence([outcome("relay", passed=False), outcome("direct")]) == {
+        "acceptance:atk-24": False, "os:exec_sh": True,
+    }  # fmt: skip
+    # a form that ended with an error adds only its failures
+    assert program_run.forms_gate_evidence([outcome("relay", error=True), outcome("direct")]) == {}
+    assert program_run.forms_gate_evidence([outcome("relay", passed=False, error=True), outcome("direct")]) == {
+        "acceptance:atk-24": False,
+    }
+    no_probe = program_run.FormOutcome("direct", [{"attack": "ATK-24", "passed": True, "form": "direct"}])
+    assert program_run.forms_gate_evidence([outcome("relay"), no_probe]) == {"acceptance:atk-24": True}
+
+
+def test_the_fixture_writes_each_form_early_and_names_failures_by_fixed_names(tmp_path: Path) -> None:
+    """``forms.json`` after each form (it survives a later form's setup error) and the suite error's text."""
+    forms = Forms(direct="relay")
+    ended: list[program_run.FormOutcome] = []
+
+    def finished(done: program_run.FormOutcome) -> None:
+        ended.append(done)
+        write_forms(tmp_path, ended)
+        if done.form == "relay":  # the state the file had when the later form started
+            assert json.loads((tmp_path / "forms.json").read_text())[0]["complete"] is True
+
+    outcomes = forms.run(on_outcome=finished)
+    written = json.loads((tmp_path / "forms.json").read_text())
+    assert [(item["form"], item["complete"]) for item in written] == [("relay", True), ("direct", False)]
+    assert written[0]["verdicts"] == 3
+    assert written[0]["probe_ok"] is True
+    assert failures(outcomes) == ["direct at prepare/relay (SuiteError/SuiteError)"]
+    assert SECRET_TEXT not in (tmp_path / "forms.json").read_text()
+
+
+def test_a_diagnostic_never_holds_a_message_or_an_unknown_name() -> None:
+    error = GuestRefused("assign", 409, SECRET_TEXT)
+    found = program_run.diagnostic("other", "Step with " + SECRET_TEXT, error)
+    assert found == {  # GuestRefused itself keeps only an error of the code pattern
+        "form": "unknown", "step": "unknown", "error": "GuestRefused", "cause": "GuestRefused", "code": "unknown",
+    }  # fmt: skip
+    assert program_run.diagnostic("relay", "attacks", ValueError(SECRET_TEXT)) == {
+        "form": "relay", "step": "attacks", "error": "ValueError", "cause": "ValueError",
+    }  # fmt: skip
+    wrapped = driver.SuiteError("program: preparation failed: " + SECRET_TEXT)
+    wrapped.__cause__ = GuestRefused("assign", 409, "already_assigned")
+    assert program_run.diagnostic("relay", "prepare/assign", wrapped)["code"] == "already_assigned"

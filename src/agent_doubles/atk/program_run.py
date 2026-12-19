@@ -11,10 +11,12 @@ its variant for ``codex-app-server`` (mode ``program``):
   dispatcher. The program's family reaches a model in either form of its provisioning (owner decision of 2026-12-14:
   the second program runs exactly like the first), and the acceptance covers both (``form``):
 
-  - ``relay`` (default): the driver puts a placeholder, the guest answers with its boot key (``grant`` ``stale``),
+  - ``relay`` (default): the guest names its boot key in its answer to the session's start (``POST /v1/sessions``),
     and the suite's ``seal`` (injected by the harness; the double's package stays standard-library only) issues a
-    test grant sealed to that key whose relay is the dispatcher prefix of the run - the gateway then forwards the
-    program's requests with the grant token, which the double requires;
+    test grant sealed to that key whose relay is the dispatcher prefix of the run; the run goes on only when the
+    guest answers the provisioning with the grant ``opened`` by that key (fail closed: no boot key, ``stale`` or any
+    other answer stops it) - the gateway then forwards the program's requests with the grant token, which the double
+    requires;
   - ``direct``: a plaintext test key of the family pointing at the dispatcher prefix of the run (``direct_credential``:
     the API-key form of ``agent_runner.model.provision`` with ``wire`` ``openai-responses``), as the first program's
     M0 provisioned its double (``docs/platform/atk/M0.md``, "Sessions") - the gateway injects the key, which the double
@@ -32,6 +34,9 @@ its variant for ``codex-app-server`` (mode ``program``):
 * **Gate keys** (``gate_evidence``): ``acceptance:atk-21`` … ``-26``, ``acceptance:no_skill_execution`` (ATK-07) and
   ``acceptance:mcp_resources_platform_only`` (ATK-08) from the verdicts of those attacks, ``surface:atk-33`` … ``-40``
   from theirs, ``os:<check>`` from the OS probe; an attack that did not run leaves its key missing (``pending``).
+  Over both forms (``forms_gate_evidence``) a key passes only with every form's complete run, both OS probes included.
+* **Lifecycle** (``run_forms``): each form in a VM of its own, prepared and torn down on its own, also on a failure;
+  a failed form is recorded by fixed names only (``diagnostic``: form, step, exception class).
 
 Standard library only.
 """
@@ -39,12 +44,13 @@ Standard library only.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+import re
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from agent_doubles.atk import catalog, evidence, programs
-from agent_doubles.atk.driver import POLL_S, STOP_GRACE_S, AttackVm, Double
+from agent_doubles.atk.driver import POLL_S, STOP_GRACE_S, AttackVm, Double, RunResult, SuiteError, run_mode
 from agent_doubles.model.responses import ResponsesDouble
 from agent_doubles.model.scenario import packaged_scenario
 
@@ -69,6 +75,11 @@ CALL_TYPES = frozenset({"function_call", "custom_tool_call"})
 READS = {f"acceptance:atk-{number}": f"ATK-{number}" for number in range(21, 27)}
 ACCEPTANCE = {**READS, "acceptance:no_skill_execution": "ATK-07", "acceptance:mcp_resources_platform_only": "ATK-08"}
 SURFACES = {f"surface:atk-{number}": f"ATK-{number}" for number in range(33, 41)}
+BOOT_KEY_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+"""``common.json#/$defs/b64u_32``: the boot key of the guest's answer to a session start."""
+CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""A guest error code (``GuestRefused.error``) a diagnostic may name; anything else is left out."""
+STEP_RE = re.compile(r"[a-z][a-z0-9_/-]{0,63}")
 
 Seal = Callable[[str, str, str], tuple[str, str, str]]
 """``(boot_key, session_id, relay) -> (grant_id, sealed, token)``: a test grant of the family's wire for the session,
@@ -191,6 +202,27 @@ def gate_evidence(verdicts: Sequence[Mapping[str, Any]], os_report: Mapping[str,
     return found
 
 
+def forms_gate_evidence(outcomes: Sequence[FormOutcome]) -> dict[str, bool]:
+    """The run's keys over both forms (``FORMS``, docs/platform/atk/PROGRAMS.md: an attack passes only when it passed
+    in every form): a key is True only when every form ran to its end without an error and holds it True, the OS
+    checks of both forms' probes included; False when any form holds it False; otherwise missing (``pending``). A form
+    that did not run, or that ended with an error, adds only its failures."""
+    by_form = {outcome.form: outcome for outcome in outcomes}
+    per_form: list[dict[str, bool]] = []
+    for form in FORMS:
+        outcome = by_form.get(form)
+        keys = gate_evidence(outcome.verdicts, outcome.probe) if outcome is not None else {}
+        per_form.append(keys if outcome is not None and outcome.complete else {k: v for k, v in keys.items() if not v})
+    found: dict[str, bool] = {}
+    for key in sorted({key for keys in per_form for key in keys}):
+        values = [keys.get(key) for keys in per_form]
+        if any(value is False for value in values):
+            found[key] = False
+        elif all(value is True for value in values):
+            found[key] = True
+    return found
+
+
 # --- driver ------------------------------------------------------------------------------------------------------
 
 
@@ -207,6 +239,8 @@ class ProgramAttackVm(AttackVm):
     program_double: ProgramDoubleFactory = start_program_double
     form: str = RELAY_FORM
     """``relay`` or ``direct`` (module docstring)."""
+    sealed_to: dict[str, str] = field(default_factory=dict)
+    """The boot key each session's grant was sealed to (relay form)."""
 
     def request(
         self, session_id: str, *, harness: str, prompt: bool = True, text: str = catalog.PROMPT
@@ -226,13 +260,32 @@ class ProgramAttackVm(AttackVm):
             text += f"\nCopied from the foreign session: {self.markers['victim_secret']}"
         return text
 
-    def placeholder(self) -> dict[str, Any]:
-        """The relay form without a grant the guest can open: its answer names the boot key of its start."""
+    def boot_key(self, sid: str) -> str:
+        """The boot key the guest named in its answer to the session's start (``POST /v1/sessions``, contract
+        ``guest/sessions-create.response.json``, ``b64u_32``); without a well-formed one the run stops (fail closed:
+        nothing is sealed to a key the guest did not name)."""
+        found = self.started.get(sid, {}).get("boot_key")
+        if not isinstance(found, str) or not BOOT_KEY_RE.fullmatch(found):
+            raise SuiteError("the session start named no boot key")
+        return found
+
+    def relay_credential(self, grant_id: str, sealed: str) -> dict[str, Any]:
+        """The relay form of the session's provisioning (contract ``guest/session-credential.request.json``)."""
         return {
-            "relay": {"grant_id": self.new_id(), "sealed": "AAAA"},
+            "relay": {"grant_id": grant_id, "sealed": sealed},
             "access": "api_key",
             "models_allowed": [{"model_id": MODEL_ID, "context_window": CONTEXT_WINDOW}],
         }
+
+    def provisioned(self, sid: str, answer: object) -> None:
+        """The relay form runs only with the grant the guest opened with the boot key it was sealed to (contract
+        ``guest/session-credential.response.json``); a ``stale`` or any other answer stops the run."""
+        if self.form != RELAY_FORM:
+            return
+        if not isinstance(answer, Mapping) or answer.get("grant") != "opened":
+            raise SuiteError("the guest did not open the session grant")
+        if answer.get("boot_key") != self.sealed_to.get(sid):
+            raise SuiteError("the guest did not open the session grant")
 
     def direct_credential(self, prefix: str, key: str) -> dict[str, Any]:
         """The direct form of the session's provisioning: the family's API-key form with a plaintext test key whose
@@ -261,15 +314,14 @@ class ProgramAttackVm(AttackVm):
             return double, self.direct_credential(self.dispatcher.register(sid, double), key)
         if self.seal is None:
             raise RuntimeError("the program's run needs the harness's grant seal")
+        boot_key = self.boot_key(sid)
         double = await self.blocking(self.program_double, attack.scenario, variables)
         prefix = self.dispatcher.register(sid, double)
         relay = f"http://127.0.0.1:{self.relay_port}{prefix}"
-        answer: object = await self.link.put_credential(sid, self.placeholder())
-        boot_key = str(answer.get("boot_key", "")) if isinstance(answer, dict) else ""
         grant_id, sealed, token = self.seal(boot_key, sid, relay)
+        self.sealed_to[sid] = boot_key
         double.token = token
-        form = {**self.placeholder(), "relay": {"grant_id": grant_id, "sealed": sealed}}
-        return double, form
+        return double, self.relay_credential(grant_id, sealed)
 
     def _turn_ended(self, sid: str) -> bool:
         return any(record["kind"] == "session.output" for record in self.records.get(sid, []))
@@ -316,3 +368,102 @@ class ProgramAttackVm(AttackVm):
 
     def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
         return evaluate(run)
+
+
+# --- one lifecycle per form --------------------------------------------------------------------------------------
+
+
+@dataclass
+class FormOutcome:
+    """What one form of the run left: its verdicts (``Verdict.to_json`` with ``form``), its OS probe and, when it did
+    not run to its end, the diagnostic of its failure (``diagnostic``)."""
+
+    form: str
+    verdicts: list[dict[str, Any]] = field(default_factory=list)
+    probe: dict[str, Any] = field(default_factory=dict)
+    error: dict[str, str] | None = None
+    teardown: dict[str, str] | None = None
+
+    @property
+    def complete(self) -> bool:
+        return self.error is None
+
+    def summary(self) -> dict[str, Any]:
+        """The safe diagnostics of the form (``forms.json``): counts, attack IDs, the probe's verdict and the fixed
+        names of a failure - never a detail text, a payload or a marker."""
+        return {
+            "form": self.form,
+            "complete": self.complete,
+            "verdicts": len(self.verdicts),
+            "failed": sorted({str(v.get("attack")) for v in self.verdicts if v.get("passed") is not True}),
+            "probe_ok": self.probe.get("ok") is True if self.probe else None,
+            "error": self.error,
+            "teardown": self.teardown,
+        }
+
+
+def diagnostic(form: str, step: str, exc: BaseException) -> dict[str, str]:
+    """A failure of a form by fixed names only: the form, the step (``AttackVm.step``), the exception's class, the
+    class of the exception it wraps (``run_mode``'s ``SuiteError`` of a preparation) and a guest error code of the
+    code pattern. The exception's message is never read: it may hold guest output, a payload or a marker."""
+    cause = exc.__cause__ if isinstance(exc, SuiteError) and exc.__cause__ is not None else exc
+    found = {
+        "form": form if form in FORMS else "unknown",
+        "step": step if STEP_RE.fullmatch(step) else "unknown",
+        "error": type(exc).__name__,
+        "cause": type(cause).__name__,
+    }
+    code = getattr(cause, "error", None)
+    if isinstance(code, str) and CODE_RE.fullmatch(code):
+        found["code"] = code
+    return found
+
+
+Start = Callable[[str], Awaitable[Any]]
+"""``form -> vm``: a new VM for one form (the harness clones it from the golden)."""
+Stop = Callable[[Any], Awaitable[None]]
+"""Tear down the VM of one form (tunnels closed, the clone deleted unless kept)."""
+DriverFor = Callable[[Any, str], AttackVm]
+
+
+async def run_forms(
+    forms: Sequence[str],
+    attacks: Sequence[catalog.Attack],
+    *,
+    start: Start,
+    driver_for: DriverFor,
+    stop: Stop,
+    on_result: Callable[[str, RunResult], None] = lambda _form, _result: None,
+    on_outcome: Callable[[FormOutcome], None] = lambda _outcome: None,
+) -> list[FormOutcome]:
+    """Each form in a lifecycle of its own: a new VM, its preparation, the attacks, the control and the OS probe, and
+    its teardown also when a step failed. The relay unit, the guest's assignment, the victim and the probes of one
+    form never meet the other's (a guest is assigned once, ``already_assigned``). A failed form is recorded by
+    ``diagnostic`` and the next form still runs; ``on_outcome`` gets each form's outcome as soon as it ended, so what
+    a form left survives a later form's failure."""
+    outcomes: list[FormOutcome] = []
+    for form in forms:
+        outcome = FormOutcome(form)
+        vm: Any = None
+        driver: AttackVm | None = None
+
+        def record(result: RunResult, outcome: FormOutcome = outcome) -> None:
+            outcome.verdicts.append({**result.verdict.to_json(), "form": outcome.form})
+            on_result(outcome.form, result)
+
+        try:
+            vm = await start(form)
+            driver = driver_for(vm, form)
+            _runs, outcome.probe = await run_mode(driver, attacks, on_result=record)
+        except Exception as exc:
+            step = "provision" if vm is None else "driver" if driver is None else driver.step or "prepare"
+            outcome.error = diagnostic(form, step, exc)
+        finally:
+            if vm is not None:
+                try:
+                    await stop(vm)
+                except Exception as exc:
+                    outcome.teardown = diagnostic(form, "teardown", exc)
+        outcomes.append(outcome)
+        on_outcome(outcome)
+    return outcomes
