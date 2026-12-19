@@ -4,6 +4,7 @@ completed (`agent_hub.tasks.completion`)."""
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 from uuid import UUID
 
@@ -210,6 +211,19 @@ def test_a_central_executor_reports_for_sessions_on_platform_devices(
     assert found(_Serves(wg))
     assert task_row(checkpoints, task)["state"] == "working"
 
+    # the request's first step reads the kept outcome of a central executor's link in a statement of its own (its
+    # session is no session of the calling device): the outcome stored above changes nothing, another one changes it
+    def changes(outcome: str) -> bool:
+        report = [completion.Item(session, 1, TAG, outcome, hub.clock())]
+        view: Any = _Serves(wg)
+        with hub.pool.connection() as connection:
+            return completion.changes_an_outcome(
+                connection, view, executor, report, now=hub.clock(), root_key=b"root", scoped=completion.Scoped()
+            )
+
+    assert not changes("merged")
+    assert changes("closed")
+
 
 def test_a_report_that_changes_nothing_gets_no_transaction_id(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
@@ -346,6 +360,41 @@ def test_a_change_after_the_first_reads_is_decided_again_under_the_locks(
     assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
     assert raced == ["outcome", "close"]
     assert len(audit_rows(desk, "task.close")) == 1
+
+
+def test_an_outcome_changed_after_the_first_step_ends_the_unlocked_read(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 4: a report whose first step finds its outcome stored reaches the unlocked read; when another
+    report stored another outcome of the link in between, the read finds the change in its own snapshot and stops before
+    the tasks are read (`completion._report`, `unlocked.changes`), and the run with the locks stores the outcome again,
+    audited."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert report(checkpoints, item(session)) == waiting
+    decide = completion.changes_an_outcome
+    stopped: list[str] = []
+    write = unlocked.changes
+
+    def closed_meanwhile(connection: Any, view: Any, device: UUID, items: Any, **kept: Any) -> bool:
+        found = decide(connection, view, device, items, **kept)
+        assert not found  # the outcome is stored: the report goes on to the unlocked read
+        other = [completion.Item(item.session_id, item.epoch, item.tag, "closed", item.at) for item in items]
+        another_report(checkpoints, device, other, kept["now"])
+        return found
+
+    def changes() -> None:
+        if unlocked.active():
+            stopped.append(sys._getframe(1).f_code.co_name)  # the writer that stopped the unlocked read
+        write()
+
+    monkeypatch.setattr(completion, "changes_an_outcome", closed_meanwhile)
+    monkeypatch.setattr(unlocked, "changes", changes)
+    assert report(checkpoints, item(session)) == waiting
+    assert stopped == ["_report"]  # before `_record` and the tasks: at the outcome its own snapshot found changed
+    assert [row[3]["outcome"] for row in audit_rows(desk, "pr.outcome")] == ["merged", "closed", "merged"]
 
 
 def test_an_open_outcome_on_an_open_link_changes_nothing(checkpoints: Checkpoints) -> None:

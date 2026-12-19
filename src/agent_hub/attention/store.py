@@ -35,7 +35,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -220,17 +220,18 @@ def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: date
     return credit.exhausted(connection, org_id, now)
 
 
-def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> set[UUID]:
+def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> Callable[[], set[UUID]]:
     """The main sessions of `main_ids` with an open hold of the urgency rule (rule 2a a, which counts it only for a live
     main session; ADR-1148 section 7), one statement for all of them on the partial index of the open hold - read only
-    while the switch `urgency_quota_pause` is on: switched off the rule is not asked at all."""
+    while the switch `urgency_quota_pause` is on: switched off the rule is not asked at all. The statement is sent
+    now and its answer read by the returned function (`read_inputs_all`)."""
     from agent_hub.urgency import rule  # noqa: PLC0415 - the urgency area derives tasks through this module
     from agent_hub.urgency import store as urgency  # noqa: PLC0415 - as above
 
     sessions = [main_id for main_id in main_ids if main_id is not None]
     if not sessions or not rule.enabled():
-        return set()
-    return urgency.held_sessions(connection, sessions)
+        return set
+    return urgency.held_sessions_sent(connection, sessions)
 
 
 def person_input(task: str) -> str:
@@ -285,7 +286,9 @@ def _ids(task_ids: Sequence[UUID | str]) -> list[UUID]:
 
 def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, Read]:
     """The inputs of the derivation of known tasks (at least one, each with its task row), by task: each query once
-    for all of them (ADR-1191)."""
+    for all of them (ADR-1191). The queries that follow the first one need only its rows: they go out together and
+    are read after the last one is sent, so in a pipeline (`agent_hub.tasks.completion.report`) they cost one wait
+    instead of up to four."""
     ordered = list(task_ids)
     found_rows = connection.execute(
         _INPUTS_ALL.format(person=person_input("t.id")),
@@ -294,8 +297,9 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
     rows_by_task = {cast(UUID, row[0]): tuple(row[1:]) for row in found_rows}
     turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
     last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
+    turns_sent = None
     if turns:
-        found = connection.execute(
+        turns_sent = connection.execute(
             _LAST_TURNS,
             {
                 "sessions": [rows_by_task[task_id][3] for task_id in turns],
@@ -305,11 +309,9 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
                 "refused": sorted(REFUSED_STATES),
                 "codes": list(BLOCKING_CODES),
             },
-        ).fetchall()
-        for row in found:
-            last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
-    held = _held(connection, [rows_by_task[task_id][3] for task_id in ordered])
-    found = connection.execute(
+        )
+    held_sent = _held(connection, [rows_by_task[task_id][3] for task_id in ordered])
+    asked_sent = connection.execute(
         _ASKED_ALL,
         {
             "tasks": ordered,
@@ -321,9 +323,16 @@ def read_inputs_all(connection: Connection, task_ids: Sequence[UUID], now: datet
             ],
             "turns": [rows_by_task[task_id][10] for task_id in ordered],
         },
-    ).fetchall()
-    asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in found}
-    untold = _conflicts_untold(connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now)
+    )
+    untold_sent = _conflicts_untold(
+        connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now
+    )
+    # every statement is sent: their answers are read in the order they went out
+    for row in [] if turns_sent is None else turns_sent.fetchall():
+        last_turns[turns[int(row[0]) - 1]].append(Operation(*row[1:]))
+    held = held_sent()
+    asked = {ordered[int(row[0]) - 1]: Operation(*row[1:]) for row in asked_sent.fetchall()}
+    untold = untold_sent()
     return {
         task_id: _read(
             connection,
@@ -415,14 +424,15 @@ def _read(
     return Read(inputs, int(total), int(active), state_at)
 
 
-def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetime) -> set[UUID]:
+def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetime) -> Callable[[], set[UUID]]:
     """The tasks of which a link they watch is in a stored conflict that no session was told of past the bound (rule
-    6; ADR-608 amendment of 2026-12-12) - read only for idle tasks, the only state rule 6 decides."""
+    6; ADR-608 amendment of 2026-12-12) - read only for idle tasks, the only state rule 6 decides. The statement is
+    sent now and its answer read by the returned function (`read_inputs_all`)."""
     if not task_ids:
-        return set()
+        return set
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area refreshes this record
 
-    return watch.tasks_untold(connection, task_ids, now=now)
+    return watch.tasks_untold_sent(connection, task_ids, now=now)
 
 
 def _lock(

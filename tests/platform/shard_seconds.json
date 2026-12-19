@@ -380,6 +380,7 @@
   "hub/community/test_vectors.py": 0.0,
   "hub/consumption/test_consumption.py": 37.9,
   "hub/contexts/test_checkpoints.py": 26.3,
+  "hub/contexts/test_completing_page_waits.py": 8.4,
   "hub/contexts/test_context_facts.py": 3.1,
   "hub/contexts/test_core_pull_task.py": 17.7,
   "hub/contexts/test_crypto.py": 0.3,

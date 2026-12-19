@@ -119,18 +119,19 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
     `FOR NO KEY UPDATE`, never `FOR UPDATE` (`ROW_LOCK`): the writers of a task exclude each other all the same, but the
     lock never conflicts with the `FOR KEY SHARE` a foreign key's check takes on the row - every insert of a row that
     names the task (an event, an involvement row, a link) holds that share and then waits for the audit lock, so a
-    writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17).
-
-    Inside an unlocked read (`agent_hub.db.unlocked`) the rows are read without a lock: the read decides whether the
-    request changes anything, and one that does runs again with this lock."""
+    writer that holds the audit lock and waited for the share closed a cycle (the deadlocks of 2026-12-17)."""
     return lock_tasks_sent(connection, task_ids, key=key)()
 
 
 def lock_tasks_sent(
     connection: Connection, task_ids: Sequence[UUID], *, key: bool = False
 ) -> Callable[[], dict[UUID, TaskRow]]:
-    """`lock_tasks`, its statement sent now and its rows read by the returned function: in a pipeline the statements
-    sent after it run with the tasks locked, and their answers and its own cost one wait (ADR-1191)."""
+    """`lock_tasks` with its statement sent now and its answer read by the returned function. The server runs the
+    statements of a pipeline in the order they were sent, so a read sent after this one runs with the rows locked: in
+    the pipeline of a report (`agent_hub.tasks.completion.report`) the lock and the reads under it cost one wait.
+
+    Inside an unlocked read (`agent_hub.db.unlocked`) the rows are read without a lock: the read decides whether the
+    request changes anything, and one that does runs again with this lock."""
     lock = "" if unlocked.active() else f" {KEY_LOCK if key else ROW_LOCK}"
     sent = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id{lock}",

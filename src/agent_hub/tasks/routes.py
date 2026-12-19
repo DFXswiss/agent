@@ -736,10 +736,10 @@ async def close_task(context: Context, principal: CurrentPrincipal, task: str, b
 
 @dataclass
 class _Read:
-    """What the unlocked read of a report keeps for the request's run with the locks: the device's view and the items'
-    links (`completion.Scoped`), which no report locks (`_outcomes`)."""
+    """What the request's first step read for its unlocked read and its run with the locks: the device's view and the
+    items' links (`completion.Scoped`), which no report locks (`_outcomes`)."""
 
-    view: DeviceView | None = None
+    view: DeviceView
     scoped: completion.Scoped = dataclasses.field(default_factory=completion.Scoped)
 
 
@@ -748,12 +748,12 @@ def _unchanged(
 ) -> dict[str, Any] | None:
     """The answer of a report that changes nothing, from an unlocked read on `connection` (`agent_hub.db.unlocked`,
     `completion` module docstring, "A report that changes nothing"); None when the report changes something - its read
-    is rolled back then, and `read` keeps what it read of the device and the links. The read holds no row lock and gets
-    no transaction ID; its transaction begins `REPEATABLE READ READ ONLY` in one statement (`unlocked.begin_read`)."""
+    is rolled back then. It takes the device's view and the items' links from the request's first step (`read`). The
+    read holds no row lock and gets no transaction ID; its transaction begins `REPEATABLE READ READ ONLY` in one
+    statement (`unlocked.begin_read`)."""
     effects = Effects()
     try:
         with unlocked.begin_read(connection), unlocked.unlocked():
-            read.view = read.view or device_view(connection, device, context.config.platform_root_key)
             body = completion.report(
                 connection,
                 read.view,
@@ -775,20 +775,19 @@ def _unchanged(
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` on one connection of the pool (`agent_hub.tasks.completion`, module docstring, "A
     report that changes nothing"): first, without a transaction, the device's view, the items' links and their kept
-    outcomes (`completion.changes_an_outcome`) - a report that changes an outcome runs with its locks at once. Any
-    other report is first an unlocked read, which answers it when it changes nothing (`_unchanged`). The run with the
-    locks is one transaction, decided again under them, its effects after the commit; it takes the device's view and
-    the items' links from the first step (`_Read`): they are no locked state - develop read them before any lock
-    too -, so the request reads them once, and a report that changes something pays one read of its kept outcomes
-    more than on develop (ADR-1191 section 6)."""
+    outcomes in one statement (`completion.changes_an_outcome`) - a report that changes an outcome runs with its locks
+    at once. Any other report is first an unlocked read, which answers it when it changes nothing (`_unchanged`). The
+    run with the locks is one transaction, decided again under them, its effects after the commit; it takes the
+    device's view and the items' links from the first step (`_Read`): they are no locked state - develop read them
+    before any lock too -, so the request reads them once (ADR-1191 section 6)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
-    now, read, root = context.clock(), _Read(), context.config.platform_root_key
+    now, root = context.clock(), context.config.platform_root_key
     with context.pool.connection() as connection:
         # the first step without a transaction: a report that changes an outcome runs with its locks at once
         connection.autocommit = True
         try:
-            read.view = device_view(connection, device, root)
+            read = _Read(device_view(connection, device, root))
             changes = completion.changes_an_outcome(
                 connection, read.view, device, items, now=now, root_key=root, scoped=read.scoped
             )
@@ -799,10 +798,9 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
             return answer
         effects = Effects()
         with connection.transaction():
-            view = read.view or device_view(connection, device, context.config.platform_root_key)
             body = completion.report(
                 connection,
-                view,
+                read.view,
                 device,
                 items,
                 now=now,
