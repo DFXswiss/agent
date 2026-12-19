@@ -157,6 +157,9 @@
               "ci": {
                 "$ref": "../common.json#/$defs/count"
               },
+              "test_run": {
+                "$ref": "../common.json#/$defs/count"
+              },
               "stopped": {
                 "$ref": "../common.json#/$defs/count"
               },
@@ -169,6 +172,7 @@
               "pool",
               "work",
               "ci",
+              "test_run",
               "stopped",
               "broken"
             ],
@@ -184,7 +188,11 @@
               },
               "vms": {
                 "$ref": "../common.json#/$defs/count",
-                "description": "the device's active agent and work VMs"
+                "description": "the device's active agent and ordinary work VMs (kind work); its test VMs count in tests"
+              },
+              "tests": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "ADR-1836: the device's active test VMs (kind ci or test_run), apart from vms; absent from an older hub"
               }
             },
             "required": [
@@ -293,9 +301,10 @@
               "agent",
               "pool",
               "work",
-              "ci"
+              "ci",
+              "test_run"
             ],
-            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: a work VM of a session (KOR-29, sampled within the last 15 minutes); ci: reserved for the CI VMs of 16-ci-runners.md"
+            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: an ordinary work VM of a session (KOR-29, sampled within the last 15 minutes); ci: a test VM of one CI check (Test-VM · CI) and test_run: the test VM of one test.run (Test-VM · Testlauf), both by the purpose their runner named (hub.test_vm, ADR-1836), whatever their state; a work VM without that record stays work"
           },
           "state": {
             "type": "string",
@@ -414,6 +423,7 @@
               "pool",
               "work",
               "ci",
+              "test_run",
               "stopped",
               "broken"
             ],
@@ -511,6 +521,14 @@
         },
         "active_sessions": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "test_vms": {
+          "$ref": "#/$defs/test_counts",
+          "description": "ADR-1836: the test VMs of the inventory per kind (part of vms, each VM once); absent from an older hub"
+        },
+        "active_test_vms": {
+          "$ref": "#/$defs/test_counts",
+          "description": "ADR-1836: the active test VMs per kind, apart from active_vms (the agent and ordinary work VMs); absent from an older hub"
         }
       },
       "required": [
@@ -576,5 +594,24 @@
     "orgs",
     "summary"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "test_counts": {
+      "type": "object",
+      "description": "ADR-1836: test VMs per kind - ci (Test-VM · CI, the VM of one CI check) and test_run (Test-VM · Testlauf, the test VM of one test.run)",
+      "properties": {
+        "ci": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "test_run": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "ci",
+        "test_run"
+      ],
+      "additionalProperties": false
+    }
+  }
 }
