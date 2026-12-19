@@ -1373,6 +1373,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-91](KONZEPT.md#e-91)
+  - Bearing on the key model: A user's local agents and hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)); personal confirmations and hardware-backed proofs, for DFX the per-device age keys and the YubiKeys, stay required of both alike.
+    The hosted orchestrator's agent tool takes files through its MCP call into a private stage and never opens a path its model names, so the agent's keys stay with the guest's account that holds them.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
