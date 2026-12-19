@@ -532,12 +532,13 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: org:admin
   - Rights check: in the same snapshot as every read (a member who lost the role or left meanwhile gets `404 not_found`); read log `read.org.access`; ADR-1811
   - Request → Response: `?after=&limit=` (optional; `after` the user ID of the last member of the previous page, `limit` 1 to 200, default 100) →
-    `{org_id,as_of,accounts:{total,admins,members},access:{permanent,passkeys,agents,sessions},inactive:{passkeys,agents},devices:{org,platform},members:[…],next_after}`
+    `{org_id,as_of,totals,counting,members:[…],next_after}`, `totals` = `{as_of,accounts:{total,admins,members},access:{permanent,passkeys,agents,sessions},inactive:{passkeys,agents},devices:{org,platform}}`
+  - Totals: counted by the hub's job `orgs.access_totals` in steps of at most 200 members, never in the request (`agent_hub.orgs.access_totals`); the first page (no `after`) asks for them and carries the stored ones with the time of their count, null before the first count, and `counting` while a count runs or is due; a later page carries `totals` null and `counting` false.
   - Counting: every enabled current user member once, also without any access; `permanent` = sign-in passkeys that are not removed (no approval passkey) + agent pairings in state `active`;
     `sessions` = browser sessions not ended, not expired and signed in with such a passkey, apart from `permanent`;
     removed passkeys and agent pairings that are not active only in `inactive`; `devices` the active device members of the organization by kind, never a person's access.
-  - Member: `{user_id,role,own,enabled,joined_at,registered_at,restricted,counts,inactive,passkeys:[…],agents:[…]}`, a passkey `{number,created_at,last_used_at,sessions,session_list:[{started_at,expires_at}]}`, an agent pairing `{number,kind,created_at,activated_at,last_used_at}`;
-    `kind` is `local`, `remote` or `hosted`; at most 20 sessions listed per passkey, `sessions` stays complete; a disabled account has `enabled` false, `counts` and `inactive` null and no items.
+  - Member: `{user_id,role,own,enabled,joined_at,registered_at,restricted,counts,inactive,sessions_unlisted,passkeys:[…],agents:[…]}`, a passkey `{number,created_at,last_used_at,sessions,session_list:[{started_at,expires_at}]}`, an agent pairing `{number,kind,created_at,activated_at,last_used_at}`;
+    `kind` is `local`, `remote` or `hosted`; at most 20 sessions listed per passkey, `sessions` stays complete and `sessions_unlisted` names the rest; a disabled account has `enabled` false, `counts` and `inactive` null and no items.
   - Privacy: the times of a credential or a session tell when a person was active anywhere on the platform, so they are given only for the reader's own account; for every other member they are null and `restricted` names `times`.
     `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
     No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.

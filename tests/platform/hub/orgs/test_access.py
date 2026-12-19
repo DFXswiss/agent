@@ -15,11 +15,13 @@ from __future__ import annotations
 import secrets
 import uuid
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.orgs import access_totals
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, insert_invite, new_id, new_invite_id
 
 POINT = b"\x04" + bytes(64)
@@ -44,6 +46,20 @@ def ok(actor: Actor, org: str, query: str = "") -> dict[str, Any]:
     response = read(actor, org, query)
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def run_job(world: World) -> int:
+    """One pass of the job `orgs.access_totals` with the hub's pool and clock."""
+    return access_totals.count_totals(SimpleNamespace(pool=world.hub.pool, clock=world.hub.clock))
+
+
+def counted(world: World, actor: Actor, org: str) -> dict[str, Any]:
+    """The first page after the job counted what that page asked for."""
+    ok(actor, org)
+    run_job(world)
+    body = ok(actor, org)
+    assert body["counting"] is False, body
+    return body
 
 
 def member(body: dict[str, Any], actor: Actor) -> dict[str, Any]:
@@ -138,14 +154,16 @@ def test_only_an_admin_of_the_organization_reads_it(world: World) -> None:
     assert read(draft.founder, other.id).status_code == 404
     assert read(draft.founder, new_id()).status_code == 404
     assert read(draft.founder, "not-an-id", valid=False).status_code == 404
+    # a refused reader asks the job for nothing
+    assert world.rows("SELECT count(*) FROM hub.org_access_totals WHERE org_id = %s", draft.id) == [(0,)]
     assert ok(draft.founder, draft.id)["org_id"] == draft.id
-    assert ok(outsider, other.id)["accounts"] == {"total": 1, "admins": 1, "members": 0}
+    assert counted(world, outsider, other.id)["totals"]["accounts"] == {"total": 1, "admins": 1, "members": 0}
 
 
 def test_an_admin_who_lost_the_role_or_left_reads_nothing_more(world: World) -> None:
     admin, leaving = world.user(), world.user()
     draft = org_with(world, (admin, "admin"), (leaving, "admin"))
-    assert ok(admin, draft.id)["accounts"] == {"total": 3, "admins": 3, "members": 0}
+    assert counted(world, admin, draft.id)["totals"]["accounts"] == {"total": 3, "admins": 3, "members": 0}
     founder = draft.founder
     draft.add("role", founder, subject=admin.id, role="member")
     draft.add("remove", founder, subject=leaving.id)
@@ -157,9 +175,10 @@ def test_an_admin_who_lost_the_role_or_left_reads_nothing_more(world: World) -> 
     assert changed.status_code == 200, changed.text
     assert read(admin, draft.id).status_code == 404
     assert read(leaving, draft.id).status_code == 404
-    body = ok(draft.founder, draft.id)
+    world.hub.clock.advance(access_totals.RECOUNT_SECONDS + 1)
+    body = counted(world, draft.founder, draft.id)
     # a member who left is no account of the organization any more
-    assert body["accounts"] == {"total": 2, "admins": 1, "members": 1}
+    assert body["totals"]["accounts"] == {"total": 2, "admins": 1, "members": 1}
     assert {row["user_id"] for row in body["members"]} == {draft.founder.id, admin.id}
     assert member(body, admin)["role"] == "member"
 
@@ -211,12 +230,14 @@ def test_the_access_of_every_account_is_counted_once(world: World) -> None:
     # a device of the organization and one of the platform: workspace devices, nobody's access
     device = world.device("org")
     world.join(draft, device)
-    body = ok(draft.founder, draft.id)
-    assert body["accounts"] == {"total": 3, "admins": 1, "members": 2}
+    body = counted(world, draft.founder, draft.id)
+    totals = body["totals"]
+    assert totals["accounts"] == {"total": 3, "admins": 1, "members": 2}
     # founder 1 passkey + rich 2 passkeys; rich 3 active agents; sessions: founder 1 + rich (1 harness + 2)
-    assert body["access"] == {"permanent": 6, "passkeys": 3, "agents": 3, "sessions": 4}
-    assert body["inactive"] == {"passkeys": 2, "agents": 2}
-    assert body["devices"] == {"org": 1, "platform": 0}
+    assert totals["access"] == {"permanent": 6, "passkeys": 3, "agents": 3, "sessions": 4}
+    assert totals["inactive"] == {"passkeys": 2, "agents": 2}
+    assert totals["devices"] == {"org": 1, "platform": 0}
+    assert totals["as_of"] == format_time(now)
     assert len(body["members"]) == 4
     assert device.id not in {row["user_id"] for row in body["members"]}
     found = member(body, rich)
@@ -232,6 +253,7 @@ def test_the_access_of_every_account_is_counted_once(world: World) -> None:
     assert member(body, bare)["inactive"] == {"passkeys": 1, "agents": 0}
     disabled = member(body, gone)
     assert (disabled["enabled"], disabled["counts"], disabled["inactive"]) == (False, None, None)
+    assert (found["sessions_unlisted"], disabled["sessions_unlisted"]) == (0, 0)
     assert (disabled["passkeys"], disabled["agents"]) == ([], [])
 
 
@@ -244,12 +266,12 @@ def test_an_account_of_an_agent_alone_counts_like_any_member(world: World) -> No
     execute(world, "DELETE FROM hub.browser_session WHERE user_id = %s", alone.id)
     execute(world, "DELETE FROM hub.passkey WHERE user_id = %s", alone.id)
     add_agent(world, alone, "active", now - timedelta(hours=1), remote=True)
-    body = ok(draft.founder, draft.id)
+    body = counted(world, draft.founder, draft.id)
     found = member(body, alone)
     assert found["counts"] == {"passkeys": 0, "agents": 1, "permanent": 1, "sessions": 0}
     assert (found["passkeys"], [item["kind"] for item in found["agents"]]) == ([], ["remote"])
-    assert body["accounts"]["total"] == 2
-    assert body["access"] == {"permanent": 2, "passkeys": 1, "agents": 1, "sessions": 1}
+    assert body["totals"]["accounts"]["total"] == 2
+    assert body["totals"]["access"] == {"permanent": 2, "passkeys": 1, "agents": 1, "sessions": 1}
 
 
 def test_nothing_identifies_a_key_a_session_or_a_pairing(world: World) -> None:
@@ -325,15 +347,17 @@ def test_the_registration_is_given_for_an_account_this_organization_invited(worl
 def test_members_come_in_pages_with_the_totals_of_the_whole_organization(world: World) -> None:
     people = [world.user() for _ in range(4)]
     draft = org_with(world, *((person, "member") for person in people))
+    counted(world, draft.founder, draft.id)
     first = ok(draft.founder, draft.id, "?limit=2")
     assert len(first["members"]) == 2
-    assert first["accounts"]["total"] == 5
+    assert first["totals"]["accounts"]["total"] == 5
     seen = [row["user_id"] for row in first["members"]]
     after = first["next_after"]
     while after is not None:
         page = ok(draft.founder, draft.id, f"?limit=2&after={after}")
         seen += [row["user_id"] for row in page["members"]]
-        assert page["accounts"] == first["accounts"]
+        # the totals come with the first page only
+        assert (page["totals"], page["counting"]) == (None, False)
         after = page["next_after"]
     assert seen == sorted({draft.founder.id, *(person.id for person in people)})
     assert ok(draft.founder, draft.id)["next_after"] is None
@@ -353,7 +377,90 @@ def test_the_listed_sessions_of_a_passkey_are_bounded_and_the_count_is_complete(
     credential = first_passkey(world, draft.founder)
     for index in range(25):
         add_session(world, draft.founder, credential, now - timedelta(minutes=index + 1), now + timedelta(days=1))
-    (passkey,) = member(ok(draft.founder, draft.id), draft.founder)["passkeys"]
+    mine = member(ok(draft.founder, draft.id), draft.founder)
+    (passkey,) = mine["passkeys"]
     assert (passkey["sessions"], len(passkey["session_list"])) == (26, 20)
+    assert (mine["counts"]["sessions"], mine["sessions_unlisted"]) == (26, 6)
     starts = [item["started_at"] for item in passkey["session_list"]]
     assert starts == sorted(starts, reverse=True)
+
+
+# --- the totals of the job --------------------------------------------------------------------------------------------
+
+
+def test_the_first_page_says_it_counts_until_the_job_counted(world: World) -> None:
+    draft = org_with(world)
+    first = ok(draft.founder, draft.id)
+    assert (first["totals"], first["counting"]) == (None, True)
+    (row,) = world.rows("SELECT requested_at, counted_at FROM hub.org_access_totals WHERE org_id = %s", draft.id)
+    assert row == (world.hub.clock(), None)
+    assert run_job(world) == 1
+    body = ok(draft.founder, draft.id)
+    assert body["counting"] is False
+    assert body["totals"]["accounts"]["total"] == 1
+    # fresh totals are not counted again; older ones are, and the page says so meanwhile with the stored ones
+    assert run_job(world) == 0
+    world.hub.clock.advance(access_totals.RECOUNT_SECONDS + 1)
+    stale = ok(draft.founder, draft.id)
+    assert (stale["counting"], stale["totals"]["as_of"]) == (True, body["totals"]["as_of"])
+    assert run_job(world) == 1
+    assert ok(draft.founder, draft.id)["totals"]["as_of"] == format_time(world.hub.clock())
+
+
+def test_the_ask_is_renewed_at_most_once_a_minute_and_ends_after_its_window(world: World) -> None:
+    draft = org_with(world)
+    asked = world.hub.clock()
+    ok(draft.founder, draft.id)
+    world.hub.clock.advance(access_totals.REQUEST_SECONDS - 1)
+    ok(draft.founder, draft.id)
+    query = "SELECT requested_at FROM hub.org_access_totals WHERE org_id = %s"
+    assert world.rows(query, draft.id) == [(asked,)]
+    world.hub.clock.advance(2)
+    ok(draft.founder, draft.id)
+    assert world.rows(query, draft.id) == [(world.hub.clock(),)]
+    # nobody looked for longer than the window: nothing is counted
+    world.hub.clock.advance(access_totals.WINDOW_SECONDS + 1)
+    assert run_job(world) == 0
+    assert world.rows("SELECT counted_at FROM hub.org_access_totals WHERE org_id = %s", draft.id) == [(None,)]
+
+
+def test_the_job_counts_in_steps_and_holds_the_moment_of_its_first_step(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    people = [world.user() for _ in range(4)]
+    draft = org_with(world, *((person, "member") for person in people))
+    monkeypatch.setattr(access_totals, "STEP_MEMBERS", 2)
+    ok(draft.founder, draft.id)
+    started = world.hub.clock()
+    org = uuid.UUID(draft.id)
+    with world.hub.pool.connection() as connection:
+        assert access_totals.count_step(connection, org, started) is True
+        (row,) = world.rows("SELECT run_at, run_counts, counted_at FROM hub.org_access_totals WHERE org_id = %s", org)
+        assert (row[0], row[1][0], row[2]) == (started, 2, None)
+        # the next steps count the rest with the first step's moment: a session valid then counts
+        later = started + timedelta(hours=13)
+        assert access_totals.count_step(connection, org, later) is True
+        assert access_totals.count_step(connection, org, later) is False
+    body = ok(draft.founder, draft.id)
+    assert body["totals"]["accounts"]["total"] == 5
+    assert body["totals"]["access"]["sessions"] == 5
+    assert body["totals"]["as_of"] == format_time(started)
+    assert world.rows("SELECT run_at FROM hub.org_access_totals WHERE org_id = %s", org) == [(None,)]
+
+
+def test_a_step_waits_for_nothing_another_process_holds(world: World) -> None:
+    draft = org_with(world)
+    ok(draft.founder, draft.id)
+    org = uuid.UUID(draft.id)
+    with world.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock(%s, pg_catalog.hashtext(%s))",
+            (access_totals.ACCESS_LOCK, draft.id),
+        )
+        with world.hub.pool.connection() as connection:
+            assert access_totals.count_step(connection, org, world.hub.clock()) is False
+    with world.hub.pool.connection() as connection:
+        # an organization nobody asked for has no row: nothing to count
+        assert access_totals.count_step(connection, uuid.uuid4(), world.hub.clock()) is False
+        assert access_totals.count_step(connection, org, world.hub.clock()) is False
+    assert ok(draft.founder, draft.id)["totals"]["accounts"]["total"] == 1

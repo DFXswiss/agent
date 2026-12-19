@@ -3,18 +3,20 @@
 // request - no second list (E-61) and a compact page (E-70). Every figure is the hub's.
 //
 // - `useAccess`: reads on entry, when the membership log changes, after a reconnect, when the page is shown again and
-//   every `REFRESH_MS` while it is visible (`useFreshReload`); a failed read shows its failure, never an earlier read as
-//   if it were current, and a read older than `STALE_MS` says so.
-// - `AccessSummary`: the accounts and roles, the permanent access as one number with its split into sign-in passkeys
-//   (a disc) and agent pairings (a square) - a legend in words and an `aria-hidden` bar of theme tokens -, the valid
-//   browser sessions apart, the inactive items apart, the workspace's devices apart with the link to the devices page,
-//   and the time of the data.
-// - `accessColumns`: the columns Passkeys, Agents, Permanent and Sessions of the member table; a member the hub did not
-//   send (a cut list) shows "–", a disabled account says so.
-// - `AccessDetail`: the inline disclosure of a row (`Disclosure`, keyboard and screen reader): registration where the
-//   hub gives it, membership since, workgroup rights, each numbered passkey and agent pairing with its kind and times,
-//   the valid browser sessions per passkey in a nested disclosure, the inactive items. A time the hub withheld reads
-//   "private" with its reason, never a zero.
+//   every `REFRESH_MS` while it is visible (`useFreshReload`), and every `COUNTING_MS` while the hub's job counts the
+//   totals; a failed read shows its failure, never an earlier read as if it were current.
+// - `AccessSummary`: the hub's totals as its job counted them - the accounts and roles, the permanent access as one
+//   number with its split into sign-in passkeys (a disc) and agent pairings (a square), a legend in words and an
+//   `aria-hidden` bar of theme tokens, the valid browser sessions apart, the inactive items apart, the organization's
+//   devices apart with the link to the devices page -, the time of the count (relative, the exact time on request),
+//   "counting" before the first count and while a newer one runs, and "stale" for a count older than `STALE_MS`.
+// - `accessColumns`: the hub's figures of each person as columns of the member table (passkeys, agent pairings,
+//   permanent, sessions); a member the hub did not send (a cut list) shows "–", a disabled account says so.
+// - `AccessDetail`: the disclosure of a row (`Disclosure`, keyboard and screen reader): registration where the hub
+//   gives it, membership since, each numbered passkey and agent pairing with its kind and times, the valid browser
+//   sessions per passkey in a nested disclosure with the hub's count of the unlisted ones, the inactive items. The
+//   workgroups stay in the row's own column (one presentation, E-61). Times are relative with the exact time on request
+//   (C7), a validity as the time until it ends; a time the hub withheld reads "private" with its reason, never a zero.
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -37,8 +39,10 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Column } from '../../calm/ResponsiveTable';
 import { useReason } from '../../settings/sections/github/reason';
 
-/** How often a visible page reads the access again, and when a read counts as stale. */
+/** How often a visible page reads the access again, how soon while the hub's job counts the totals, and when a count
+ *  counts as stale. */
 export const REFRESH_MS = 60_000;
+export const COUNTING_MS = 5_000;
 export const STALE_MS = 3 * REFRESH_MS;
 
 export interface AccessRead {
@@ -74,6 +78,13 @@ export function useAccess(org: string, enabled: boolean, version: unknown): Acce
     };
   }, [app, org, enabled, version, round]);
   const current = enabled && read !== null && read.key === org ? read : null;
+  const counting = current?.value?.counting === true;
+  // while the hub's job counts the totals, the next read comes soon instead of in a minute
+  useEffect(() => {
+    if (!counting) return undefined;
+    const timer = setTimeout(reload, COUNTING_MS);
+    return () => clearTimeout(timer);
+  }, [counting, current, reload]);
   return { value: current?.value ?? null, error: current?.error ?? null, loading: enabled && current === null, reload };
 }
 
@@ -167,8 +178,17 @@ export function AccessSummary({
         <StateLine read={read} />
       </Card>
     );
-  const { accounts, access, inactive, devices } = value;
-  const asOf = parseTime(value.asOf);
+  const totals = value.totals;
+  if (totals === null)
+    return (
+      <Card title={t('members.accounts.title')} testId="members.accounts">
+        <p className={`px-4 py-3 ${QUIET}`} role="status" data-testid="members.accounts.counting">
+          {t('members.accounts.counting')}
+        </p>
+      </Card>
+    );
+  const { accounts, access, inactive, devices } = totals;
+  const asOf = parseTime(totals.asOf);
   const stale = now - asOf > STALE_MS;
   const meta = t('members.accounts.meta', {
     accounts: plural('members.accounts.count', accounts.total),
@@ -232,16 +252,18 @@ export function AccessSummary({
         </p>
         {value.truncated && (
           <p className={QUIET} data-testid="members.accounts.truncated">
-            {t('members.accounts.truncated', { count: formatNumber(value.members.size, locale) })}
+            {t('members.accounts.truncated')}
           </p>
         )}
         <p
           className={`flex flex-wrap items-center gap-x-2 ${QUIET}`}
           data-testid="members.accounts.as-of"
           data-stale={String(stale)}
+          data-counting={String(value.counting)}
         >
           <span>{t(stale ? 'members.accounts.stale' : 'members.accounts.as-of')}</span>
-          <TimeLabel at={asOf} variant="exact" now={now} testId="members.accounts.as-of.time" />
+          <TimeLabel at={asOf} now={now} testId="members.accounts.as-of.time" />
+          {value.counting && <span role="status">{t('members.accounts.recounting')}</span>}
         </p>
         <p className={QUIET}>{t('members.accounts.restricted.note')}</p>
       </div>
@@ -300,7 +322,18 @@ export function accessColumns(t: (key: string) => string, overview: AccessOvervi
   ];
 }
 
-function When({ at, now, testId }: { readonly at: string | null; readonly now: number; readonly testId: string }) {
+function When({
+  at,
+  now,
+  testId,
+  until = false,
+}: {
+  readonly at: string | null;
+  readonly now: number;
+  readonly testId: string;
+  /** A validity: the time until it ends. */
+  readonly until?: boolean;
+}) {
   const { t } = useI18n();
   if (at === null)
     return (
@@ -313,17 +346,28 @@ function When({ at, now, testId }: { readonly at: string | null; readonly now: n
         {t('members.accounts.private')}
       </span>
     );
-  return <TimeLabel at={parseTime(at)} variant="exact" now={now} testId={testId} />;
+  // relative, with the exact local time on request by mouse, keyboard and touch (C7)
+  return <TimeLabel at={parseTime(at)} variant={until ? 'until' : 'relative'} now={now} testId={testId} />;
 }
 
 const ENTRY =
   'grid min-w-0 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-b border-gray-200 py-2 text-sm';
 const ENTRY_HEAD = `${ENTRY} text-xs text-gray-600`;
 
-function Sessions({ passkeys, now }: { readonly passkeys: readonly AccessPasskey[]; readonly now: number }) {
+function Sessions({
+  passkeys,
+  total,
+  unlisted,
+  now,
+}: {
+  readonly passkeys: readonly AccessPasskey[];
+  /** The hub's count of the member's valid sessions and of those beyond the listed ones. */
+  readonly total: number;
+  readonly unlisted: number;
+  readonly now: number;
+}) {
   const { t } = useI18n();
   const plural = useCountText();
-  const total = passkeys.reduce((sum, passkey) => sum + passkey.sessions, 0);
   if (total === 0) return <p className={QUIET}>{t('members.accounts.no-sessions')}</p>;
   return (
     <Disclosure summary={plural('members.accounts.valid-sessions', total)} testId="members.accounts.detail.sessions">
@@ -343,18 +387,15 @@ function Sessions({ passkeys, now }: { readonly passkeys: readonly AccessPasskey
               </span>
               <span>
                 <span className="sr-only">{t('members.accounts.session.until')}: </span>
-                <When at={session.expiresAt} now={now} testId="members.accounts.detail.session.until" />
+                <When at={session.expiresAt} now={now} until testId="members.accounts.detail.session.until" />
               </span>
             </li>
           )),
         )}
       </ul>
-      {passkeys.some((passkey) => passkey.sessions > passkey.sessionList.length) && (
+      {unlisted > 0 && (
         <p className={QUIET} data-testid="members.accounts.detail.sessions.more">
-          {plural(
-            'members.accounts.sessions.more',
-            passkeys.reduce((sum, passkey) => sum + passkey.sessions - passkey.sessionList.length, 0),
-          )}
+          {plural('members.accounts.sessions.more', unlisted)}
         </p>
       )}
     </Disclosure>
@@ -399,15 +440,7 @@ function Entry({
 }
 
 /** The details of one member (module comment). */
-function DetailBody({
-  info,
-  rights,
-  now,
-}: {
-  readonly info: MemberAccessInfo;
-  readonly rights: string;
-  readonly now: number;
-}) {
+function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly now: number }) {
   const { t } = useI18n();
   const plural = useCountText();
   const registeredRestricted = info.restricted.includes('registered_at');
@@ -429,12 +462,6 @@ function DetailBody({
       <span key="joined" data-testid="members.accounts.detail.joined">
         {t('members.accounts.joined')}{' '}
         <When at={info.joinedAt} now={now} testId="members.accounts.detail.joined.time" />
-      </span>,
-    );
-  if (rights !== '')
-    lines.push(
-      <span key="rights" data-testid="members.accounts.detail.rights">
-        {t('members.accounts.rights', { list: rights })}
       </span>,
     );
   const inactive = info.inactive;
@@ -491,7 +518,12 @@ function DetailBody({
               </ul>
             </>
           )}
-          <Sessions passkeys={info.passkeys} now={now} />
+          <Sessions
+            passkeys={info.passkeys}
+            total={info.counts?.sessions ?? 0}
+            unlisted={info.sessionsUnlisted}
+            now={now}
+          />
           <p className={QUIET} data-testid="members.accounts.detail.inactive">
             {inactiveParts.length === 0
               ? t('members.accounts.inactive.none')
@@ -510,12 +542,10 @@ function DetailBody({
 export function AccessDetail({
   info,
   name,
-  rights,
   now,
 }: {
   readonly info: MemberAccessInfo | undefined;
   readonly name: string;
-  readonly rights: string;
   readonly now: number;
 }) {
   const { t } = useI18n();
@@ -544,7 +574,7 @@ export function AccessDetail({
         }
         testId="members.item.access-detail"
       >
-        <DetailBody info={info} rights={rights} now={now} />
+        <DetailBody info={info} now={now} />
       </Disclosure>
     </div>
   );

@@ -32,9 +32,9 @@ The owner ordered on 2026-12-19:
 
 ### 1. One read of the hub, for admins
 
-`GET /v1/orgs/{org}/access` (`org:admin`, read log `read.org.access`, `agent_hub.orgs.access`) answers the totals of the organization and one page of its current user members (at most 200, cursor `after`).
+`GET /v1/orgs/{org}/access` (`org:admin`, read log `read.org.access`, `agent_hub.orgs.access`) answers one page of the organization's current user members (at most 200, cursor `after`) and, on the first page, the organization's totals as the hub's job counted them (section 5).
 The right and every read run in one snapshot: a member who lost the admin role or left between two requests gets `404 not_found`, as every read of a foreign scope does.
-The route writes nothing but its read-log row and adds no revoke or edit action.
+The route adds no revoke or edit action; besides its read-log row it writes only the ask for the totals (section 5).
 
 ### 2. What counts
 
@@ -50,21 +50,27 @@ The route writes nothing but its read-log row and adds no revoke or edit action.
 For the reader's own account the hub gives every time.
 For every other member it gives the items, numbered per member in the order they were set up and with the kind of each agent pairing (`local`, `remote`, `hosted`), and the counts, but every time of a credential or a session is null and the member names `times` in `restricted`.
 The registration of an account is given for the own account and for an account registered with an invitation of this organization (an event of this organization); otherwise it is null and `registered_at` is in `restricted`.
-`joined_at`, when the member joined this organization, is the organization's own fact and always given; the workgroup rights come from the verified log the client holds anyway.
+`joined_at`, when the member joined this organization, is the organization's own fact and always given; the workgroup rights stay in the member table's own column, from the verified log the client holds anyway.
 No credential, key, session or pairing ID, no IP address and no token leaves the hub.
 The client shows a restricted detail as restricted, never as a zero or an empty value.
 
 ### 4. The web client and the agent tool
 
-The members page keeps its one list (E-61): for an admin, a section "Konten und Zugänge" ("Accounts and access") sits above the member card with the summary, and the member table gains the columns Passkeys, Agents, Permanent and Sessions, each row expanding to the person's details.
-The names are the verified names of the client; nothing is computed from the hub's figures.
-The section reads on entry, when the membership log changes, after a reconnect, when the page becomes visible again and every 60 seconds while it is visible, and it shows the time of its data.
+The members page keeps its one list (E-61): for an admin, a section "Konten und Zugänge" ("Accounts and access") sits above the member card with the summary, and the member table gains the hub's columns of passkeys, agent pairings, permanent access and sessions, each row expanding to the person's details.
+The names are the verified names of the client; the client computes no figure: the totals, each member's counts and the number of sessions it does not list are the hub's.
+The section reads on entry, when the membership log changes, after a reconnect, when the page becomes visible again and every 60 seconds while it is visible, every 5 seconds while the hub counts the totals, and it shows the time of the count.
+Times are relative, with the exact local time on request; a validity reads as the time until it ends.
 The agent tool has the same read as `member access --org` (E-91), for a local agent and the hosted orchestrator alike.
 
 ### 5. Within 100 ms
 
-The route reads with a bounded number of statements per page (members, passkeys, sessions, agents, inactive agents, totals, devices), each by an index of the members' user IDs.
+The route reads with a bounded number of statements per page (members, passkeys, sessions, agents, inactive agents, the stored totals), each by an index of the members' user IDs or a key; none grows with the organization beyond the page.
+The totals of the whole organization do grow with it, so no request counts them (E-87, ADR-1191 section 4).
+The first page asks for them (`hub.org_access_totals.requested_at`, at most once a minute, in a transaction of its own).
+The job `orgs.access_totals` counts every organization asked for in the last ten minutes whose totals are missing or older than a minute, in steps of at most 200 members, each a transaction of its own under the organization's advisory lock (`agent_hub.orgs.access_totals`).
+The route answers the stored totals with the time of their count and says whether a count runs or is due (`counting`); before the first count the page says it counts.
 A partial index `browser_session_live` on `(user_id, expires_at) WHERE ended_at IS NULL` keeps the read of the valid sessions from growing with the sessions the hub keeps forever (E-66).
+Measured at 1,000 members with their history: the slowest call 18.0 ms, the slowest statement 3.3 ms, the slowest step of the job 10.6 ms (hub-call inventory M60).
 
 ## Consequences
 

@@ -1,12 +1,14 @@
 // The accounts and access of an organization's members (ADR-1811; `GET /v1/orgs/{org}/access`, admins): the hub's
 // totals of the organization - accounts and roles, the permanent access split into sign-in passkeys and active agent
-// pairings, the valid browser sessions apart, the inactive items apart, the organization's devices by kind - and per
-// member its figures and its numbered items. Every figure is the hub's; the client adds nothing up (the owner rule "the
-// frontend shows what the database holds"). A time the hub withheld is null and the member names it in `restricted`
-// (`times`: the times of another account's credentials and sessions; `registered_at`: the registration of an account
-// this organization did not invite): the page shows it as restricted, never as a zero. The pages are read one after
-// the other (`after`), at most `ACCESS_PAGES`; the names are the verified ones of the client. A malformed answer is
-// `unavailable`. Twin of `agent-platform member access`.
+// pairings, the valid browser sessions apart, the inactive items apart, the organization's devices by kind - as the
+// hub's job counted them (`totals` with their time; null before the first count, `counting` while a count runs or is
+// due), and per member its figures and its numbered items. Every figure is the hub's, also how many sessions are not
+// listed and how many members were read; the client adds nothing up (the owner rule "the frontend shows what the
+// database holds"). A time the hub withheld is null and the member names it in `restricted` (`times`: the times of
+// another account's credentials and sessions; `registered_at`: the registration of an account this organization did not
+// invite): the page shows it as private, never as a zero. The pages are read one after the other (`after`), at most
+// `ACCESS_PAGES`; the totals come with the first. A malformed answer is `unavailable`. Twin of
+// `agent-platform member access`.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -63,17 +65,29 @@ export interface MemberAccessInfo {
   /** Null for a disabled account. */
   readonly counts: AccessCounts | null;
   readonly inactive: Inactive | null;
+  /** The hub's count of the member's valid sessions beyond the listed ones. */
+  readonly sessionsUnlisted: number;
   readonly passkeys: readonly AccessPasskey[];
   readonly agents: readonly AccessAgent[];
 }
 
-export interface AccessOverview {
-  readonly orgId: string;
+/** The totals of the whole organization as the hub's job counted them at `asOf`. */
+export interface AccessTotals {
   readonly asOf: string;
   readonly accounts: { readonly total: number; readonly admins: number; readonly members: number };
   readonly access: AccessCounts;
   readonly inactive: Inactive;
   readonly devices: { readonly org: number; readonly platform: number };
+}
+
+export interface AccessOverview {
+  readonly orgId: string;
+  /** The time of the read of the members. */
+  readonly asOf: string;
+  /** Null before the hub's first count. */
+  readonly totals: AccessTotals | null;
+  /** A count of the totals runs or is due: newer totals follow. */
+  readonly counting: boolean;
   /** Per user ID; the members of every page read. */
   readonly members: ReadonlyMap<string, MemberAccessInfo>;
   /** More pages than `ACCESS_PAGES`: the members after the last page read are not known here. */
@@ -139,7 +153,7 @@ const RESTRICTED: readonly string[] = ['registered_at', 'times'];
 function member(value: unknown): MemberAccessInfo | null {
   if (!isRecord(value) || !text(value.user_id) || (value.role !== 'admin' && value.role !== 'member')) return null;
   if (typeof value.own !== 'boolean' || typeof value.enabled !== 'boolean') return null;
-  if (!maybeTime(value.joined_at) || !maybeTime(value.registered_at)) return null;
+  if (!maybeTime(value.joined_at) || !maybeTime(value.registered_at) || !count(value.sessions_unlisted)) return null;
   const { restricted } = value;
   if (!Array.isArray(restricted) || !restricted.every((item) => typeof item === 'string' && RESTRICTED.includes(item)))
     return null;
@@ -160,44 +174,60 @@ function member(value: unknown): MemberAccessInfo | null {
     restricted: restricted as Restricted[],
     counts: figures as AccessCounts | null,
     inactive: inactive as Inactive | null,
+    sessionsUnlisted: value.sessions_unlisted,
     passkeys: passkeys as AccessPasskey[],
     agents: agents as AccessAgent[],
   };
 }
 
+/** The totals of an answer, null when it carries none; undefined when they are malformed. */
+function totals(value: unknown): AccessTotals | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !text(value.as_of)) return undefined;
+  const accounts = counts(value.accounts, ['total', 'admins', 'members']);
+  const access = counts(value.access, ACCESS_FIELDS);
+  const inactive = counts(value.inactive, INACTIVE_FIELDS);
+  const devices = counts(value.devices, ['org', 'platform']);
+  if (accounts === null || access === null || inactive === null || devices === null) return undefined;
+  return {
+    asOf: value.as_of,
+    accounts: accounts as AccessTotals['accounts'],
+    access: access as unknown as AccessCounts,
+    inactive: inactive as unknown as Inactive,
+    devices: devices as AccessTotals['devices'],
+  };
+}
+
 /** One page of `GET /v1/orgs/{org}/access`, or null when it is malformed. */
 export interface AccessPage {
-  readonly overview: Omit<AccessOverview, 'members' | 'truncated'>;
+  readonly orgId: string;
+  readonly asOf: string;
+  readonly totals: AccessTotals | null;
+  readonly counting: boolean;
   readonly members: readonly MemberAccessInfo[];
   readonly nextAfter: string | null;
 }
 
 export function accessPage(body: unknown): AccessPage | null {
   if (!isRecord(body) || !text(body.org_id) || !text(body.as_of) || !Array.isArray(body.members)) return null;
-  const accounts = counts(body.accounts, ['total', 'admins', 'members']);
-  const access = counts(body.access, ACCESS_FIELDS);
-  const inactive = counts(body.inactive, INACTIVE_FIELDS);
-  const devices = counts(body.devices, ['org', 'platform']);
-  if (accounts === null || access === null || inactive === null || devices === null) return null;
+  if (typeof body.counting !== 'boolean') return null;
+  const found = totals(body.totals);
+  if (found === undefined) return null;
   if (body.next_after !== null && !text(body.next_after)) return null;
   const members = body.members.map(member);
   if (members.includes(null)) return null;
   return {
-    overview: {
-      orgId: body.org_id,
-      asOf: body.as_of,
-      accounts: accounts as AccessOverview['accounts'],
-      access: access as unknown as AccessCounts,
-      inactive: inactive as unknown as Inactive,
-      devices: devices as AccessOverview['devices'],
-    },
+    orgId: body.org_id,
+    asOf: body.as_of,
+    totals: found,
+    counting: body.counting,
     members: members as MemberAccessInfo[],
     nextAfter: body.next_after,
   };
 }
 
 /** Every page of the organization's accounts and access (`unavailable` for a malformed page; the hub's refusal as it
- *  comes, `not_found` for a reader who is no admin of it). The totals are those of the first page. */
+ *  comes, `not_found` for a reader who is no admin of it). The totals and their state are those of the first page. */
 export async function loadAccess(context: RequestsContext, org: string): Promise<AccessOverview> {
   const path = `/v1/orgs/${encodeURIComponent(org)}/access?limit=${ACCESS_PAGE}`;
   const members = new Map<string, MemberAccessInfo>();
@@ -209,8 +239,12 @@ export async function loadAccess(context: RequestsContext, org: string): Promise
     if (page === null) throw new HubError('unavailable', 200);
     first ??= page;
     for (const row of page.members) members.set(row.userId, row);
-    if (page.nextAfter === null) return { ...first.overview, members, truncated: false };
+    if (page.nextAfter === null) return overview(first, members, false);
     after = page.nextAfter;
   }
-  return { ...first!.overview, members, truncated: true };
+  return overview(first!, members, true);
+}
+
+function overview(first: AccessPage, members: Map<string, MemberAccessInfo>, truncated: boolean): AccessOverview {
+  return { orgId: first.orgId, asOf: first.asOf, totals: first.totals, counting: first.counting, members, truncated };
 }

@@ -669,6 +669,11 @@ EXCLUDED: Mapping[str, str] = {
         " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
         " writes the span rows the restore holds already"
     ),
+    "org_access_totals": (
+        "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
+        " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
+        " restored hub counts again when an admin asks, and until then the first page says it counts"
+    ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"

@@ -1,25 +1,29 @@
 {
   "org_id": "01936a8e-0000-7000-8000-0000000000aa",
   "as_of": "2026-01-05T13:00:00.000Z",
-  "accounts": {
-    "total": 2,
-    "admins": 1,
-    "members": 1
+  "totals": {
+    "as_of": "2026-01-05T13:00:00.000Z",
+    "accounts": {
+      "total": 2,
+      "admins": 1,
+      "members": 1
+    },
+    "access": {
+      "permanent": 4,
+      "passkeys": 2,
+      "agents": 2,
+      "sessions": 2
+    },
+    "inactive": {
+      "passkeys": 1,
+      "agents": 1
+    },
+    "devices": {
+      "org": 1,
+      "platform": 3
+    }
   },
-  "access": {
-    "permanent": 4,
-    "passkeys": 2,
-    "agents": 2,
-    "sessions": 2
-  },
-  "inactive": {
-    "passkeys": 1,
-    "agents": 1
-  },
-  "devices": {
-    "org": 1,
-    "platform": 3
-  },
+  "counting": false,
   "members": [
     {
       "user_id": "01936a8e-0000-7000-8000-000000000001",
@@ -39,6 +43,7 @@
         "passkeys": 1,
         "agents": 0
       },
+      "sessions_unlisted": 0,
       "passkeys": [
         {
           "number": 1,
@@ -84,6 +89,7 @@
         "passkeys": 0,
         "agents": 1
       },
+      "sessions_unlisted": 0,
       "passkeys": [
         {
           "number": 1,
@@ -121,6 +127,7 @@
       ],
       "counts": null,
       "inactive": null,
+      "sessions_unlisted": 0,
       "passkeys": [],
       "agents": []
     }

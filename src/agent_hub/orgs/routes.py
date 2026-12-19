@@ -33,7 +33,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import access, logs, rights
+from agent_hub.orgs import access, access_totals, logs, rights
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -271,11 +271,19 @@ async def get_log(
 
 def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | None, limit: int) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
-    so a member removed or demoted meanwhile is either read with the right or refused, never half."""
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
-        return access.overview(connection, org_id, user, context.clock(), after=after, limit=limit)
+    so a member removed or demoted meanwhile is either read with the right or refused, never half. The first page first
+    asks the hub's job for the organization's totals (`access_totals.request`), in a transaction of its own, so the
+    snapshot of the read never conflicts with the job's write of the row."""
+    now = context.clock()
+    with context.pool.connection() as connection:
+        if after is None:
+            with connection.transaction():
+                rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
+                access_totals.request(connection, org_id, now)
+        with connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
+            return access.overview(connection, org_id, user, now, after=after, limit=limit)
 
 
 def _after(text: str | None) -> UUID | None:

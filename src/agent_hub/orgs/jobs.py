@@ -1,5 +1,7 @@
-"""The one-time fill of the membership spans (ADR-027 section 4 `<area>/jobs.py:JOBS`; migration
-`20261215074814_org_member_span`, 02-data-model.md section 2.2).
+"""The jobs of the orgs area (ADR-027 section 4 `<area>/jobs.py:JOBS`): the one-time fill of the membership spans
+(migration `20261215074814_org_member_span`, 02-data-model.md section 2.2), described below, and the count of the
+totals of the accounts and access the admins ask for (`orgs.access_totals`, ADR-1811 section 5; its module
+`agent_hub.orgs.access_totals`).
 
 The migration copied the newest membership of every member from `hub.org_member` into `hub.org_member_span`; the
 earlier memberships of a member that left and joined again before it are only in the membership log.
@@ -33,7 +35,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.orgs import projections
+from agent_hub.orgs import access_totals, projections
 from agent_hub.orgs.logs import StoredLogInvalid
 
 FILL_INTERVAL_SECONDS = 3600.0
@@ -122,4 +124,8 @@ def fill_member_spans(context: Any) -> int:
         filled += int(outcome[1])
 
 
-JOBS = (Job("orgs.fill_member_spans", FILL_INTERVAL_SECONDS, fill_member_spans, at_start=True),)
+JOBS = (
+    Job("orgs.fill_member_spans", FILL_INTERVAL_SECONDS, fill_member_spans, at_start=True),
+    # the totals of the accounts and access the admins ask for (ADR-1811 section 5, `agent_hub.orgs.access_totals`)
+    Job("orgs.access_totals", access_totals.INTERVAL_SECONDS, access_totals.count_totals),
+)

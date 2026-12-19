@@ -254,12 +254,7 @@ export function MemberList(props: MemberTableProps) {
               )}
               {row.isMe && <span className="text-sm font-normal text-gray-600">{t('members.me')}</span>}
               {access !== null && (
-                <AccessDetail
-                  info={access.members.get(row.id)}
-                  name={memberName(t, row)}
-                  rights={accessText(row)}
-                  now={now}
-                />
+                <AccessDetail info={access.members.get(row.id)} name={memberName(t, row)} now={now} />
               )}
             </div>
           );

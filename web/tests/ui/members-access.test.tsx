@@ -7,7 +7,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
-import { STALE_MS } from '../../src/ui/screens/members/AccessParts';
+import { COUNTING_MS, STALE_MS } from '../../src/ui/screens/members/AccessParts';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
@@ -30,16 +30,25 @@ async function accessWorld(as: 'ada' | 'bob' = 'ada') {
   return w;
 }
 
-function answer(w: OrgWorld, asOf: string = new Date().toISOString()) {
+function answer(
+  w: OrgWorld,
+  asOf: string = new Date().toISOString(),
+  options: { counting?: boolean; counted?: boolean } = {},
+) {
   const { ada, bob, cy } = w.others;
   const hidden = { started_at: null, expires_at: null };
-  return {
-    org_id: w.org,
+  const totals = {
     as_of: asOf,
     accounts: { total: 3, admins: 2, members: 1 },
     access: { permanent: 4, passkeys: 3, agents: 1, sessions: 3 },
     inactive: { passkeys: 1, agents: 0 },
     devices: { org: 1, platform: 2 },
+  };
+  return {
+    org_id: w.org,
+    as_of: new Date().toISOString(),
+    totals: options.counted === false ? null : totals,
+    counting: options.counting ?? false,
     members: [
       {
         user_id: ada.id,
@@ -51,6 +60,7 @@ function answer(w: OrgWorld, asOf: string = new Date().toISOString()) {
         restricted: [],
         counts: { passkeys: 1, agents: 1, permanent: 2, sessions: 1 },
         inactive: { passkeys: 1, agents: 0 },
+        sessions_unlisted: 0,
         passkeys: [
           {
             number: 1,
@@ -70,8 +80,10 @@ function answer(w: OrgWorld, asOf: string = new Date().toISOString()) {
         joined_at: T,
         registered_at: null,
         restricted: ['registered_at', 'times'],
-        counts: { passkeys: 2, agents: 0, permanent: 2, sessions: 2 },
+        // two sessions listed, five more the hub counted but did not list
+        counts: { passkeys: 2, agents: 0, permanent: 2, sessions: 7 },
         inactive: { passkeys: 0, agents: 0 },
+        sessions_unlisted: 5,
         passkeys: [
           { number: 1, created_at: null, last_used_at: null, sessions: 2, session_list: [hidden, hidden] },
           { number: 2, created_at: null, last_used_at: null, sessions: 0, session_list: [] },
@@ -88,6 +100,7 @@ function answer(w: OrgWorld, asOf: string = new Date().toISOString()) {
         restricted: ['registered_at', 'times'],
         counts: null,
         inactive: null,
+        sessions_unlisted: 0,
         passkeys: [],
         agents: [],
       },
@@ -142,10 +155,10 @@ describe('accounts and access', () => {
     await screen.findAllByTestId('members.item.permanent');
     const bob = row(w, 'bob');
     expect(within(bob).getByTestId('members.item.passkeys')).toHaveTextContent('2passkeys');
-    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('0agents');
+    expect(within(bob).getByTestId('members.item.agents')).toHaveTextContent('0agent pairings');
     expect(within(bob).getByTestId('members.item.permanent')).toHaveTextContent('2permanent');
-    expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('2sessions');
-    expect(within(row(w, 'ada')).getByTestId('members.item.agents')).toHaveTextContent('1agent');
+    expect(within(bob).getByTestId('members.item.sessions')).toHaveTextContent('7sessions');
+    expect(within(row(w, 'ada')).getByTestId('members.item.agents')).toHaveTextContent('1agent pairing');
     expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('Disabled');
     // the existing row actions stay
     expect(within(bob).getByTestId('members.item.menu.more')).toBeInTheDocument();
@@ -153,7 +166,7 @@ describe('accounts and access', () => {
     const toggle = within(bob).getByTestId('members.item.access-detail.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).toHaveTextContent(
-      'Access: Bob: 2 permanent accesses, 2 passkeys and 0 agent pairings; 2 valid browser sessions',
+      'Access: Bob: 2 permanent accesses, 2 passkeys and 0 agent pairings; 7 valid browser sessions',
     );
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -161,23 +174,35 @@ describe('accounts and access', () => {
     expect(within(body).getByTestId('members.accounts.detail.registered')).toHaveTextContent(
       'Registration date visible only to the person',
     );
-    expect(within(body).getByTestId('members.accounts.detail.rights')).toHaveTextContent('Workgroups:');
+    // the workgroups stay in the row's own column, never a second time in its details (E-61)
+    expect(within(body).queryByText(/Workgroups/)).toBeNull();
     const passkeys = within(body).getAllByTestId('members.accounts.detail.passkey');
     expect(passkeys.map((item) => item.textContent)).toEqual([
       expect.stringContaining('Passkey 12 sessions'),
       expect.stringContaining('Passkey 20 sessions'),
     ]);
     expect(within(passkeys[0]!).getAllByText('Private')).toHaveLength(2);
-    fireEvent.click(within(body).getByTestId('members.accounts.detail.sessions.toggle'));
+    const sessions = within(body).getByTestId('members.accounts.detail.sessions.toggle');
+    expect(sessions).toHaveTextContent('7 valid browser sessions');
+    fireEvent.click(sessions);
     expect(within(body).getAllByTestId('members.accounts.detail.session')).toHaveLength(2);
+    // the hub's count of the sessions it did not list, never one of the client's own
+    expect(within(body).getByTestId('members.accounts.detail.sessions.more')).toHaveTextContent(
+      '5 more sessions not listed',
+    );
     expect(within(body).getByTestId('members.accounts.detail.inactive')).toHaveTextContent(
       'No removed or revoked access',
     );
     // the own account: every time, the kind of the pairing
     fireEvent.click(within(row(w, 'ada')).getByTestId('members.item.access-detail.toggle'));
     const own = within(row(w, 'ada')).getByTestId('members.accounts.detail.body');
+    expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Agent pairing 1');
     expect(within(own).getByTestId('members.accounts.detail.agent')).toHaveTextContent('Paired remotely');
     expect(within(own).queryByText('Private')).toBeNull();
+    // a time in a list is relative, its exact local time a button away (keyboard and touch, C7)
+    const used = within(own).getByTestId('members.accounts.detail.agent.used');
+    fireEvent.click(within(used).getByTestId('members.accounts.detail.agent.used.toggle'));
+    expect(within(used).getByTestId('members.accounts.detail.agent.used.exact')).toBeInTheDocument();
     expect(within(own).getByTestId('members.accounts.detail.inactive')).toHaveTextContent('1 removed passkey');
     // a disabled account says so and lists nothing
     fireEvent.click(within(row(w, 'cy')).getByTestId('members.item.access-detail.toggle'));
@@ -199,7 +224,27 @@ describe('accounts and access', () => {
       '2 Plattformgeräte · 1 Organisationsgerät',
     );
     expect(within(summary).getByTestId('members.accounts.inactive')).toHaveTextContent('1 entfernter Passkey');
+    // one term for one thing: the organization, the agent pairing
+    expect(summary).not.toHaveTextContent(/Workspace/);
+    expect(screen.getAllByText('Agentenzugänge').length).toBeGreaterThan(0);
   });
+
+  it('says the totals are counted before the first count and while a newer one runs, and asks again soon', async () => {
+    const w = await accessWorld();
+    let state: { counting?: boolean; counted?: boolean } = { counting: true, counted: false };
+    w.client.on(`GET /v1/orgs/${w.org}/access`, () => answer(w, undefined, state));
+    mount(w, at, `/o/${w.org}/members`);
+    expect(await screen.findByTestId('members.accounts.counting')).toHaveTextContent('The totals are being counted');
+    // the figures of each person come with the page already
+    expect(screen.getAllByTestId('members.item.permanent').length).toBeGreaterThan(0);
+    const route = `GET /v1/orgs/${w.org}/access`;
+    const before = w.client.of(route).length;
+    state = { counting: true };
+    await waitFor(() => expect(w.client.of(route).length).toBeGreaterThan(before), { timeout: COUNTING_MS + 2_000 });
+    const asOf = await screen.findByTestId('members.accounts.as-of');
+    expect(asOf).toHaveAttribute('data-counting', 'true');
+    expect(asOf).toHaveTextContent('counting again');
+  }, 15_000);
 
   it('shows loading, then a failure with its reason and reads again on request', async () => {
     const w = await accessWorld();
@@ -233,7 +278,7 @@ describe('accounts and access', () => {
     mount(w, at, `/o/${w.org}/members`);
     const asOf = await screen.findByTestId('members.accounts.as-of');
     expect(asOf).toHaveAttribute('data-stale', 'true');
-    expect(asOf).toHaveTextContent('Not refreshed for a while');
+    expect(asOf).toHaveTextContent('Not counted for a while');
   });
 
   it('reads on entry and again when the membership log changes', async () => {

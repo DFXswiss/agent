@@ -108,14 +108,21 @@ def test_member_remove_rotates_and_the_removed_member_cannot_read(
     assert tool.run("member", "remove", "--org", org, "--user", "x")[1]["error"] == "invalid_argument"
 
 
-def _access_page(org: str, members: list[dict[str, Any]], after: str | None) -> dict[str, Any]:
+TOTALS = {
+    "as_of": "2026-01-05T12:59:30.000Z",
+    "accounts": {"total": 2, "admins": 1, "members": 1},
+    "access": {"permanent": 3, "passkeys": 2, "agents": 1, "sessions": 2},
+    "inactive": {"passkeys": 0, "agents": 1},
+    "devices": {"org": 1, "platform": 0},
+}
+
+
+def _access_page(org: str, members: list[dict[str, Any]], after: str | None, *, first: bool = True) -> dict[str, Any]:
     return {
         "org_id": org,
         "as_of": "2026-01-05T13:00:00.000Z",
-        "accounts": {"total": 2, "admins": 1, "members": 1},
-        "access": {"permanent": 3, "passkeys": 2, "agents": 1, "sessions": 2},
-        "inactive": {"passkeys": 0, "agents": 1},
-        "devices": {"org": 1, "platform": 0},
+        "totals": TOTALS if first else None,
+        "counting": False,
         "members": members,
         "next_after": after,
     }
@@ -138,7 +145,7 @@ def test_member_access_reads_every_page_with_the_verified_names(
             return 404, {"error": "not_found"}
         if request.query.get("after") is None:
             return 200, _access_page(org, [ada_row], account.id)
-        return 200, _access_page(org, [bob_row], None)
+        return 200, _access_page(org, [bob_row], None, first=False)
 
     hub.hooks[("GET", f"/v1/orgs/{org}/access")] = answer
     code, shown = tool.run("member", "access", "--org", org)
@@ -147,11 +154,8 @@ def test_member_access_reads_every_page_with_the_verified_names(
         (account.id, "Ada", []),
         (bob.id, "Bob", ["times"]),
     ]
-    assert (shown["access"], shown["truncated"], shown["devices"]) == (
-        {"permanent": 3, "passkeys": 2, "agents": 1, "sessions": 2},
-        False,
-        {"org": 1, "platform": 0},
-    )
+    # the totals of the first page, as the hub's job counted them
+    assert (shown["totals"], shown["counting"], shown["truncated"]) == (TOTALS, False, False)
     assert seen == [{"limit": "200"}, {"limit": "200", "after": account.id}]
     assert bob_tool.run("member", "access", "--org", org)[1]["hub_error"] == "not_found"
     assert tool.run("member", "access", "--org", "nope")[1]["error"] == "invalid_argument"

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-access.response.json",
   "title": "GET /v1/orgs/{org}/access response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/access (03-api.md section 4.3, admins): the totals of the whole organization and one page of its current user members with their sign-in passkeys, active agent pairings and valid browser sessions. No key, credential, session or pairing ID, no address and no token. The times of a credential or session are given only for the reader's own account (`own`); for every other member they are null and `restricted` names `times`. `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`. A disabled account has `enabled` false, `counts` and `inactive` null and no items.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/access (03-api.md section 4.3, admins): the totals of the whole organization as the hub's job counted them (first page only) and one page of its current user members with their sign-in passkeys, active agent pairings and valid browser sessions. No key, credential, session or pairing ID, no address and no token. The times of a credential or session are given only for the reader's own account (`own`); for every other member they are null and `restricted` names `times`. `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`. A disabled account has `enabled` false, `counts` and `inactive` null and no items.",
   "type": "object",
   "properties": {
     "org_id": {
@@ -11,71 +11,20 @@
     "as_of": {
       "$ref": "../common.json#/$defs/time"
     },
-    "accounts": {
-      "type": "object",
-      "description": "enabled current user members: all, admins, members",
-      "properties": {
-        "total": {
-          "$ref": "#/$defs/count"
+    "totals": {
+      "description": "the stored totals on the first page (no `after`), null before the first count and on every later page",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/totals"
         },
-        "admins": {
-          "$ref": "#/$defs/count"
-        },
-        "members": {
-          "$ref": "#/$defs/count"
+        {
+          "type": "null"
         }
-      },
-      "required": [
-        "total",
-        "admins",
-        "members"
-      ],
-      "additionalProperties": false
+      ]
     },
-    "access": {
-      "type": "object",
-      "description": "the active access of the enabled accounts: permanent = passkeys + agents; sessions apart from it",
-      "properties": {
-        "permanent": {
-          "$ref": "#/$defs/count"
-        },
-        "passkeys": {
-          "$ref": "#/$defs/count"
-        },
-        "agents": {
-          "$ref": "#/$defs/count"
-        },
-        "sessions": {
-          "$ref": "#/$defs/count"
-        }
-      },
-      "required": [
-        "permanent",
-        "passkeys",
-        "agents",
-        "sessions"
-      ],
-      "additionalProperties": false
-    },
-    "inactive": {
-      "$ref": "#/$defs/inactive"
-    },
-    "devices": {
-      "type": "object",
-      "description": "the active device members of the organization by kind; workspace devices, never a person's access",
-      "properties": {
-        "org": {
-          "$ref": "#/$defs/count"
-        },
-        "platform": {
-          "$ref": "#/$defs/count"
-        }
-      },
-      "required": [
-        "org",
-        "platform"
-      ],
-      "additionalProperties": false
+    "counting": {
+      "description": "the first page: a count of the totals runs or is due; a later page: false",
+      "type": "boolean"
     },
     "members": {
       "type": "array",
@@ -98,10 +47,8 @@
   "required": [
     "org_id",
     "as_of",
-    "accounts",
-    "access",
-    "inactive",
-    "devices",
+    "totals",
+    "counting",
     "members",
     "next_after"
   ],
@@ -298,6 +245,10 @@
             }
           ]
         },
+        "sessions_unlisted": {
+          "description": "the valid sessions of the member's passkeys beyond the 20 listed per passkey (0 for a disabled account)",
+          "$ref": "#/$defs/count"
+        },
         "passkeys": {
           "type": "array",
           "items": {
@@ -321,8 +272,92 @@
         "restricted",
         "counts",
         "inactive",
+        "sessions_unlisted",
         "passkeys",
         "agents"
+      ],
+      "additionalProperties": false
+    },
+    "totals": {
+      "type": "object",
+      "description": "the totals of the whole organization as the hub's job counted them at `as_of` (ADR-1811 section 5)",
+      "properties": {
+        "as_of": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "accounts": {
+          "type": "object",
+          "description": "enabled current user members: all, admins, members",
+          "properties": {
+            "total": {
+              "$ref": "#/$defs/count"
+            },
+            "admins": {
+              "$ref": "#/$defs/count"
+            },
+            "members": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "total",
+            "admins",
+            "members"
+          ],
+          "additionalProperties": false
+        },
+        "access": {
+          "type": "object",
+          "description": "the active access of the enabled accounts: permanent = passkeys + agents; sessions apart from it",
+          "properties": {
+            "permanent": {
+              "$ref": "#/$defs/count"
+            },
+            "passkeys": {
+              "$ref": "#/$defs/count"
+            },
+            "agents": {
+              "$ref": "#/$defs/count"
+            },
+            "sessions": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "permanent",
+            "passkeys",
+            "agents",
+            "sessions"
+          ],
+          "additionalProperties": false
+        },
+        "inactive": {
+          "$ref": "#/$defs/inactive"
+        },
+        "devices": {
+          "type": "object",
+          "description": "the active device members of the organization by kind; workspace devices, never a person's access",
+          "properties": {
+            "org": {
+              "$ref": "#/$defs/count"
+            },
+            "platform": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "org",
+            "platform"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "as_of",
+        "accounts",
+        "access",
+        "inactive",
+        "devices"
       ],
       "additionalProperties": false
     }

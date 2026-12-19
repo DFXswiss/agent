@@ -27,7 +27,11 @@ numbered per member in the order they were set up.
 
 Bounds: one page of members (`limit`, default `PAGE_DEFAULT`, at most `PAGE_MAX`) after the cursor `after` (a member's
 user ID, ascending), `next_after` when more follow; per passkey at most `SESSIONS_LISTED` sessions are listed, the
-figures stay complete. The totals cover the whole organization and come from one statement.
+figures stay complete and the member names how many are not listed (`sessions_unlisted`). Every read is bounded by the
+page. The totals of the whole organization are counted by the hub's job (`agent_hub.orgs.access_totals`), never in the
+request: the first page (no `after`) carries the stored totals with the time of their count (`totals`, null before the
+first count) and whether a count runs or is due (`counting`); a later page carries neither (`totals` null, `counting`
+false).
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.orgs import access_totals
 
 Connection = psycopg.Connection[Any]
 
@@ -82,35 +87,6 @@ _AGENTS = (
 _AGENTS_INACTIVE = (
     "SELECT user_id, count(*) FROM hub.agent WHERE user_id = ANY(%s) AND state IN ('confirmed', 'revoked')"
     " GROUP BY user_id"
-)
-
-_TOTALS = (
-    "SELECT count(*), count(*) FILTER (WHERE om.role = 'admin'), coalesce(sum(k.live), 0),"
-    " coalesce(sum(k.removed), 0), coalesce(sum(a.active), 0), coalesce(sum(a.inactive), 0),"
-    " coalesce(sum(s.sessions), 0)"
-    " FROM hub.org_member om"
-    " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE removed_at IS NULL) AS live,"
-    " count(*) FILTER (WHERE removed_at IS NOT NULL) AS removed"
-    " FROM hub.passkey WHERE user_id = om.principal_id) k"
-    " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE state = 'active') AS active,"
-    " count(*) FILTER (WHERE state IN ('confirmed', 'revoked')) AS inactive"
-    " FROM hub.agent WHERE user_id = om.principal_id) a"
-    " CROSS JOIN LATERAL (SELECT count(*) AS sessions FROM hub.browser_session bs"
-    " JOIN hub.passkey pk ON pk.credential_id = bs.credential_id AND pk.user_id = bs.user_id"
-    " AND pk.removed_at IS NULL"
-    " WHERE bs.user_id = om.principal_id AND bs.ended_at IS NULL AND bs.expires_at > %(now)s) s"
-    " WHERE om.org_id = %(org)s AND om.kind = 'user' AND om.removed_seq IS NULL"
-    " AND (SELECT p.disabled_at IS NULL FROM hub.principal p WHERE p.id = om.principal_id)"
-)
-"""The totals of the organization's enabled current user members in one statement: per member one probe of its
-principal and of each index of its user ID (`passkey_user`, `agent_user`, `browser_session_live`), so the statement
-grows with the members and their own items, never with the tables (a hash join over every principal, agent and session
-of the platform did before)."""
-
-_DEVICES = (
-    "SELECT d.kind, count(*) FROM hub.org_member om JOIN hub.device d ON d.id = om.principal_id"
-    " WHERE om.org_id = %s AND om.kind = 'device' AND om.removed_seq IS NULL AND d.state = 'active'"
-    " GROUP BY d.kind"
 )
 
 
@@ -190,7 +166,7 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
         "restricted": restricted,
     }
     if not member.enabled:
-        return {**base, "counts": None, "inactive": None, "passkeys": [], "agents": []}
+        return {**base, "counts": None, "inactive": None, "sessions_unlisted": 0, "passkeys": [], "agents": []}
     passkeys = []
     for number, passkey in enumerate(member.passkeys.values(), start=1):
         passkeys.append(
@@ -225,22 +201,9 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
             "sessions": sessions,
         },
         "inactive": {"passkeys": member.removed_passkeys, "agents": member.inactive_agents},
+        "sessions_unlisted": sum(max(0, len(passkey.sessions) - SESSIONS_LISTED) for passkey in member.passkeys.values()),
         "passkeys": passkeys,
         "agents": agents,
-    }
-
-
-def _totals(connection: Connection, org: UUID, now: datetime) -> dict[str, Any]:
-    row = connection.execute(_TOTALS, {"org": org, "now": now}).fetchone()
-    accounts, admins, passkeys, removed, agents, inactive_agents, sessions = (int(value) for value in row or ())
-    devices = dict.fromkeys(("org", "platform"), 0)
-    for kind, count in connection.execute(_DEVICES, (org,)).fetchall():
-        devices[str(kind)] = int(count)
-    return {
-        "accounts": {"total": accounts, "admins": admins, "members": accounts - admins},
-        "access": {"permanent": passkeys + agents, "passkeys": passkeys, "agents": agents, "sessions": sessions},
-        "inactive": {"passkeys": removed, "agents": inactive_agents},
-        "devices": devices,
     }
 
 
@@ -251,15 +214,17 @@ def overview(
     connection: Connection, org: UUID, viewer: UUID, now: datetime, *, after: UUID | None, limit: int
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/access` (module docstring); the caller checks `org:admin` in the same
-    snapshot."""
+    snapshot and, for the first page, has asked for the totals (`access_totals.request`)."""
     found = _members(connection, org, after or ZERO, limit + 1)
     page = found[:limit]
     members = {member.user: member for member in page}
     _fill(connection, members, now)
+    totals, counting = access_totals.read(connection, org, now) if after is None else (None, False)
     return {
         "org_id": str(org),
         "as_of": format_time(now),
-        **_totals(connection, org, now),
+        "totals": totals,
+        "counting": counting,
         "members": [_member_json(member, viewer) for member in page],
         "next_after": str(page[-1].user) if len(found) > limit else None,
     }

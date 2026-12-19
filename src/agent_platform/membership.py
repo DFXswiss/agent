@@ -267,7 +267,8 @@ def member_access(account: Account, org: str) -> dict[str, Any]:
     """`member access --org` (admins; twin of the web's accounts and access of the members page): the hub's answer of
     `GET /v1/orgs/{org}/access`, every page, each member with the verified name of this computer (`name`, null when
     unknown). The figures are the hub's, never added up here; the details the hub withheld stay null and are named in
-    the member's `restricted`."""
+    the member's `restricted`. The totals are the first page's, as the hub's job counted them (`totals`, null before
+    its first count; `counting` while a count runs or is due)."""
     path = f"/v1/orgs/{segment(uuid_argument(org))}/access"
     names = account.names(org).members
     members: list[dict[str, Any]] = []
@@ -287,7 +288,7 @@ def member_access(account: Account, org: str) -> dict[str, Any]:
         if not isinstance(found, str) or not is_uuid7(found):
             raise unverified("response_invalid")
         after = found
-    fields = ("org_id", "as_of", "accounts", "access", "inactive", "devices")
+    fields = ("org_id", "as_of", "totals", "counting")
     return {**{name: first.get(name) for name in fields}, "members": members, "truncated": truncated}
 
 

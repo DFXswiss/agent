@@ -8,18 +8,24 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`): the first page of the hub's largest size and the next page, `CALLS` times each. Every statement of the
 route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a fresh instance for the test): its
 largest single duration under the route's owner. The 99th percentile and the median are printed only as an aid.
+
+The totals of the organization are counted by the job `orgs.access_totals`, never by the route: every step of that
+count (one transaction of at most `STEP_MEMBERS` members) is measured on its own and held to the same bound, so neither
+the route nor a step grows with the organization.
 """
 
 from __future__ import annotations
 
 import gc
+import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.http import limits, timing
-from agent_hub.orgs import access
+from agent_hub.orgs import access, access_totals
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import World
@@ -67,6 +73,23 @@ ANALYZE hub.principal, hub.org_member, hub.passkey, hub.browser_session, hub.age
 """
 
 
+def _count_in_bounded_steps(world: World, org: UUID) -> None:
+    """The job's count of `org`, step by step: each a transaction of its own, each below the bound however large the
+    organization."""
+    steps: list[float] = []
+    while True:
+        with world.hub.pool.connection() as connection:
+            started = time.perf_counter()
+            more = access_totals.count_step(connection, org, world.hub.clock())
+            steps.append(time.perf_counter() - started)
+        if not more:
+            break
+    assert len(steps) == MEMBERS // access_totals.STEP_MEMBERS + 1
+    ordered = sorted(steps)
+    print("ms max/median step of orgs.access_totals", round(ordered[-1] * 1000, 1), round(ordered[len(steps) // 2] * 1000, 1))
+    assert ordered[-1] < BOUND_SECONDS, [round(value * 1000, 1) for value in steps]
+
+
 @pytest.mark.timing
 def test_the_access_route_and_each_of_its_statements_stay_below_100_ms(
     world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -97,13 +120,18 @@ def test_the_access_route_and_each_of_its_statements_stay_below_100_ms(
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     admin = draft.founder.browser
     path = f"/v1/orgs/{draft.id}/access?limit={access.PAGE_MAX}"
+    asked = admin.get(path)  # asks the job for the totals
+    assert asked.status_code == 200, asked.text
+    assert (asked.json()["totals"], asked.json()["counting"]) == (None, True)
+    _count_in_bounded_steps(world, UUID(draft.id))
     first = admin.get(path)
     assert first.status_code == 200, first.text
     body = first.json()
-    assert body["accounts"]["total"] == MEMBERS + 1
-    assert body["access"]["passkeys"] == MEMBERS * PASSKEYS + 1
-    assert body["access"]["agents"] == MEMBERS * AGENTS
-    assert body["inactive"] == {"passkeys": MEMBERS, "agents": MEMBERS * REVOKED}
+    totals = body["totals"]
+    assert (totals["accounts"]["total"], body["counting"]) == (MEMBERS + 1, False)
+    assert totals["access"]["passkeys"] == MEMBERS * PASSKEYS + 1
+    assert totals["access"]["agents"] == MEMBERS * AGENTS
+    assert totals["inactive"] == {"passkeys": MEMBERS, "agents": MEMBERS * REVOKED}
     assert len(body["members"]) == access.PAGE_MAX
     pages = {"first": path, "next": f"{path}&after={body['next_after']}"}
 

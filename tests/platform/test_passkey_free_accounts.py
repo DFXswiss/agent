@@ -33,6 +33,10 @@ REVIEWED = {
         "counts a member's passkeys and valid sessions for the admins (ADR-1811): an agent account counts once,"
         " with 0 passkeys and 0 sessions and its agents as its permanent access, never left out"
     ),
+    "orgs/access_totals.py": (
+        "the job's count of the same figures for the whole organization (ADR-1811 section 5): an agent account counts"
+        " once, with 0 passkeys and 0 sessions"
+    ),
 }
 MEMBER_VIEWS = ("ui/screens/members", "ui/screens/workgroups", "core/org")
 WEB_REVIEWED = {

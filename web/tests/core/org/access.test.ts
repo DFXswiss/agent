@@ -22,9 +22,11 @@ function context(client: FakeClient) {
 describe('the accounts and access of the members', () => {
   it('reads the fixture of the contract as the hub sends it', () => {
     const page = accessPage(basic)!;
-    expect(page.overview.access).toEqual({ permanent: 4, passkeys: 2, agents: 2, sessions: 2 });
-    expect(page.overview.devices).toEqual({ org: 1, platform: 3 });
+    expect(page.totals!.access).toEqual({ permanent: 4, passkeys: 2, agents: 2, sessions: 2 });
+    expect(page.totals!.devices).toEqual({ org: 1, platform: 3 });
+    expect([page.totals!.asOf, page.counting]).toEqual([basic.totals.as_of, false]);
     const [mine, theirs, disabled] = page.members;
+    expect(mine!.sessionsUnlisted).toBe(0);
     expect(mine!.passkeys[0]!.sessionList[0]!.expiresAt).toBe('2026-02-04T09:00:00.000Z');
     expect(theirs!.restricted).toEqual(['registered_at', 'times']);
     expect(theirs!.agents[0]).toEqual({
@@ -38,9 +40,17 @@ describe('the accounts and access of the members', () => {
     expect(page.nextAfter).toBeNull();
   });
 
+  it('reads a first page before the first count: no totals, counting', () => {
+    const page = accessPage({ ...basic, totals: null, counting: true })!;
+    expect([page.totals, page.counting]).toEqual([null, true]);
+  });
+
   it.each([
-    ['no totals', { ...basic, access: null }],
-    ['a negative count', { ...basic, devices: { org: -1, platform: 0 } }],
+    ['totals without their figures', { ...basic, totals: { ...basic.totals, access: null } }],
+    ['totals without their time', { ...basic, totals: { ...basic.totals, as_of: '' } }],
+    ['a negative count', { ...basic, totals: { ...basic.totals, devices: { org: -1, platform: 0 } } }],
+    ['no state of the count', { ...basic, counting: 'yes' }],
+    ['no count of the unlisted sessions', { ...basic, members: [{ ...basic.members[0], sessions_unlisted: -1 }] }],
     ['a cursor that is no text', { ...basic, next_after: 5 }],
     [
       'an unknown agent kind',
@@ -66,12 +76,12 @@ describe('the accounts and access of the members', () => {
     const [mine, theirs] = basic.members;
     client.on(`GET /v1/orgs/${ORG}/access`, (_body, target) =>
       String(target).includes('after=')
-        ? { ...basic, members: [theirs], next_after: null, access: { ...basic.access, permanent: 99 } }
-        : { ...basic, members: [mine], next_after: mine!.user_id },
+        ? { ...basic, members: [theirs], next_after: null, totals: null, counting: false }
+        : { ...basic, members: [mine], next_after: mine!.user_id, counting: true },
     );
     const found = await loadAccess(context(client), ORG);
     expect([...found.members.keys()]).toEqual([mine!.user_id, theirs!.user_id]);
-    expect([found.access.permanent, found.truncated]).toEqual([4, false]);
+    expect([found.totals!.access.permanent, found.counting, found.truncated]).toEqual([4, true, false]);
     expect(client.calls.map((call) => call.target)).toEqual([
       `/v1/orgs/${ORG}/access?limit=${ACCESS_PAGE}`,
       `/v1/orgs/${ORG}/access?limit=${ACCESS_PAGE}&after=${mine!.user_id}`,
