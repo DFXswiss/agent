@@ -846,8 +846,14 @@ KEEPALIVE = ("Fetch",)
 only one the browser can keep alive beyond its page besides those it fails (`REFUSED_TYPES`). A subresource and an
 `XMLHttpRequest` end with their document (Review 2 of #1044 at a349734, defect 3)."""
 UNREPORTED = ("Fetch", "XHR")
-"""The paused types of a request `Network` has not reported yet that are waited for all the same (a `fetch` is paused
-as `XHR`): Chromium 160 reports each request before it pauses it, so this is a backstop."""
+"""The paused types that do not tell what a request is (a `fetch` is paused as `XHR`, a prefetch as `Fetch`): a request
+paused with one of them before `Network` reported its type waits for that report (`Browser.unreported`) and is judged
+with it - Chromium 161 sometimes pauses a prefetch before it reports it as `Other` (#1743: under load the prefetch went
+on as a `fetch` and reached this computer). One the bridge let through is waited for at the end of an operation by the
+type `Network` reported (`KEEPALIVE`); one paused without a network ID cannot be reported and goes on unwaited."""
+REPORT_SECONDS = 1.0
+"""How long a request paused with a type of `UNREPORTED` waits for the type `Network` reports for it
+(`Browser.unreported`); one not reported by then is failed (fail closed, #1743)."""
 REFUSED_TYPES = ("Ping", "CSPViolationReport", "Prefetch", "Other")
 """Requests of the tab the browser carries on beyond their page - a beacon, a hyperlink's `ping`, a policy's report, a
 prefetch, and a request of the type `Other` (the page's icon among them, which Chromium 160 neither cancels with the
@@ -945,6 +951,9 @@ class Browser:
         self.types: dict[str, str] = {}
         """The type `Network.requestWillBeSent` reported per request, before the browser pauses it (a prefetch is
         paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`, `REFUSED_TYPES`)."""
+        self.awaited: dict[str, float] = {}
+        """The requests paused with a type of `UNREPORTED` that wait for their report (`Network` request ID: when the
+        bridge first saw them paused; `unreported`)."""
         self.continued: dict[str, Any] = {}
         """The requests made with `fetch` (the only kind besides those `REFUSED_TYPES` fails that the browser can keep
         alive beyond its page) the bridge let through and that were not yet answered (their response) or ended
@@ -972,8 +981,9 @@ class Browser:
         self.lookups: dict[str, tuple[float, concurrent.futures.Future[list[str]]]] = {}
         """The lookups that run (`known`): when each started, and its answer to come."""
         self.parked: list[tuple[Mapping[str, Any], Any]] = []
-        """The paused requests of the tab whose name is being resolved (`paused`): judged again at every read of the
-        browser's messages (`unpark`), so neither the bridge nor the owner's requests wait for a lookup."""
+        """The paused requests of the tab whose name is being resolved or whose type `Network` has not reported yet
+        (`paused`): judged again at every read of the browser's messages (`unpark`), so neither the bridge nor the
+        owner's requests wait for a lookup or a report."""
         self.resolver = concurrent.futures.ThreadPoolExecutor(LOOKUPS, thread_name_prefix="hostchrome-lookup")
 
     def close(self) -> None:
@@ -1396,7 +1406,8 @@ class Browser:
         (`REFUSED_TYPES`), comes from a document that ran without `REFUSE_JS` (`unguarded`) or one whose own session's
         checks do not stand - paused by the browser's session only, not by a session of the tab first (`checked`) -,
         or after the end of the operation (`closing`), continued otherwise - a navigation and a `fetch` then waited for
-        at the end (`pending`, `continued`)."""
+        at the end (`pending`, `continued`). One paused as `fetch` or `XMLHttpRequest` (`UNREPORTED`) before `Network`
+        reported its type waits for that report, set aside (`unreported`), and is failed without one (#1743)."""
         frame = str(params.get("frameId"))
         if session is None and frame not in self.frames:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")})
@@ -1417,12 +1428,19 @@ class Browser:
         if host is not None and not self.closing and not self.known(host):
             self.parked.append((params, session))  # judged once its name is known (`unpark`)
             return
+        answered = "responseStatusCode" in params or "responseErrorReason" in params
+        # paused as `fetch` or `XMLHttpRequest` before `Network` reported what it is (a prefetch, #1743)
+        untyped = not answered and reported is None and kind in UNREPORTED and isinstance(network, str)
+        if untyped and not self.closing and self.unreported(str(network)):
+            self.parked.append((params, session))  # judged once its type is reported (`unpark`)
+            return
+        self.awaited.pop(str(network), None)
         # paused by the browser's session only, for a frame never attached waiting: its own checks do not stand
         unchecked = session is None and str(network) not in self.checked and frame not in self.guarded
         refused = kind in REFUSED_TYPES or reported in REFUSED_TYPES or frame in self.unguarded or unchecked
-        if "responseStatusCode" in params or "responseErrorReason" in params:
+        if answered:
             self.response(params, session)
-        elif self.reaches_here(url) or refused or self.closing:
+        elif self.reaches_here(url) or refused or untyped or self.closing:
             self.failed = [*self.failed[-99:], url[:MAX_URL]]
             self.send(
                 "Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "BlockedByClient"}, session
@@ -1431,8 +1449,15 @@ class Browser:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
             if document:  # a navigation in flight until its response is paused or it ends (`_settle`)
                 self.pending.add(str(network))
-            elif isinstance(network, str) and (reported in KEEPALIVE if reported else kind in UNREPORTED):
+            elif isinstance(network, str) and reported in KEEPALIVE:
                 self.continued[network] = session  # until answered or ended (`_settle`)
+
+    def unreported(self, network: str) -> bool:
+        """A request paused with a type of `UNREPORTED` before `Network` reported its type (#1743): True while it may
+        wait for that report - set aside (`parked`) and judged again at every read (`unpark`) -, False once it waited
+        `REPORT_SECONDS` (then failed: fail closed)."""
+        since = self.awaited.setdefault(network, time.monotonic())
+        return time.monotonic() - since <= REPORT_SECONDS
 
     def judged(self, session: Any, network: str, params: Mapping[str, Any]) -> bool:
         """Note a request a session of the tab paused (`checked`); a response the browser's own session pauses for a
