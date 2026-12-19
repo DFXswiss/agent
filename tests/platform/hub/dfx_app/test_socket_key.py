@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -117,6 +118,73 @@ def test_a_service_that_does_not_close_times_out() -> None:
     assert raised.value.code == "delivery_timeout"
 
 
+def test_a_service_that_trickles_its_answer_ends_at_the_overall_deadline(key: rsa.RSAPrivateKey) -> None:
+    """Each byte comes well within a single read's timeout, but the whole answer never comes in time: the read ends
+    with `delivery_timeout` at the one deadline of the answer, not after the answer's length times the trickle."""
+    with serve(f"{NAME}={b64(key)}\n".encode(), trickle=0.02) as path:
+        started = time.monotonic()
+        with pytest.raises(DfxAppError) as raised:
+            socket_key.fetch(path, timeout=0.5)
+        elapsed = time.monotonic() - started
+    assert raised.value.code == "delivery_timeout"
+    assert 0.4 <= elapsed < 1.5
+
+
+def test_the_deadline_spans_the_connect_and_every_read_and_the_buffer_is_wiped(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One monotonic deadline: the connect gets the whole timeout, each read only what remains; once it is spent the
+    read ends before another `recv`, and the bytes read so far are overwritten."""
+    now = [100.0]
+    timeouts: list[float] = []
+    wiped: list[bytes] = []
+    original = socket_key._wipe
+
+    def wipe(buffer: bytearray) -> None:
+        original(buffer)
+        wiped.append(bytes(buffer))
+
+    class Trickle:
+        def __init__(self) -> None:
+            self.reads = 0
+            self.closed = False
+
+        def settimeout(self, seconds: float) -> None:
+            timeouts.append(seconds)
+
+        def recv(self, size: int) -> bytes:
+            self.reads += 1
+            now[0] += 0.4  # every read takes 0.4 s, each well within a single read's timeout
+            return b"A"
+
+        def close(self) -> None:
+            self.closed = True
+
+    trickle = Trickle()
+
+    def connect(_path: str, seconds: float) -> Trickle:
+        timeouts.append(seconds)
+        return trickle
+
+    monkeypatch.setattr(socket_key, "_wipe", wipe)
+    with serve(b"") as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=1.0, connect=connect, clock=lambda: now[0])  # type: ignore[arg-type]
+    assert raised.value.code == "delivery_timeout"
+    assert trickle.reads == 3  # 0.4 + 0.4 + 0.4 > 1.0: no fourth read
+    assert trickle.closed
+    assert timeouts == pytest.approx([1.0, 1.0, 0.6, 0.2])
+    assert wiped == [b"\x00\x00\x00"]
+
+
+def test_a_normal_answer_and_a_retry_after_a_trickled_one_succeed(key: rsa.RSAPrivateKey) -> None:
+    with serve(f"{NAME}={b64(key)}\n".encode(), trickle=0.02) as path, pytest.raises(DfxAppError) as raised:
+        socket_key.fetch(path, timeout=0.3)
+    assert raised.value.code == "delivery_timeout"
+    with serve(f"{NAME}={b64(key)}\n".encode()) as path:
+        found = socket_key.fetch(path, timeout=0.5)
+    assert found.public_key().public_numbers() == key.public_key().public_numbers()
+
+
 def test_the_contract_of_the_existing_client() -> None:
     """The limits are the existing client's: 1 MiB and 180 seconds (`fetch.js`)."""
     assert (socket_key.MAX_BYTES, socket_key.TIMEOUT_SECONDS, socket_key.NAME) == (1024 * 1024, 180.0, NAME)
@@ -152,6 +220,9 @@ def test_a_connection_lost_while_reading_is_unavailable_and_keeps_nothing(key: r
                 self.sent = True
                 return f"{NAME}={b64(key)[:100]}".encode()
             raise ConnectionResetError
+
+        def settimeout(self, seconds: float) -> None:
+            pass
 
         def close(self) -> None:
             self.closed = True
