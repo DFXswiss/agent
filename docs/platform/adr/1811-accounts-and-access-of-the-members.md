@@ -70,7 +70,7 @@ The first page asks for them (`hub.org_access_totals.requested_at`, at most once
 The job `orgs.access_totals` counts every organization asked for in the last ten minutes whose totals are missing or older than a minute, in steps of at most 200 members, each a transaction of its own under the organization's advisory lock (`agent_hub.orgs.access_totals`).
 The route answers the stored totals with the time of their count and says whether a count runs or is due (`counting`); before the first count the page says it counts.
 A partial index `browser_session_live` on `(user_id, expires_at) WHERE ended_at IS NULL` keeps the read of the valid sessions from growing with the sessions the hub keeps forever (E-66).
-Measured at 1,000 members with their history: the slowest call 18.0 ms, the slowest statement 3.3 ms, the slowest step of the job 10.6 ms (hub-call inventory M60).
+Measured at 1,000 members with their history: the slowest call 18.0 ms, the slowest statement 3.3 ms, the slowest step of the job 10.6 ms (hub-call inventory M61).
 
 ## Consequences
 

@@ -147,14 +147,18 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
     the assessor was put in place."""
     features = config.features
+    tokens = merging_jobs.tokens_of(context)
     merging_policy.set_hand_over(
         features.enabled(MERGE_EXECUTOR)
         and features.enabled(MERGE_CRITERIA_HUB)
         # the shared credential provider of the one App of DFX Agent, the writer's only way to a token
-        and merging_jobs.tokens_of(context) is not None
+        and tokens is not None
         # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
         # keeps carrying auto-merge out instead
-        and merge_engine.keeps_criteria()
+        and merge_engine.keeps_criteria(),
+        # only the organizations the provider can give a writer's token for now are handed over, read per report from
+        # memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
+        writable=getattr(tokens, "organizations", None),
     )
     return run_jobs and merge_engine.install(context)
 
