@@ -14,8 +14,12 @@
   rows of that organization (`hub.core_pull` with `state` `open`: drafts, every author, every base, with or without a
   task, also the ones a person ignores). The count is null - "not available", never a false zero - while the
   organization has no listed row of that repository, the row was never read, its newest read failed (`read_error`,
-  or `read_failure`, which a failed reconciliation records and the next successful read clears) or its newest read is
-  older than `STALE_SECONDS`.
+  or `read_failure`, which a failed reconciliation records and the next successful read clears), no reconciliation of
+  it ever completed (`reconciled_at`, ADR-1490) or its newest read is older than `STALE_SECONDS`.
+  The reader clears `read_error` with the repository's facts right after the first page, before the open pull
+  requests that page queued are read and written; so a repository read for the first time, or again after a read
+  error it never got past (a private repository the reader could not read, `forbidden`), counts only once its first
+  reconciliation completed - never the zero or the part of its pull requests written so far.
   The same answer holds the two figures of the page's summary (calm page C14, owner decision of 2026-12-18 on release
   #1560): `total`, the sum of the counts that are not null (null while no repository has one, never a false zero), and
   `uncounted`, the number of repositories whose count is null. The page computes neither (E-58).
@@ -72,9 +76,10 @@ ADR-1137 section 3), so a reader that reads keeps every count, and one that stop
 
 CURRENT: LiteralString = (
     "r.id IS NOT NULL AND r.read_at IS NOT NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
-    " AND r.read_at >= %(now)s - make_interval(secs => %(stale)s)"
+    " AND r.reconciled_at IS NOT NULL AND r.read_at >= %(now)s - make_interval(secs => %(stale)s)"
 )
-"""Whether the count of the listed row `r` is current: the negation of the condition of `_counts` that makes it null."""
+"""Whether the count of the listed row `r` is current: the negation of the condition of `_counts` that makes it null
+(with ADR-1490: only after the repository's first complete reconciliation)."""
 
 ENTRIES: LiteralString = (
     "entries AS MATERIALIZED (SELECT s.name, s.position, r.id AS repo_id, (" + CURRENT + ") AS current"
@@ -140,7 +145,8 @@ def _counts(person: bool) -> LiteralString:
         )
     return (
         "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
-        " OR r.read_failure IS NOT NULL OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
+        " OR r.read_failure IS NOT NULL OR r.reconciled_at IS NULL"
+        " OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
         " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
         " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
         " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"

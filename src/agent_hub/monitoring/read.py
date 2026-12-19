@@ -325,10 +325,12 @@ def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:
 
 
 def is_stale(latest: Mapping[str, Any] | None, now: datetime) -> bool:
-    """No sample, or the newest one is more than `STALE_SECONDS` old."""
+    """No sample, or the newest one is more than `STALE_SECONDS` old. `ts` is the hub's own `format_time` of the sample
+    (`sample_json`), read by `datetime.fromisoformat` in C: the same moment `parse_time` gives, without the `strptime`
+    that took 18 of 92 ms of the platform overview at 2,552 samples (rule E-87)."""
     if latest is None:
         return True
-    return (now - parse_time(latest["ts"])).total_seconds() > STALE_SECONDS
+    return (now - datetime.fromisoformat(latest["ts"])).total_seconds() > STALE_SECONDS
 
 
 # --- visibility ---

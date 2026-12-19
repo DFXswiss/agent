@@ -66,6 +66,54 @@ def test_no_write_path_or_mutation_moves_a_ref_outside_the_authorized_merge() ->
     assert "pull.lifecycle" not in WRITES
 
 
+CATALOGUE = {
+    "pulls.read": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "read",
+        "checks": "read",
+        "statuses": "read",
+        "actions": "read",
+        "issues": "read",
+    },
+    "merge": {"metadata": "read", "contents": "write", "pull_requests": "write"},
+    "merge.read": {"metadata": "read", "pull_requests": "read"},
+    "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},
+    "status.hub": {"metadata": "read", "statuses": "write"},
+    "actions.dispatch": {"metadata": "read", "contents": "read", "actions": "write"},
+    "actions.runs": {"metadata": "read", "actions": "write"},
+    "pull.lifecycle": {"metadata": "read", "contents": "write", "pull_requests": "write"},
+    "pull.comment": {"metadata": "read", "pull_requests": "write"},
+    "approval.check": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "read",
+        "statuses": "read",
+        "checks": "write",
+    },
+}
+"""The exact permissions of every operation (ADR-1759 section 3): a change of any of them - also a widening of an
+operation the change at hand does not name - fails here and needs its own reasoned review."""
+
+
+def test_every_operation_holds_exactly_its_catalogued_permissions() -> None:
+    found = identity.load()
+    assert {name: dict(operation.permissions) for name, operation in found.operations.items()} == CATALOGUE
+
+
+def test_issues_are_read_only_by_the_reader_and_written_by_no_operation() -> None:
+    """The reconciliation's count of open issues needs issues at read for a private repository (ADR-1137 section 3):
+    only the reader's `pulls.read` holds it, at read, and no operation of any role asks for issues at write, though
+    the installed App grants it."""
+    holders = {
+        name: operation.permissions["issues"]
+        for name, operation in identity.load().operations.items()
+        if "issues" in operation.permissions
+    }
+    assert holders == {"pulls.read": "read"}
+    assert identity.load().operations["pulls.read"].role == "reader"
+
+
 def test_no_operation_asks_for_an_organization_or_administrative_permission() -> None:
     for operation in identity.load().operations.values():
         assert set(operation.permissions) <= identity.PERMISSIONS
@@ -110,6 +158,7 @@ def test_a_file_out_of_form_or_beyond_least_privilege_is_refused(change: dict[st
     ("operation", "change", "message"),
     [
         ("pulls.read", {"permissions": {"metadata": "read", "contents": "write"}}, "a reader never writes"),
+        ("pulls.read", {"permissions": {"metadata": "read", "issues": "write"}}, "a reader never writes"),
         ("status.hub", {"permissions": {"metadata": "read", "checks": "write"}}, "approval forgery"),
         ("status.hub", {"protected": True}, "protected"),
         ("pull.comment", {"graphql": "yes"}, "true or false"),
