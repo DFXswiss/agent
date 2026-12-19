@@ -5132,7 +5132,8 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
-The hub checks an end once, when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 64 waiting); a fragment beyond the receiver's credit ends the transfer (`flow`).
+The hub checks an end once, when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
+One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors.

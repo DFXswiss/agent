@@ -420,6 +420,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     device or on the caller's own alike), a closed ticket answers the attempt that started, and an open ticket without
     a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement."""
     assert req.operation_id is not None
+    runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
     runplace.check_operation(
         db, req.operation_id, session_id=req.session_id, task_id=task.id, device=device, cpus=req.cpus, key=key
     )

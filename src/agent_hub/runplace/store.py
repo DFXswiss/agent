@@ -46,6 +46,7 @@ stream, a fleet or the history.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -70,10 +71,17 @@ RUN_ATTEMPTS = 5
 ticket ends with the reason `wait` (`agent_hub.capacity.starts._dispatch_run`)."""
 REASON_TRANSFER = "transfer_timeout"
 REASON_EXPIRED = "result_expired"
-STARTED: datetime | None = None
-"""When this hub process started (`agent_hub.app.create_app`, `started`): a lease counts only after one whole lease
-since then (`lapsed`), so the time the hub itself was down or restarting never ends a target's attempt - the target
-reports again within its interval once the hub is back (E-78: a started run goes on while the hub is away)."""
+SERVING_GAP = 20.0
+"""Real seconds without any request of placed runs after which the hub counts itself as having been away (`served`):
+while any attempt lives its source polls every few seconds (`agent_runner.runplace.source.FOLLOW_POLL`), so a longer
+silence means the devices could not reach the hub - it was restarting, its ingress was down or it did not answer."""
+SERVING_SINCE: datetime | None = None
+"""Since when the hub has served the requests of placed runs without such a gap (`served`): a lease counts only one
+whole lease after that (`lapsed`), so a time in which the hub was away - restarted or only unreachable - never ends a
+target's attempt; the target reports again within its interval once the hub is back (E-78: a started run goes on
+while the hub is away). None until the first such request of this hub app."""
+_SERVED_AT: float | None = None
+"""The monotonic time of the last request of placed runs (`served`)."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -110,16 +118,30 @@ def _attempt(row: Iterable[Any]) -> Attempt:
     return Attempt(*row)
 
 
-def started(at: datetime) -> None:
-    """Record the start of this hub process (`STARTED`)."""
-    global STARTED  # noqa: PLW0603 - one value per hub process, set once at its start
-    STARTED = at
+def started() -> None:
+    """A new hub app begins (`agent_hub.app.create_app`): it has served nothing yet (`SERVING_SINCE`)."""
+    global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process, reset at the start of its app
+    SERVING_SINCE = _SERVED_AT = None
+
+
+def served(now: datetime, *, tick: float | None = None) -> datetime:
+    """Record a request of placed runs at `now` (a source's poll, a target's report, a stream end's check) and answer
+    `SERVING_SINCE`: the first request of the app, or the first after a silence of more than `SERVING_GAP` real seconds,
+    begins a new time of serving. Real time decides the silence, the hub's clock the times; in memory, no statement."""
+    global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
+    tick = time.monotonic() if tick is None else tick
+    if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:
+        SERVING_SINCE = now
+    _SERVED_AT = tick
+    return SERVING_SINCE
 
 
 def lapsed(expires_at: datetime, now: datetime) -> bool:
-    """The lease ran out at `now` - and at least one whole lease has passed since this hub process started, so a hub
-    that was away judges no target before it could report again (`STARTED`)."""
-    return expires_at <= now and (STARTED is None or now >= STARTED + ATTEMPT_LEASE)
+    """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
+    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
+    while serving a request of placed runs, which it records (`served`)."""
+    since = served(now)
+    return expires_at <= now and now >= since + ATTEMPT_LEASE
 
 
 def new_id() -> UUID:
@@ -353,8 +375,8 @@ def _end(
 def settle_started(connection: Connection, work_start: int, now: datetime) -> None:
     """A started attempt of the ticket whose lease ran out ends `lost` (`device_lost`); it is never placed again (module
     docstring). The ticket closed at the start, so this runs when the source asks after it (`ended_outcome`). Within
-    one lease after the hub's start nothing lapses (`lapsed`)."""
-    if STARTED is not None and now < STARTED + ATTEMPT_LEASE:
+    one lease after the hub began to serve again nothing lapses (`lapsed`)."""
+    if now < served(now) + ATTEMPT_LEASE:
         return
     connection.execute(
         "UPDATE hub.run_placement SET state = 'lost', reason = %s, ended_at = %s"
@@ -465,6 +487,7 @@ def report(  # noqa: PLR0911 - each event, and an attempt past its transfer wind
     (`transfer_timeout`) on this report as on the source's poll."""
     if event not in EVENTS:
         raise HubError("request_invalid")
+    served(now)
     found = of_target(connection, device, attempt_id)
     if found.state in ENDED:
         return {"state": found.state, "go": False}

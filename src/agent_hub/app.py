@@ -212,9 +212,9 @@ def create_app(
             github_tokens=dfx_tokens.install(config, active),
         )
         app.state.hub = context
-        # placed runs (ADR-1776): a lease counts only one whole lease after this start, so the hub's own downtime never
-        # ends a target's attempt (`agent_hub.runplace.store.lapsed`)
-        runplace_store.started(clock())
+        # placed runs (ADR-1776): this app has served nothing yet, so a lease counts only one whole lease after its
+        # first request of placed runs, and the hub's own downtime never ends a target's attempt (`runplace_store`)
+        runplace_store.started()
         runner = JobRunner(job_list, context)
         try:
             # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)

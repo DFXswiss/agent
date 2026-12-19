@@ -577,10 +577,16 @@ def test_the_transfer_window_ends_an_attempt_also_when_only_its_target_reports(
     assert attempts(scene, session)[0][1:] == ("lost", store.REASON_TRANSFER)
 
 
-def test_no_lease_lapses_within_one_lease_after_the_hub_started(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub was away longer than a lease while a run ran (logic-a defect 1): after its start it waits one whole lease
-    before it judges a target silent, so the target's next report keeps the run; past that grace a silent target's
-    attempt ends `lost` as before."""
+@pytest.mark.parametrize("away", ["restarted", "unreachable"])
+def test_no_lease_lapses_within_one_lease_after_the_hub_was_away(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, away: str
+) -> None:
+    """The hub was away longer than a lease while a run ran - restarted, or only unreachable while it kept running (its
+    ingress down; logic-a defects 1 and 2): once requests of placed runs reach it again it waits one whole lease before
+    it judges a target silent, so the target's next report keeps the run; past that grace a silent target's attempt ends
+    `lost` as before."""
+    import time  # noqa: PLC0415
+
     _, session = scene.task(state="working")
     op = operation(scene, session)
     answer = poll(scene, session, op).json()
@@ -588,13 +594,27 @@ def test_no_lease_lapses_within_one_lease_after_the_hub_started(scene: Moves, mo
     pid = answer["placement_id"]
     target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
     target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "d" * 32})
-    scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 120)  # the hub was down for this long
-    monkeypatch.setattr(store, "STARTED", scene.desk.hub.clock())  # and has just started again
+    assert store.SERVING_SINCE is not None  # set by the first request of placed runs, not by the app's start
+    scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 120)  # the hub was away for this long
+    if away == "restarted":
+        store.started()  # a new app of the hub
+    else:  # no request reached the running hub for longer than the gap
+        monkeypatch.setattr(store, "_SERVED_AT", time.monotonic() - store.SERVING_GAP - 1)
     assert poll(scene, session, op).json()["placement_state"] == "running"
     assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json() == {"state": "running", "go": False}
     scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 1)
     lost = poll(scene, session, op).json()
     assert (lost["placement_state"], lost["reason"]) == ("lost", store.REASON_LOST)
+
+
+def test_a_new_hub_app_has_served_no_placed_run_yet(scene: Moves) -> None:
+    """The grace counts from the first request of placed runs the app serves, not from the app's creation, so a slow
+    start (the platform log, the jobs) never uses it up (logic-a defect 2)."""
+    assert store.SERVING_SINCE is None  # the start of the scene's hub app reset it (`agent_hub.app.create_app`)
+    _, session = scene.task(state="working")
+    scene.desk.hub.clock.advance(300)
+    poll(scene, session, operation(scene, session))
+    assert scene.desk.hub.clock() == store.SERVING_SINCE
 
 
 def test_a_running_placed_run_counts_on_the_device_it_runs_on(scene: Moves) -> None:

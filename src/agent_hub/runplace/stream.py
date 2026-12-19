@@ -17,7 +17,8 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
   An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; a socket holds at most
   `ENDS_PER_SOCKET` ends (`busy` beyond).
 - `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
-  most `WINDOW` fragments of credit; the hub counts it.
+  most `WINDOW` fragments of credit; the hub counts it, and a grant beyond that ends the transfer (`flow`), so at most
+  `WINDOW` credit frames of one end wait in the sender's socket queue.
 - `run.data {placement, phase, role, data, more}`: one fragment of a record (`data` base64url, at most
   `FRAGMENT_BYTES` raw bytes; `more` true while the record goes on). It costs the sender one credit: a fragment without
   credit ends the transfer (`flow`), so a sender can never put more than the receiver granted into the hub, and a slow
@@ -172,7 +173,12 @@ class Channels:
             await self._close(found, "flow", audit=audit)
             return
         if kind == "run.credit":
-            peer.credit = min(peer.credit + int(frame["n"]), WINDOW)
+            if peer.credit + int(frame["n"]) > WINDOW:
+                # a grant beyond the window would put more credit frames into the sender's socket queue than it holds
+                # room for (`agent_hub.stream.ws.DATA_BUFFER`) and could end another transfer of that socket
+                await self._close(found, "flow", audit=audit)
+                return
+            peer.credit += int(frame["n"])
             forwarded = text("run.credit", placement, phase, PEER[role], n=int(frame["n"]))
         else:
             if end.credit < 1:

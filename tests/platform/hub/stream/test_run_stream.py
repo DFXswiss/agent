@@ -179,19 +179,54 @@ def test_a_fragment_beyond_the_receivers_credit_ends_the_transfer(granted: int) 
     assert scene.channels.transfers == {}
 
 
-def test_credit_is_held_at_the_window_and_a_full_socket_queue_ends_the_transfer() -> None:
+@pytest.mark.parametrize("first", [stream.WINDOW, 1])
+def test_a_grant_beyond_the_window_ends_the_transfer(first: int) -> None:
+    """A receiver that grants more than `WINDOW` outstanding fragments - a faulty or hostile one - ends its own transfer
+    (`flow`): at most `WINDOW` credit frames of one end ever wait in the sender's socket queue, so excess grants cannot
+    fill that queue and end the socket's other transfers (conformity-a defect 2 at 5145b23)."""
+    scene, source, target = Scene(), Sink(A), Sink(B)
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        await scene.frame(target, "run.credit", "target", n=first)
+        for _ in range(stream.WINDOW):  # keeps granting without any fragment taken
+            await scene.frame(target, "run.credit", "target", n=1)
+
+    asyncio.run(body())
+    credits = [frame for frame in source.frames if frame["type"] == "run.credit"]
+    assert sum(frame["n"] for frame in credits) == stream.WINDOW
+    assert len(credits) <= stream.WINDOW
+    assert source.frames[-1] == {**source.frames[-1], "type": "run.closed", "reason": "flow"}
+    assert target.frames[-1] == {**target.frames[-1], "type": "run.closed", "reason": "flow"}
+    assert scene.channels.transfers == {}
+
+
+def test_credit_spent_by_fragments_may_be_granted_again() -> None:
+    """A receiver that grants one more fragment for each it took stays within the window however long it runs."""
+    scene, source, target = Scene(), Sink(A), Sink(B)
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        await scene.frame(target, "run.credit", "target", n=stream.WINDOW)
+        for _ in range(3 * stream.WINDOW):
+            await scene.frame(source, "run.data", "source", **data())
+            await scene.frame(target, "run.credit", "target", n=1)
+
+    asyncio.run(body())
+    assert scene.channels.transfers[(PLACEMENT, "workspace")].ends["source"].credit == stream.WINDOW
+    assert "run.closed" not in source.kinds() + target.kinds()
+
+
+def test_a_full_socket_queue_ends_the_transfer() -> None:
     scene, source, target = Scene(), Sink(A), Sink(B, limit=3)
 
-    async def body() -> int:
+    async def body() -> None:
         await scene.pair(source, target)
-        for _ in range(5):
-            await scene.frame(target, "run.credit", "target", n=stream.WINDOW)
-        held = scene.channels.transfers[(PLACEMENT, "workspace")].ends["source"].credit
+        await scene.frame(target, "run.credit", "target", n=stream.WINDOW)
         for _ in range(3):
             await scene.frame(source, "run.data", "source", **data())
-        return held
 
-    assert asyncio.run(body()) == stream.WINDOW
+    asyncio.run(body())
     assert source.frames[-1] == {**source.frames[-1], "type": "run.closed", "reason": "target_left"}
 
 

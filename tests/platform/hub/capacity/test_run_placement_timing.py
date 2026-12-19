@@ -18,7 +18,13 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - `run admission, every target booked full`: every other device books a move that leaves it no room, so every one is
   weighed with its bookings (no cut after `starts.WEIGHED`) and the ticket waits `busy`;
 - `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
-- `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`.
+- `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
+- `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
+  (`agent_hub.scheduler.occupancy.counts` under the placement lock, which every placement path reads), once with the
+  statement of the base without the branch of running placed runs and once with it.
+
+The estate also holds `RUNNING` running and `ENDED` ended attempts of earlier placed runs, so every call above runs
+with them.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ import pytest
 
 from agent_hub.runplace import store
 from agent_hub.runplace import stream as runstream
+from agent_hub.scheduler import occupancy
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_work_start_timing import (
     _CLOSED,
@@ -55,6 +62,35 @@ PATH = "/v1/device/work-start"
 REPORT = "/v1/device/run-placements/report"
 CANCEL = "/v1/device/run-placements/cancel"
 TRIES = 20
+RUNNING = 600
+"""Running placed runs added for the occupancy (two per device of the estate)."""
+ENDED = 200_000
+"""Ended attempts added for the occupancy (the history a production hub keeps, E-66)."""
+_BRANCH = (
+    " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
+    " AND p.state = 'running'"
+)
+"""The branch of `occupancy.COUNTS` that counts running placed runs; the statement without it is the base's."""
+_ATTEMPTS = """
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device),
+  w AS (SELECT w.seq, w.session_id, s.task_id, row_number() OVER (ORDER BY w.seq) AS i
+        FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id
+        WHERE w.closed_at IS NOT NULL ORDER BY w.seq LIMIT %(count)s),
+  m AS (SELECT w.*, md5('placement' || w.i) AS p, md5('operation' || w.i) AS o FROM w)
+INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
+  disk_mib, state, start_token, outcome, created_at, expires_at, accepted_at, started_at, ended_at)
+SELECT (substr(p, 1, 8) || '-' || substr(p, 9, 4) || '-7' || substr(p, 14, 3) || '-8' || substr(p, 18, 3) || '-'
+    || substr(p, 21, 12))::uuid, w.seq,
+  (substr(o, 1, 8) || '-' || substr(o, 9, 4) || '-7' || substr(o, 14, 3) || '-8' || substr(o, 18, 3) || '-'
+    || substr(o, 21, 12))::uuid, w.session_id, w.task_id, %(caller)s, d.a[1 + w.i %% cardinality(d.a)], 2, 4096, 20480,
+  CASE WHEN w.i <= %(running)s THEN 'running' ELSE 'ended' END, md5(w.i::text),
+  CASE WHEN w.i <= %(running)s THEN NULL ELSE 'passed' END,
+  %(now)s - interval '1 hour', %(now)s + interval '90 seconds', %(now)s - interval '50 minutes',
+  %(now)s - interval '50 minutes', CASE WHEN w.i <= %(running)s THEN NULL ELSE %(now)s - interval '10 minutes' END
+FROM m w, d
+"""
+"""`ENDED + RUNNING` attempts on closed tickets of the estate, the first `RUNNING` running on every device in turn
+(their IDs shaped as version 7 from a hash, like every ID of the contracts)."""
 _PLATFORM = (
     "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
     " features = array_append(array_remove(features, 'run.placed'), 'run.placed')"
@@ -99,8 +135,9 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
             connection.execute(_WAITING, {**values, "count": WAITING})
             connection.execute(_PLATFORM)
             connection.execute(_OPERATIONS, {**values, "ids": list(operations.values()), "sessions": list(operations)})
-            connection.execute("ANALYZE hub.work_start, hub.device, hub.operation")
-        quiet(migrated_db, *SEEDED, "hub.work_start", "hub.operation")
+            connection.execute(_ATTEMPTS, {**values, "count": RUNNING + ENDED, "running": RUNNING})
+            connection.execute("ANALYZE hub.work_start, hub.device, hub.operation, hub.run_placement")
+        quiet(migrated_db, *SEEDED, "hub.work_start", "hub.operation", "hub.run_placement")
         with hub.pool.connection() as connection:
             booked = connection.execute(_BOOKED_SESSIONS, values).fetchall()
     BOOKED[:] = [(str(row[0]), str(row[1])) for row in booked]
@@ -316,3 +353,28 @@ def _measure(
         lambda index: str(poll(mains[3 * TRIES + index], 4000 + index).get("reason")),
     )
     assert set(answers["run admission, ineligible"]) == {"ineligible"}, answers
+    _occupancy(desk, figures=figures, answers=answers)
+
+
+def _occupancy(desk: Desk, *, figures: dict[str, list[float]], answers: dict[str, list[str]]) -> None:
+    """The changed statement of the occupancy (`occupancy.COUNTS`), before and after, at this volume with the running
+    and ended attempts of the estate (ADR-1191: a changed statement shows its figures before and after), each single
+    one with the placement lock in a transaction of its own."""
+    hub = desk.hub
+    with hub.pool.connection() as connection:
+        devices = [str(row[0]) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
+    assert occupancy.COUNTS.count(_BRANCH) == 1
+    for name, statement in (
+        ("occupancy counted, before", occupancy.COUNTS.replace(_BRANCH, "")),
+        ("occupancy counted, after", occupancy.COUNTS),
+    ):
+        figures[name], answers[name] = [], []
+        for _ in range(TRIES):
+            started = time.perf_counter()
+            with hub.pool.connection() as connection, connection.transaction():
+                occupancy.lock(connection)
+                rows = connection.execute(statement, {"devices": devices, "incoming": True}).fetchall()
+            figures[name].append(time.perf_counter() - started)
+            answers[name].append(str(sum(int(row[1]) for row in rows)))
+    # every running attempt counts once more after the change
+    assert int(answers["occupancy counted, after"][0]) - int(answers["occupancy counted, before"][0]) == RUNNING
