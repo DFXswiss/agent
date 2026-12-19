@@ -1571,6 +1571,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Before, without the new index (analyzed): 2.3 / 1.1 along `core_pull_intent_recorded`, which walks the other organizations' 20,000 newer intents first and grows with them.
 - Measured: 2026-12-19 by #1754 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_pr_intents_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
+### M58
+
+- Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`) and `POST /v1/device/run-placements/cancel`.
+- The kind `run` of `POST /v1/device/work-start` is measured here on its own paths; the row of the route stays the violation [V23](#v23) of its other kinds, which these figures do not decide.
+- Volume: that of `tests/platform/hub/capacity/test_work_start_timing.py` (300 devices of the workgroup, 100,000 tasks, 500,000 ended and 20,000 resting sessions, 1,000,000 closed and 200 waiting tickets).
+- Every device is a certified platform device of the class sold that announced `run.placed`, and each measured session has a `test.run` of its own (`tests/platform/hub/capacity/test_run_placement_timing.py`).
+- Measure: each single call at the hub (ADR-1191 section 2, the timer around the app's whole ASGI stack), 20 calls per path; every statement within 100 ms by the statement budget of the test run.
+- Slowest and median in ms: run admission placed (every device ranked, the bookings of all of them read at once) 19.4 and 11.2; the poll of a live attempt 1.5 and 1.3.
+- Report `accepted` 2.3 and 1.3, `alive` 1.4 and 1.2, `started` 1.7 and 1.4, `ended` 1.6 and 1.4; cancel 1.9 and 1.6.
+- Admission with every other target booked full (every target weighed) 10.0 and 8.9; admission without an eligible device (`ineligible`) 6.6 and 5.9.
+- No request and no statement of these calls over 100 ms.
+- Not measured: the WebSocket `GET /v1/device/run-placements/{placement}/stream/{phase}/{role}` up to its accept (one statement before it), and the cold page cache.
+- Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
+- Measured: 2026-12-19 by #1776 on its branch.
+
 ### M50
 
 - Calls: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`) and, since #1733, its read by platform operators `GET /v1/platform/ui-health` (`store.rows`).
@@ -2071,6 +2086,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/requests/{id}` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
+| POST | `/v1/device/run-placements/cancel` | device | plain | holds [M58](#m58) |
+| POST | `/v1/device/run-placements/report` | device | plain | holds [M58](#m58) |
+| WEBSOCKET | `/v1/device/run-placements/{placement}/stream/{phase}/{role}` | device | websocket | not measured |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
 | GET | `/v1/device/state` | device | plain | violation [V1](#v1) |
