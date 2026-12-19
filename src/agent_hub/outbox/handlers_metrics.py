@@ -119,25 +119,28 @@ def steady_entries(stored: list[dict[str, Any]] | None, reported: list[dict[str,
 
 
 SESSION_OF_WORKVM = (
-    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id),"
-    " EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.session_id = s.id AND p.target = %s)"
+    "SELECT wg_id, device_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
     " FROM hub.session s WHERE s.id = %s"
 )
-"""The session of a work VM sample with its workgroup, device, pull-request link and placed runs on the pushing device
-(`session_of_workvm`)."""
+"""The session of a work VM sample with its workgroup, device and pull-request link (`session_of_workvm`)."""
+PLACED_ON = "SELECT 1 FROM hub.run_placement WHERE session_id = %s AND target = %s LIMIT 1"
+"""Whether the hub placed a test run of the session on the device (ADR-1776), read only for a sample the first
+statement would refuse: the index `run_placement_session` serves it."""
 
 
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
     """The session a work VM sample names: one that runs on the pushing device, one of a workgroup the device is
     assigned to that registered a pull-request link (a CI VM runs on the controller's device under the session that
-    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose placed test run the hub
-    placed on the pushing device (`hub.run_placement`, ADR-1776: the target holds the run's VM under the run's session,
-    also while it stops after the attempt ended). An unknown session is `404 not_found`, any other `403 forbidden`.
-    One statement over primary keys and the index `run_placement_session`."""
-    row = item.connection.execute(SESSION_OF_WORKVM, (item.device, session_id)).fetchone()
+    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose test run the hub placed
+    on the pushing device (`PLACED_ON`, ADR-1776: the target holds the run's VM under the run's session, also while it
+    stops after the attempt ended). An unknown session is `404 not_found`, any other `403 forbidden`. The common path
+    is one statement over primary keys; only a sample it would refuse reads the placed runs as well."""
+    row = item.connection.execute(SESSION_OF_WORKVM, (session_id,)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[1] != item.device and not row[3] and not (item.view().reads_wg(row[0]) and row[2]):
+    if row[1] == item.device or (item.view().reads_wg(row[0]) and row[2]):
+        return
+    if item.connection.execute(PLACED_ON, (session_id, item.device)).fetchone() is None:
         raise HubError("forbidden")
 
 

@@ -123,33 +123,35 @@ FROM t
 
 @pytest.fixture
 def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
-    """`ATTEMPTS` ended attempts of one session on another device, quieted; the bulk insert is the test's own SQL,
-    reported with the test (`tests/platform/hub/statement_budget.py`). Answers the session to measure, which runs on
-    that device as well."""
+    """`ATTEMPTS` ended attempts of one session, all placed on the other device, quieted; the bulk insert is the test's
+    own SQL, reported with the test (`tests/platform/hub/statement_budget.py`). Answers that session: the probe of a
+    sample this device pushes for it reads all its attempts and finds none on this device, its worst case."""
     other = outbox.scene.other_device
     task, crowd = outbox.session(other)
-    _task, measured = outbox.session(other)
     with statement_budget.fixture_setup("attempts"):
         with outbox.hub.pool.connection() as connection, connection.transaction():
             connection.execute(ATTEMPT_SEED, {"session": crowd, "task": task, "device": other.id, "count": ATTEMPTS})
         quiet(migrated_db, "hub.work_start", "hub.run_placement")
-    return measured
+    return crowd
 
 
 @pytest.mark.timing
 def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox: Outbox, attempts: str) -> None:
     """ADR-1776: a work VM sample's session may be one whose test run the hub placed on the pushing device
-    (`handlers_metrics.session_of_workvm`); its one statement gains an `EXISTS` over `hub.run_placement`. Measured
-    before and after in turn, `CALLS` x 20 times each, for a session on another device with `ATTEMPTS` ended attempts
-    of another session seeded (the index `run_placement_session` serves the probe), the slowest of each printed."""
+    (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a sample
+    that statement would refuse reads `hub.run_placement` as well (`PLACED_ON`). Both are measured in turn, `CALLS` x 20
+    times each, for a session with `ATTEMPTS` ended attempts on another device, the slowest of each printed."""
     measured = attempts
-    after = handlers_metrics.SESSION_OF_WORKVM
-    slowest = {"before": 0.0, "after": 0.0}
+    # the common path keeps develop's one statement; a sample it would refuse also reads the placed runs (PLACED_ON),
+    # here for a session with 200,000 attempts on another device, the probe's worst case
+    assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
+    slowest = {"before (the common path, unchanged)": 0.0, "the probe of placed runs, after a refusal": 0.0}
+    names = tuple(slowest)
     with outbox.hub.pool.connection() as connection:
         for _ in range(CALLS * 20):
             for name, query, params in (
-                ("before", SESSION_BEFORE, (measured,)),
-                ("after", after, (outbox.device.id, measured)),
+                (names[0], SESSION_BEFORE, (measured,)),
+                (names[1], handlers_metrics.PLACED_ON, (measured, outbox.device.id)),
             ):
                 begun = time.perf_counter()
                 connection.execute(query, params).fetchone()
@@ -158,4 +160,4 @@ def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox
     shown = "; ".join(f"{name} slowest {seconds * 1000:.2f} ms" for name, seconds in slowest.items())
     print(f"ADR-1776 session_of_workvm (run_placement {ATTEMPTS}): {shown}")
     job_summary(f"`outbox/test_test_vm_timing.py` session_of_workvm: {shown}")
-    assert slowest["after"] < BOUND_SECONDS, slowest
+    assert all(seconds < BOUND_SECONDS for seconds in slowest.values()), slowest
