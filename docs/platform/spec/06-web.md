@@ -2719,6 +2719,9 @@ blocks (§12.3c).
   the prototype's facts (Number, Workgroup, Person, Repository, Topic, Urgency, Ticket status) first.
   Changes of the person, the urgency and the topic stay in
   the one ticket form ("Edit").
+- **Watchers** (`task.watchers`, WM-17, ADR-906 §§9 and 10 "Built by WM-17"): the toggle "Watch" / "Stop watching" with the hub's `watching` (`PUT` / `DELETE /v1/tasks/{task}/watch`), the hub's count and the first five watchers (`GET /v1/tasks/{task}/watchers?limit=5`), "Show all {n} watchers" to `/o/:org/t/:task/watchers`, and for a writer "Add a watcher" among the people who read the workgroup (`POST /v1/tasks/{task}/watchers`).
+- **Time** (`task.time`, WM-17): the hub's original and remaining estimate and the time spent of `task_row.time`, the sums with the children of `time_total`, "Change the estimates" (`PUT /v1/tasks/{task}/fields`), "Log time" (`POST /v1/tasks/{task}/worklogs`, the note sealed as `task.worklog`), and the newest five work logs (`GET /v1/tasks/{task}/worklogs?limit=5`) - live, voided and replaced alike - with "Correct", "Void" (`POST …/worklogs/{worklog}/void`) and "Show all work logs" to `/o/:org/t/:task/worklogs`.
+  Units are presentation: `2w 3d 4h 30m`, a day of 8 hours and a week of 5 days.
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
   a reader without the organization key).
   A writer who is a member changes it in the keyboard menu of WM-06 (`KeyboardMenu`, its choices radio items with
