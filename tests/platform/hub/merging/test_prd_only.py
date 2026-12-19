@@ -131,7 +131,17 @@ def test_the_simulator_works_on_synthetic_fixtures_alone() -> None:
     assert simulator.dequeue(synthetic) is True
 
 
-@pytest.mark.parametrize("environment", ["dev", "stg"])
+@pytest.mark.parametrize("environment", NON_PRODUCTION)
+def test_the_hand_over_flag_alone_never_opens_outside_production(environment: str) -> None:
+    """`hands_over` checks the environment itself: a flag set directly opens nothing outside production."""
+    policy.set_environment(environment)
+    policy.set_hand_over(True)
+    assert policy.hands_over() is False
+    policy.set_environment(policy.PRODUCTION)
+    assert policy.hands_over() is True
+
+
+@pytest.mark.parametrize("environment", NON_PRODUCTION)
 def test_outside_production_auto_merge_hands_nothing_over(environment: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
     on = SimpleNamespace(features=Switches(environment, frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))

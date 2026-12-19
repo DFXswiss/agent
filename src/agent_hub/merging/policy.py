@@ -20,9 +20,11 @@ the shared credential provider in place.
 Real DFX repositories are production's alone (the owner's rule of 2026-12-19): DEV and STG are development
 environments and have no real access to a DFX repository - no read, write, token or credential of the dfx-agent App.
 `set_environment` records the hub's environment at its start; `real_dfx` is true in `prd` only. Outside production the
-executor's writer is the `Simulator`, which works on synthetic fixture repositories (`SYNTHETIC_OWNER`) alone, never
-contacts GitHub and refuses every other repository (`NotProduction`); the hub's queue only holds the repositories of
-the mandate, so the executor claims nothing there. `AppWriter` refuses to exist outside production, and
+merge path is off: the executor's writer is the `Simulator`, a test double that works on synthetic fixture repositories
+(`SYNTHETIC_OWNER`) alone, never contacts GitHub and refuses every other repository (`NotProduction`); it is not
+available to the executor's passes and the hub's queue only admits the repositories of the mandate, so the executor
+claims nothing there. A simulator a DEV or STG hub runs end to end on synthetic fixtures does not exist yet (the queue
+would have to admit a synthetic repository there). `AppWriter` refuses to exist outside production, and
 `merging.jobs`, `executor.run_pass`, the coordinator's handoff (`agent_hub.prflow.handoff`) and auto-merge's hand-over
 (`agent_hub.app._merging_started`) check `real_dfx` themselves.
 """
@@ -185,10 +187,10 @@ def synthetic(repo: str) -> bool:
 
 
 class Simulator:
-    """The executor's writer outside production (module docstring): it works on synthetic fixture repositories alone and
-    in memory, never contacts GitHub, and refuses every other repository with `NotProduction`. It is not available to
-    the executor's passes, whose queue holds only the repositories of the mandate, so a non-production hub claims
-    nothing; tests and fixtures call it directly."""
+    """The executor's writer outside production (module docstring), a test double: it works on synthetic fixture
+    repositories alone and in memory, never contacts GitHub, and refuses every other repository with `NotProduction`.
+    It is not available to the executor's passes, whose queue holds only the repositories of the mandate, so outside
+    production the merge path is off and a hub claims nothing; only tests call it."""
 
     touches_github = False
 

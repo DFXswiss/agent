@@ -40,7 +40,8 @@ def tokens_of(context: Any) -> policy.TokenSource | None:
 
 def wire(context: Any) -> bool:
     """Set the writer on the shared credential provider (module docstring), keeping the assessor in place; whether the
-    hub has one. Outside production the writer is the `policy.Simulator` (synthetic fixtures only, never GitHub)."""
+    hub has one. Outside production the merge path is off: the writer is the `policy.Simulator`, a test double that is
+    never available to the executor and never contacts GitHub."""
     if not policy.real_dfx():
         policy.configure(assessor=policy.current(), writer_=policy.Simulator())
         LOG.info("merging.execute wired the simulator: %s has no real DFX access", policy.environment())
