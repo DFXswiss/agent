@@ -2,8 +2,8 @@
 `staging` -> `main` are the single merge order.
 
 - `text`: the strict parser of the release text `dfx-agent-release-v1` and its request ID.
-- `targets`: the seam to the sealed mailbox of ADR-849 (the device signing key of a deploy target and the metadata of
-  its proposal entries), fail-closed until the mailbox is wired.
+- `targets`: the reads of the sealed mailbox of ADR-849 (`agent_hub.deploy.targets`, `hub.deploy_entry`): the device
+  signing key of a deploy target and the metadata of its proposal entries.
 - `facts`: the hub's facts of the release pull request (GitHub's computed merge and the head of `main`), read in the
   background by the job `release.facts` and compared inside a request.
 - `gate`: the verification of an approval and the merge executor's check right before its write.
