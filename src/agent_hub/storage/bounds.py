@@ -266,6 +266,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " last contact time, never deleted",
         ),
         "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
+        "metric_latest": (
+            "latest",
+            "one row per sampled device, VM, session and work VM: the key of its newest sample",
+        ),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
