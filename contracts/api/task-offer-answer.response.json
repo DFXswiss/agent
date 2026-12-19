@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-offer-answer.response.json",
+  "title": "POST /v1/tasks/{task}/offers/{offer}/answer response",
+  "description": "The answered offer.",
+  "type": "object",
+  "properties": {
+    "offer": {
+      "$ref": "objects.json#/$defs/automation_offer"
+    }
+  },
+  "required": [
+    "offer"
+  ],
+  "additionalProperties": false
+}

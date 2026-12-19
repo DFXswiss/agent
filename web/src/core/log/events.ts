@@ -132,6 +132,8 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('topic.key', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the names of a board and its columns and its quick filters (ADR-906 section 3)
   rule('board.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the name and the description of an automation rule, which an admin saves (ADR-906 section 8)
+  rule('rule.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the title and goal of a milestone and the text of one of its checklist items (ADR-1049 section 2), in the scope of
   // the milestone: the organization's or its workgroup's; `ref` = the milestone or the item. Who manages or contributes
   // to the milestone is the hub's finer check at receipt; a reader checks the right of the scope.

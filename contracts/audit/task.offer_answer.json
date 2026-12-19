@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.offer_answer.json",
+  "title": "audit detail task.offer_answer",
+  "description": "detail of audit rows with action task.offer_answer: a person answered an offer to start an agent on the task (ADR-906 section 8): outcome taken (the person starts the agent with a prompt) or dismissed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "offer_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "rule_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "taken",
+        "dismissed"
+      ]
+    }
+  },
+  "required": [
+    "offer_id",
+    "rule_id",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

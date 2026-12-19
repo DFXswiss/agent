@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rules.request.json",
+  "title": "GET /v1/orgs/{org}/rules request",
+  "description": "Query of GET /v1/orgs/{org}/rules: topic (the rules of that topic and of the whole organization), archived=true (only the archived ones), before (a rule ID) and limit (1-200, default 50).",
+  "type": "object",
+  "properties": {
+    "topic": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "archived": {
+      "const": "true"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "additionalProperties": false
+}

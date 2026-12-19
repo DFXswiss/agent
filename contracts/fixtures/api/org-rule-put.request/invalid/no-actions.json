@@ -1,0 +1,17 @@
+{
+  "topic_id": null,
+  "trigger": {
+    "kind": "field_changed",
+    "field": "urgency"
+  },
+  "condition": {
+    "where": {
+      "field": "priority",
+      "op": "=",
+      "value": "urgent"
+    },
+    "actor": "person"
+  },
+  "actions": [],
+  "enabled": true
+}

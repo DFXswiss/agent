@@ -8461,6 +8461,182 @@
       "read_resource": "org.board.backlog.tasks",
       "streaming": false,
       "owner": "WM-07"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/rule-catalog",
+      "name": "org-rule-catalog",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-rule-catalog.request.json",
+      "response": "api/org-rule-catalog.response.json",
+      "read_resource": "org.rule_catalog",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/rules",
+      "name": "org-rules",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-rules.request.json",
+      "response": "api/org-rules.response.json",
+      "read_resource": "org.rules",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/rules/{rule}",
+      "name": "org-rule",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-rule.request.json",
+      "response": "api/org-rule.response.json",
+      "read_resource": "org.rule",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/rules/{rule}",
+      "name": "org-rule-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-rule-put.request.json",
+      "response": "api/org-rule-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/rules/{rule}/archive",
+      "name": "org-rule-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-rule-archive.request.json",
+      "response": "api/org-rule-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/rules/{rule}/runs",
+      "name": "org-rule-runs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "rule": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-rule-runs.request.json",
+      "response": "api/org-rule-runs.response.json",
+      "read_resource": "org.rule.runs",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/rule-runs",
+      "name": "task-rule-runs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-rule-runs.request.json",
+      "response": "api/task-rule-runs.response.json",
+      "read_resource": "task.rule_runs",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/offers",
+      "name": "task-offers",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-offers.request.json",
+      "response": "api/task-offers.response.json",
+      "read_resource": "task.offers",
+      "streaming": false,
+      "owner": "WM-14"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/offers/{offer}/answer",
+      "name": "task-offer-answer",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "offer": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-offer-answer.request.json",
+      "response": "api/task-offer-answer.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-14"
     }
   ]
 }

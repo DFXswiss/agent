@@ -254,6 +254,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
+        "rule.profile": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-runs.request.json",
+  "title": "GET /v1/orgs/{org}/rules/{rule}/runs request",
+  "description": "Query of GET /v1/orgs/{org}/rules/{rule}/runs: before (a run ID) and limit (1-200, default 50).",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "additionalProperties": false
+}

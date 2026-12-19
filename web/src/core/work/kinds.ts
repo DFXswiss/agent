@@ -43,6 +43,8 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   'task.worklog': WORK_MANAGEMENT,
   // the name and goal of a sprint (ADR-906 section 4)
   'sprint.profile': WORK_MANAGEMENT,
+  // the name and description of an automation rule (ADR-906 section 8)
+  'rule.profile': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

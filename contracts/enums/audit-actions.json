@@ -2152,6 +2152,46 @@
     {
       "action": "read.org.board.backlog.tasks",
       "group": "read"
+    },
+    {
+      "action": "rule.put",
+      "group": "settings"
+    },
+    {
+      "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "task.offer",
+      "group": "task"
+    },
+    {
+      "action": "task.offer_answer",
+      "group": "task"
+    },
+    {
+      "action": "read.org.rule_catalog",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rules",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule",
+      "group": "read"
+    },
+    {
+      "action": "read.org.rule.runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.rule_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.offers",
+      "group": "read"
     }
   ]
 }

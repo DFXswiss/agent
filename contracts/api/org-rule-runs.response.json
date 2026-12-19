@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-runs.response.json",
+  "title": "GET /v1/orgs/{org}/rules/{rule}/runs response",
+  "description": "The runs of the rule on the tasks the caller reads (invariant 2), newest first.",
+  "type": "object",
+  "properties": {
+    "runs": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/automation_run"
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    }
+  },
+  "required": [
+    "runs",
+    "next_before"
+  ],
+  "additionalProperties": false
+}
