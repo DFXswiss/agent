@@ -1,7 +1,8 @@
 """The parity of a user's local agents and the user's hosted orchestrator (KONZEPT E-91, ADR-1750; gap G6).
 
 For the same user, every platform action is available to a locally connected agent and to the hosted orchestrator
-alike. This guard reads every place where the built code can treat the two differently and fails on each difference
+alike. This guard reads the places where the built code treats the two differently (for the handlers a net of
+`ORIGIN_PREDICATE`, not a proof) and fails on each difference
 that is neither an open gap of ADR-1750 section 4 (`GAPS`) nor a function of the local computer or of the hosted
 orchestrator's own sandbox, which ADR-1750 section 2 leaves out of scope (`OUT_OF_SCOPE`):
 
@@ -36,8 +37,27 @@ G1 = "G1"
 """ADR-1750 gap G1: a step of the account's security or a person's approval that a local agent takes with its signed
 request and the hosted orchestrator is refused. Closed only by one requirement for both sides (ADR-1750 section 3)."""
 
-GAPS: dict[tuple[str, str], str] = dict.fromkeys(scope.ORCHESTRATOR_EXCEPTIONS, G1)
-"""The routes the gate admits for a local agent and refuses an agent paired to a session: exactly the open gap G1."""
+GAPS: dict[tuple[str, str], str] = {
+    ("POST", "/v1/me/agents"): G1,
+    ("DELETE", "/v1/me/agents"): G1,
+    ("DELETE", "/v1/me/agents/{agent_id}"): G1,
+    ("DELETE", "/v1/passkeys/{credential_id}"): G1,
+    ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
+    ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
+    ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
+    ("PUT", "/v1/me/bundles/{slot}"): G1,
+    ("POST", "/v1/me/credentials/rotate"): G1,
+    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,
+    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): G1,
+    ("PUT", "/v1/vault/items/{id}/vm"): G1,
+    ("PUT", "/v1/vault/items/{id}/send"): G1,
+    ("PUT", "/v1/mailboxes/{id}/write"): G1,
+    ("POST", "/v1/sessions/{session}/orchestrator"): G1,
+    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
+}
+"""The routes the gate admits for a local agent and refuses an agent paired to a session: exactly the open gap G1,
+written out here (never read from `agents.scope.ORCHESTRATOR_EXCEPTIONS`), so a new refusal of one side fails until
+its change names its gap, and a closed one fails until it is removed."""
 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("passkey", "remove"): G1,
@@ -95,15 +115,26 @@ platform action itself, connecting with a token on stdin, stays with both) or an
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
 ORIGIN_PREDICATE = re.compile(
-    r"\b(session_paired|orchestrator_agent|session_agent|require_personal)\(|attributes\.get\(\"(in_session|orchestrator)\"\)"
+    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|require_personal)\("
+    r"|attributes\.get\(\"(in_session|orchestrator)\"\)"
+    r"|hub\.agent\b[^\"\n]*\bsession_id\b|\bsession_id\b[^\"\n]*hub\.agent\b"
 )
+"""A call of a predicate on the connection origin, or an SQL line that reads the session of an agent (`hub.agent`'s
+`session_id`, the mark of an agent paired to a session). A net, not a proof: an SQL text that names the table and the
+column on different lines escapes it, and the review finds that."""
 ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "agents/scope.py": (5, "the definitions of the predicates"),
+    "agents/hosted.py": (1, "the hosted orchestrator's own record (ADR-763), no admission of an action"),
+    "agents/orchestrator.py": (11, "out of scope: pairing and handing over a session's agent (ADR-1750 section 2)"),
+    "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
+    "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
+    "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
+    "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (1, "G1: the person's confirmation of an organization (`org catch-up --trust`)"),
-    "hostbridge/routes.py": (4, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
-    "hostbridge/service.py": (1, "out of scope: the definition of the laptop bridge's check"),
-    "modes/choice.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
+    "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
+    "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
@@ -122,6 +153,10 @@ TOOL_EQUIVALENT: dict[str, list[str]] = {
     "milestone.show": ["milestone", "show", "--milestone", "m"],
     "monitor.result": ["monitor", "show", "--task", "t"],
     "person.request": ["task", "capture", "--wg", "w", "--title", "t", "--assignee", "p"],
+    "subagent.instruct": ["task", "prompt", "--task", "t", "--text", "x"],
+    "subagent.request": ["task", "create", "--wg", "w", "--text", "x"],
+    "subagent.stop": ["session", "stop", "--session", "s"],
+    "task.complete": ["task", "close", "--task", "t"],
     "task.mode": ["task", "mode", "on", "--task", "t", "--mode", "auto_merge"],
     "task.set_title": ["task", "edit", "--task", "t", "--title", "x"],
 }
@@ -170,10 +205,6 @@ SESSION_WORK = frozenset(
         "monitor.set_check",
         "review.verdict",
         "security.report",
-        "subagent.instruct",
-        "subagent.request",
-        "subagent.stop",
-        "task.complete",
         "telegram.find",
         "telegram.send",
         "test.run",
