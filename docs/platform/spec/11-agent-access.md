@@ -1541,23 +1541,17 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
 The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
 forbidden`, reason `orchestrator`), and no other task gets it by a change (the same refusal); the task's own snapshot
 decides, not the user's row of `hub.hosted_orchestrator`.
-By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
-manages other sessions (ADR-320 §3); since the owner's decision of 2026-12-10 it may look up code and web pages itself,
-read only (ADR-912): its profile allows only the GitHub reads, `github.checkout`, `browser.open` and `browser.close`,
-without the right `browser.input`; the guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
-its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`,
-`get_task_messages`, `get_notifications`, `request_operation`, `get_operation` and `list_operations`, and by its types
-the browser tools that open and read a page; it offers no file tool that writes, no `AskUserQuestion`, no browser tool
-that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; its agent tool runs only `task
-create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
-agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
-`POST /v1/tasks/{task}/close`, `POST /v1/sessions/{session}/control`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}`
-and, for a picture or file it passes on (ADR-908), `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` and
-`POST /v1/workgroups/{wg}/attachments/{object}/commit`, and the runner's relay the same; the profile
-is sent with every start of the agent, also a resume.
-The harness block "Hosted orchestrator" names the fixed
-instructions.
-This paragraph still describes the limit of ADR-320 section 3, which [ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) replaced; the target is full parity with the user's locally connected agents ([E-91](../KONZEPT.md#e-91)), and every difference left is a gap of [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 4 (G3, G4).
+The orchestrator acts for its user with its user's rights through its agent tool ([ADR-1528](../adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [E-91](../KONZEPT.md#e-91), [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): the hub admits its agent on every route its user's locally connected agents are admitted to.
+The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the account's security and the person's approvals that are gap G1 of ADR-1750 until one requirement holds for both sides.
+Its agent tool runs every command of its user but the commands of that gap and those that act on the computer the tool runs on (`agent_platform.relay.SESSION_REFUSED`, `LOCAL_OPTIONS`), which ADR-1750 section 2 leaves out of scope.
+An option that reads or writes a file takes only a file the MCP call carries (`files`) or returns (`outputs`), never a path, because the tool reads the agent's keys (ADR-1750 gap G2).
+The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).
+Its own sandbox stays limited by its profile: since the owner's decision of 2026-12-10 it may look up code and web pages itself, read only (ADR-912), with the GitHub reads, `github.checkout`, `browser.open` and `browser.close`, without the right `browser.input`.
+The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications`, `request_operation`, `get_operation` and `list_operations`, and by its types the browser tools that open and read a page.
+It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
+The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
+`tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
+The harness block "Hosted orchestrator" names the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
