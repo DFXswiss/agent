@@ -87,6 +87,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the text is the proposal of that target and mailbox sequence number (its `meta.request` is the text's SHA-256) and the device's Ed25519 signature over it verifies with the target's device key in the namespace `dfx-deploy-proposal`;
   - the text parses as section 3 says, is not expired, and the hub's own facts of the pull request still name its number, head, base commit and merge tree;
   - the key is an active approval key of the approving person, who holds a live release grant;
+  - the key's fingerprint is a line of the receiving device's own allowlist for the target, and the target is the one real production target, both read from the trusted configuration of section 10; a registered key that is not allowlisted never counts;
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request.
 - The action shows 0/2, then 1/2, then 2/2; the same person may give both with two distinct keys, and there is no second round for the same request.
@@ -131,6 +132,29 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 - A hub job reads, for an open release pull request of DFXswiss/agent only, GitHub's computed merge of the pull request (its commit, parents and tree) and the head of `main` with the App's read token, and keeps them with the pull request's facts.
 - Every route reads only the hub's own records, so each request and statement stays within 100 ms; a missing or stale fact refuses the action, never waits for GitHub.
+
+### 10. The trusted allowlist before the merge
+
+Registration alone never counts: before the hub merges, both keys must be two distinct keys of the receiving device's own allowlist, and the target must be the one real production target an operator bound by hand.
+A target a workgroup member created through the Agent API never authorizes itself.
+
+- The hub reads a narrowly scoped trusted configuration from root-owned, read-only files on its own host agent-core, in the directory named by the setting `AGENT_HUB_RELEASE_TRUST_DIR` (an absolute path; without it no release counts).
+- The directory is owned by root, is a real directory and is not writable by group or others; it is mounted read-only into the hub.
+- It holds three regular files, no symlinks, owned by root, not writable by group or others, ASCII, at most 65,536 bytes each:
+  - `allowed_signers`: an exact copy of the gate's own allowlist for `agent-core/agent-hub` in OpenSSH format;
+  - `device_sig.pub`: the device's public `ssh-ed25519` signing key, one line;
+  - `target`: the hub's ID of the bound deploy target, one lower-case UUID.
+- A line of `allowed_signers` counts only with the key type `sk-ecdsa-sha2-nistp256@openssh.com`, the platform's RP ID as its application and the option `namespaces` containing `dfx-deploy-prd`.
+- A `cert-authority` line, another key type and a line without that namespace never count; principals are ignored; the fingerprint is the SHA-256 of the key blob.
+- One unparsable line, or no counting line at all, makes the whole configuration untrusted.
+- The job `release.trust` loads the files into memory at the hub's start and every 30 seconds; requests and the executor read only that memory, never the files, and nothing of the hub, the browser or the database writes them.
+- A failed reload removes the trust loaded before and logs its reason: `not_configured`, `missing`, `unsafe`, `unreadable`, `invalid` or `empty`.
+- The route refuses with `409 conflict` and the reason `trust_unavailable` while no trusted configuration is loaded.
+- It refuses `target_untrusted` when the request's target is not the configured one, not live in this workgroup, or its stored device key differs from `device_sig.pub`.
+- It refuses `403 forbidden` with `key_not_allowlisted` when a key verifies but is not allowlisted.
+- Right before its single write the executor checks the same again and ends the request `refused` with `release_untrusted` (trust gone, target rebound or retired, device key changed), `release_unapproved` (fewer than two distinct allowlisted keys still verify, for example after a withdrawal), `release_expired` or `release_stale`.
+- The device keeps its own independent verification at deployment (section 8); the hub's check only keeps it from merging what the device would refuse.
+- The operators' steps are in `docs/platform/runbooks/release-gate-trust.md` of pull request #1830.
 
 ## Settled points
 
