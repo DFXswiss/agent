@@ -1,0 +1,128 @@
+"""U-HUB-tasks (timing, ADR-1191 sections 2 and 4): the reads of a task's rare audit actions stay below 100 ms in every
+execution on one connection, also once PostgreSQL has switched them to a generic plan, on a task with a long history.
+
+Production 2026-12-19 (live commit 0ebd5e0): the newest model switch of `GET /v1/tasks/{task}`
+(`agent_hub.tasks.read.model_switch`, statement 283a68a9c3df) took up to 1,961.9 ms, 89 executions over 100 ms in four
+minutes; the restart check of the pr-watch (`agent_hub.contexts.watch._may_restart`, 6bb084a05aac) up to 989.6 ms. Both
+walked `audit_task` (task, seq) and filtered the action row by row: the model switch named its action as a parameter,
+which a generic plan cannot match to a partial index, and no index held `task.close` by task. A task without the
+action - the common case - read its whole history.
+
+The scene: one task with `HISTORY` audit rows of other actions, a second task of the same size whose only model switch
+and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. The test
+runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with
+`plan_cache_mode = force_generic_plan`; every execution is timed from the call to the last row and must stay below
+`BOUND_MS` - no average, percentile or repetition excuses one. The generic plans must read `audit_task_rare`."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.contexts import watch as hub_watch
+from agent_hub.crypto.ids import uuid7
+from agent_hub.tasks import read as task_read
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.quiet import quiet
+
+pytestmark = [pytest.mark.timing]
+HISTORY = 400_000
+"""Audit rows of other actions per large task (production's longest task histories are of this order)."""
+EXECUTIONS = 16
+"""Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
+BOUND_MS = 100.0
+CLOSE_SQL = "SELECT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = %s AND a.action = 'task.close' AND a.at >= %s)"
+"""The audit part of `watch._RESTART_FACTS` for one task and session start, as the statement correlates it."""
+
+_SEED = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail, prev_hash,
+  hash)
+SELECT s.base + row_number() OVER (), date_trunc('milliseconds', now() - make_interval(secs => %(n)s - k)), 'hub',
+  CASE WHEN %(rare)s AND k = 1 THEN 'session.model_switched' WHEN %(rare)s AND k = 2 THEN 'task.close'
+    ELSE (ARRAY['event.append', 'session.transition', 'task.fields', 'pr.outcome'])[1 + k %% 4] END,
+  'ok', %(org)s::uuid, %(task)s::uuid, 'task', %(task)s,
+  CASE WHEN %(rare)s AND k = 1 THEN jsonb_build_object('from_access', 'a', 'to_access', 'b', 'from_model', 'm1',
+    'to_model', 'm2', 'cause', 'limit', 'until', NULL) ELSE '{}'::jsonb END,
+  md5(%(task)s || 'p' || k || s.base) || md5(%(task)s || 'q' || k || s.base),
+  md5(%(task)s || 'h' || k || s.base) || md5(%(task)s || 'j' || k || s.base)
+FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, %(n)s) k
+"""
+"""`n` audit rows of one task, oldest first; with `rare` its two oldest rows are a model switch and a closing."""
+
+
+def _seed(database: HubDatabase) -> tuple[str, str, str]:
+    """The three tasks of the scene (module docstring): without the actions, with them at the oldest end, empty."""
+    org = str(uuid7())
+    missing, rare, empty = (str(uuid7()) for _ in range(3))
+    with database.admin() as admin:
+        admin.execute(_SEED, {"org": org, "task": missing, "n": HISTORY, "rare": False})
+        admin.execute(_SEED, {"org": org, "task": rare, "n": HISTORY, "rare": True})
+    quiet(database, "hub.audit")
+    return missing, rare, empty
+
+
+def _timed(connection: psycopg.Connection[Any], sql: str, params: tuple[Any, ...]) -> tuple[list[float], list[Any]]:
+    """The time in ms of each of `EXECUTIONS` executions of `sql`, each to its last row, and the rows of the last."""
+    took, rows = [], []
+    for _ in range(EXECUTIONS):
+        started = time.perf_counter()
+        rows = connection.execute(sql, params).fetchall()  # type: ignore[arg-type]
+        took.append((time.perf_counter() - started) * 1000)
+    return took, rows
+
+
+def _generic_plan(connection: psycopg.Connection[Any], sql: str) -> str:
+    """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered."""
+    first, *rest = sql.split("%s")
+    numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
+    explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()  # type: ignore[arg-type]
+    return "\n".join(row[0] for row in explained)
+
+
+def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migrated_db: HubDatabase) -> None:
+    missing, rare, empty = _seed(migrated_db)
+    start = "2000-01-01T00:00:00Z"
+    over: list[tuple[str, str, float]] = []
+    for mode in ("auto", "force_generic_plan"):
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+            connection.execute(f"SET plan_cache_mode = {mode}")  # type: ignore[arg-type]
+            for name, task in (("missing", missing), ("rare", rare), ("empty", empty)):
+                took, rows = _timed(connection, task_read.MODEL_SWITCH_SQL, (task,))
+                assert (len(rows) == 1) == (name == "rare"), (name, rows)
+                over += [(f"model_switch {mode}", name, round(v, 1)) for v in took if v >= BOUND_MS]
+                print(f"\nmodel_switch {mode} {name}:", [round(v, 1) for v in took])
+                took, rows = _timed(connection, CLOSE_SQL, (task, start))
+                assert rows == [(name == "rare",)], (name, rows)
+                over += [(f"task.close {mode}", name, round(v, 1)) for v in took if v >= BOUND_MS]
+                print(f"task.close {mode} {name}:", [round(v, 1) for v in took])
+            if mode == "force_generic_plan":
+                switch_plan = _generic_plan(connection, task_read.MODEL_SWITCH_SQL)
+                restart_plan = _generic_plan(connection, hub_watch._RESTART_FACTS)
+    print(switch_plan, restart_plan, sep="\n")
+    assert "audit_task_rare" in switch_plan, switch_plan
+    assert "audit_task_rare" in restart_plan, restart_plan
+    assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
+
+
+def test_the_model_switch_answers_the_newest_switch_of_its_task(migrated_db: HubDatabase) -> None:
+    """The index returns the newest switch first, the one the task page shows, and none of another task."""
+    task, other = str(uuid7()), str(uuid7())
+    org = str(uuid7())
+    with migrated_db.admin() as admin:
+        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True})
+        admin.execute(_SEED, {"org": org, "task": other, "n": 5, "rare": True})
+        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True})
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        newest = connection.execute(
+            "SELECT at FROM hub.audit WHERE task_id = %s AND action = 'session.model_switched'"
+            " AND seq = (SELECT max(seq) FROM hub.audit WHERE task_id = %s AND action = 'session.model_switched')",
+            (task, task),
+        ).fetchone()
+        switch = task_read.model_switch(connection, task)  # type: ignore[arg-type]
+        assert task_read.model_switch(connection, str(uuid7())) is None  # type: ignore[arg-type]
+    assert switch is not None and newest is not None
+    assert switch["to_model"] == "m2"
+    assert switch["at"] == task_read.rows.as_json(newest[0])
