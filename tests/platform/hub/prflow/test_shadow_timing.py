@@ -5,8 +5,9 @@ The job runs outside every request, but each of its statements runs in a transac
 request may need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `ENDED_OLD` closed pull
 requests outside the window (E-66 keeps them; the candidates' read must not walk them) and `ENDED_NEW` closed within
 it, both numbered below the `OPEN` open ones, and `PER_PULL` recorded intents of `HEADS` heads for each open pull
-request. The plans of the two candidate reads must use the partial indexes `core_pull_open_number` and
-`core_pull_ended`. Measured: both
+request. `quiet` vacuums and analyzes the seeded tables (`SEEDED`) and writes a checkpoint before the first timed call,
+so the plans and the calls see the tables as production keeps them. The plans of the two candidate reads must use the
+partial indexes `core_pull_open_number` and `core_pull_ended`. Measured: both
 candidate statements, the view, what was recorded and the insert of a pass's intents - every call, never an average.
 """
 
@@ -24,7 +25,8 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import store
 from agent_hub.prflow.plan import Intent, intent_key
-from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
 
 BOUND = 0.100
 CALLS = 20
@@ -37,6 +39,8 @@ CLOSED = ENDED_OLD + ENDED_NEW
 """The closed pull requests take the numbers below the open ones, as a repository's history does: a read of the open
 candidates in the order of the unique key would step through all of them first."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent")
+"""The tables `_seed` fills, which `quiet` vacuums and analyzes before the first timed call."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -83,7 +87,6 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " generate_series(1, %s::integer) AS k",
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, HEADS, PER_PULL // HEADS),
     )
-    owner.execute("ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo")
     return repo
 
 
@@ -98,9 +101,10 @@ def _each_call(label: str, call: Callable[[], object]) -> None:
 
 @pytest.mark.timing
 def test_every_statement_of_the_shadow_job_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock
+    migrated_db: HubDatabase, writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)
     now = clock()
     opened, ended = store.candidates(writer, 200, now)
     assert (len(opened), len(ended)) == (200, ENDED_NEW)
