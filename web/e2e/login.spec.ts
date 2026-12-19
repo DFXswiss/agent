@@ -9,6 +9,7 @@ test('signing in again after sign-out unlocks with the passkey alone', async ({ 
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByTestId('login.submit').click();

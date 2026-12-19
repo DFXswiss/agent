@@ -4,16 +4,32 @@ records of the central executor (ADR-538 section 4c, rule E-78), so the controll
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_runner.ci.build import BUILDKIT_IMAGE, IMAGE_PATH, command
+from agent_runner.ci import publish
+from agent_runner.ci.build import (
+    BUILDKIT_IMAGE,
+    EMBED_SCRIPT,
+    GRYPE,
+    IMAGE_PATH,
+    SBOM_ANNOTATION,
+    SCAN_ANNOTATION,
+    SYFT,
+    command,
+    external_command,
+)
 from agent_runner.ci.repos import BUILD_KEYS, REGISTRY_KEY, ConfigError, parse
 
 from .kit import SHA, config_data
+from .oci import facts, image_entries, write_tar
 
 VERSIONS = Path(__file__).resolve().parents[4] / "images" / "versions.json"
 PROVISION = Path(__file__).resolve().parents[4] / "images" / "workvm" / "provision.sh"
@@ -93,3 +109,64 @@ def test_the_directory_of_former_image_archives() -> None:
     for images in ("relative", 5):
         with pytest.raises(ConfigError, match="/images"):
             parse({**config_data(), "images": images})
+
+
+def test_the_external_command_builds_the_recipe_on_the_source_with_pinned_scanners() -> None:
+
+    text = external_command(SHA)
+    assert text.startswith("set -eu\n")
+    assert "cd /workspace" in text
+    assert 'grep -E "^COMMIT=" recipe/build.conf' in text  # read as text, never sourced
+    assert "source recipe/build.conf" not in text
+    assert ". recipe/build.conf" not in text
+    assert (
+        "docker buildx build --platform linux/arm64 --file recipe/Dockerfile"
+        ' --label org.opencontainers.image.source="$REPO" --label org.opencontainers.image.version="$TAG"'
+        ' --label org.opencontainers.image.revision="$COMMIT" --build-arg CARGO_BUILD_JOBS="$(nproc)"'
+        " --provenance=false"
+        f" --output type=oci,dest={IMAGE_PATH} source"
+    ) in text
+    for tool in (SYFT, GRYPE):
+        assert tool.url.startswith(f"https://github.com/anchore/{tool.name}/releases/download/v{tool.version}/")
+        assert f"echo '{tool.sha256}  /var/agent-tools/{tool.name}.tar.gz' | sha256sum -c --quiet -" in text
+    assert "push" not in text
+    assert "--fail-on" not in text
+    for bad in ("A" * 40, f"{SHA};id"):
+        with pytest.raises(ValueError, match="sha"):
+            external_command(bad)
+
+
+def test_the_embed_script_puts_the_sbom_and_the_scan_into_the_archive(tmp_path: Path) -> None:
+
+    image = tmp_path / "image.tar"
+    write_tar(image, image_entries()[0])
+    (tmp_path / "sbom.json").write_text('{"spdxVersion": "SPDX-2.3", "packages": [{"name": "x"}]}')
+    (tmp_path / "scan.json").write_text('{"matches": []}')
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            EMBED_SCRIPT,
+            str(image),
+            str(tmp_path / "sbom.json"),
+            str(tmp_path / "scan.json"),
+            SBOM_ANNOTATION,
+            SCAN_ANNOTATION,
+        ],
+        check=True,
+    )
+    size, sha = facts(image)
+    checked = publish.check_archive(image, size=size, sha256=sha)  # still one manifest, every blob by its digest
+    assert checked.media_type == publish.OCI_MANIFEST
+
+    with tarfile.open(image) as archive:
+        index = json.load(archive.extractfile("index.json"))  # type: ignore[arg-type]
+        names = archive.getnames()
+    sbom = hashlib.sha256((tmp_path / "sbom.json").read_bytes()).hexdigest()
+    assert index["annotations"] == {
+        SBOM_ANNOTATION: f"sha256:{sbom}",
+        SCAN_ANNOTATION: "sha256:" + hashlib.sha256(b'{"matches": []}').hexdigest(),
+    }
+    assert f"blobs/sha256/{sbom}" in names
+    assert names.count("index.json") == 1

@@ -35,9 +35,8 @@ async function person(page: Page, origin: string, name: string): Promise<Person>
 }
 
 /**
- * In the icon rail (900 px, between `md` and `lg`, 06-web.md section 12.1) the unread badge sits on the top-right
- * corner of Community's icon and covers nothing else of it; the link's name stays "Community" and the count is its
- * description. The width is restored afterwards.
+ * In the icon rail (900 px, between `md` and `lg`, 06-web.md section 12.1) the design leaves the quiet count out of
+ * the icon; the link's name stays "Community" and the count is its description. The width is restored afterwards.
  */
 async function badgeOnTheRailIcon(page: Page): Promise<void> {
   const size = page.viewportSize()!;
@@ -45,16 +44,7 @@ async function badgeOnTheRailIcon(page: Page): Promise<void> {
   const link = page.getByTestId('shell.nav.community');
   await expect(link).toHaveAccessibleName('Community');
   await expect(link).toHaveAccessibleDescription(/^[1-9]\d* new$/);
-  const icon = (await link.getByTestId('shell.icon.community').boundingBox())!;
-  const badge = (await page.getByTestId('shell.nav.community.badge').boundingBox())!;
-  // it overlaps the icon …
-  expect(badge.x).toBeLessThan(icon.x + icon.width);
-  expect(badge.y + badge.height).toBeGreaterThan(icon.y);
-  // … only in its top-right quarter: right of the icon's centre, above its centre, and it stays inside the rail
-  expect(badge.x).toBeGreaterThanOrEqual(icon.x + icon.width / 2);
-  expect(badge.y + badge.height).toBeLessThanOrEqual(icon.y + icon.height / 2 + 1);
-  const rail = (await page.getByTestId('shell.nav').boundingBox())!;
-  expect(badge.x + badge.width).toBeLessThanOrEqual(rail.x + rail.width);
+  await expect(page.getByTestId('shell.nav.community.badge')).toBeHidden();
   await page.setViewportSize(size);
 }
 
@@ -96,12 +86,13 @@ test('users of different orgs chat live, with the notice before the first post a
   await expect(ada.page.getByTestId('community.name.as')).toContainText(ada.name);
   await write(bob.page, `Hi Ada ${id}`, bob.name);
   await expect(messageWith(ada.page, `Hi Ada ${id}`).getByTestId('community.message.name')).toHaveText(bob.name);
-  // Bob elsewhere: a new message shows the badge (phones: in "More" and as a dot), opening the community clears it
+  // Bob elsewhere: a new message shows the count (phones: in "More", and More says so to a screen reader), opening the
+  // community clears it
   await navigateInApp(bob.page, `/o/${bob.org}`);
   await write(ada.page, `Unread ${id}`);
   const phone = await bob.page.getByTestId('shell.bottom.more').isVisible();
   if (phone) {
-    await expect(bob.page.getByTestId('shell.bottom.more.dot')).toBeVisible();
+    await expect(bob.page.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'yes');
     await bob.page.getByTestId('shell.bottom.more').click();
     await expect(bob.page.getByTestId('shell.more.community.badge')).toHaveText(/^([1-9]\d?|99\+)$/);
     await bob.page.getByTestId('shell.more.close').click();
@@ -111,7 +102,8 @@ test('users of different orgs chat live, with the notice before the first post a
   }
   await openCommunity(bob.page);
   await expect(messageWith(bob.page, `Unread ${id}`)).toBeVisible();
-  await expect(bob.page.getByTestId(phone ? 'shell.bottom.more.dot' : 'shell.nav.community.badge')).toHaveCount(0);
+  if (phone) await expect(bob.page.getByTestId('shell.bottom.more')).toHaveAttribute('data-unread', 'no');
+  else await expect(bob.page.getByTestId('shell.nav.community.badge')).toHaveCount(0);
 });
 
 test('an own deletion reaches the open client; the history is there after signing in again', async ({

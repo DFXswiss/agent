@@ -241,7 +241,7 @@ def test_the_usage_plan() -> None:
     assert usage(window(24, 300), h(24), None) == Plan(None, ((h(0), h(24)),), None)
     # the pass before the window: all raw
     assert usage(window(1, 300, start=h(3)), h(1), NEVER) == Plan(None, (), (h(3), h(4)))
-    # a raw part longer than `RAW_SPAN`: only the newest hour raw, the rest after the pass pending (M32)
+    # a raw part longer than `RAW_SPAN`: only the newest hour raw, the rest after the pass pending (V34)
     assert usage(window(5, 300, rollup_=False), None, None) == Plan(None, (), (h(4), h(5)), pending=(h(0), h(4)))
     assert usage(window(5, 300, rollup_=False), h(1), NEVER) == Plan(
         None, ((h(0), h(1)),), (h(4), h(5)), pending=(h(1), h(4))

@@ -42,8 +42,7 @@ export function MailboxesSection() {
     <p data-testid="mailboxes.empty">{t('mailbox.empty')}</p>
   );
   return (
-    <section className="flex flex-col gap-2" data-testid="mailboxes.section">
-      <p className="text-sm text-gray-600">{t('mailbox.intro')}</p>
+    <section className="flex flex-col gap-4" data-testid="mailboxes.section">
       {adding ? (
         <>
           <MailboxForm

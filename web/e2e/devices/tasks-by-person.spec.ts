@@ -9,6 +9,7 @@ import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
+import { openSituations } from '../helpers/home.ts';
 import { openPage } from '../helpers/nav.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -62,17 +63,16 @@ test('one click from Home groups the open tasks by responsible person with the h
   await adaUser.request('PUT', `/v1/tasks/${done}/fields`, { status: 'completed' });
   await working(running);
 
-  // one click from Home: grouped by person, only the open tasks
+  // from Home through the situations (their sub-page, "Situations"): grouped by person, only the open tasks
   await openPage(page, 'home');
+  await openSituations(page);
   await page.getByTestId('home.dashboard.people').click();
   // the link names the full list of the tasks (the landing page of "Tasks" shows no grouping, ADR-796)
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/tasks/all\\?group=person$`));
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
-  await expect(page.getByTestId('tasks.group.by')).toHaveValue('person');
-  // "Only open tasks" is set: named as a chip of the filter bar above the list, its control stands behind "More
-  // filters"
-  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="open"]')).toBeVisible();
+  // the grouping and "Only open tasks", set, stand in "More filters and counts" (the DFX Work design has no chips)
   await openMoreFilters(page);
+  await expect(page.getByTestId('tasks.group.by')).toHaveValue('person');
   await expect(page.getByTestId('tasks.filter.open')).toBeChecked();
   await closeMoreFilters(page);
   // the hub's figures: every open task of Ada (the captured ones and the agent task), Bob's one; the agent works now
@@ -99,10 +99,10 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   // a filter of the browser narrows the rows, never the hub's figures, and the page says so; a person without a
   // passing row is no group then
-  await page.getByTestId('calm.filter.search').fill('Captured idea 1');
+  await page.getByTestId('tasks.filter.search').fill('Captured idea 1');
   await expect(bobs).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
-  await page.getByTestId('calm.filter.search').fill('');
+  await page.getByTestId('tasks.filter.search').fill('');
   await expect(bobs).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toHaveCount(0);
   // no task here lacks a known opener: no alert (the hub refuses a task.meta of an author it does not know)
@@ -111,7 +111,6 @@ test('one click from Home groups the open tasks by responsible person with the h
   await openMoreFilters(page);
   await page.getByTestId('tasks.filter.open').uncheck();
   await closeMoreFilters(page);
-  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="open"]')).toHaveCount(0);
   const adaSection = page.locator(`[data-testid="tasks.group.section"][data-group="${adaUser.userId}"]`);
   await expect(adaSection.getByTestId('tasks.row.title').filter({ hasText: 'Already done' })).toHaveCount(1, {
     timeout: 20_000,

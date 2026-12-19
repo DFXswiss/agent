@@ -64,19 +64,37 @@ export async function openChat(page: Page): Promise<void> {
   await expect(page.getByTestId('chat')).toBeVisible();
 }
 
+/** "More filters and counts" of the Tasks page (the DFX Work design): one card below the filter card that opens its
+ *  controls in place (`MoreFilters` of `ui/screens/tasks/TasksFilterCard.tsx`). */
+const TASKS_MORE = 'tasks.filters.more';
+
 /**
- * Opens "More filters" of the filter bar of a task list (ADR-796 C5), unless it is open: the sheet with every filter
- * the bar does not show – filters of the bar and the ones with their own controls.
+ * Opens "More filters" of a task list unless it is open: on the Tasks page the card "More filters and counts", in
+ * place; on another list the sheet of its filter bar (ADR-796 C5) with every filter the bar does not show – filters of
+ * the bar and the ones with their own controls.
  */
 export async function openMoreFilters(page: Page): Promise<void> {
+  const card = page.getByTestId(TASKS_MORE);
+  if (await card.isVisible()) {
+    if ((await card.getAttribute('data-open')) !== 'true') await page.getByTestId(`${TASKS_MORE}.toggle`).click();
+    await expect(page.getByTestId(`${TASKS_MORE}.panel`)).toBeVisible();
+    return;
+  }
   const sheet = page.getByTestId('calm.filter.sheet');
   if (await sheet.isVisible()) return;
   await page.getByTestId('calm.filter.more').click();
   await expect(sheet).toBeVisible();
 }
 
-/** Closes "More filters" with "Done": the sheet is modal, so the list behind it is used once it is closed. */
+/** Closes "More filters": the card of the Tasks page with its control, the sheet of a filter bar with "Done" (the
+ *  sheet is modal, so the list behind it is used once it is closed). */
 export async function closeMoreFilters(page: Page): Promise<void> {
+  const card = page.getByTestId(TASKS_MORE);
+  if (await card.isVisible()) {
+    if ((await card.getAttribute('data-open')) === 'true') await page.getByTestId(`${TASKS_MORE}.toggle`).click();
+    await expect(page.getByTestId(`${TASKS_MORE}.panel`)).toBeHidden();
+    return;
+  }
   await page.getByTestId('calm.filter.done').click();
   await expect(page.getByTestId('calm.filter.sheet')).toHaveCount(0);
 }

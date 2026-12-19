@@ -1,5 +1,5 @@
 // U-WEB-ui-start-device-capacity (ADR-1291): while the hub has `start_device_capacity` on (and the device capacity
-// charts), the start page of net free shows under "Subscriptions: net free" the subscriptions' chart and below it
+// charts), the start page of net free shows under "Model availability" the subscriptions' chart and below it
 // "Devices: net free" with the link to the monitoring page, the devices' "Net free over time" (the component, route and
 // range switch of the monitoring page) and the two hourly charts of the used device capacity, open; the monitoring page
 // shows the hourly charts too, closed until asked for. Off, nothing of it; for an organization the user is no member of
@@ -78,15 +78,15 @@ describe('the device capacity on the start page', () => {
       people: [{ ...RUNNER_HOURS.people[0], user_id: t.me.id }, RUNNER_HOURS.people[1]],
     }));
     const { router } = open(t, 'de');
-    const subscriptions = await screen.findByTestId('home.netfree.heading');
-    expect(subscriptions).toHaveTextContent('Abos: netto frei');
+    const subscriptions = await screen.findByTestId('home.availability');
+    expect(subscriptions).toHaveAccessibleName('Modellverfügbarkeit');
     const devices = await screen.findByTestId('home.devices');
     expect(within(devices).getByTestId('home.devices.heading')).toHaveTextContent('Geräte: netto frei');
     expect(devices).toHaveAccessibleName('Geräte: netto frei');
-    // below the subscriptions, above the overview of the tasks
+    // below the subscriptions and the link to the situations, the last part of the page
     expect(subscriptions.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const tasks = screen.getByTestId('home.netfree.tasks');
-    expect(devices.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const situations = screen.getByTestId('home.situations');
+    expect(situations.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the chart of the monitoring page, open, with its range switch; then the two hourly charts, open
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
@@ -192,7 +192,7 @@ describe('the device capacity on the start page', () => {
     ]) {
       const t = await world(features);
       const { router } = open(t);
-      await screen.findByTestId('home.netfree.tasks');
+      await screen.findByTestId('home.situations');
       expect(screen.queryByTestId('home.netfree.heading')).toBeNull();
       expect(screen.queryByTestId('home.devices')).toBeNull();
       expect(t.client.of(HOURS)).toHaveLength(0);
@@ -207,8 +207,8 @@ describe('the device capacity on the start page', () => {
     const t = await world(ALL_ON);
     setLog(t.store, t.org, null as never);
     open(t);
-    await screen.findByTestId('home.netfree.tasks');
-    expect(screen.getByTestId('home.netfree.heading')).toBeInTheDocument();
+    await screen.findByTestId('home.situations');
+    expect(screen.getByTestId('home.availability')).toBeInTheDocument();
     expect(screen.queryByTestId('home.devices')).toBeNull();
     expect(t.client.of(HOURS)).toHaveLength(0);
     expect(t.client.of(CAPACITY_READ)).toHaveLength(0);

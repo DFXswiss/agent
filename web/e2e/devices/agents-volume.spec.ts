@@ -1,6 +1,6 @@
-// KOR-52 (ADR-095 section 5, E-02, E-19): the situation view by person stays small and usable with thousands of main
-// agents of one person and hundreds of people. The start page shows the first ten people; on their sub-page
-// (`/o/:org/people`) the person rows come from the hub 50 at a time, on request, and at most 50 are in the DOM (the
+// KOR-52 (ADR-095 section 5, E-02, E-19): the view by person stays small and usable with thousands of main agents of
+// one person and hundreds of people. On the page of every person (`/o/:org/people`, which "By person" of the
+// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time, on request, and at most 50 are in the DOM (the
 // shared windowed list); a person's agents too, paged while scrolling ("Show later" / "Load more"). The user's
 // own 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
 // each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`).
@@ -18,8 +18,6 @@ const AGENTS = 2000;
 const PEOPLE = 300;
 /** Rows of a list in the DOM at most (`WINDOW` of `core/attention/view.ts`). */
 const WINDOW = 50;
-/** People on the start page at most (`OVERVIEW_LIMIT`, ADR-796 C3). */
-const LANDING = 10;
 /** DOM element bound of the whole page: one window of people and one of agents (~25 elements each) and the shell. */
 const MAX_NODES = 4000;
 /** Main-thread time in long tasks within a 2 s quiet window once everything is shown. */
@@ -100,22 +98,14 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   console.log(`KOR-52 ${label}: ${AGENTS} agents and ${PEOPLE} people in ${Date.now() - created} ms`);
 
   const opened = Date.now();
+  // the address of the view by person of before leads to the page of every person (Home shows no person since the
+  // situations moved to their sub-page): the shared windowed list, paged by the hub on request
   await visit(page, `/o/${user.org}?by=person`);
-  // the start page shows the first ten people of the hub's first page (calm pages, ADR-796) and the way to all of
-  // them; the hub has more people than it delivered, so the link names no number
-  const landing = page.getByTestId('agents.people');
-  await expect(landing.getByTestId('agents.person')).toHaveCount(LANDING, { timeout: 60_000 });
-  console.log(`KOR-52 ${label}: first page of people after ${Date.now() - opened} ms`);
-  expect(await number(landing, 'total')).toBe(WINDOW);
-  await expect(landing.getByTestId('agents.person').first()).toHaveAttribute('data-owner', api.userId);
-  await expect(landing.getByTestId('agents.people.overview.show-all')).toHaveCount(0);
-  await landing.getByTestId('agents.people.overview.remainder').click();
   await expect(page).toHaveURL(/\/people$/);
-
-  // the sub-page of every person: the shared windowed list, paged by the hub on request
   const people = page.getByTestId('home.people.rows');
   const personRows = people.getByTestId('agents.person');
-  await expect(personRows.first()).toBeVisible();
+  await expect(personRows.first()).toBeVisible({ timeout: 60_000 });
+  console.log(`KOR-52 ${label}: first page of people after ${Date.now() - opened} ms`);
   expect(await number(people, 'total')).toBe(WINDOW);
 
   // the user's own row is first, with all agents counted; opened, it pages the agents from the hub

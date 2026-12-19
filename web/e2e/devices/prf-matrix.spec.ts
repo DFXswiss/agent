@@ -40,6 +40,7 @@ const AUTHENTICATORS: readonly { name: string; options: Partial<AuthenticatorOpt
 
 async function signOut(page: Page): Promise<void> {
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
 }
@@ -131,6 +132,7 @@ for (const profile of PROFILES) {
         expect(await first.credentials()).toHaveLength(1);
         // the passkey list records that the credential delivered PRF output at registration
         await page.getByTestId('shell.settings').click();
+        await page.getByTestId('shell.account.profile').click();
         await expect(page.getByTestId('passkeys.item')).toHaveAttribute('data-prf', 'true');
         // without PRF: the existing account signs in from an authenticator without PRF
         if (!prf) first = await withoutPrf(page, first);

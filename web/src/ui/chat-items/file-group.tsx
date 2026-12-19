@@ -62,7 +62,7 @@ function FileGroup({ item }: ChatItemProps) {
             size={FILES_PAGE}
             page={FILES_PAGE}
             maxRows={FILES_MAX}
-            className="flex flex-col gap-2 border-l-2 border-gray-200 pl-3"
+            className="flex flex-col gap-2 border-l-2 border-gray-200 pl-4"
             testId="chat.files.list"
             testIds={{ older: 'chat.files.more', newer: 'chat.files.previous', newest: 'chat.files.first' }}
             labels={{

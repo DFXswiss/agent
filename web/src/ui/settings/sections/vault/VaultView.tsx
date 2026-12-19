@@ -32,14 +32,15 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { BUTTON } from '../credentials/DevicePicker';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 import { useReason } from '../github/reason';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
 
-/** The items the landing page shows (ADR-796 C2/C3: the section shares its page with three others, and an item is a
- *  card with its actions); every item is on the sub-page. */
-export const LANDING = 3;
+/** The items the landing page shows: the first rows of the design's vault table (ADR-796 C2/C3, the calm overview's
+ *  ten); every item is on the sub-page. */
+export const LANDING = 10;
 /** The sub-page of the full list (ADR-642: below its landing page `/settings/connections`). */
 export const ALL_PATH = '/settings/connections/vault';
 /** The address key of the collection on the sub-page. */
@@ -183,90 +184,124 @@ export function VaultSection() {
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows, counts } = useVault(current);
-  const [adding, setAdding] = useState(false);
+  // a new round of the inline form after a save or "Cancel": its fields start empty again
+  const [formRound, setFormRound] = useState(0);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
-  // the hub's figures of the collection (`counts` of the list answer): the client counts nothing
-  const figures =
-    counts === null
-      ? []
-      : [
-          { id: 'items', label: t('vault-view.figure.items'), value: formatNumber(counts.items, locale) },
-          { id: 'revoked', label: t('vault-view.figure.revoked'), value: formatNumber(counts.revoked, locale) },
-        ];
   return (
+    // the design's vault page: the card "Add an item" with the form inline (writers of the collection), then the card
+    // "Agent vault" with the collection to show in its head and its items
     <div
-      className="flex flex-col gap-2"
+      className="flex min-w-0 flex-col gap-6"
       data-testid="vault.section"
       data-collection={current.scope}
       data-state={state.kind}
     >
-      <p className="text-sm text-gray-600">{t('vault-view.intro')}</p>
-      {/* the name of the choice beside it, which wraps above it where the width ends: the select keeps its content
-          width (basis auto, at most the row) and only then grows, so it never shrinks below the chosen collection */}
-      <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span>{t('vault-view.collection')}</span>
-        <select
-          className="min-h-11 min-w-0 max-w-full grow rounded border border-gray-400 px-2"
-          value={key}
-          onChange={(event) => {
-            setChosen(event.target.value);
-            setAdding(false);
-          }}
-          data-testid="vault.collection"
-        >
-          <option value={collectionKey(found[0]!)}>{t('vault-view.collection.personal')}</option>
-          {byOrg.map((org) => (
-            <OrgOptions key={org} org={org} items={found.filter((item) => item.org === org)} />
-          ))}
-        </select>
-      </label>
-      <p className="text-sm text-gray-600" data-testid="vault.collection.about">
-        {t(
-          current.scope === 'cred'
-            ? 'vault-view.about.personal'
-            : current.writable
-              ? 'vault-view.about.shared'
-              : 'vault-view.about.read-only',
-        )}
-      </p>
-      {current.writable &&
-        (adding ? (
-          <VaultForm
-            collection={current}
-            item={null}
-            onSaved={() => {
-              setAdding(false);
-              reload();
-            }}
-            onClose={() => setAdding(false)}
-          />
-        ) : (
-          <button type="button" className={PRIMARY} onClick={() => setAdding(true)} data-testid="vault.add">
-            {t('vault-view.add')}
-          </button>
-        ))}
-      <LoadState state={state} reload={reload} />
-      {state.kind === 'ready' && rows.length === 0 && <p data-testid="vault.empty">{t('vault-view.empty')}</p>}
-      {counts !== null && rows.length > 0 && (
-        <Overview
-          figures={figures}
-          total={counts.items}
-          limit={LANDING}
-          allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
-          testId="vault.overview"
-        >
-          <OverviewList
-            items={rows}
-            getKey={rowKey}
-            Row={ItemRow}
-            label={t('vault-view.list')}
-            limit={LANDING}
-            testId="vault.items"
-          />
-        </Overview>
+      {current.writable && (
+        <section className={CARD} aria-labelledby="vault-add" data-testid="vault.add.card">
+          <div className={CARD_HEAD}>
+            <h2 id="vault-add" className={CARD_TITLE} data-testid="vault.add">
+              {t('vault-view.add')}
+            </h2>
+          </div>
+          <div className={CARD_BODY}>
+            <VaultForm
+              key={`${key} ${formRound}`}
+              collection={current}
+              item={null}
+              onSaved={() => {
+                setFormRound((round) => round + 1);
+                reload();
+              }}
+              onClose={() => setFormRound((round) => round + 1)}
+            />
+          </div>
+        </section>
       )}
+      <section className={CARD} aria-labelledby="vault-items" data-testid="vault.items.card">
+        <div className={CARD_HEAD}>
+          <h2 id="vault-items" className={CARD_TITLE}>
+            {t('vault.title')}
+          </h2>
+          {/* the hub's figures of the collection (`counts` of the list answer): the client counts nothing */}
+          {counts !== null && (
+            <span className={COUNT} data-testid="vault.count">
+              {formatNumber(counts.items, locale)}
+            </span>
+          )}
+          {counts !== null && counts.revoked > 0 && (
+            <span className={COUNT} data-testid="vault.revoked-count">
+              {t('vault-view.revoked-count', { count: formatNumber(counts.revoked, locale) })}
+            </span>
+          )}
+          <div className={TOOLS}>
+            {/* the select keeps its content width (basis auto, at most the row) and only then grows, so it never shrinks
+                below the chosen collection: where the width ends it wraps below its name (#1727) */}
+            <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-xs text-gray-500">{t('vault-view.collection')}</span>
+              <select
+                className="min-h-11 min-w-0 max-w-full grow rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
+                value={key}
+                onChange={(event) => setChosen(event.target.value)}
+                data-testid="vault.collection"
+              >
+                <option value={collectionKey(found[0]!)}>{t('vault-view.collection.personal')}</option>
+                {byOrg.map((org) => (
+                  <OrgOptions key={org} org={org} items={found.filter((item) => item.org === org)} />
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className={CARD_BODY}>
+          <p className="text-xs text-gray-500" data-testid="vault.collection.about">
+            {t(
+              current.scope === 'cred'
+                ? 'vault-view.about.personal'
+                : current.writable
+                  ? 'vault-view.about.shared'
+                  : 'vault-view.about.read-only',
+            )}
+          </p>
+          <LoadState state={state} reload={reload} />
+          {state.kind === 'ready' && rows.length === 0 && (
+            <p className="text-sm text-gray-600" data-testid="vault.empty">
+              {t('vault-view.empty')}
+            </p>
+          )}
+          {counts !== null && rows.length > 0 && (
+            <Overview
+              total={counts.items}
+              limit={LANDING}
+              allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
+              testId="vault.overview"
+            >
+              {/* the design's card table: the head of its columns from `md`, the rows across the card's width */}
+              <div className="-mx-4 min-w-0 border-t border-gray-200" data-testid="vault.table">
+                <div
+                  className="hidden min-w-0 gap-x-4 border-b border-gray-200 px-4 py-2 text-xs text-gray-500 md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,2fr)_auto]"
+                  aria-hidden="true"
+                >
+                  <span>{t('vault-view.col.item')}</span>
+                  <span>{t('vault-view.col.kind')}</span>
+                  <span>{t('vault-view.col.purpose')}</span>
+                  <span className="w-8" />
+                </div>
+                <OverviewList
+                  items={rows}
+                  getKey={rowKey}
+                  Row={ItemRow}
+                  label={t('vault-view.list')}
+                  limit={LANDING}
+                  framed={false}
+                  testId="vault.items"
+                />
+              </div>
+            </Overview>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -286,7 +321,7 @@ export function VaultAllPage() {
   return (
     <FullListPage<Row>
       title={t('vault-view.all.title')}
-      back={{ to: '/settings/connections', label: t('vault-view.all.back') }}
+      back={{ to: ALL_PATH, label: t('vault-view.all.back') }}
       intro={
         <p className="text-sm text-gray-700" data-testid="vault.all.collection">
           {t('vault-view.all.collection')} <CollectionName collection={current} />

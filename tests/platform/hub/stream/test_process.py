@@ -14,6 +14,7 @@ import uuid
 
 import httpx
 
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, HubHarness, KeyRing, hub_environ
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.stream.support import SystemClock, free_port, open_stream
@@ -66,6 +67,7 @@ def test_hub_process_streams_events_and_stops_cleanly_on_sigterm(
         if process.poll() is None:
             process.kill()
             process.communicate()
+    statement_budget.fail_on_slow_statements(stderr)  # every slow statement of the hub process fails the test
     assert process.returncode == 0
     assert "Application shutdown complete" in stderr
     assert migrated_db.writer_password not in stderr

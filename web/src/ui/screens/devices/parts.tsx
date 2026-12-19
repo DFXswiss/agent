@@ -4,6 +4,7 @@ import { useId } from 'react';
 import { EXPIRY_HOURS } from '../../../core/org/invites';
 import { useI18n } from '../../i18n';
 import { expiryLabel } from '../members/InviteSection';
+import { FORM_FIELD, FORM_LABEL } from '../../calm/Card';
 import '../../../core/i18n/lazy/names';
 
 /** A device's label, else the hardware name its runner proposed (`name-hint.ts`), else "Device without a name"
@@ -31,11 +32,12 @@ export function ExpirySelect(props: {
   const { t } = useI18n();
   const id = useId();
   return (
-    <label htmlFor={id} className="flex flex-col gap-1">
-      <span className="font-medium">{props.label}</span>
+    // the design's field: its label above, the select the form's full width (at most 560 px)
+    <label htmlFor={id} className={`${FORM_LABEL} w-full max-w-[560px]`}>
+      <span>{props.label}</span>
       <select
         id={id}
-        className="min-h-11 rounded border border-gray-300 px-2"
+        className={FORM_FIELD}
         value={props.value}
         disabled={props.disabled === true}
         onChange={(event) => props.onChange(Number(event.target.value))}

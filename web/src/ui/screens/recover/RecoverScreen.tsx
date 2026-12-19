@@ -81,7 +81,7 @@ function NewCodeState(props: {
   }
   if (step.failed === null) return <p data-testid="recover.saving">{t('recover.saving')}</p>;
   return (
-    <section role="alert" className="flex flex-col gap-3" data-testid="recover.save-failed" data-code={step.failed}>
+    <section role="alert" className="flex flex-col gap-4" data-testid="recover.save-failed" data-code={step.failed}>
       <p>{t('recover.save-failed', { reason: error(step.failed).title })}</p>
       <button type="button" className={PRIMARY} onClick={props.onRetry} data-testid="recover.save-retry">
         {t('recover.save-retry')}
@@ -195,14 +195,14 @@ export function RecoverScreen() {
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="recover.page" data-step={step.step}>
-      <h1 className="text-2xl font-semibold">{t('recover.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('recover.title')}</h1>
       {step.step === 'code' && (
-        <form className="flex flex-col gap-3" onSubmit={(event) => void begin(event)}>
+        <form className="flex flex-col gap-4" onSubmit={(event) => void begin(event)}>
           <p>{t('recover.explain')}</p>
           <label htmlFor="recover-code">{t('recover.code.label')}</label>
           <input
             id="recover-code"
-            className="min-h-11 rounded border border-gray-400 px-3 font-mono uppercase"
+            className="min-h-11 rounded border border-gray-400 px-4 font-mono uppercase"
             autoComplete="off"
             spellCheck={false}
             value={code}
@@ -220,7 +220,7 @@ export function RecoverScreen() {
         </form>
       )}
       {step.step === 'passkey' && (
-        <section className="flex flex-col gap-3" data-testid="recover.passkey-step">
+        <section className="flex flex-col gap-4" data-testid="recover.passkey-step">
           <h2 className="text-xl font-semibold">{t('recover.passkey.title')}</h2>
           <p>{t('recover.passkey.explain')}</p>
           <button
@@ -236,7 +236,7 @@ export function RecoverScreen() {
         </section>
       )}
       {step.step === 'unlock' && (
-        <section className="flex flex-col gap-3" data-testid="recover.unlock-step">
+        <section className="flex flex-col gap-4" data-testid="recover.unlock-step">
           <h2 className="text-xl font-semibold">{t('recover.unlock.title')}</h2>
           <p>{t('recover.unlock.explain')}</p>
           <button

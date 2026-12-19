@@ -57,6 +57,9 @@ from agent_runner.sync.runtime import runtime
 from agent_runner.workvm.service import workvms_for
 
 FEATURE = "ci.central_build"
+EXTERNAL = "external"
+"""The `kind` of an order of an external image rule: the device runs that rule's fixed command
+(`build.external_command`; the hub decides it, rule E-76); every other order runs the root `Dockerfile`'s."""
 ERROR = "error"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
 OVERSIZED = "oversized"
@@ -123,6 +126,7 @@ async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
             max_bytes=int(order["max_bytes"]),
             head=head,
             image=head.parent / f"{order['build_id']}.image",
+            external=order.get("kind") == EXTERNAL,
         )
     except asyncio.CancelledError as cancelled:  # the VM is deleted (`Area.build_head`); `carry` writes its row
         raise Withdrawn(next((check.workvm_id for check in area.checks.values()), None)) from cancelled

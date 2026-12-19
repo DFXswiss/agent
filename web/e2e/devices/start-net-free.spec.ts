@@ -1,9 +1,8 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189) against the real hub with a measured subscription, on
 // the desktop and both phones: with the switch `start_net_free` on (set by the spec, `startNetFree` of the fixtures)
-// the start page shows the figure "Net free (DFX Workspace)" with exactly the text "My subscriptions" shows from the
-// same hub, beside the range (by keyboard as well) and the preview in one row, and the course "Net free over time"
-// with its data table, whose control a keyboard reaches (out of sight until it has the focus), without the milestones
-// "When free again" and without an accessibility finding; "My subscriptions" shows the same figure.
+// the card "Model availability" of the start page shows the net free share of DFX Workspace that "My subscriptions"
+// shows from the same hub, the usable subscriptions and the trend of the last 24 hours, links "My subscriptions", and
+// the page has no accessibility finding.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { axeViolations } from '../helpers/layout-checks.ts';
@@ -12,7 +11,7 @@ import { PageUser } from '../helpers/user.ts';
 
 test.use({ startNetFree: true });
 
-test('the start page shows net free of DFX Workspace and its course as "My subscriptions" does', async ({
+test('the start page shows net free of DFX Workspace and its trend as "My subscriptions" does', async ({
   page,
   baseURL,
 }) => {
@@ -45,34 +44,18 @@ test('the start page shows net free of DFX Workspace and its course as "My subsc
   ]);
   await page.goto(`/o/${user.org}`);
   await page.getByTestId('login.submit').click();
-  const free = page.getByTestId('home.netfree.overview.figure.free');
-  await expect(free).toContainText('Net free (DFX Workspace)');
-  await expect(free).toContainText('29.5%');
-  const chart = page.getByTestId('home.netfree.chart');
-  // the figure in the one row of the range and the preview
-  await expect(chart.getByTestId('home.netfree.chart.head')).toContainText('Net free (DFX Workspace)');
-  await expect(chart.getByTestId('monitoring.chart')).toContainText('Net free over time');
-  await expect(chart.getByTestId('subscriptions.preview.switch')).toBeChecked();
-  // the milestones "When free again" stay on "My subscriptions"
+  const card = page.getByTestId('home.availability');
+  const free = card.getByTestId('home.availability.free');
+  await expect(free).toHaveText('29.5% free');
+  await expect(card.getByTestId('home.availability.usable')).toHaveText(/^1 of 1 /);
+  // the trend of the last 24 hours (and the hub's preview beside it)
+  await expect(card.getByTestId('home.availability.trend')).toBeVisible();
+  // the full course with its ranges, preview and milestones stays on "My subscriptions"
+  await expect(page.getByTestId('subscriptions.history')).toHaveCount(0);
   await expect(page.getByTestId('subscriptions.preview.milestones')).toHaveCount(0);
-  // the range by keyboard: the radio of 24 hours, then the next one
-  const history = chart.getByTestId('subscriptions.history');
-  await expect(history).toHaveAttribute('data-range', '24h');
-  await chart.getByTestId('subscriptions.history.range.24h').focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(history).toHaveAttribute('data-range', '7d');
-  await expect(chart.getByTestId('subscriptions.history.range.7d')).toBeFocused();
-  // the data table with the exact values, opened by the keyboard: its control is out of sight until it has the focus
-  await expect(chart.getByTestId('monitoring.chart')).toBeVisible();
-  const toggle = chart.getByTestId('monitoring.chart.table-toggle');
-  await expect(toggle).toHaveClass(/\bsr-only\b/);
-  await toggle.focus();
-  await page.keyboard.press('Enter');
-  await expect(chart.getByTestId('monitoring.chart.table.row').first()).toBeVisible();
   expect(await axeViolations(page)).toEqual([]);
-  // the same text on "My subscriptions", its one place
-  const shown = await free.textContent();
-  await page.goto('/subscriptions');
-  await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.overview.figure.free')).toHaveText(shown!);
+  // the same share on "My subscriptions", its one place, which the card links
+  await card.getByTestId('home.availability.subscriptions').click();
+  await expect(page).toHaveURL(/\/subscriptions$/);
+  await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('29.5%');
 });

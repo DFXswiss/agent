@@ -90,10 +90,9 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await expect(page.getByTestId('costs.real.value')).toHaveText(usd(totals.real_micro_usd!));
   await expect(page.getByTestId('costs.computed.label')).toHaveText('Computed costs (equivalent at market prices)');
   await expect(page.getByTestId('costs.computed.value')).toHaveText(usd(totals.computed_micro_usd!));
-  // the compact overview: the split by type and the course closed until asked for (C6)
+  // the compact overview: the split by type closed until asked for (C6), the course open in its card
   await expect(page.getByTestId('costs.types-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('costs.course-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByTestId('costs.course')).toHaveCount(0);
+  await expect(page.getByTestId('costs.course')).toBeVisible();
   const person = page.getByTestId('costs.people.list').getByTestId('costs.person.link');
   await expect(person).toHaveText(['Ada Lovelace']);
   // the hub's order: the most expensive task first
@@ -114,10 +113,11 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await expect(types.first()).toBeVisible();
   const shown = await types.evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.type));
   expect(shown).toEqual(expect.arrayContaining(['tokens', 'vcpu', 'memory']));
-  await page.getByTestId('costs.course-detail.toggle').click();
   await expect(page.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
-  await expect(page).toHaveURL(/\/costs\?period=7d&types=1&course=1$/);
-  await expect(page.getByTestId('monitoring.chart')).toHaveCount(2);
+  await expect(page).toHaveURL(/\/costs\?period=7d&types=1$/);
+  // one line chart of the hub's series per type, Hour or Day in the card's tools
+  await expect(page.getByTestId('costs.course.chart')).toHaveCount(1);
+  await expect(page.getByTestId('costs.course-card').getByTestId('costs.bucket')).toBeVisible();
   await shoot(page, 'costs-overview-7d-desktop-opened');
   // the models of the period: one model, so no "Show all"; its full list keeps the period
   await page.getByTestId('costs.models.toggle').click();

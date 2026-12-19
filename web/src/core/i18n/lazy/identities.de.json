@@ -51,7 +51,6 @@
   "company.none": "Diese Organisation hat noch kein Firmenkonto.",
   "company.unverifiable": "Nicht prüfbar (author_not_writer): die neueste Version schrieb ein inzwischen ersetzter oder getrennter Agent, die Geräte verwenden dieses Konto nicht mehr. Ein Admin verbindet es mit dem Agent-Tool neu (eine GitHub-App mit ihrer App-ID und ihrem Schlüssel, das Konto des Betreibers wie zuvor) oder entfernt das Konto.",
   "company.remove.body": "Das Konto wird auf dem Hub und auf allen Ausführungsgeräten gelöscht. Eine GitHub-App bleibt bei GitHub installiert; widerrufe ihren privaten Schlüssel in den Einstellungen der App, wenn er nicht mehr gebraucht wird. Voreinstellungen, die es nennen, werden entfernt.",
-  "org-default": "Voreinstellung der Organisation",
   "default.set": "Als Voreinstellung festlegen",
   "default.clear": "Als Voreinstellung entfernen",
   "wg-default.title": "GitHub-Konto der Arbeitsgruppe",
@@ -63,7 +62,17 @@
   "task.own": "das eigene GitHub-Konto der Person, der der Task gehört (wo für diese Workgroup freigegeben)",
   "task.private": "Private Organisation: Commits, Pushes, Pull Requests und Kommentare nutzen immer das eigene GitHub-Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat.",
   "task.company": "Das Firmenkonto committet und eröffnet die Pull Requests (die Commits einer GitHub-App signiert GitHub); die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat – bei Text, der ins Fenster der Aufgabe getippt wurde, die Person, der die Aufgabe gehört.",
-  "task.current": "GitHub-Konto:",
+  "task.current": "GitHub-Konto",
   "task.change": "Ändern",
-  "task.save": "Speichern"
+  "task.save": "Speichern",
+  "company.column.account": "Konto",
+  "company.column.status": "Status",
+  "company.column.actions": "Aktionen",
+  "company.status.default": "Standard",
+  "company.status.connected": "Verbunden",
+  "company.status.unverifiable": "Nicht prüfbar",
+  "company.app.key.open": "Neuer Schlüssel",
+  "company.close": "Schliessen",
+  "company.copy-command": "Befehl kopieren",
+  "company.copied": "Kopiert"
 }

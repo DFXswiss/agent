@@ -1,4 +1,4 @@
-// One file change (06-web.md section 5.2): "Changed `path`" (or "Deleted") with its size and its time; the chat item
+// One file change (06-web.md section 5.2), a line of the timeline: the state ring with "Changed" (or "Deleted"), `path` with its size and its time; the chat item
 // `session.file` and each file of a `file-group`. A new `session.file` event carries no patch (owner decision of
 // 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git holds the change). The frontend shows what the
 // database holds: an event stored before that decision that holds a patch shows it behind a button (`FilePatch`), as
@@ -9,6 +9,7 @@ import type { TimelineItem } from '../../../core/chat/timeline';
 import { useI18n } from '../../i18n';
 import { EventTime } from '../../task-tabs/chat/EventTime';
 import { FilePatch } from './FilePatch';
+import { StateLabel } from '../../calm/StateLabel';
 
 const OPS = new Set(['write', 'edit', 'delete']);
 
@@ -30,8 +31,9 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="chat.file" data-op={op}>
       <p className="flex flex-wrap items-center gap-2">
-        <span>{t(`task.chat.file.${op}`)}</span>
-        <code className="break-all rounded bg-gray-100 px-1" data-testid="chat.file.path">
+        {/* the line's state ring and word: changed or written, deleted */}
+        <StateLabel label={t(`task.chat.file.${op}`)} ring={op === 'delete' ? 'cancel' : 'done'} code={op} />
+        <code className="break-all font-mono text-xs" data-testid="chat.file.path">
           {path}
         </code>
         {size !== null && (

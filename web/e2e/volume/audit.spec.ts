@@ -9,7 +9,7 @@ test('route:/o/:org/audit', async ({ volume }, info) => {
     id: 'route:/o/:org/audit',
     path: orgPath(volume.data, '/audit'),
     ready: (page) => page.getByTestId('audit.row').first(),
-    primary: (page) => page.getByTestId('audit.filter.apply'),
+    primary: (page) => page.getByTestId('audit.filter.action'),
     also: ['list:audit'],
   });
 });

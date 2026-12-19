@@ -3,6 +3,7 @@
 // as tooltip and in `<time dateTime>`), the day of a group ("Today", "Yesterday", else the date) and the text of a
 // message – line breaks kept, long words broken, `http(s)` links as links opening a new tab, never HTML.
 import { useEffect, useState } from 'react';
+import { useNow } from '../../countdown/useNow';
 import { segments } from '../../../core/community/links';
 import { senderMark } from '../../../core/community/mark';
 import type { Locale } from '../../../core/i18n';
@@ -65,14 +66,29 @@ export function fullTime(at: number, locale: Locale): string {
   }).format(at);
 }
 
-/** The receive time `HH:MM`, with the date and the time with seconds as tooltip. */
+/** The receive time as the design writes a time: `HH:MM` today, "Yesterday HH:MM", else the short date and the time
+ *  (the date and the time with seconds as tooltip) - the day stands with each message, no separator between days. */
 export function Received({ at, testId }: { readonly at: number; readonly testId: string }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
+  // the day follows midnight
+  const now = useNow(true, 60_000);
   if (at === 0) return null;
-  const short = new Intl.DateTimeFormat(locale, { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(at);
-  const full = fullTime(at, locale);
+  const clock = new Intl.DateTimeFormat(locale, { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(at);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const short =
+    dayKey(at) === dayKey(now)
+      ? clock
+      : dayKey(at) === dayKey(yesterday.getTime())
+        ? `${t('community.yesterday')} ${clock}`
+        : `${new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(at)} ${clock}`;
   return (
-    <time className="text-xs text-gray-600" dateTime={new Date(at).toISOString()} title={full} data-testid={testId}>
+    <time
+      className="whitespace-nowrap font-mono text-xs text-gray-500"
+      dateTime={new Date(at).toISOString()}
+      title={fullTime(at, locale)}
+      data-testid={testId}
+    >
       {short}
     </time>
   );

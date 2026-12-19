@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import connection, issues, ops, pages, precheck, pull_list, text_gate
+from agent_runner.github import connection, issues, ops, pages, precheck, pull_list, pulls, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -721,24 +721,37 @@ def test_get_issue_fits_a_large_issue_into_one_event(store_dsn: str) -> None:
     async def main() -> None:
         async with mocked_env(store_dsn, handle) as env:
             result = await execute(env, "github.get_issue", {"repo": "o/r", "number": 9})
-            assert len(body_json(result)) <= pages.RESULT_BUDGET
-            assert result["truncated"] is True
-            assert result["comments"] == []  # the newest comments go first, then the body
-            assert 0 < len(result["body"]) < 262144
+            assert len(body_json(result)) <= pulls.RESULT_BUDGET
+            assert result["truncated"] is True  # the body beyond 262144 characters and the newest comments
+            # the body gives way first, down to one character, which body_next_offset continues
+            assert result["body"] == "ü"
+            assert result["body_next_offset"] == 1
+            kept = [c["id"] for c in result["comments"]]
+            assert 0 < len(kept) < 100
+            assert kept == list(range(1, len(kept) + 1))
+            assert result["note"] == issues.COMMENTS_NOTE.format(first=len(kept) + 1, last=100)
             assert len(result["title"]) == 1024
             assert result["comments_total"] == 150
             issue.update(body="short", title="Short")
             comments[:] = [comment_item(1, 300000), comment_item(2, 10)]
             cut = await execute(env, "github.get_issue", {"repo": "o/r", "number": 9})
-            assert (cut["comments"], cut["body"], cut["truncated"]) == ([], "short", True)
+            # the body gives way first (continued), the newest comment is left out, the oldest one is cut, not dropped
+            assert (cut["body"], cut["body_next_offset"], cut["truncated"]) == ("s", 1, True)
+            assert [c["id"] for c in cut["comments"]] == [1]
+            assert 0 < len(cut["comments"][0]["body"]) < 262144
+            assert cut["comments"][0]["body"] == "c" * len(cut["comments"][0]["body"])
+            assert cut["note"] == issues.COMMENTS_NOTE.format(first=1, last=2)
+            assert len(body_json(cut)) <= pulls.RESULT_BUDGET
             comments[:] = [comment_item(1, 10), {"id": 2, "user": None}, comment_item(3, 10), "x"]
             left_out = await execute(env, "github.get_issue", {"repo": "o/r", "number": 9})
             assert ([c["id"] for c in left_out["comments"]], left_out["truncated"]) == ([1, 3], True)
             comments[:] = [comment_item(1, 10)]
             issue.update(body="b" * 200000, title="t" * 1024)
             tight = await execute(env, "github.get_issue", {"repo": "o/r", "number": 9})
-            assert tight["truncated"] is False
-            assert len(body_json(tight)) <= pages.RESULT_BUDGET
+            # a long body continues: nothing is lost, so nothing is truncated, and the comment stays
+            assert (tight["truncated"], [c["id"] for c in tight["comments"]], "note" in tight) == (False, [1], False)
+            assert tight["body_next_offset"] == len(tight["body"]) > 40_000  # the budget, not a window, bounds it
+            assert len(body_json(tight)) <= pulls.RESULT_BUDGET
             comments[:] = [comment_item(1, 10)]
             issue["comments"] = "many"
             assert (await fails(env, "github.get_issue", {"repo": "o/r", "number": 9})).code == "upstream_error"
