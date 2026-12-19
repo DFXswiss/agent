@@ -851,7 +851,8 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 
 Added 2026-12-16 (pull request #1396, question Q3 of step P4, section 7 step 5: "an amendment of its own within P4").
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): no new App of the image builds is created.
-The builds' own App named in this section is retired by the single-App work; under "DFX Agent" the builds still read only the code of the build rules' repositories.
+The builds' own App named in this section is retired by the single-App work; under "DFX Agent", the App "agent CI" below, the central executor holds a key of its own, never the CI controller's copy, and narrows each installation token to Contents read and Metadata read on the rule's repository, so the builds still read only the code.
+The statements below that the builds' key is never that App's and can read nothing else describe the builds' own App until then.
 Rule E-78 stopped the image builds of [ADR-865](865-container-images-of-branch-heads.md) on the pool device: no build rule and no registry token may be set up on a device.
 This section moves them, the part of the CI controller's loop that holds a credential and stands still, off the devices.
 Q3 placed the loop with its GitHub and registry calls on the central executor, and placed on the hub what [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) moves there (section 2, the row of the CI controller's loop).
