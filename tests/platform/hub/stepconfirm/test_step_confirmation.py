@@ -273,6 +273,53 @@ def test_the_trust_of_an_organization_needs_the_persons_confirmation(
     assert required(agent.post(path, json=TRUST, extensions=NO_CONTRACT)) != ident
 
 
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_org_catch_up_trust_end_to_end(checkpoints: Checkpoints, side: str) -> None:
+    """`org catch-up --trust` end to end (ADR-082 section 9.1, ADR-1750 gap G1): the agent submits the person's signed
+    `trust` entry of a real organization through `POST /v1/orgs/{org}/log`; the hub refuses it with
+    `confirmation_required` and appends nothing, the person confirms exactly that batch with a passkey assertion, the
+    agent's identical batch is then appended to the log once (`log.trust` audited, the confirmation `used`), and a
+    further `trust` needs a confirmation of its own."""
+    scene = checkpoints.scene
+    admin = scene.admin
+    owner = Person(checkpoints.outbox.hub, admin.id, admin.browser)
+    hub = owner.hub
+    with hub.pool.connection() as connection, connection.transaction():  # every runner of the org reads `trust`
+        connection.execute("UPDATE hub.device SET features = array_append(features, 'log.trust')")
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    draft = scene.draft
+    head = draft.submitted
+    draft.add("trust", admin, subject=admin.id)
+    ident = required(draft.post(admin, client=agent))
+    assert draft.submitted == head
+    trusts = "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND type = 'trust'"
+    assert rows(hub, trusts, UUID(draft.id)) == [(0,)]
+    assert owner.confirm(ident).status_code == 200
+    appended = draft.post(admin, client=agent)
+    assert appended.status_code == 200, appended.text
+    assert draft.submitted == head + 1
+    assert rows(hub, trusts, UUID(draft.id)) == [(1,)]
+    trusted = rows(hub, "SELECT agent_id FROM hub.audit WHERE action = 'log.trust' AND actor_id = %s", UUID(admin.id))
+    assert [agent_id is not None for (agent_id,) in trusted] == [True]  # appended once, by the agent for the person
+    steps = rows(
+        hub,
+        "SELECT detail->>'step', detail->>'route' FROM hub.audit WHERE action = %s AND target_id = %s ORDER BY seq",
+        gate.AUDIT,
+        ident,
+    )
+    assert steps == [
+        ("requested", "/v1/orgs/{org}/log"),
+        ("confirmed", "/v1/orgs/{org}/log"),
+        ("used", "/v1/orgs/{org}/log"),
+    ]
+    # a new agent of the same side: the append ends a session orchestrator in an organization that is not private
+    # (`orchestrator.revoke_unfit`), and the scene's organization is a public one
+    again = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    draft.add("trust", admin, subject=admin.id)
+    assert required(draft.post(admin, client=again)) != ident
+    draft.drop_pending()
+
+
 def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:
     """Parity: the same request of both sides needs the same one confirmation, and each its own."""
     owner = person(checkpoints)
