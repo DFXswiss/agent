@@ -3,8 +3,8 @@
 Follow-up of #1280, which the owner merged on 2026-12-15 without the route-level measurement of [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 2.
 
 Result: no single request of the two final runs (4,320 requests at a volume like production's) took longer than 100 ms; the slowest took 96.7 ms (a burst of sixteen 4 KiB deliveries on one core), every request sent one at a time at most 49.3 ms (a warm-up delivery right after the start).
-A first run with a harsher seed went over 100 ms in its bursts ([What bears on the margin](#what-bears-on-the-margin)), so the call is the violation [V50](../hub-call-inventory.md#v50) of the inventory until a run of CI measures it within the bound (owner order of 2026-12-19); its repair, the delivery alone under the lock, is a pull request of its own.
-This pull request records the figures and changes no code.
+A first run with a harsher seed went over 100 ms in its bursts ([What bears on the margin](#what-bears-on-the-margin)), so the call is the violation [V50](../hub-call-inventory.md#v50) of the inventory until a run of CI measures it within the bound (owner order of 2026-12-19).
+#1844 recorded the figures without a change of code; the repair is #1866 with its figures before and after ([Repair of V50](#repair-of-v50-1866)).
 
 ## Setup
 
@@ -87,7 +87,7 @@ The longest time between uvicorn's hand-over and the start of the application wa
 - A first run with the unchanged read timing seed (and the app built by `create_app` without the frozen start heap), where one `check_run` computes the CI of all 1,000 pull requests that share its head, went over the bound: 77 of 160 requests of the 4 KiB burst (at most 180.0 ms), 7 of 40 of the 1 MiB burst (at most 133.1 ms) and two single requests (117.0 ms and 362.4 ms).
   `pg_stat_statements` over a burst of that run: `SELECT pg_advisory_xact_lock(hashtext($1))` 160 calls, mean 30.5 ms, at most 70.4 ms - nearly all of the time; the profile of the hub (`py-spy`) put most of the lock's holding into `handoff.recompute_head` reading the 1,000 pull requests.
   A head shared by that many pull requests is rare in production, but these are requests of the call over 100 ms on a work VM, so the call is the violation [V50](../hub-call-inventory.md#v50) (owner order of 2026-12-19); the run shows that the delivery lock makes the time of one hand-off the waiting time of every delivery behind it.
-  The repair is to store the delivery alone under the lock and hand it off in a transaction of its own after the commit (`handoff.hand_off_safely` already keeps the delivery when the hand-off fails), in a pull request of its own with the figures before and after (ADR-1191 section 6).
+  The repair, in a pull request of its own with the figures before and after (ADR-1191 section 6), shortens the work under the lock: [Repair of V50](#repair-of-v50-1866).
 - The job `supervision.sweep` logged one statement of 163.8 ms and 133.5 ms right after each start of the hub (`hub.statement owner="job supervision.sweep"`).
   It runs outside a request and no measured request waited for it, but by ADR-1191 section 3 a statement over 100 ms is a violation of its own; it is outside this measurement and needs its own follow-up.
 
