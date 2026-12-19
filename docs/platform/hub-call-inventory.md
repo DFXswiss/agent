@@ -1557,6 +1557,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - A slow or absent receiver holds up no call: in `tests/platform/hub/stream/test_run_stream.py`, a receiver that reads nothing (20 calls) and eight absent receivers at once (30 calls) left every `GET /v1/device/state` made meanwhile under 100 ms, measured from the request to its last byte.
 - In the end-to-end runs (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, on the scene of that test, not at the volume above): `POST /v1/device/work-start` (kind `run`) slowest 21.0 ms, report 7.3 ms, `GET /v1/device/state` 52.3 ms.
 - No request and no statement of these calls over 100 ms.
+- Over the bound and not explained, outside these calls: once in one of three earlier runs of the volume test, a statement of the hub's background task `read_log` (`agent_hub.audit.readwait.chain_all`, not changed by #1776, fed by the read audit of the device states) took 246.7 ms; it did not recur in the later runs.
+- A job is no call (ADR-1191 section 3), but that statement over 100 ms stays a finding to explain.
 - Not measured: the cold page cache.
 - Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
 - Measured: 2026-12-19 by #1776 on its branch; the ID is M60 since develop gave M58 and M59 to other entries.
