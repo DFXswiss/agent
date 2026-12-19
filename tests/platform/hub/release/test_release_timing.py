@@ -79,7 +79,7 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
     scene_release(checkpoints)
     writer = scene.writer
     assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
-    _mailbox, device = configure_mailbox(scene.wg)
+    _mailbox, device = configure_mailbox(checkpoints)
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(

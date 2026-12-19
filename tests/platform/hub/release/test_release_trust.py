@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub import config
 from agent_hub.config import ConfigError, load_config
@@ -31,7 +32,6 @@ from tests.platform.hub.release.support import (
     HEAD,
     Authenticator,
     Device,
-    Mailbox,
     allowed_signers_line,
     approve,
     configure_mailbox,
@@ -59,14 +59,13 @@ def _write(directory: Path, *, signers: str, device: str, target: str, mode: int
 
 
 def _config(tmp_path: Path, keys: list[Authenticator], **changes: str) -> tuple[Path, UUID, bytes]:
-    device = Device(Mailbox(), UUID(uuid7()))
-    raw = ed25519_public_raw(device.key)
-    target = str(device.target)
+    target_id, raw = UUID(uuid7()), ed25519_public_raw(Ed25519PrivateKey.generate())
+    target = str(target_id)
     signers = "".join(allowed_signers_line(key) + "\n" for key in keys)
     values = {"signers": signers, "device": sshsig.ed25519_key_line(raw) + " device\n", "target": target + "\n"}
     values.update(changes)
     written = _write(tmp_path / "trust", signers=values["signers"], device=values["device"], target=values["target"])
-    return written, device.target, raw
+    return written, target_id, raw
 
 
 def test_a_safe_configuration_loads_only_the_counting_lines(tmp_path: Path) -> None:
@@ -154,7 +153,7 @@ def _approver(checkpoints: Checkpoints) -> tuple[Any, Device, str]:
     scene_release(checkpoints)
     writer = checkpoints.scene.writer
     assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
-    _mailbox, device = configure_mailbox(checkpoints.scene.wg)
+    _mailbox, device = configure_mailbox(checkpoints)
     return writer, device, release_text(checkpoints.outbox.hub.clock())
 
 
@@ -195,15 +194,15 @@ def test_another_target_with_its_own_device_key_never_authorizes(checkpoints: Ch
     writer, device, release = _approver(checkpoints)
     key = enroll(checkpoints, writer.id)
     # a target a member created through the API, with its own device key, in the same workgroup
-    rogue = Device(device.mailbox, device.wg)
+    rogue = Device(device.desk, device.wg)
     assert approve(checkpoints, writer, rogue, key, release)[1]["detail"] == {"reason": "target_untrusted"}
     # in another workgroup of the person
     other = UUID(second_wg(checkpoints.outbox.desk, writer))
-    elsewhere = Device(device.mailbox, other)
+    elsewhere = Device(device.desk, other)
     status, body = approve(checkpoints, writer, elsewhere, key, release, wg=other)
     assert status in (403, 409), body  # no grant there, or an untrusted target
     # the bound target ID, but the hub's stored device key is not the configured one
-    device.mailbox.keys[(device.wg, device.target)] = ed25519_public_raw(rogue.key)
+    device.rekey(ed25519_public_raw(rogue.key))
     assert approve(checkpoints, writer, device, key, release)[1]["detail"] == {"reason": "target_untrusted"}
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(0,)]
 
@@ -254,9 +253,9 @@ def test_a_change_of_the_trust_after_2_of_2_refuses_right_before_the_write(
     elif change == "trust_gone":
         trust.install(None, "missing")
     elif change == "device_key_changed":
-        device.mailbox.keys[(device.wg, device.target)] = bytes(range(32))
+        device.rekey(bytes(range(32)))
     elif change == "target_retired":
-        del device.mailbox.keys[(device.wg, device.target)]
+        device.retire()
     elif change == "config_rebound":
         found = trust.current()
         assert found is not None

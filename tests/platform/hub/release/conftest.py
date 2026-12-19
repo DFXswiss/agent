@@ -1,4 +1,4 @@
-"""Fixtures of the release gate suites (ADR-1821): those of the merge request suites, and the fail-closed mailbox seam
+"""Fixtures of the release gate suites (ADR-1821): those of the merge request suites, and the trusted configuration
 and relying party restored after every test."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent_hub.release import gate, targets, trust
+from agent_hub.release import gate, trust
 from tests.platform.hub.merging.conftest import (
     checkpoints,
     desk,
@@ -24,14 +24,11 @@ from tests.platform.hub.merging.conftest import (
 
 
 @pytest.fixture(autouse=True)
-def no_mailbox() -> Iterator[None]:
-    """Every test starts with no mailbox (`targets.Unbuilt`) and no known relying party, and ends with the shipped
-    source (`targets.built`, chosen again on first use)."""
-    targets.configure(targets.Unbuilt())
+def no_trust() -> Iterator[None]:
+    """Every test starts and ends with no trusted configuration in memory and no known relying party."""
     gate.forget()
     trust.install(None)
     yield
-    targets.configure()
     gate.forget()
     trust.install(None)
 
@@ -44,7 +41,7 @@ __all__ = [
     "fresh_chains",
     "fresh_state",
     "hub_keys",
-    "no_mailbox",
+    "no_trust",
     "outbox",
     "published",
     "task_signals",

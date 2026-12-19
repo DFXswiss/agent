@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.errors import HubError
-from agent_hub.release import approvals, gate, targets, text
+from agent_hub.release import approvals, gate, text
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import ask, grant, hosted_client, local_client, session_client
 from tests.platform.hub.release.support import (
@@ -52,7 +52,7 @@ def _granted(checkpoints: Checkpoints) -> Any:
 def _ready(checkpoints: Checkpoints) -> tuple[Any, Device, str]:
     scene_release(checkpoints)
     writer = _granted(checkpoints)
-    _mailbox, device = configure_mailbox(checkpoints.scene.wg)
+    _mailbox, device = configure_mailbox(checkpoints)
     return writer, device, release_text(checkpoints.outbox.hub.clock())
 
 
@@ -200,7 +200,7 @@ def test_a_replayed_or_foreign_signature_and_a_substituted_text_or_proposal_are_
     assert (status, body["detail"]) == (409, {"reason": "proposal_mismatch"})
     # a proposal signature of another key, over the right text
     seq, _signed = device.propose(release)
-    forger = Device(device.mailbox, device.wg)
+    forger = Device(device.desk, device.wg)
     _seq, forged = forger.propose(release)
     status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=forged)
     assert (status, body["detail"]) == (409, {"reason": "proposal_mismatch"})
@@ -246,7 +246,7 @@ def test_an_unknown_retired_or_foreign_credential_is_refused(checkpoints: Checkp
 def test_only_a_live_release_grant_of_main_in_this_workgroup_may_approve(checkpoints: Checkpoints) -> None:
     scene_release(checkpoints)
     writer = checkpoints.scene.writer
-    _mailbox, device = configure_mailbox(checkpoints.scene.wg)
+    _mailbox, device = configure_mailbox(checkpoints)
     release = release_text(checkpoints.outbox.hub.clock())
     key = enroll(checkpoints, writer.id)
     no_grant = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
@@ -368,12 +368,15 @@ def test_the_ordinary_route_refuses_every_request_into_main_whatever_grant(check
     assert not text.governs("dfxswiss/app", "main")
 
 
-def test_without_the_mailbox_every_approval_is_refused(checkpoints: Checkpoints) -> None:
-    """Without ADR-849's mailbox the seam knows no target and no entry (`targets.Unbuilt`): fail-closed."""
+def test_an_unknown_or_retired_target_never_authorizes(checkpoints: Checkpoints) -> None:
+    """The bound target ID without its row in the mailbox, or retired: no device key, so `target_untrusted`."""
     writer, device, release = _ready(checkpoints)
-    targets.configure(targets.Unbuilt())
-    status, body = approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
-    assert (status, body["detail"]) == (409, {"reason": "target_untrusted"})  # no live target, no device key
+    key = enroll(checkpoints, writer.id)
+    seq, signed = device.propose(release)
+    device.retire()
+    status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed)
+    assert (status, body["detail"]) == (409, {"reason": "target_untrusted"})
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(0,)]
 
 
 def test_the_list_needs_wg_read_and_names_only_this_repository(checkpoints: Checkpoints) -> None:

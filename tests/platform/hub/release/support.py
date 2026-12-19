@@ -1,5 +1,5 @@
-"""Helpers of the release gate suites (ADR-1821): a device of a deploy target that proposes release texts (a fake
-mailbox source of `agent_hub.release.targets`), software P-256 approval passkeys that answer a WebAuthn `get` as an
+"""Helpers of the release gate suites (ADR-1821): a device of a deploy target that proposes release texts (in the
+hub's real mailbox of ADR-849, #1827), software P-256 approval passkeys that answer a WebAuthn `get` as an
 authenticator does and wrap it as an SSHSIG (`deploy.sshsig.wrap_assertion`), the release pull request as the hub's
 reader keeps it, its background facts, and the route."""
 
@@ -23,8 +23,7 @@ from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import sshsig
-from agent_hub.release import targets, text, trust
-from agent_hub.release.targets import ProposalMeta
+from agent_hub.release import text, trust
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import repo_id
 
@@ -52,38 +51,61 @@ def release_text(now: datetime, *, base: str = BASE, head: str = HEAD, tree: str
 
 
 @dataclass
-class Mailbox:
-    """A fake mailbox source (`targets.Source`): the device keys of targets and the proposal entries of each."""
-
-    keys: dict[tuple[UUID, UUID], bytes] = field(default_factory=dict)
-    entries: dict[tuple[UUID, UUID, int], ProposalMeta] = field(default_factory=dict)
-
-    def device_signing_key(self, connection: Any, wg: UUID, target: UUID) -> bytes | None:
-        return self.keys.get((wg, target))
-
-    def proposal_meta(self, connection: Any, wg: UUID, target: UUID, seq: int) -> ProposalMeta | None:
-        return self.entries.get((wg, target, seq))
-
-
-@dataclass
 class Device:
-    """The device of a deploy target of a workgroup: it signs proposals with its Ed25519 key in
-    `dfx-deploy-proposal` and puts each as an entry into the mailbox."""
+    """The device of a deploy target of a workgroup in the hub's real mailbox of ADR-849 (#1827): its row of
+    `hub.deploy_target` (the public signing key line; the sealed record stands in, the gate never opens it) and its
+    proposals as rows of `hub.deploy_entry`, signed with its Ed25519 key in `dfx-deploy-proposal`."""
 
-    mailbox: Mailbox
+    desk: Any
     wg: UUID
     target: UUID = field(default_factory=lambda: UUID(uuid7()))
     key: Ed25519PrivateKey = field(default_factory=Ed25519PrivateKey.generate)
     seq: int = 0
 
     def __post_init__(self) -> None:
-        self.mailbox.keys[(self.wg, self.target)] = ed25519_public_raw(self.key)
+        self.desk.execute(
+            "INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch,"
+            " header_text, ct, sig, created_by, created_at, updated_by, updated_at) VALUES (%s, %s, %s, %s, %s, %s,"
+            " '{}'::uuid[], 1, 1, '{}', '\\x00'::bytea, %s, %s, now(), %s, now())",
+            self.target,
+            self.desk.org,
+            self.wg,
+            sshsig.ed25519_key_line(ed25519_public_raw(self.key)),
+            secrets.token_bytes(32),
+            secrets.token_bytes(32),
+            secrets.token_bytes(64),
+            self.desk.scene.admin.id,
+            self.desk.scene.admin.id,
+        )
+
+    def rekey(self, raw: bytes) -> None:
+        """Another signing key on the target's row (the hub's stored device key changed)."""
+        self.desk.execute(
+            "UPDATE hub.deploy_target SET device_sig = %s WHERE id = %s", sshsig.ed25519_key_line(raw), self.target
+        )
+
+    def retire(self) -> None:
+        self.desk.execute(
+            "UPDATE hub.deploy_target SET retired_at = now(), retired_by = %s WHERE id = %s",
+            self.desk.scene.admin.id,
+            self.target,
+        )
 
     def propose(self, release: str) -> tuple[int, str]:
         """Put `release` into the mailbox as the next proposal entry; its seq and the device's signature."""
         self.seq += 1
         parsed = text.parse(release)
-        self.mailbox.entries[(self.wg, self.target, self.seq)] = ProposalMeta(parsed.request_id, parsed.not_after)
+        self.desk.execute(
+            "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, not_after, entry,"
+            " received_at) VALUES (%s, %s, %s, %s, %s, 'proposal', %s, %s, '{}', now())",
+            self.target,
+            self.seq,
+            uuid7(),
+            self.desk.org,
+            self.wg,
+            parsed.request_id,
+            parsed.not_after,
+        )
         return self.seq, sshsig.sign_ed25519(self.key, release.encode("ascii"), sshsig.NS_PROPOSAL)
 
 
@@ -313,11 +335,10 @@ def approve(
     return error(client.post(path(checkpoints, wg), json=body))
 
 
-def configure_mailbox(wg: Any) -> tuple[Mailbox, Device]:
-    """A fake mailbox in use with one device of the workgroup `wg`, which the trusted configuration binds (`trusted`;
-    keys enrolled after it are allowlisted unless `enroll` says otherwise)."""
-    mailbox = Mailbox()
-    targets.configure(mailbox)
-    device = Device(mailbox, UUID(str(wg)))
+def configure_mailbox(checkpoints: Checkpoints) -> tuple[Any, Device]:
+    """One deploy target of the scene's workgroup in the real mailbox, which the trusted configuration binds
+    (`trusted`; keys enrolled after it are allowlisted unless `enroll` says otherwise); the desk and the device."""
+    desk = checkpoints.outbox.desk
+    device = Device(desk, UUID(str(checkpoints.scene.wg)))
     trusted(device)
-    return mailbox, device
+    return desk, device

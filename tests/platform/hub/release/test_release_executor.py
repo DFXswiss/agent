@@ -35,7 +35,7 @@ def _ordered(checkpoints: Checkpoints, *, hours: int = 12) -> None:
     scene_release(checkpoints)
     writer = checkpoints.scene.writer
     assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
-    _mailbox, device = configure_mailbox(checkpoints.scene.wg)
+    _mailbox, device = configure_mailbox(checkpoints)
     release = release_text(checkpoints.outbox.hub.clock(), hours=hours)
     seq, signed = device.propose(release)
     for key in (enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)):
