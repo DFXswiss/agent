@@ -715,6 +715,41 @@ def test_a_suspended_or_resuming_session_keeps_its_placed_run(scene: Moves, stat
     assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
 
 
+def test_attempts_ended_because_the_source_was_gone_count_toward_the_attempts(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source whose asks keep failing loses attempt after attempt (`source_gone`); each counts as an attempt that
+    ended before its start, so after `RUN_ATTEMPTS` the hub ends the ticket `impossible` instead of placing and
+    streaming the run again without end (logic-b at d11f6e4)."""
+    monkeypatch.setattr(store, "RUN_ATTEMPTS", 2)
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    scene.desk.hub.clock.advance(1)
+    for _ in range(2):
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, ROOMY)
+        answer = poll(scene, session, op).json()
+        assert answer["state"] == "placed", answer
+        target = scene.fleet.client(_target_of(scene, answer))
+        pid = answer["placement_id"]
+        target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+        scene.desk.hub.clock.advance(int(store.ATTEMPT_LEASE.total_seconds()) + 1)  # past the hub's grace
+        target.post(REPORT, json={"placement_id": pid, "event": "alive"})
+        scene.desk.execute(  # the source stopped asking: its grant lapsed
+            "UPDATE hub.work_start SET expires_at = %s WHERE seq = (SELECT work_start FROM hub.run_placement"
+            " WHERE id = %s)",
+            scene.now() - timedelta(seconds=1),
+            pid,
+        )
+        assert target.post(REPORT, json={"placement_id": pid, "event": "alive"}).json()["state"] == "cancelled"
+        scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    ended = poll(scene, session, op).json()
+    assert (ended["state"], ended["reason"]) == ("impossible", "wait")
+    assert [row[1:] for row in attempts(scene, session)] == [("cancelled", store.SOURCE_GONE)] * 2
+
+
 def test_the_grant_of_a_live_attempt_lives_one_attempt_lease(scene: Moves) -> None:
     """The source's grant of a live attempt is renewed for one attempt lease by every ask, the time a target has
     (logic-a at 7513538): one slow request of the source neither frees the target's booking nor makes it gone."""

@@ -413,14 +413,16 @@ def ended_outcome(connection: Connection, work_start: int, now: datetime) -> dic
 
 
 def failed_attempts(connection: Connection, work_start: int) -> tuple[int, datetime | None]:
-    """How many attempts of the ticket ended before their start (refused, lost or not transferred in time) - at
-    `RUN_ATTEMPTS` the ticket ends (module docstring) - and when its newest attempt ended, None without one: the
-    backstop of a waiting ticket counts from there, as the source's own queue bound does (logic-a at 7513538). One
-    statement over the ticket's attempts (`run_placement_ticket`)."""
+    """How many attempts of the ticket ended before their start (refused, lost, not transferred in time, or ended
+    because the source let its grant lapse, `SOURCE_GONE`) - at `RUN_ATTEMPTS` the ticket ends (module docstring), so a
+    source whose asks keep failing is not placed again without end (logic-b at d11f6e4) - and when its newest attempt
+    ended, None without one: the backstop of a waiting ticket counts from there, as the source's own queue bound does
+    (logic-a at 7513538). One statement over the ticket's attempts (`run_placement_ticket`)."""
     row = connection.execute(
-        "SELECT count(*) FILTER (WHERE state IN ('refused', 'lost') AND started_at IS NULL), max(ended_at)"
+        "SELECT count(*) FILTER (WHERE started_at IS NULL AND (state IN ('refused', 'lost')"
+        " OR (state = 'cancelled' AND reason = %s))), max(ended_at)"
         " FROM hub.run_placement WHERE work_start = %s",
-        (work_start,),
+        (SOURCE_GONE, work_start),
     ).fetchone()
     assert row is not None  # an aggregate answers one row
     return int(row[0]), row[1]

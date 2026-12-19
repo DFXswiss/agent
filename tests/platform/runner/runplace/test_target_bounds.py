@@ -330,13 +330,25 @@ def test_an_order_for_another_task_or_size_than_the_hubs_is_refused(tmp_path: Pa
 
 
 @pytest.mark.usefixtures("quick")
-def test_the_start_is_asked_until_the_hub_answers(tmp_path: Path) -> None:
-    """A lost answer to `started` during a longer absence of the hub never ends a run the hub already started: the
-    report is asked again with the same token until the hub answers (logic-b at 858711e)."""
-    hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5) + [{"state": "running", "go": True}])
+@pytest.mark.parametrize(
+    ("event", "extra", "answer"),
+    [
+        ("started", {"token": "a" * 32}, {"state": "running", "go": True}),
+        ("accepted", {}, {"state": "accepted", "go": False}),
+    ],
+)
+def test_the_reports_that_decide_an_attempt_are_asked_until_the_hub_answers(
+    tmp_path: Path, event: str, extra: dict[str, str], answer: dict[str, object]
+) -> None:
+    """A longer absence of the hub never ends an attempt by a count of this device (rule E-76): `started` is asked
+    again with the same token until the hub answers, so a lost answer never ends a run the hub already started
+    (logic-b at 858711e), and `accepted` likewise, so the hub's lease decides when an accepted attempt ends
+    (conformity-b at d11f6e4)."""
+    assert event in target.UNTIL_ANSWERED
+    hub = Hub([HubTransportError("unreachable")] * (target.REPORT_TRIES + 5) + [answer])
     made, _logs = make(tmp_path, hub)
-    assert asyncio.run(made._report(PLACEMENT, "started", token="a" * 32)) == {"state": "running", "go": True}
-    assert hub.events == ["started"] * (target.REPORT_TRIES + 6)
+    assert asyncio.run(made._report(PLACEMENT, event, **extra)) == answer
+    assert hub.events == [event] * (target.REPORT_TRIES + 6)
 
 
 def test_an_order_signed_by_another_device_is_refused(tmp_path: Path) -> None:

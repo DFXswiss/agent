@@ -59,9 +59,13 @@ REPORT = "/v1/device/run-placements/report"
 REPORT_SECONDS = 30.0
 """Seconds between two `alive` reports (the hub's lease is three of them, `agent_hub.runplace.store.ATTEMPT_LEASE`)."""
 REPORT_TRIES = 10
-"""Tries of one report to a hub that is away before the target treats the attempt as unknown (a transport retry of
-ADR-820 section 3, two seconds apart); the report `started` is asked until the hub answers, so a lost answer never
-ends a run the hub already started."""
+"""Tries of one report `alive`, `refused` or `ended` to a hub that is away before the target treats the answer as
+unknown (a transport retry of ADR-820 section 3, two seconds apart): `alive` only renews a lease, `refused` follows a
+decision the target already made, and an unanswered `ended` is sent again before every offer of the result. The
+reports that decide whether an attempt goes on, `accepted` and `started` (`UNTIL_ANSWERED`), are asked until the hub
+answers, so the hub's lease decides when an attempt ends, never this count (rule E-76, conformity-b at d11f6e4)."""
+UNTIL_ANSWERED = frozenset({"accepted", "started"})
+"""The reports asked again until the hub answers (`REPORT_TRIES`)."""
 FEATURE = "run.placed"
 
 
@@ -125,7 +129,7 @@ class Target:
 
         body = {"placement_id": placement, "event": event, **{k: v for k, v in extra.items() if v is not None}}
         tries = 0
-        while event == "started" or tries < REPORT_TRIES:  # the start is asked again with its token until answered
+        while event in UNTIL_ANSWERED or tries < REPORT_TRIES:  # the hub's answer decides, not this count
             tries += 1
             try:
                 return await self.post(REPORT, body)
