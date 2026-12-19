@@ -46,7 +46,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
-- Since #1776: of its two new routes `POST /v1/device/run-placements/report` holds as [M60](#m60) and `POST /v1/device/run-placements/cancel` is the violation [V50](#v50) (one request of 111.2 ms on a work VM); the counts above leave both out, and its kind `run` of `POST /v1/device/work-start` is measured in M60 next to [V23](#v23).
+- Since #1776: of its two new routes `POST /v1/device/run-placements/report` holds as [M61](#m61) and `POST /v1/device/run-placements/cancel` is the violation [V50](#v50) (one request of 111.2 ms on a work VM); the counts above leave both out, and its kind `run` of `POST /v1/device/work-start` is measured in M61 next to [V23](#v23).
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -160,7 +160,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With 20 rules and a running build of each (four times production's rules): executor 39.8 ms and runner 34.5 ms, one statement more each; `tests/platform/hub/centralbuilds/test_device_state_timing.py`.
 - Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
 - The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
-- At the volume of [M60](#m60) (the caller with 121 sessions of its own, 20 calls per run), measured 2026-12-19 by #1776: single calls over 100 ms in 6 of 59 runs, 152.9, 119.3, 116.0, 100.0, 104.3 and 138.5 ms, at #1776's code and at its earlier code bfc7414 alike; the slowest call of the 53 other runs was 48.1 to 98.9 ms; their runs and order are in M60, their cause is not known.
+- At the volume of [M61](#m61) (the caller with 121 sessions of its own, 20 calls per run), measured 2026-12-19 by #1776: single calls over 100 ms in 6 of 59 runs, 152.9, 119.3, 116.0, 100.0, 104.3 and 138.5 ms, at #1776's code and at its earlier code bfc7414 alike; the slowest call of the 53 other runs was 48.1 to 98.9 ms; their runs and order are in M61, their cause is not known.
 
 ### V2
 
@@ -1349,9 +1349,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/run-placements/cancel` (#1776, ADR-1776): the source ends its attempt of a placed test run; the route locks the ticket, then the attempt, ends the attempt `cancelled` and closes the ticket, in one transaction whose end commits (`agent_hub/runplace/routes.py:68`).
 - Cells over 100 ms: warm, one request of 111.2 ms, its `COMMIT` 107.9 ms, the ninth of 20 measured cancels (median 2.7 ms) in one of 59 runs of `tests/platform/hub/capacity/test_run_placement_timing.py` at production volume, the second run at 29210dc on a 1-core work VM (2026-12-19).
-- The next slowest cancel of that run took 15.9 ms, the slowest of each of the five other runs on that VM 3.1 to 5.7 ms; every other measured cancel of #1776's runs stayed under 6 ms; details and the run order in [M60](#m60).
+- The next slowest cancel of that run took 15.9 ms, the slowest of each of the five other runs on that VM 3.1 to 5.7 ms; every other measured cancel of #1776's runs, those two aside, stayed under 6 ms; details and the run order in [M61](#m61).
 - Evidence kept: the statement budget's line and the request's time at the hub; the run's WAL fsync mean 0.00 ms over 868 syncs; no lock wait, wait event or statement log of it was recorded.
-- Cause: not known; not shown to lie in the route's writes or outside them; a `COMMIT` of 294.9 ms of the work-start of kind `run` ([V23](#v23), [M60](#m60)) and one of 126.2 ms under [V1](#v1) are the same kind of finding.
+- Cause: not known; not shown to lie in the route's writes or outside them; a `COMMIT` of 294.9 ms of the work-start of kind `run` ([V23](#v23), [M61](#m61)) and one of 126.2 ms under [V1](#v1) are the same kind of finding.
 - Repair: none yet; the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 - Measured: 2026-12-19 by #1776 at the hub on a work VM.
 
@@ -1566,7 +1566,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Before, without the new index (analyzed): 2.3 / 1.1 along `core_pull_intent_recorded`, which walks the other organizations' 20,000 newer intents first and grows with them.
 - Measured: 2026-12-19 by #1754 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_pr_intents_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 
-### M60
+### M61
 
 - Calls of #1776 (rule E-92, ADR-1776, placed test runs): `POST /v1/device/work-start` with the kind `run` on its paths, `POST /v1/device/run-placements/report` (`accepted`, `alive`, `started`, `ended`) and `POST /v1/device/run-placements/cancel`.
 - The kind `run` of `POST /v1/device/work-start` is measured here on its own paths; the row of the route stays the violation [V23](#v23) of its other kinds, which these figures do not decide.
@@ -1606,7 +1606,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - The route is violation [V23](#v23) (`POST /v1/device/work-start`, single warm calls over 100 ms on its other paths before #1776), and a `COMMIT` of 126.2 ms is recorded under [V1](#v1) before #1776 (volume test run 6 on 55c30f5); this one stays a finding to explain.
   - Isolated conditions of the same work VM class outside the hub (2026-12-19): 3,367,032 single 8 KiB writes with `fdatasync` took at most 11.8 ms; 20,000 client-timed `COMMIT`s each took at most 0.5 ms idle, 5.1 ms beside three CPU-bound processes and 17.2 ms with 1.8 GiB of the RAM held - none of these alone comes near 295 ms.
 - P1 finding, over the bound and not explained: in one of the 59 runs (the second at 29210dc on the third VM), one measured `POST /v1/device/run-placements/cancel` took 111.2 ms (the ninth of its 20, median 2.7 ms), of which its `COMMIT` took 107.9 ms (`agent_hub/runplace/routes.py:68`), and the statement budget failed that run.
-  - The cancel is #1776's route and unchanged since 8fbe69f (it locks the ticket, then the attempt, ends the attempt and closes the ticket); the next slowest call of that run took 15.9 ms, and the slowest of each of the five other runs of that VM 3.1 to 5.7 ms.
+  - The cancel is #1776's route and unchanged since 8fbe69f (it locks the ticket, then the attempt, ends the attempt and closes the ticket); the next slowest cancel of that run took 15.9 ms, and the slowest cancel of each of the five other runs of that VM 3.1 to 5.7 ms.
   - Evidence kept: only the statement budget's line and the request's time at the hub; the run's I/O figures name a WAL fsync mean of 0.00 ms over 868 syncs, and no lock wait, wait event or statement log of it was recorded.
   - The cancel route is therefore the violation [V50](#v50).
   - It is the second `COMMIT` over 100 ms on a route of #1776 in these runs (with the 294.9 ms above), and a `COMMIT` of 126.2 ms is recorded under [V1](#v1) before #1776; unknown: the cause, which is not shown to lie in #1776's writes or outside them.
@@ -1641,7 +1641,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - A job is no call (ADR-1191 section 3), but that statement over 100 ms stays a finding to explain.
 - Not measured: the cold page cache.
 - Machine: a work VM with 1 core and 2 GiB, PostgreSQL 16 of Ubuntu 24.04 on the same VM; the verdict holds for that machine.
-- Measured: 2026-12-19 by #1776 on its branch; the ID is M60 since develop gave M58 and M59 to other entries.
+- Measured: 2026-12-19 by #1776 on its branch; the ID is M61 since develop gave M58 to M60 to other entries (#1776 named it M59, then M60).
 
 ### M52
 
@@ -2153,7 +2153,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
 | POST | `/v1/device/run-placements/cancel` | device | plain | violation [V50](#v50) |
-| POST | `/v1/device/run-placements/report` | device | plain | holds [M60](#m60) |
+| POST | `/v1/device/run-placements/report` | device | plain | holds [M61](#m61) |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
 | GET | `/v1/device/state` | device | plain | violation [V1](#v1) |
