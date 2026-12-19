@@ -1,4 +1,4 @@
--- 20261219183000_review_claim_model: the live review claim names the model of a Review 2 (ADR-1145, #1839)
+-- 20261219191839_review_claim_model: the live review claim names the model of a Review 2 (ADR-1145, #1839)
 -- requires: 20261214181503_review_claims
 --
 -- DFXswiss/agent#1839 and #1841: ADR-1153 decision 3 counts a Review 2 whose pass lanes do not name the base's
