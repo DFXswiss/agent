@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/central_build.state.json",
   "title": "audit detail central_build.state",
-  "description": "detail of audit rows with action central_build.state: a central image build of a build rule took a new state (ADR-538 section 4c, agent_hub.centralbuilds.store, one row per state the hub appends to hub.central_build): the build, the rule's label, the state and its reason (for example head_moved, unreachable, lost, executor_lost, no_owner, rule_removed, exit, timeout, oversized). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action central_build.state: a central image build of a build rule took a new state (ADR-538 section 4c, agent_hub.centralbuilds.store, one row per state the hub appends to hub.central_build): the build, the rule's label, the state and its reason, and for the row published of an external image rule the signed digest and the revision tag a consumer pins (amendment of #1632) (for example head_moved, unreachable, lost, executor_lost, no_owner, rule_removed, exit, timeout, oversized). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "build_id": {
@@ -41,6 +41,14 @@
           "type": "null"
         }
       ]
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
     }
   },
   "required": [

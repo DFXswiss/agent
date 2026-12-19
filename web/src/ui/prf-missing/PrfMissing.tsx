@@ -56,7 +56,7 @@ export function PrfMissing({ signIn, unlock, onUnlocked, onCancel, keys = device
   };
 
   return (
-    <form className="flex flex-col gap-3" onSubmit={(event) => void submit(event)} data-testid="prf-missing.page">
+    <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)} data-testid="prf-missing.page">
       <p role="alert" className="font-semibold" data-testid="prf-missing.explain">
         {t('passkeys.prf-missing.explain')}
       </p>
@@ -65,7 +65,7 @@ export function PrfMissing({ signIn, unlock, onUnlocked, onCancel, keys = device
       <label htmlFor="prf-missing-code">{t('passkeys.prf-missing.recovery.label')}</label>
       <input
         id="prf-missing-code"
-        className="min-h-11 rounded border border-gray-400 px-3 font-mono uppercase"
+        className="min-h-11 rounded border border-gray-400 px-4 font-mono uppercase"
         autoComplete="off"
         spellCheck={false}
         value={code}

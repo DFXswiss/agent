@@ -1242,6 +1242,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
+    "merge_manager": [
+        ("id", U),
+        ("org_id", U),
+        ("person_id", U),
+        ("set_by", U),
+        ("set_at", TS),
+        ("ended_by", U),
+        ("ended_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -1296,6 +1306,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mode", T),
         ("detail", J),
         ("recorded_at", TS),
+    ],
+    # the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193540_core_pull_intent_run)
+    "core_pull_intent_run": [
+        ("id", U),
+        ("org_id", U),
+        ("key", T),
+        ("outcome", T),
+        ("ran_at", TS),
     ],
     "log_query": [
         ("operation_id", U),
@@ -2657,6 +2675,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("blocked_ms", BI),
         ("max_bucket", SI),
     ],
+    # ... and their slots, which concurrent reports add to (migration 20261219013056_ui_health_slot)
+    "ui_health_slot": [
+        ("day", "date"),
+        ("version", T),
+        ("view", T),
+        ("slot", SI),
+        ("reports", BI),
+        ("blocks", BI),
+        ("blocked_ms", BI),
+        ("max_bucket", SI),
+    ],
     # 2.9
     "audit": [
         ("seq", BI),
@@ -2800,6 +2829,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sha256", T),
         ("at", TS),
         ("n", BI),
+        ("digest", T),  # 20261218133619_central_build_external
+        ("tag", T),
     ],
     "central_build_read": [
         ("id", BI),
@@ -3132,6 +3163,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
+    "ui_health_slot": ("day", "version", "view", "slot"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
     "audit_anchor": ("seq",),
@@ -3602,6 +3634,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
         ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
         ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
+        # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
+        ("core_pull_intent_run", "(org_id, key, outcome)"),
+        ("core_pull_intent_run", "(org_id, key) WHERE (outcome <> 'claimed'::text)"),
+        ("core_pull_intent", "(recorded_at, org_id, key)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -4055,6 +4091,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_grant",  # revoked, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_request",  # ended, never deleted (E-66, migration 20261218170000_merge_requests)
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
+            "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
@@ -4119,7 +4156,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent"):
+        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a

@@ -344,6 +344,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            # the image an external rule published (ADR-538 section 4c, amendment of #1632): its signed digest and its
+            # immutable revision tag, which a consumer pins
+            "digest": [{"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"}],
         },
         "required": ["build_id", "label", "state", "reason"],
     },
@@ -2369,6 +2373,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["prices", "assignments"],
     },
     "org.merge_freeze": {"properties": {"frozen": [{"type": "boolean"}]}, "required": ["frozen"]},
+    "org.merge_manager": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["person_id"],
+    },
+    "org.merge_manager_end": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["person_id"],
+    },
     "org.pull_overview": {
         "properties": {
             "before_count": [{"type": "integer", "minimum": 0, "maximum": 50}],
@@ -3044,6 +3064,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
+    "read.org.merge_managers": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},

@@ -1,5 +1,6 @@
 // The task tab "Details" (06-web.md section 5.2b) in jsdom against the core task world: its registration as the first
-// tab and the default (ADR-105 addendum of 2026-12-02), `?tab=details` on the task page with every field of the
+// tab and the default (ADR-105 addendum of 2026-12-02), the sub-line of the head (three pull requests by number, the
+// rest counted), `?tab=details` on the task page with every field of the
 // summary, the fields panel shown once (not again below the header), the linked pull requests, the charges total (shown, left out when the hub
 // refuses it, a failure), the state of the agent from the task's attention record and its live frames, writers with
 // "Edit" against readers without, the link of the task list, German, and the guards (no row yet, unknown names). The
@@ -16,6 +17,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { useDraft } from '../../src/ui/screens/task/TaskFields';
+import { SHOWN_PULLS, TaskSubLine } from '../../src/ui/screens/task/TaskHeadLine';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
@@ -129,6 +131,42 @@ async function detailsPage(options: Options = {}) {
 
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
 
+describe('the sub-line of the head', () => {
+  /** The sub-line alone for a task with `count` pull requests at a glance. */
+  async function subLine(count: number) {
+    const t = await taskWorld();
+    const row = taskRow(t, { number: 42 }) as TaskRow;
+    const glance = Array.from({ length: count }, (_, index) => ({ repo: 'Org/App', number: index + 1 }));
+    mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={glance} /> }], '/');
+    return t;
+  }
+
+  it('names up to three pull requests by number and counts the rest in one link to the tab', async () => {
+    const t = await subLine(5);
+    const line = screen.getByTestId('task.subline');
+    const pulls = within(line).getAllByTestId('task.subline.pull');
+    expect(SHOWN_PULLS).toBe(3);
+    expect(pulls.map((pull) => pull.textContent)).toEqual(['#1', '#2', '#3']);
+    expect(line).toHaveTextContent('#42·Research·#1,#2,#3,+2');
+    const more = within(line).getByTestId('task.subline.more');
+    expect(more).toHaveAccessibleName('2 more pull requests');
+    expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+  });
+
+  it('names every pull request without a count when there are three or fewer', async () => {
+    await subLine(2);
+    const line = screen.getByTestId('task.subline');
+    expect(line).toHaveTextContent('#42·Research·#1,#2');
+    expect(within(line).queryByTestId('task.subline.more')).toBeNull();
+  });
+
+  it('says "no pull request" when the glance has none', async () => {
+    await subLine(0);
+    expect(screen.getByTestId('task.subline.none')).toHaveTextContent('no pull request');
+    expect(screen.queryByTestId('task.subline.pull')).toBeNull();
+  });
+});
+
 describe('registration', () => {
   it('registers "Details" first, the default of the plain link, before "Claude Code" and "Chat" (ADR-105 addendum)', () => {
     expect(tab).toMatchObject({ id: 'details', labelKey: 'task.tab.details', Component: DetailsTab });
@@ -149,12 +187,14 @@ describe('the tab Details', () => {
     // the light page with the header, not the dark page of the protocol
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     const summary = screen.getByTestId('task.details.summary');
-    expect(within(summary).getByRole('heading', { name: 'About this task' })).toBeInTheDocument();
-    expect(summary).toHaveAccessibleName('About this task');
-    expect(field('number')).toHaveTextContent('#42');
-    expect(field('title')).toHaveTextContent('Review the invoices');
-    expect(field('title')).toHaveAttribute('data-state', 'verified');
-    expect(field('workgroup')).toHaveTextContent('Research');
+    // the design's card "Activity"; the card "About this task" is the fields panel beside it
+    expect(within(summary).getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
+    expect(summary).toHaveAccessibleName('Activity');
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('About this task');
+    // number, title and workgroup are the page's head (the design's sub-line), not repeated in the card
+    expect(screen.getByTestId('task.title')).toHaveTextContent('Review the invoices');
+    expect(screen.getByTestId('task.subline')).toHaveTextContent('#42·Research');
+    expect(screen.queryByTestId('task.details.number')).toBeNull();
     expect(field('created-by')).toHaveTextContent('Ada Lovelace');
     // relative times with the exact local time on demand, never milliseconds (calm pages C7)
     const created = field('created').querySelector('time')!;
@@ -168,12 +208,13 @@ describe('the tab Details', () => {
     fireEvent.click(screen.getByTestId('task.details.changed.time.toggle'));
     expect(screen.getByTestId('task.details.changed.time.exact').textContent).toMatch(/\d/);
     expect(screen.getByTestId('task.details.changed.time.exact').textContent).not.toMatch(/:\d{2}[.,]\d{3}/);
-    // the agent's state comes with the task's read (`attention`)
+    // the agent's state comes with the task's read (`attention`), once, in the card "Agent"
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));
-    // the head of the task says the same, once
-    expect(screen.getByTestId('task.agent.state')).toHaveTextContent(EN.t('attention.state.working'));
-    expect(screen.getByTestId('task.state')).not.toHaveTextContent('Working');
+    expect(within(screen.getByTestId('task.details.agent-card')).getByTestId('task.state')).toBe(
+      screen.getByTestId('task.state'),
+    );
+    expect(screen.getAllByTestId('task.details.agent')).toHaveLength(1);
     // the charges total links the tab Costs
     const charges = await screen.findByTestId('task.details.charges.link');
     expect(charges).toHaveTextContent('$1.23');
@@ -183,23 +224,15 @@ describe('the tab Details', () => {
     const terms = within(summary)
       .getAllByRole('term')
       .map((node) => node.textContent);
-    expect(terms).toEqual([
-      'Number',
-      'Title',
-      'Workgroup',
-      'Agent',
-      'Created by',
-      'Created',
-      'Last change',
-      'Costs',
-      'Consumption',
-    ]);
-    // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
+    expect(terms).toEqual(['Created by', 'Created', 'Last change', 'Runtime', 'Costs', 'Consumption']);
+    // what the task consumed at one glance, a link to the tab Consumption (ADR-477): the design's figure, its tokens,
+    // and quiet below it the core time, the memory peak and the sessions
     const glance = await screen.findByTestId('task.details.consumption.link');
-    expect(glance).toHaveTextContent(
-      'USD equivalent $2.62 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
-        ' · runtime 1 h 20 min',
+    expect(glance).toHaveTextContent(/^6,500 tokens$/);
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveTextContent(
+      /^1 min 30 s core time · 4\.0 KiB peak · 2 sessions$/,
     );
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveClass('font-mono');
     expect(glance).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
     // the ticket fields of the panel, exactly once on the page (not repeated below the header)
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
@@ -210,10 +243,8 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.github-org')).toHaveTextContent('acme');
     expect(screen.getByTestId('task.fields.github-repo')).toHaveTextContent('acme/web');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
-    // the linked pull requests are the tab "Pull requests", their one place (ADR-642): here the way to it
-    const pulls = screen.getByTestId('task.details.pulls');
-    expect(pulls).toHaveTextContent('Pull requests');
-    expect(pulls).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    // the linked pull requests are the head's sub-line and the tab "Pull requests" (ADR-642): no way of its own here
+    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
   });
 
@@ -260,15 +291,15 @@ describe('the tab Details', () => {
     const lines = screen.getAllByRole('status').filter((node) => node.dataset.testid === 'unlocking');
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveAttribute('data-status', 'lost');
-    expect(lines[0]!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(lines[0]!.compareDocumentPosition(field('created')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(links()).toBe(0);
-    // the metadata stays: number, agent, fields of the hub
-    expect(field('number')).toHaveTextContent('#42');
+    // the metadata stays: creation, agent, fields of the hub
+    expect(field('created')).toBeInTheDocument();
     expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
-    // the key arrives: the line is gone, still no second list of the pull requests here
+    // the key arrives: the line is gone, still no list of the pull requests here
     unlock();
     expect(screen.queryByTestId('unlocking')).toBeNull();
-    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
     expect(links()).toBe(0);
     // another tab waits for the key instead of its content
     act(() =>
@@ -298,22 +329,27 @@ describe('the tab Details', () => {
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('task.details')).toHaveAttribute('data-writer', 'false');
     expect(screen.queryByTestId('task.fields.edit')).toBeNull();
-    expect(screen.getByTestId('task.fields.status')).toBeDisabled();
+    // a reader reads the ticket status as its word: no select, no task menu
+    expect(screen.queryByTestId('task.fields.status')).toBeNull();
+    expect(screen.getByTestId('task.fields.status.word')).toHaveTextContent('Begun');
     expect(screen.queryByTestId('task.menu')).toBeNull();
     // a reader still sees every field
-    expect(field('number')).toHaveTextContent('#42');
-    expect(field('title')).toHaveTextContent('Review the invoices');
+    expect(field('created-by')).toHaveTextContent('Ada Lovelace');
+    expect(screen.getByTestId('task.title')).toHaveTextContent('Review the invoices');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
   });
 
-  it('keeps an open edit form and a typed "Start agent" prompt when the panel moves between the tabs', async () => {
-    const { t, router } = await detailsPage({ search: '?tab=chat', task: { main_session_id: null, state: 'idle' } });
-    // below the header on Chat: open the edit form and type
+  it('keeps an open edit form and a typed "Start agent" prompt across a switch to another tab and back', async () => {
+    const { t, router } = await detailsPage({ task: { main_session_id: null, state: 'idle' } });
+    // on the tab Details: open the edit form and type
     fireEvent.click(screen.getByTestId('task.fields.edit'));
     fireEvent.change(screen.getByTestId('task.fields.form.title'), { target: { value: 'Review all invoices' } });
     fireEvent.click(screen.getByTestId('task.start.open'));
     fireEvent.change(screen.getByTestId('task.start.prompt'), { target: { value: 'Start with October' } });
-    // inside the tab Details: the same form with the typed values
+    // another tab shows its own content only (the DFX Work design): no fields panel there
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=chat`));
+    expect(screen.queryByTestId('task.fields')).toBeNull();
+    // back on Details: the same form with the typed values
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');
     expect(within(screen.getByTestId('task.details')).getByTestId('task.fields.form.title')).toHaveValue(
@@ -324,6 +360,7 @@ describe('the tab Details', () => {
     fireEvent.click(screen.getByTestId('task.fields.cancel'));
     fireEvent.click(screen.getByTestId('task.start.cancel'));
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=chat`));
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}`));
     expect(screen.queryByTestId('task.fields.form')).toBeNull();
     expect(screen.queryByTestId('task.start.prompt')).toBeNull();
   });
@@ -357,9 +394,10 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('draft')).toHaveTextContent('none');
   });
 
-  it('shows the fields panel below the header on the other tabs, and the tab is one click from there', async () => {
+  it('shows the fields on the tab Details only, one click from every other tab', async () => {
     const { router } = await detailsPage({ search: '?tab=chat' });
-    expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
+    // the other tabs show their own content only, as the design does
+    expect(screen.queryByTestId('task.fields')).toBeNull();
     expect(screen.queryByTestId('task.details')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');
@@ -370,6 +408,14 @@ describe('the tab Details', () => {
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await waitFor(() => expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal'));
     expect(router.state.location.search).toBe('?tab=terminal');
+  });
+
+  it('names the task state of the design in the head with its ring, the merge ring for "Waiting for merge"', async () => {
+    await detailsPage({ attention: record({ work_state: 'merge' }) });
+    const mark = await screen.findByTestId('task.work-state');
+    expect(mark).toHaveTextContent('Waiting for merge');
+    expect(mark).toHaveAttribute('data-state', 'merge');
+    expect(mark.querySelector('svg[data-ring="merge"]')).not.toBeNull();
   });
 
   it('names the state of the agent the hub derives on the record and its frames', async () => {
@@ -468,8 +514,9 @@ describe('the tab Details', () => {
     expect(within(field('consumption')).getByRole('alert')).toHaveAttribute('data-code', 'unavailable');
     fail = false;
     fireEvent.click(screen.getByTestId('task.details.consumption.reload'));
-    expect(await screen.findByTestId('task.details.consumption.link')).toHaveTextContent(
-      'CPU not measured · memory peak not measured',
+    expect(await screen.findByTestId('task.details.consumption.link')).toBeInTheDocument();
+    expect(screen.getByTestId('task.details.consumption.quiet')).toHaveTextContent(
+      'CPU not measured · memory not measured',
     );
   });
 
@@ -550,19 +597,14 @@ describe('the tab Details', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <DetailsTab orgId={t.org} taskId={TASK} /> }], '/');
-    expect(field('number')).toHaveTextContent('–');
     // the hub computes the last change; without it the tab shows none and picks no time of its own
     expect(field('changed')).toHaveTextContent('–');
     expect(field('changed').querySelector('time')).toBeNull();
-    expect(field('title')).toHaveAttribute('data-state', 'missing');
-    expect(field('title')).toHaveTextContent('Loading title …');
-    expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
     expect(field('created-by')).toHaveTextContent('Member');
     expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$0.00');
-    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
-  it('shows an unverifiable title with its code', async () => {
+  it('shows an unverifiable title with its code in the head', async () => {
     const { t } = await detailsPage();
     act(() =>
       putEvents(t.store, t.wg, [
@@ -570,8 +612,7 @@ describe('the tab Details', () => {
       ]),
     );
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, title_event_id: 'id-2' }]));
-    expect(field('title')).toHaveAttribute('data-state', 'unverifiable');
-    expect(field('title')).toHaveTextContent('sig_invalid');
+    expect(screen.getByTestId('task.title')).toHaveTextContent('sig_invalid');
   });
 
   it('waits for the task row', async () => {
@@ -584,23 +625,13 @@ describe('the tab Details', () => {
   it('speaks German', async () => {
     await detailsPage({ locale: 'de', attention: record({ category: 'needs_decision', reason: 'approval' }) });
     expect(screen.getByTestId('task.tabs.details')).toHaveTextContent('Details');
-    expect(screen.getByTestId('task.details.summary')).toHaveAccessibleName('Zu diesem Task');
+    expect(screen.getByTestId('task.details.summary')).toHaveAccessibleName('Aktivität');
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('Zu diesem Task');
     const terms = within(screen.getByTestId('task.details.summary'))
       .getAllByRole('term')
       .map((node) => node.textContent);
-    expect(terms).toEqual([
-      'Nummer',
-      'Titel',
-      'Workgroup',
-      'Agent',
-      'Erstellt von',
-      'Erstellt',
-      'Letzte Änderung',
-      'Kosten',
-      'Verbrauch',
-    ]);
+    expect(terms).toEqual(['Erstellt von', 'Erstellt', 'Letzte Änderung', 'Laufzeit', 'Kosten', 'Verbrauch']);
     await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
-    expect(screen.getByTestId('task.details.pulls')).toHaveTextContent('Pull Requests');
     cleanup();
     await detailsPage({
       locale: 'de',
@@ -615,8 +646,50 @@ describe('the tab Details', () => {
     const list = screen.getByTestId('task.details.summary').querySelector('dl')!;
     expect(list.className).toContain('grid-cols-1');
     expect(list.className).toContain('sm:grid-cols-2');
-    for (const id of ['number', 'title', 'workgroup', 'created-by']) expect(field(id)).toHaveClass('break-words');
+    for (const id of ['created-by']) {
+      expect(field(id)).toHaveClass('[overflow-wrap:anywhere]');
+    }
     for (const id of ['task.details', 'task.details.summary']) expect(screen.getByTestId(id)).toHaveClass('min-w-0');
+  });
+
+  it('has the cards of the design: the agent with its parts, the labels with their count and "Add label"', async () => {
+    const { router } = await detailsPage();
+    const details = screen.getByTestId('task.details');
+    // two columns from 1100 px of content, the page being the size container
+    expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
+    expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
+    // "About this task" (the fields panel) and "Activity" on the left
+    expect(screen.getByTestId('task.fields')).toHaveAccessibleName('About this task');
+    // the labels are not in the fields panel on this tab: they have their own card
+    expect(within(screen.getByTestId('task.fields')).queryByTestId('task.labels')).toBeNull();
+    // the card "Agent": the model and the handling are parts of it
+    const agent = screen.getByTestId('task.details.agent-card');
+    expect(within(agent).getByRole('heading', { level: 2 })).toHaveTextContent('Agent');
+    expect(within(agent).getByTestId('task.model')).toBeInTheDocument();
+    // the card "Labels" with its count; "Add label" opens the dialog, "Cancel" closes it without a change
+    const labels = screen.getByTestId('task.labels');
+    expect(within(labels).getByRole('heading', { level: 2 })).toHaveTextContent('Labels');
+    expect(await within(labels).findByTestId('task.labels.count')).toHaveTextContent('0');
+    fireEvent.click(within(labels).getByTestId('task.labels.edit'));
+    expect(within(labels).getByTestId('task.labels.edit')).toHaveTextContent('Add label');
+    expect(await screen.findByTestId('task.labels.dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.labels.cancel'));
+    await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
+    // the task menu of the head (writers only): "Edit fields" and "Add label" open the forms of this tab once,
+    // "Link a pull request" leads to the form of the tab "Pull requests"
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.edit'));
+    expect(await screen.findByTestId('task.fields.form')).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=details'));
+    fireEvent.click(screen.getByTestId('task.fields.cancel'));
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.label'));
+    expect(await screen.findByTestId('task.labels.dialog')).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=details'));
+    fireEvent.click(screen.getByTestId('task.labels.cancel'));
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    fireEvent.click(screen.getByTestId('task.menu.pull'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=pulls'));
   });
 });
 
@@ -640,7 +713,9 @@ describe('the task list', () => {
       `/o/${t.org}/w/${t.wg}`,
     );
     const [entry] = await screen.findAllByTestId('tasks.row');
-    const link = within(entry!).getByRole('link');
+    // the row shows its task in the preview (here its dialog, below 1100 px); "Open task" there leads to the tab
+    fireEvent.click(within(entry!).getByTestId('tasks.row.select'));
+    const link = within(screen.getByTestId('tasks.preview-dialog')).getByTestId('tasks.preview.open');
     expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=details`);
     fireEvent.click(link);
     await screen.findByTestId('task.details');

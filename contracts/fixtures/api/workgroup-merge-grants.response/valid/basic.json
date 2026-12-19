@@ -25,5 +25,6 @@
       "revoked_at": "2026-12-18T17:00:00.000Z"
     }
   ],
-  "cut": true
+  "cut": true,
+  "can_manage": true
 }

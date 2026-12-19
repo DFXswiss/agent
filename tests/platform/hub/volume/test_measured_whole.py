@@ -14,7 +14,7 @@ from tests.platform.hub.volume.test_hub_calls_at_volume import Bench, Call, Cell
 def test_a_failed_measurement_fails_the_cell_and_names_the_call() -> None:
     failed = timing.Snapshot(routes=(), statements=(), failures=2)
     with pytest.raises(AssertionError, match=r"^GET /v1/me/host: the hub's measurement failed 2 times"):
-        Cell().add(Call("M8", "GET", "/v1/me/host", Bench.host), failed)
+        Cell().add(Call("V27", "GET", "/v1/me/host", Bench.host), failed)
 
 
 def test_a_failed_measurement_fails_the_baseline_and_a_whole_one_passes() -> None:

@@ -36,7 +36,8 @@ test('view:whiteboard.history', async ({ volume }, info) => {
   await volume.open(orgPath(volume.data, `/w/${volume.data.wg}/whiteboard`));
   const page = volume.page;
   const entry = page.locator(`[data-testid="whiteboard.item"][data-entry="${volume.data.whiteboard_entry}"]`);
-  await entry.getByTestId('whiteboard.item.history').click({ timeout: 60_000 });
+  await entry.getByTestId('whiteboard.note.more').click({ timeout: 60_000 });
+  await entry.getByTestId('whiteboard.item.history').click();
   await measureHere(volume, info, Date.now(), {
     id: 'view:whiteboard.history',
     ready: () => page.getByTestId('whiteboard.history.version').first(),

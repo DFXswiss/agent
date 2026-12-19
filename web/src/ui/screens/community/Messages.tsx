@@ -1,31 +1,26 @@
-// The messages of the community (14-community.md section 6): oldest at the top, newest at the bottom, grouped by day;
-// each with the display name, the sender mark, a "Moderator" badge for moderators and the receive time; own messages
-// on the right. A removed message shows "Message removed", one that failed a check "Message could not be verified",
+// The messages of the community (14-community.md section 6): newest at the top (the DFX Work design: the composer
+// above them), grouped by day - the day's label stands above its newest message;
+// each with the sender's initials, the display name, the sender mark, the word "Moderator" for moderators and the
+// receive time; an own message has a quiet circle and bubble (the DFX Work design's message). A removed message shows "Message removed", one that failed a check "Message could not be verified",
 // one not opened yet (no key) a waiting note – never content. The message menu offers the actions the viewer has
-// (`MessageActions`). The page follows new messages while it is at the bottom (and always after an own post).
+// (`MessageActions`). New messages arrive at the top, where the reader already is; after an own post the list shows
+// its top again.
 //
-// The messages are a `WindowedList` in follow mode at the end (ADR-086 section 1): `WINDOW` rows at first, earlier
-// loaded ones `PAGE` at a time, at most `MAX_ROWS` rendered; the first message of a day carries the day label.
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+// The messages are a `WindowedList` newest first (ADR-086 section 1): `WINDOW` rows at first, earlier loaded ones
+// `PAGE` at a time below, at most `MAX_ROWS` rendered; the newest message of a day carries the day label.
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Community } from '../../../core/community/engine';
 import type { CommunityMessage } from '../../../core/store/slices/community';
-import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { MessageActions } from './MessageActions';
-import { dayKey, dayLabel, Mark, MessageText, Received } from './parts';
+import { initials } from '../../work/Avatar';
+import { Mark, MessageText, Received } from './parts';
 
 /** Rows rendered at first, rows added by "Show earlier", the cap. */
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 200;
-
-/** The page counts as "at the bottom" within this many CSS pixels. */
-export const BOTTOM_SLACK = 120;
-
-function atBottom(): boolean {
-  return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
-}
 
 function Body({ message }: { readonly message: CommunityMessage }) {
   const { t } = useI18n();
@@ -48,40 +43,24 @@ function Body({ message }: { readonly message: CommunityMessage }) {
 /** One row: the message, whether it starts a day (its day label), and what its menu needs. */
 interface Item {
   readonly message: CommunityMessage;
-  readonly firstOfDay: boolean;
   readonly me: string | null;
   readonly engine: Community;
   readonly onNotice: (text: string) => void;
 }
 
-const sameItem = (a: Item, b: Item): boolean =>
-  a.message === b.message && a.firstOfDay === b.firstOfDay && a.me === b.me;
+const sameItem = (a: Item, b: Item): boolean => a.message === b.message && a.me === b.me;
 
 const itemKey = (item: Item): string => String(item.message.seq);
 
 function attributes({ message, me }: Item): RowAttributes {
   const own = message.author === me;
   return {
-    className: `flex flex-col gap-2 ${own ? 'items-end' : 'items-start'}`,
+    className: 'flex min-w-0 flex-col gap-2',
     'data-testid': 'community.message',
     'data-seq': message.seq,
     'data-own': own,
     'data-status': message.removed ? 'removed' : message.status,
   };
-}
-
-function DayLabel({ at }: { readonly at: number }) {
-  const { t, locale } = useI18n();
-  // the day labels ("Today") follow midnight
-  const now = useNow(true, 60_000);
-  return (
-    <h2
-      className="self-center rounded-full bg-white/90 px-3 py-0.5 text-xs font-medium text-gray-700 shadow-sm"
-      data-testid="community.day"
-    >
-      {dayLabel(at, now, locale, t)}
-    </h2>
-  );
 }
 
 function Message({ item }: RowProps<Item>) {
@@ -91,30 +70,39 @@ function Message({ item }: RowProps<Item>) {
   const name = message.name ?? t('community.unknown');
   return (
     <>
-      {item.firstOfDay && <DayLabel at={message.at} />}
-      <article
-        className={`flex max-w-[85%] flex-col gap-1 rounded-lg px-3 py-2 md:max-w-[70%] ${own ? 'bg-blue-50' : 'bg-gray-100'}`}
-      >
-        <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          {message.name !== null && (
-            <span className="break-all font-semibold" data-testid="community.message.name">
-              {message.agent === true ? t('community.agent-of', { name: message.name }) : message.name}
+      {/* the design's message: the sender's initials in a 32 px circle (an own message's quiet), beside it the bubble
+          with the sender line (name, mark, time, menu) above the text */}
+      <div className="grid min-w-0 grid-cols-[32px_minmax(0,1fr)] gap-4">
+        <span
+          className={`grid h-8 w-8 place-items-center rounded-full text-[11px] font-semibold ${own ? 'bg-gray-100 text-gray-900' : 'bg-gray-900 text-white'}`}
+          aria-hidden="true"
+          data-testid="community.message.avatar"
+        >
+          {initials(message.name)}
+        </span>
+        <article
+          className={`flex min-w-0 flex-col gap-2 rounded-xl border border-gray-200 p-4 ${own ? 'bg-gray-50' : 'bg-white'}`}
+        >
+          <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+            {message.name !== null && (
+              <span className="break-all font-semibold text-gray-900" data-testid="community.message.name">
+                {message.agent === true ? t('community.agent-of', { name: message.name }) : message.name}
+              </span>
+            )}
+            <Mark user={message.author} testId="community.message.mark" />
+            {message.moderator && (
+              <span className="text-xs font-medium text-gray-700" data-testid="community.message.moderator">
+                {t('community.moderator')}
+              </span>
+            )}
+            <Received at={message.at} testId="community.message.time" />
+            <span className="ml-auto">
+              <MessageActions message={message} name={name} engine={engine} onNotice={onNotice} />
             </span>
-          )}
-          <Mark user={message.author} testId="community.message.mark" />
-          {message.moderator && (
-            <span
-              className="rounded bg-purple-100 px-1.5 text-xs font-medium text-purple-900"
-              data-testid="community.message.moderator"
-            >
-              {t('community.moderator')}
-            </span>
-          )}
-          <Received at={message.at} testId="community.message.time" />
-          <MessageActions message={message} name={name} engine={engine} onNotice={onNotice} />
-        </header>
-        <Body message={message} />
-      </article>
+          </header>
+          <Body message={message} />
+        </article>
+      </div>
     </>
   );
 }
@@ -131,44 +119,35 @@ export function Messages({
   readonly onNotice: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const end = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
   const newest = messages[messages.length - 1];
-  const follow = useRef(true);
   const shown = useRef<number | null>(null);
-  // whether the page was at the bottom before the newest message arrived
-  useEffect(() => {
-    const update = () => {
-      follow.current = atBottom();
-    };
-    window.addEventListener('scroll', update, { passive: true });
-    return () => window.removeEventListener('scroll', update);
-  }, []);
+  // after an own post the list shows its top, where the post is (new messages of others never move the reader)
   useLayoutEffect(() => {
     if (newest === undefined || newest.seq === shown.current) return;
     const first = shown.current === null;
     shown.current = newest.seq;
-    if (first || follow.current || newest.author === me) end.current?.scrollIntoView?.({ block: 'end' });
+    if (!first && newest.author === me) top.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newest, me]);
-  const items = useMemo(
-    () =>
-      messages.map((message, index): Item => ({
-        message,
-        firstOfDay: index === 0 || dayKey(messages[index - 1]!.at) !== dayKey(message.at),
-        me,
-        engine,
-        onNotice,
-      })),
-    [messages, me, engine, onNotice],
-  );
+  const items = useMemo(() => {
+    // newest first; each message names its day with its time (no separator between days, the DFX Work design)
+    return [...messages].reverse().map((message): Item => ({
+      message,
+      me,
+      engine,
+      onNotice,
+    }));
+  }, [messages, me, engine, onNotice]);
   return (
-    <section aria-label={t('community.list.label')} className="flex flex-col gap-3" data-testid="community.messages">
+    <section aria-label={t('community.list.label')} className="flex flex-col gap-4" data-testid="community.messages">
+      <div ref={top} />
       <WindowedList
         listId="community.messages"
         items={items}
         getKey={itemKey}
         Row={Message}
         same={sameItem}
-        newest="end"
+        newest="start"
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}
@@ -176,7 +155,6 @@ export function Messages({
         rowAttributes={attributes}
         testId="community.list"
       />
-      <div ref={end} />
     </section>
   );
 }

@@ -227,7 +227,7 @@
     },
     "merge_requests": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
@@ -235,13 +235,29 @@
     },
     "merge_executor": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": false
       }
     },
     "hub_pr_orchestration": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "hub_pr_merge_handoff": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "hub_pr_live": {
       "environments": {
         "dev": false,
         "stg": false,

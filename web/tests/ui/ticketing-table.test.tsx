@@ -325,10 +325,13 @@ describe('the table view', () => {
     const { t } = await world();
     mount(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
+    // the task state's column of the page right after the title (the prototype's "Status"), the ticket's own status
+    // under its name
     expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual([
       '#',
       'Title',
       'Status',
+      'Ticket status',
       'Urgency',
       'Person',
       'Topic',
@@ -345,6 +348,9 @@ describe('the table view', () => {
       'Tags',
       'Due',
     ]);
+    // no filter of its own in the header: the filter card's "Status" filters it; never offered by "Columns"
+    expect(screen.queryByTestId('table.filter.work_state')).toBeNull();
+    expect(screen.getByTestId('table.frame')).toHaveClass('rounded-lg', 'border', 'border-gray-200', 'bg-white');
     expect(value(A, 'number')).toBe('1');
     expect(value(A, 'title')).toBe('Rotate keys');
     expect(value(A, 'status')).toBe('To do');
@@ -534,7 +540,7 @@ describe('the table view', () => {
     const ascending: readonly (readonly [string, readonly string[]])[] = [
       ['#', [A, B]],
       ['Title', [B, A]],
-      ['Status', [A, B]],
+      ['Ticket status', [A, B]],
       ['Urgency', [B, A]],
       ['Person', [A, B]],
       ['Topic', [B, A]],
@@ -581,7 +587,7 @@ describe('the table view', () => {
     expect(rename('title')).toHaveAccessibleName('Name of the column Title');
     fireEvent.change(rename('title'), { target: { value: 'Name' } });
     expect(seen.config.titles).toEqual({ title: 'Name' });
-    expect(names()).toEqual(['#', 'Name', 'Workgroup', 'Created', 'Last activity']);
+    expect(names()).toEqual(['#', 'Name', 'Status', 'Workgroup', 'Created', 'Last activity']);
     fireEvent.change(rename('title'), { target: { value: '  ' } });
     expect(seen.config.titles).toEqual({});
     expect(names()[1]).toBe('Title');

@@ -4,8 +4,9 @@
 // author or model that Claude Code's detailed transcript (Ctrl+O) shows above an item; and a button that looks like
 // the line it is (no frame; a touch target on a touch screen, 06-web.md section 12.1). Columns are `ch` of the
 // terminal font, so the indents stay aligned on every width and long lines wrap below their marker as in Claude Code.
+import { logTime } from '../../../core/calm/time';
 import { createContext, memo, type ReactNode, useContext } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { localTimeZone } from '../../../core/i18n';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { BAR_INACTIVE, BULLET, CLAUDE, PROMPT_MARK, RESULT_MARK } from './theme';
@@ -140,7 +141,7 @@ export function Counted({ text, count }: { readonly text: string; readonly count
 }
 
 /**
- * The right-aligned dim line above an item in the detailed transcript: its time (with milliseconds) and who wrote it
+ * The right-aligned dim line above an item in the detailed transcript: its time (the log time without milliseconds) and who wrote it
  * (the author of a prompt, the model of an answer). Nothing in the normal view, as in Claude Code.
  */
 export const Meta = memo(function Meta({ at, who }: { readonly at: number; readonly who: string | null }) {
@@ -151,7 +152,7 @@ export const Meta = memo(function Meta({ at, who }: { readonly at: number; reado
   return (
     <div className={`text-right ${WRAP}`} style={{ color: CLAUDE.inactive }} data-testid="claude.meta">
       <time dateTime={new Date(at).toISOString()} data-testid="chat.item.time">
-        {formatEventTime(at, { locale, timeZone: localTimeZone(), now })}
+        {logTime(at, { locale, timeZone: localTimeZone(), now })}
       </time>
       {who === null ? null : ` ${who}`}
     </div>

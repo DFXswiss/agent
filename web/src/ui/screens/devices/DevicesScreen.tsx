@@ -1,8 +1,10 @@
 // Devices of an organization (06-web.md section 7.3, route `/o/:org/devices`, right org:member, edit: admin): the one
 // place of a device (ADR-760, ADR-642). The list is the verified log's (labels from `device.profile`, kind, assigned
-// workgroups) with what the hub reports and what the monitoring overview measured, each device as its one card
-// (`DeviceCard.tsx`): online, last seen, agent version, the memory, CPU and disk bars, the capacity-low badge with its
-// reason and its (i) (`Capacity.tsx`, 03-api.md section 4.6.2), network, uptime, the prepared VMs, the drill-down to the
+// workgroups) with what the hub reports and what the monitoring overview measured. In the DFX Work design the devices
+// are a card table (`DeviceTable.tsx`: name, the ring Online / Limited / Offline, the capacity meter, CPU, memory, VMs,
+// sessions, last seen, the row menu); a device's name opens its detail, the dialog with its one card
+// (`DeviceCard.tsx`): online, last seen, agent version, the memory, CPU and disk bars, the Limited ring's reason and its
+// (i) (`Capacity.tsx`, 03-api.md section 4.6.2), network, uptime, the prepared VMs, the drill-down to the
 // VMs of the user's workgroups with their sessions and work VMs, and the charts. The hub list is read again whenever the
 // verified log changes (a device enrolled live, an assignment) and every `POLL_MS` for presence – only while the tab is
 // visible (a hidden tab spends no requests of the rate limit); it reads again when it is shown. The overview is read and
@@ -11,8 +13,10 @@
 // A card shows its workgroups or "Whole organization" (ADR-075 section 5, from the verified log) and the capacity details
 // the runner reports (CPUs, free disk, running VMs, active sessions and the limits), each only where no bar names it.
 //
-// Admins get the controls: add an org device, assign a platform device (only with platform access, ADR-026 – else the
-// reason from the error catalog, `platform_access_denied`, instead of the button), assign an org device to a further
+// Admins get the controls: add an org device (the page head's one primary action, a dialog), assign a platform device
+// (the secondary action beside it, only with platform access, ADR-026 – else the reason from the error catalog,
+// `platform_access_denied`, above the list), the open device invitations below the list, and in each card's row menu:
+// assign an org device to a further
 // workgroup, assign a device to the whole organization and remove it from there (rotation batch), unassign (rotation
 // batch), unpair (rotation batch) and rename. Controls the user's verified rights do not
 // allow are not rendered (section 1.2).
@@ -20,9 +24,8 @@
 // A device a platform operator retired (ADR-1006) is in no card and no count; for an admin a notice above the list
 // names each retired org device that is still a member, with "Remove from the organization" - the unpair dialog.
 //
-// The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `DEVICE_MAX_ROWS`
-// rendered), rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the
-// rows whose content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
+// The table renders at most `MAX_ROWS` rows (ADR-086 section 1); the detail's card and the rows of its open VMs are one
+// `WindowedList` (at most `DEVICE_MAX_ROWS`), memoized on their content. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
 // the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
@@ -51,12 +54,16 @@ import {
 } from '../../../core/org/devices';
 import { keyRing } from '../../../core/org/batch';
 import { pullOnce } from '../../../core/tasks/pull';
+import { Card } from '../../calm/Card';
+import { Info } from '../../calm/Info';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
-import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
+import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
@@ -74,10 +81,13 @@ import {
 import { useUnits } from '../monitoring/units';
 import { OverviewNotes, useMonitoringData } from '../monitoring/view';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { AddDevice } from './AddDevice';
+import { Dialog } from '../members/Dialog';
+import { AddDeviceDialog, DeviceInvites } from './AddDevice';
+import { DeviceTable } from './DeviceTable';
 import { cardAttributes, type CardContext, type CardRow, DeviceCard, type Open } from './DeviceCard';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
+import { Page, PageHead } from '../../calm/Page';
 
 export type { Open } from './DeviceCard';
 
@@ -210,25 +220,16 @@ export function DeviceList(props: {
   );
 }
 
-/** Where an admin assigns platform devices: the button, or the reason it is missing (ADR-026). */
-function PlatformArea({ access, onOpen }: { readonly access: boolean | null; readonly onOpen: () => void }) {
-  const { t, error } = useI18n();
-  // a non-private org while the platform log is not verified yet: no claim either way
-  if (access === null) return null;
-  if (!access) {
-    const reason = error('platform_access_denied');
-    return (
-      <div className="rounded border border-gray-300 p-3" role="note" data-testid="devices.platform.denied">
-        <p className="font-medium">{reason.title}</p>
-        <p>{reason.body}</p>
-        <p className="text-sm text-gray-700">{reason.action}</p>
-      </div>
-    );
-  }
+/** Why an admin cannot assign platform devices (ADR-026), in place of the head's secondary action. */
+function PlatformDenied() {
+  const { error } = useI18n();
+  const reason = error('platform_access_denied');
   return (
-    <button type="button" className={`${PRIMARY} self-start`} onClick={onOpen} data-testid="devices.assign.open">
-      {t('devices.assign.open')}
-    </button>
+    <div className="flex min-w-0 flex-col gap-1 text-sm" role="note" data-testid="devices.platform.denied">
+      <p className="font-medium">{reason.title}</p>
+      <p>{reason.body}</p>
+      <p className="text-gray-600">{reason.action}</p>
+    </div>
   );
 }
 
@@ -244,50 +245,85 @@ export function RetiredNotices(props: {
 }) {
   const { t } = useI18n();
   const units = useUnits();
+  const { onRemove } = props;
+  const columns = useMemo(
+    (): readonly Column<RetiredDevice>[] => [
+      // the prototype's columns: the device (its retirement's reason as the name's tooltip), when it was retired, menu
+      {
+        id: 'name',
+        header: t('devices.retired.column.device'),
+        kind: 'title',
+        sortable: true,
+        sortValue: ({ row }) => deviceName(t, row),
+        cell: ({ row, retired }) => (
+          <span data-testid="devices.retired.name" title={t('devices.retired.reason', { reason: retired.reason })}>
+            {deviceName(t, row)}
+            <span className="sr-only" data-testid="devices.retired.reason">
+              {` ${retired.reason}`}
+            </span>
+          </span>
+        ),
+      },
+      {
+        id: 'when',
+        header: t('devices.retired.column.when'),
+        kind: 'time',
+        sortable: true,
+        numeric: true,
+        sortValue: ({ retired }) => Date.parse(retired.at),
+        cell: ({ retired }) => <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />,
+      },
+      {
+        id: 'menu',
+        header: t('devices.retired.column.actions'),
+        kind: 'menu',
+        cell: ({ row }) => (
+          <RowMenu
+            name={deviceName(t, row)}
+            items={[
+              {
+                id: 'remove',
+                label: t('devices.retired.remove'),
+                onSelect: () => onRemove(row),
+                danger: true,
+                testId: 'devices.retired.remove',
+              },
+            ]}
+            testId="devices.retired.menu"
+          />
+        ),
+      },
+    ],
+    [t, onRemove],
+  );
   if (props.items.length === 0) return null;
   const shown = props.items.slice(0, RETIRED_SHOWN);
   const rest = props.items.length - shown.length;
   return (
-    <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-amber-300 bg-amber-50 p-3 text-amber-950"
-      role="note"
-      data-testid="devices.retired"
+    <Card
+      title={t('devices.retired.title')}
+      // no number beside the title: the retired devices are those of the loaded pages of the device list (rule E-58)
+      info={
+        <Info topic={t('devices.retired.title')} testId="devices.retired.info">
+          {t('devices.retired.body')}
+        </Info>
+      }
+      testId="devices.retired"
     >
-      <p className="font-medium">{t('devices.retired.title')}</p>
-      <p className="text-sm">{t('devices.retired.body')}</p>
-      {shown.map(({ row, retired }) => (
-        <div
-          key={row.id}
-          className="flex min-w-0 flex-col gap-1"
-          data-testid="devices.retired.item"
-          data-device={row.id}
-        >
-          <p className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
-            <span className="font-medium" data-testid="devices.retired.name">
-              {deviceName(t, row)}
-            </span>
-            <span>{t('devices.retired.by')}</span>
-            <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />
-          </p>
-          <p className="text-sm [overflow-wrap:anywhere]" data-testid="devices.retired.reason">
-            {t('devices.retired.reason', { reason: retired.reason })}
-          </p>
-          <button
-            type="button"
-            className={`${BUTTON} self-start`}
-            onClick={() => props.onRemove(row)}
-            data-testid="devices.retired.remove"
-          >
-            {t('devices.retired.remove')}
-          </button>
-        </div>
-      ))}
+      <ResponsiveTable
+        label={t('devices.retired.title')}
+        columns={columns}
+        rows={shown}
+        getKey={(item) => item.row.id}
+        rowAttributes={(item) => ({ 'data-testid': 'devices.retired.item', 'data-device': item.row.id })}
+        testId="devices.retired.rows"
+      />
       {rest > 0 && (
-        <p className="text-sm" data-testid="devices.retired.more">
+        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="devices.retired.more">
           {t('devices.retired.more', { count: units.number(rest) })}
         </p>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -332,7 +368,14 @@ export function DevicesScreen() {
   const names = directory.workgroups;
   const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
   const input = monitoring.input;
-  const items = useMemo(() => deviceListRows(rows, context, input), [rows, context, input]);
+  // the device whose detail is open (the dialog the table's name opens): its card and the rows of its open VMs
+  const [detail, setDetail] = useState<string | null>(null);
+  const detailRow = detail === null ? null : (rows.find((row) => row.id === detail) ?? null);
+  const items = useMemo(
+    () => (detailRow === null ? [] : deviceListRows([detailRow], { ...context, detail: true }, input)),
+    [detailRow, context, input],
+  );
+  const onDetail = useCallback((row: DeviceRow) => setDetail(row.id), []);
   if (state === null)
     return (
       <p className="p-4" data-testid="devices.loading">
@@ -346,35 +389,65 @@ export function DevicesScreen() {
       </p>
     );
   const close = () => setOpen(null);
-  return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="devices.screen">
-      <h1 className="text-xl font-semibold">{t('devices.title')}</h1>
-      {admin && <AddDevice org={org} state={state} directory={directory} />}
-      {admin && (
-        <PlatformArea
-          access={verified === null && !state.private ? null : hasPlatformAccess(state, verified)}
-          onOpen={() => setOpen({ kind: 'assign' })}
-        />
+  // a non-private org while the platform log is not verified yet: no claim either way
+  const platform = !admin ? null : verified === null && !state.private ? null : hasPlatformAccess(state, verified);
+  // the prototype's head: "Add org device" and "Assign platform device" as its outlined pair of buttons
+  const tools = admin ? (
+    <>
+      <button
+        type="button"
+        className={BUTTON}
+        aria-haspopup="dialog"
+        onClick={() => setOpen({ kind: 'add' })}
+        data-testid="devices.add.open"
+      >
+        {t('devices.add.open')}
+      </button>
+      {platform === true && (
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => setOpen({ kind: 'assign' })}
+          data-testid="devices.assign.open"
+        >
+          {t('devices.assign.open')}
+        </button>
       )}
+    </>
+  ) : undefined;
+  return (
+    <Page head={<PageHead title={t('devices.title')} tools={tools} />} testId="devices.screen">
+      {platform === false && <PlatformDenied />}
       {hub.code !== null && (
         <p role="alert" className="text-red-800" data-testid="devices.error" data-code={hub.code}>
           {error(hub.code).title}
         </p>
       )}
-      <OverviewNotes view={monitoring} />
-      <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
       {all.length === 0 && (
         <p className="text-gray-600" data-testid="devices.empty">
           {t('devices.empty')}
         </p>
       )}
       <PagedNotes list={hub} note="devices.truncated" testId="devices" />
-      <DeviceList
-        items={items}
-        actions={monitoring.actions}
-        paging={hub.paging}
-        {...(hub.more && { total: listTotal(all.length, rows.length, items.length) })}
-      />
+      {(rows.length > 0 || hub.more) && (
+        <DeviceTable rows={rows} context={context} onDetail={onDetail} paging={hub.paging} />
+      )}
+      {detailRow !== null && (
+        <Dialog
+          title={deviceName(t, detailRow)}
+          testId="devices.detail"
+          onClose={() => setDetail(null)}
+          dismiss={t('devices.close')}
+        >
+          {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
+          <OverviewNotes view={monitoring} />
+          <DeviceList items={items} actions={monitoring.actions} />
+        </Dialog>
+      )}
+      {admin && <DeviceInvites org={org} state={state} directory={directory} />}
+      {/* the prototype's card "Retired devices" below the invitations */}
+      <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
+      {open?.kind === 'add' && <AddDeviceDialog org={org} state={state} directory={directory} onClose={close} />}
       {open?.kind === 'assign' && (
         <AssignPlatformDialog org={org} state={state} directory={directory} onClose={close} />
       )}
@@ -425,6 +498,6 @@ export function DevicesScreen() {
           <p>{t('devices.unpair.body')}</p>
         </ActionDialog>
       )}
-    </main>
+    </Page>
   );
 }

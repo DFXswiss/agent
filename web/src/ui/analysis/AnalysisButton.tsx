@@ -16,7 +16,7 @@ import { Sheet } from '../responsive/Sheet';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/analysis';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 const SELECT = 'min-h-11 rounded border border-gray-300 px-2';
 
 export interface AnalysisButtonProps {
@@ -70,7 +70,7 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
   return (
     <Sheet title={t('analysis.title')} testId="analysis.dialog" busy={sending} onClose={onClose}>
       <form
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
           void start();
@@ -117,7 +117,7 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
         {failed !== null && (
           <div
             role="alert"
-            className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-900"
+            className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900"
             data-testid="analysis.error"
             data-code={failed}
           >
@@ -132,16 +132,16 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
           </div>
         )}
         <div className="flex flex-wrap gap-2">
+          <button type="button" className={BUTTON} onClick={onClose} disabled={sending} data-testid="analysis.cancel">
+            {t('analysis.cancel')}
+          </button>
           <button
             type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+            className="min-h-11 rounded bg-blue-700 px-4 font-semibold text-white disabled:opacity-50"
             disabled={sending}
             data-testid="analysis.start"
           >
             {sending ? t('analysis.starting') : t('analysis.start')}
-          </button>
-          <button type="button" className={BUTTON} onClick={onClose} disabled={sending} data-testid="analysis.cancel">
-            {t('analysis.cancel')}
           </button>
         </div>
       </form>

@@ -8,6 +8,7 @@ refers to fc9d22e (#778 replaced the method it named), and the items of
 `additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request; the line numbers of every item in a module the pull request of the ADR-072 addendum of 2026-12-12 (a checkpoint holds no workspace) changed - `contexts/` of the runner and the guest, `taskwipe/wipe.py`, `github/checkout.py`, `guestlink/client.py`, `subagents/guest_features.py`,
 `control_routes/context.py` - refer to that pull request's head, here and in the additions files.
 For the modules this pull request (#1075) changes - `contexts/checkpoint.py`, `contexts/gitpart.py`, `contexts/gittree.py` and `github/commit.py` of the runner and `contexts.py` of the guest - the line numbers of every item refer to this pull request's head, here and in the detail files.
+The line numbers of GB-17 and GB-25 refer to the head of pull request #1681 (readable answers of `github.get_issue` and `github.get_pull_request`), here and in the detail files.
 The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
@@ -505,8 +506,10 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/ci/controller.py` `light_allowed` (316), `Head.held` (475), `Head.paused` (480), `Head.unstarted` (499), `Head.summary` (505), `Controller._followed` (1610), `Controller._pause` (1630)
-  - Decides: that a head's light checks start only while its pull request is no draft or carries the label `ci`, that a running one is stopped and paused when the pull request becomes such a draft again, that every check waits for Review 1, and that `agent/ci` stays `pending` while a light check has no run ([additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md)).
+  - Where: `src/agent_runner/ci/controller.py` `light_allowed` (359), `Head.held` (578), `Head.paused` (583), `Head.unstarted` (602), `Head.summary` (608), `Controller._light` (1290), `Controller._followed` (2120), `Controller._pause` (2140); `src/agent_runner/ci/light.py` `refusal`, `workflows_of`, `dispatch_inputs`, `inputs_for`
+  - Decides: that a head's light checks start only while its pull request is no draft or carries the label `ci`, that a running one is stopped and paused when the pull request becomes such a draft again, that every check waits for Review 1, and that `agent/ci` stays `pending` while a light check has no run ([additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md));
+    for a repository whose trusted `.github/pr-guard.json` names `lifecycle.light_workflows` (ADR-902 addendum of 2026-12-18),
+    that the light workflows are dispatched only for a pull request of the repository itself into `develop` from a branch that is not long-lived, only when the workflow at the head declares the input `head`, and with exactly the inputs it declares among `pr`, `head` and `base`.
   - Package: WP-20
 - ID: EE-02
   - Risk: high
@@ -541,7 +544,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, policy-check
-  - Where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `scope_of` (278), `widened` (303), `reading` (294)
+  - Where: `src/agent_runner/github/app.py` `WANTED` (119), `wanted` (210), `narrowed` (224), `reads_of` (259), `brief_read` (added by PR 1681, after this revision), `scope_of` (278), `widened` (303), `reading` (294)
   - Decides: which repository and which permission set an installation token of a company App gets for an operation, and when it is widened by `workflows: write`.
   - Package: WP-26
 - ID: GA-10
@@ -3433,8 +3436,12 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold, rank, fallback
-  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (39-54); `src/agent_runner/github/pulls.py` `fit`, `get_pull_request` (163-218); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
-  - Decides: what is dropped first when a result is too large (newest comments, then body, files, title; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
+  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (47-64);
+    `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_head`, `_prefix`, `readable`, `window`, `follow` (181-343);
+    `src/agent_runner/github/issues.py` `get_issue`, `comment_note` (233-313); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79);
+    `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
+  - Decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title, within 48 KiB;
+    the listings within 200 KiB; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
   - Package: WP-27
 - ID: GB-23
   - Risk: low
@@ -3447,7 +3454,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/github/pulls.py` `_brief` (331-348)
+  - Where: `src/agent_runner/github/pulls.py` `_brief` (459-482)
   - Decides: that a lasting refusal of the checks reads returns the answer without `checks`, while rate limits, `401` and SSO fail the read.
   - Package: WP-27
 - ID: GB-33
@@ -3547,8 +3554,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide
-  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step` (setting `CENTRAL_BUILDS`)
+  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve` (`CENTRAL_BUILDS`); `central/archive.py`, `central/external.py`, `central/credsocket.py`
   - Decides: the image builds' steps run only in a central executor whose setting `CENTRAL_BUILDS` is on and whose archive channel is set up (ADR-538 section 4c point 9); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
+    The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
+    An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
+    The time limits bound one request or one git call, never a choice of the device.
     No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
   - Package: -
 - ID: RV-04
@@ -4906,6 +4916,8 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/archive.py`
+  - Items: MQ-55
 - Module: `src/agent_runner/central/buildrun.py`
   - Items: MQ-55
 - Module: `src/agent_runner/central/builds.py`
@@ -4914,6 +4926,10 @@ covers that.
   - Items: none - the inputs other pull requests build (the rule's verification, the records, the archive channel); nothing is chosen
 - Module: `src/agent_runner/central/channel.py`
   - Items: none - a central executor reports its setting `ARCHIVE_URL` to the hub (ADR-538 section 4b point 3) while the hub's level and the root's certificate allow it; nothing is chosen
+- Module: `src/agent_runner/central/credsocket.py`
+  - Items: MQ-55
+- Module: `src/agent_runner/central/external.py`
+  - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
@@ -4975,6 +4991,8 @@ covers that.
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
+- Module: `src/agent_runner/ci/light.py`
+  - Items: EE-01
 - Module: `src/agent_runner/ci/link.py`
   - Items: none - local socket transport
 - Module: `src/agent_runner/ci/links.py`
@@ -4983,6 +5001,8 @@ covers that.
   - Items: MQ-14
 - Module: `src/agent_runner/ci/publish.py`
   - Items: none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
+- Module: `src/agent_runner/ci/signing.py`
+  - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
@@ -5311,7 +5331,7 @@ covers that.
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`
-  - Items: GA-37
+  - Items: GA-37, GB-17
 - Module: `src/agent_runner/github/joblogs.py`
   - Items: GA-03
 - Module: `src/agent_runner/github/label_ci.py`

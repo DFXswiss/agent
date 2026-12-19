@@ -120,5 +120,6 @@
   "hours.total": "Total",
   "hours.failed": "The used device capacity per hour could not be read: {reason}",
   "hours.pending": "The hours before {time} are still being computed and stay empty until then.",
-  "hours.pending.all": "The hours of this range are still being computed and stay empty until then."
+  "hours.pending.all": "The hours of this range are still being computed and stay empty until then.",
+  "reload": "Read again"
 }

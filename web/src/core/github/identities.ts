@@ -316,10 +316,19 @@ async function companyAuthorRevoked(context: RequestsContext, id: string): Promi
 }
 
 /** Loads, verifies and stores every identity of the user (module comment). */
+/** Per store: the number of the newest load that started and of the newest one whose answer is stored. Several views
+ *  load at once (the task page, its choice), and an answer that started earlier may land later: it never replaces the
+ *  answer of a load that started after it. */
+const loads = new WeakMap<object, { started: number; stored: number }>();
+
 export async function loadIdentities(context: RequestsContext): Promise<readonly GithubIdentity[]> {
   const generation = context.store.generation;
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
+  const order = loads.get(context.store) ?? { started: 0, stored: 0 };
+  loads.set(context.store, order);
+  order.started += 1;
+  const number = order.started;
   const list = await listIdentities(context);
   const own = list.identities.filter((item) => item.ownerKind === USER);
   const keys = own.length > 0 ? await ownKeys(context, userId, identity) : [];
@@ -339,8 +348,10 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
       identities.push({ ...meta, status: 'unverifiable', code: openCode(error) });
     }
   }
-  if (context.store.generation === generation)
+  if (context.store.generation === generation && number > order.stored) {
+    order.stored = number;
     setGithubIdentities(context.store, identities, list.defaults, list.enablement, list.choices);
+  }
   return identities;
 }
 

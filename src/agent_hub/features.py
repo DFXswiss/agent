@@ -175,9 +175,9 @@ GITHUB_HUB_ONLY = "github_hub_only"
 would reach GitHub directly with `params_invalid` and a pointer to the platform's `github.*` operations. Off, the device
 state names `github_rule` null and the runner checks nothing. No route is behind it."""
 MERGE_REQUESTS = "merge_requests"
-"""Merge grants, merge requests and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the eight routes of
-`agent_hub.merging.routes`. Off, none of them exists; the tables stay. Nothing merges through them while
-`merge_executor` is off."""
+"""Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
+eleven routes of `agent_hub.merging.routes` and the filter `target` of `GET /v1/orgs/{org}/audit` (owner decision of
+2026-12-18). Off, none of them exists; the tables stay. Nothing merges through them while `merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
 claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
@@ -186,6 +186,16 @@ HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
 `hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and
 writes nothing. No route is behind it."""
+HUB_PR_MERGE_HANDOFF = "hub_pr_merge_handoff"
+"""Step 4 of ADR-1661 (`agent_hub.prflow.handoff`): while `hub_pr_orchestration` is on too, the job `prflow.shadow`
+hands each merge request it has just recorded for a linked feature pull request to the hub's merge queue of ADR-1660
+with the origin `coordinator`; the executor revalidates it and merges nothing while `merge_executor` is off. Off, the
+job enqueues nothing. No route is behind it."""
+HUB_PR_LIVE = "hub_pr_live"
+"""Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
+out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
+the hub's writer, which does nothing until it is built from the merge App installation of #1682 (the hub's only GitHub
+write credential). Off, the job reads and writes nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -218,6 +228,8 @@ FEATURES = (
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,
+    HUB_PR_MERGE_HANDOFF,
+    HUB_PR_LIVE,
     GITHUB_HUB_ONLY,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

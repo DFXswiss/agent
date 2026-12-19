@@ -54,7 +54,7 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
 - Each device's own `points` and `available` are unchanged.
 - The figure of every stored step changes with the hub's release, since the hub computes it at read time; no stored sample or rollup is rewritten.
 - The web needs no change to read it; its texts name the new rule.
-## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, now M32)
+## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, then M32, since #1734 the violation V34)
 
 - New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the newest hour up to the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`; a window of `30d` or `90d` ends hours after the clock).
   The hub reads the raw samples for that newest hour only, so a request stays within 100 ms while the pass lags; the use of the pending span is in no figure of the answer.

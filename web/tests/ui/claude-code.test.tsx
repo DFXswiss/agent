@@ -714,9 +714,19 @@ describe('session screen', () => {
     });
     const { router } = await sessionPage(t, `/o/${t.org}/s/child-1`);
     expect(screen.getByTestId('session.loading')).toHaveTextContent('Loading the session…');
+    // the design's head: the task's title, the session's name and who started it as its sub-line
     expect(await screen.findByTestId('session.title')).toHaveTextContent('Subagent 1');
+    expect(screen.getByTestId('session.started-by')).toHaveTextContent('started by the main session');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveAttribute('data-testid', 'session.task-title');
+    // the tabs of the prototype: Chat, Subagents, Browser, Details
     const tabs = screen.getAllByTestId(/^session\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
-    expect(tabs).toEqual(['session.tabs.chat', 'session.tabs.children', 'session.tabs.browser']);
+    expect(tabs).toEqual([
+      'session.tabs.chat',
+      'session.tabs.children',
+      'session.tabs.browser',
+      'session.tabs.details',
+    ]);
+    expect(screen.getByTestId('session.tabs.children')).toHaveTextContent('Subagents');
     expect(screen.getByTestId('session.tabs.chat')).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByTestId('chat.empty')).toHaveTextContent('This session has no output yet.');
     act(() =>
@@ -728,6 +738,10 @@ describe('session screen', () => {
     expect(screen.getAllByTestId('chat.output')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('session.tabs.children'));
     expect(screen.getByTestId('session.children.empty')).toBeInTheDocument();
+    // the tab "Details": the session's whole ID in the monospace and its start
+    fireEvent.click(screen.getByTestId('session.tabs.details'));
+    expect(screen.getByTestId('session.facts.id')).toHaveTextContent('child-1');
+    expect(screen.getByTestId('session.facts.started.time')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('session.back'));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}`);
   });
@@ -748,7 +762,8 @@ describe('session screen', () => {
     t.client.on(`GET /v1/sessions/${MAIN}`, () => ({ session: sessionRow(t), children: ['c'] }));
     t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
     const { router } = await sessionPage(t, `/o/${t.org}/s/${MAIN}?tab=children`);
-    expect(await screen.findByTestId('session.title')).toHaveTextContent('Session');
+    expect(await screen.findByTestId('session.title')).toHaveTextContent('Main session');
+    expect(screen.queryByTestId('session.started-by')).toBeNull();
     act(() =>
       putSession(t.store, sessionRow(t, { session_id: 'c', parent_session_id: MAIN, depth: 1 }) as never, [], 0),
     );

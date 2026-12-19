@@ -55,7 +55,7 @@ export function Toggle(props: {
   return (
     <button
       type="button"
-      className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+      className="min-h-11 rounded border border-gray-300 px-4 text-sm"
       aria-expanded={props.open}
       aria-controls={props.controls}
       onClick={props.onToggle}

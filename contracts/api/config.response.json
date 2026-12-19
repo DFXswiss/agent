@@ -279,6 +279,14 @@
           "type": "boolean",
           "description": "ADR-1661 step 2: the shadow of the hub's pull request orchestration - the job prflow.shadow records the planned intents of the core pull requests in the hub and writes nothing on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "hub_pr_merge_handoff": {
+          "type": "boolean",
+          "description": "ADR-1661 step 4: the shadow job hands a merge request it recorded for a linked feature pull request to the hub's merge queue of ADR-1660 with the origin coordinator; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pr_live": {
+          "type": "boolean",
+          "description": "ADR-1661 step 5: the job prflow.live carries out the recorded GitHub writes of the orchestration through the hub's own write installation, which does nothing until the hub holds it; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "github_hub_only": {
           "type": "boolean",
           "description": "ADR-1695 (contracts/changes/ADR-1695.md): only the hub talks to GitHub - the device state names github_rule and the runner refuses a session's direct GitHub access; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"

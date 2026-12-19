@@ -22,6 +22,10 @@ import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { labelDevice } from './device-labels';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
+
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
 
 afterEach(() => vi.useRealTimers());
 
@@ -86,7 +90,7 @@ describe('task page', () => {
     fireEvent.click(screen.getByTestId('task.tabs.chat'));
     await screen.findByTestId('chat');
     expect(router.state.location.search).toBe('?tab=chat');
-    expect(screen.getByTestId('task.screen')).toHaveClass('max-w-3xl');
+    expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     expect(screen.getByTestId('task.tabs.chat')).toHaveClass('border-blue-700');
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
@@ -135,10 +139,13 @@ describe('task page', () => {
 
   it('keeps the task open when its closing is not confirmed', async () => {
     const { t } = await taskPage();
+    // the design's task menu: the three dots, "Close task" its destructive action
+    expect(screen.getByTestId('task.menu.actions.more')).toHaveAccessibleName('Actions for Task menu');
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
     fireEvent.click(screen.getByTestId('task.close'));
     fireEvent.click(screen.getByTestId('task.close.cancel'));
     expect(screen.queryByTestId('task.close.confirm')).toBeNull();
-    expect(screen.getByTestId('task.close')).toBeInTheDocument();
+    expect(screen.getByTestId('task.menu.actions.more')).toBeInTheDocument();
     expect(t.client.of(`POST /v1/tasks/${TASK}/close`)).toHaveLength(0);
   });
 
@@ -157,12 +164,18 @@ describe('task page', () => {
       body: null,
     });
     expect(screen.getByTestId('task.title')).toHaveTextContent('Unverifiable title (signature_invalid)');
+    // a closed task keeps the menu's other actions, but offers no "Close task"
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    expect(screen.queryByTestId('task.close')).toBeNull();
+    expect(screen.getByTestId('task.menu.edit')).toBeInTheDocument();
+    // the hub's state line of the task is the card "Agent" of the tab "Details" (the DFX Work design)
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
     await waitFor(() => expect(screen.getByTestId('task.state')).toHaveTextContent('Closed'));
-    expect(screen.queryByTestId('task.menu')).toBeNull();
   });
 
   it('closes a task after confirmation and reports a refusal', async () => {
     const { t } = await taskPage();
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
     fireEvent.click(screen.getByTestId('task.close'));
     expect(within(screen.getByTestId('task.menu')).getByRole('group')).toHaveTextContent('Close this task?');
     t.client.on(`POST /v1/tasks/${TASK}/close`, () => {
@@ -172,7 +185,10 @@ describe('task page', () => {
     expect(await screen.findByTestId('task.close.error')).toHaveAttribute('data-code', 'forbidden');
     t.client.on(`POST /v1/tasks/${TASK}/close`, () => ({ task: taskRow(t, { state: 'closed' }) }));
     fireEvent.click(screen.getByTestId('task.close.confirm'));
-    await waitFor(() => expect(screen.queryByTestId('task.menu')).toBeNull());
+    // closed: the menu offers "Close task" no more
+    await waitFor(() => expect(screen.queryByTestId('task.close.confirm')).toBeNull());
+    fireEvent.click(screen.getByTestId('task.menu.actions.more'));
+    expect(screen.queryByTestId('task.close')).toBeNull();
   });
 });
 
@@ -261,11 +277,14 @@ describe('chat timeline and items', () => {
     expect(screen.getByTestId('chat.operation.invalid')).toHaveTextContent('Unverifiable item (params_invalid)');
     // kinds without a renderer are not shown
     expect(kinds).not.toContain('platform.read');
-    expect(screen.getAllByTestId('chat.prompt.author').map((item) => item.textContent)).toEqual(['You', 'Member']);
-    expect(screen.getAllByTestId('chat.prompt.text').map((item) => item.textContent)).toEqual(['Hi', '']);
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.author')).map((item) => item.textContent)).toEqual([
+      'You',
+      'Member',
+    ]);
+    expect(oldestFirst(screen.getAllByTestId('chat.prompt.text')).map((item) => item.textContent)).toEqual(['Hi', '']);
     expect(screen.getByTestId('chat.output.truncated')).toBeInTheDocument();
     expect(await screen.findAllByTestId('markdown')).toHaveLength(2);
-    const tools = screen.getAllByTestId('chat.tool');
+    const tools = oldestFirst(screen.getAllByTestId('chat.tool'));
     expect(tools[0]).toHaveAttribute('data-error', 'true');
     expect(within(tools[0]!).getByTestId('chat.tool.error')).toHaveTextContent('Error');
     expect(within(tools[1]!).getByTestId('chat.tool.summary')).toHaveTextContent('');
@@ -293,7 +312,7 @@ describe('chat timeline and items', () => {
     expect(screen.getAllByTestId('chat.file')[0]).toHaveTextContent('Deleted');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
-    const statuses = screen.getAllByTestId('chat.status');
+    const statuses = oldestFirst(screen.getAllByTestId('chat.status'));
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
     expect(within(statuses[0]!).getByTestId('chat.status.cause')).toHaveTextContent(
       'The VM refused the session request (HTTP 400 request_invalid).',
@@ -392,7 +411,7 @@ describe('chat timeline and items', () => {
       }),
       verified(t, 'workvm.state', 'odd', { session: MAIN, ts: '2026-11-21T12:00:09.000Z' }),
     );
-    const runs = screen.getAllByTestId('chat.workvm.run');
+    const runs = oldestFirst(screen.getAllByTestId('chat.workvm.run'));
     // the running item of the first job is replaced by its final one (after the browse job)
     expect(runs.map((item) => item.getAttribute('data-job'))).toEqual([
       'j-bbbbbbbbbbbb',
@@ -416,7 +435,7 @@ describe('chat timeline and items', () => {
     expect(within(done).getByTestId('chat.workvm.run.duration')).toHaveTextContent('2.5 s');
     expect(within(done).queryByTestId('chat.workvm.run.tail')).toBeNull();
     expect(within(done).getByTestId('chat.workvm.run.text').textContent).toBe('line 1\nok\n');
-    const states = screen.getAllByTestId('chat.workvm.state');
+    const states = oldestFirst(screen.getAllByTestId('chat.workvm.state'));
     expect(states.map((item) => item.getAttribute('data-state'))).toEqual(['created', 'deleted', 'deleted']);
     expect(states[0]).toHaveTextContent('Work VM created');
     expect(states[0]).toHaveTextContent('Standard: 4 CPU, 8 GiB RAM, 50 GiB disk');
@@ -425,7 +444,7 @@ describe('chat timeline and items', () => {
     expect(states[1]).toHaveTextContent('Large: 4 CPU, 1.5 GiB RAM');
     expect(within(states[1]!).getByTestId('chat.workvm.state.runtime')).toHaveTextContent('Runtime 2 h 5 min 3 s');
     expect(within(states[2]!).getByTestId('chat.workvm.state.title')).toHaveTextContent(/^Work VM deleted$/);
-    expect(screen.getAllByTestId('chat.workvm.invalid').map((item) => item.textContent)).toEqual([
+    expect(oldestFirst(screen.getAllByTestId('chat.workvm.invalid')).map((item) => item.textContent)).toEqual([
       'Unverifiable item (body_invalid)',
       'Unverifiable item (body_invalid)',
     ]);
@@ -623,6 +642,7 @@ describe('sessions tab', () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'device_failed' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     await screen.findByTestId('sessions.tree');
+    sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.device-failed')).toHaveTextContent('Cancelled because the device failed');
     // another reason, or a live session: no such line
     act(() => putSession(t.store, sessionRow(t, { state: 'stopped', state_reason: 'user' }) as never, [], 0));
@@ -649,13 +669,19 @@ describe('sessions tab', () => {
     );
     const nodes = screen.getAllByTestId('sessions.node');
     expect(nodes.map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1']);
-    expect(within(nodes[0]!).getAllByTestId('session.model')[0]).toHaveTextContent('Modell claude-x');
+    // the model in its column; the device, the usage and the model in words in the row's sheet
+    expect(within(nodes[0]!).getByTestId('sessions.model')).toHaveTextContent('claude-x');
+    expect(within(nodes[1]!).getByTestId('sessions.model')).toHaveTextContent('–');
+    expect(within(nodes[1]!).getByTestId('session.state')).toHaveTextContent('Pausiert');
+    expect(nodes[1]).toHaveTextContent('Subagent 1');
+    let sheet = sessionSheet(nodes[0]!);
+    expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell claude-x');
     // the device by its label (until one is read: the neutral name), the usage of each session (KOR-05, B-23)
-    const device = within(nodes[0]!).getAllByTestId('session.device')[0]!;
+    const device = within(sheet).getByTestId('session.device');
     expect(device).toHaveTextContent('Auf Gerät ohne Namen');
     act(() => labelDevice(t.store, t.org, '0190f000-0000-7000-8000-0000000000d1', 'Build box'));
     expect(device).toHaveTextContent('Auf Build box');
-    const usage = within(nodes[0]!).getAllByTestId('session.usage')[0]!;
+    const usage = within(sheet).getByTestId('session.usage');
     expect(usage).toHaveTextContent('Noch kein Verbrauch');
     act(() =>
       putUsage(t.store, TASK, MAIN, {
@@ -674,10 +700,11 @@ describe('sessions tab', () => {
       }),
     );
     expect(usage).toHaveTextContent(/^12\.000 ein, 345 aus, 1,25\s\$ \(Listenpreis\)$/);
-    expect(within(nodes[1]!).getByTestId('session.device')).toHaveTextContent('Kein Gerät');
-    expect(within(nodes[1]!).getByTestId('session.model')).toHaveTextContent('Modell nicht gemeldet');
-    expect(within(nodes[1]!).getByTestId('session.state')).toHaveTextContent('Pausiert');
-    expect(nodes[1]).toHaveTextContent('Subagent 1');
+    closeSessionSheet();
+    sheet = sessionSheet(nodes[1]!);
+    expect(within(sheet).getByTestId('session.device')).toHaveTextContent('Kein Gerät');
+    expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell nicht gemeldet');
+    closeSessionSheet();
     act(() => putTasks(t.store, [taskRow(t, { task_id: 'other' }) as TaskRow]));
     const empty = await taskPage({ session: null, task: { main_session_id: null } });
     fireEvent.click(screen.getAllByTestId('task.tabs.sessions').at(-1)!);

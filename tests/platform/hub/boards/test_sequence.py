@@ -11,6 +11,7 @@ source itself.
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -95,7 +96,10 @@ def test_a_head_is_the_clock_at_the_insert_not_at_the_transaction_start(desk: De
     template = capture(desk)
     task = new_id()
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_sleep(0.3)")
+        # the transaction begins, then waits idle in Python: a `pg_sleep` here was a statement over the budget
+        # (`tests/platform/hub/statement_budget.py`)
+        connection.execute("SELECT 1")
+        time.sleep(0.3)
         ((start, before),) = connection.execute(
             "SELECT floor(extract(epoch FROM now()) * 1000000)::bigint,"
             " floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"

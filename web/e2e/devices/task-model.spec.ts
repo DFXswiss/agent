@@ -72,7 +72,8 @@ test('the form "New task" lists the models with their reasons and sends the chos
   await sendPrompt(page, 'Summarize the release notes', 'terminal');
   expect((await created).postDataJSON()).toMatchObject({ model_id: 'claude-opus-5-5' });
   await page.getByTestId('task.tabs.details').click();
-  await expect(page.getByTestId('task.model.chosen')).toHaveText('Claude Opus 5.5');
+  // the owner's select "Model" of the card "Agent" names the chosen model
+  await expect(page.getByTestId('task.model.select')).toHaveValue('claude-opus-5-5');
 });
 
 test('the tab "Details" changes the model of a task and clears it', async ({ page, baseURL }) => {
@@ -84,35 +85,32 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   // "Default": no model_id
   expect((await created).postDataJSON()).not.toHaveProperty('model_id');
   await page.getByTestId('task.tabs.details').click();
-  const chosen = page.getByTestId('task.model.chosen');
+  // the owner's select "Model" (the DFX Work design): saved at once, no sentence about the next session
+  const select = page.getByTestId('task.model.select');
   // a new task without a chosen model is stored with the organization's role model of its handling (ADR-1012
-  // section 4; the hub's defaults: `session_model` Claude Opus 5.5), and the tab names the stored model
+  // section 4; the hub's defaults: `session_model` Claude Opus 5.5), and the select names the stored model
   // (`task_row.model_id`, 06-web.md section 5.2b) without the line of the default entry
-  await expect(chosen).toHaveAttribute('data-model', ROLE_MODEL);
-  await expect(chosen).toHaveText('Claude Opus 5.5');
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveCount(0);
-  await page.getByTestId('task.model.change').click();
-  await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
-  await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
+  await expect(select).toHaveValue(ROLE_MODEL);
+  await expect(select.locator(`option[value="${ROLE_MODEL}"]`)).toHaveText('Claude Opus 5.5');
+  await expect(page.getByTestId('task.model.select.default-order')).toHaveCount(0);
+  await expect(page.getByTestId('task.model.next-turn')).toHaveCount(0);
   const chosenChange = page.waitForRequest(isModelChange);
-  await page.getByTestId('task.model.save').click();
+  await select.selectOption('claude-sonnet-5-5');
   expect((await chosenChange).postDataJSON()).toEqual({ model_id: 'claude-sonnet-5-5' });
-  await expect(chosen).toHaveText('Claude Sonnet 5.5');
   // after a reload the hub's task row names it
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(chosen).toHaveText('Claude Sonnet 5.5');
-  await page.getByTestId('task.model.change').click();
-  await page.getByTestId('task.model.select').selectOption('');
+  await expect(select).toHaveValue('claude-sonnet-5-5');
   const cleared = page.waitForRequest(isModelChange);
-  await page.getByTestId('task.model.save').click();
+  await select.selectOption('');
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
   // cleared: the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the
-  // task's agent has started (the prompt started its main session), so the line names the settings' model (a role
-  // model is stored only with a new task, a to-do's first agent or a change of the role, ADR-1012 section 4)
-  await expect(chosen).toHaveText(DEFAULT);
-  await expect(chosen).toHaveAttribute('data-model', '');
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
+  // task's agent has started (the prompt started its main session), so the line below the select names the settings'
+  // model (a role model is stored only with a new task, a to-do's first agent or a change of the role, ADR-1012
+  // section 4)
+  await expect(select).toHaveValue('');
+  await expect(select.locator('option[value=""]')).toHaveText(DEFAULT);
+  await expect(page.getByTestId('task.model.select.default-order')).toHaveText(STARTED_ORDER);
   // a touch target of at least 44 px (06-web.md section 12.1)
-  expect((await page.getByTestId('task.model.change').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });

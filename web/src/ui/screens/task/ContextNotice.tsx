@@ -37,7 +37,7 @@ export function ContextNotice({ sessionId }: { readonly sessionId: string | null
   }
   return (
     <div
-      className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm break-words text-amber-900"
+      className="rounded border border-amber-300 bg-amber-50 px-4 py-2 text-sm break-words text-amber-900"
       role="status"
       data-testid="task.context.fallback"
       data-reason={resume.reason}

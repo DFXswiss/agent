@@ -43,6 +43,9 @@ def pull(
 
 
 def gate(control: Controller, found: Pull) -> None:
+    """`_gate` for `found` alone, the pull request GitHub lists (its head is what `head_of` answers)."""
+    github: Any = control.github
+    github.open = [found]
     asyncio.run(control._gate(control.config.repositories[0], found))
 
 
@@ -129,10 +132,45 @@ def test_a_run_on_the_head_already_is_not_dispatched_again(tmp_path: Path) -> No
     control, _link, github, _clock, logs = _controller(tmp_path)
     github.light = ("pr.yml",)
     github.reviewed.add(NEW)
-    github.light_runs.add(("pr.yml", NEW))
+    github.light_runs[("pr.yml", NEW)] = github.now  # created after the Review 1 comment (at 0)
     gate(control, pull())
     assert github.light_dispatches == []
     assert "outcome=light pr.yml=ran" in logs[-1]
+
+
+def test_a_dispatch_that_landed_on_a_newer_tip_does_not_stand_for_that_tip(tmp_path: Path) -> None:
+    """Review 2 of #1683 at c5650fcf: a push between the head read and the dispatch lands the run on the new tip with
+    `inputs.head` the old head; its first step fails it. After the Review 1 comment of the new tip that run was created
+    before it, so it is no start of the new head's light checks: they are dispatched."""
+    control, _link, github, clock, logs = _controller(tmp_path)
+    github.light = ("pr.yml",)
+    github.reviewed.add(SHA)
+    github.review_times[SHA] = 500.0
+    github.branch_tips[BRANCH] = NEW  # pushed after the head read, before the dispatch reached GitHub
+    gate(control, pull(SHA))
+    assert github.light_dispatches == [("pr.yml", BRANCH, {"pr": "9", "head": SHA, "base": "develop"})]
+    assert ("pr.yml", NEW) in github.light_runs  # the run is on the new tip (and fails its head check there)
+    github.reviewed.add(NEW)
+    github.review_times[NEW] = github.now + 500.0  # Review 1 of the new tip, after that run
+    clock[0] += control.config.poll_seconds
+    gate(control, pull(NEW))
+    assert [inputs["head"] for _name, _ref, inputs in github.light_dispatches] == [SHA, NEW]
+    assert f"ci.gate number=9 sha={NEW[:12]} outcome=light pr.yml=dispatched" in logs
+    assert (control.config.repositories[0].key, 9, NEW) in control.gated
+
+
+def test_a_head_that_moved_before_the_dispatch_starts_nothing(tmp_path: Path) -> None:
+    control, _link, github, clock, logs = _controller(tmp_path)
+    github.light = ("pr.yml",)
+    github.reviewed.update({SHA, NEW})
+    github.tips[9] = NEW  # GitHub names the new head already, the poll still the old one
+    gate(control, pull(SHA))
+    assert github.light_dispatches == []
+    assert f"ci.light_moved number=9 sha={SHA[:12]}" in logs
+    assert control.gated == {}
+    clock[0] += control.config.poll_seconds
+    gate(control, pull(NEW))
+    assert [inputs["head"] for _name, _ref, inputs in github.light_dispatches] == [NEW]
 
 
 def test_a_draft_needs_the_label_ci(tmp_path: Path) -> None:
@@ -166,7 +204,9 @@ def test_never_for_a_fork_another_base_or_a_long_lived_head(tmp_path: Path, foun
     assert control.gated == {}
 
 
-@pytest.mark.parametrize("call", ["light_workflows", "light_started", "workflow_inputs", "dispatch_light"])
+@pytest.mark.parametrize(
+    "call", ["light_workflows", "first_review", "light_started", "workflow_inputs", "head_of", "dispatch_light"]
+)
 def test_a_github_outage_starts_nothing_and_is_asked_again(tmp_path: Path, call: str) -> None:
     """GitHub answers `5xx` (or does not answer): nothing is marked done, the gate is not started instead, and the
     head is asked again after the poll interval."""
@@ -272,6 +312,10 @@ class Repo:
         self.dispatched: list[tuple[str, Any]] = []
         self.asked: list[str] = []
         self.comments: list[Any] = [review_comment(NEW)]
+        self.head = NEW
+        """The pull request's head as `GET /pulls/9` answers it."""
+        self.created: list[str] = []
+        """The `created` filter of every read of a light workflow's runs."""
 
     def __call__(self, request: httpx.Request) -> httpx.Response:  # noqa: PLR0911 - one answer per route
         path, query = request.url.path, request.url.params
@@ -284,7 +328,7 @@ class Repo:
         if path == f"{prefix}/issues/9/comments":
             return httpx.Response(200, json=self.comments)
         if path == f"{prefix}/pulls/9":
-            return httpx.Response(200, json={"user": {"id": AUTHOR}})
+            return httpx.Response(200, json={"user": {"id": AUTHOR}, "head": {"sha": self.head}})
         if path.startswith(f"{prefix}/contents/"):
             text = self.files.get((path[len(f"{prefix}/contents/") :], query.get("ref", "")))
             if text is None:
@@ -294,6 +338,7 @@ class Repo:
             self.dispatched.append((path.split("/")[-2], json.loads(request.content)))
             return httpx.Response(self.dispatch_status, json={"message": "answer"})
         if path.endswith("/runs"):
+            self.created.append(query.get("created", ""))
             count = self.runs.get(path.split("/")[-2])
             if count is None:
                 return httpx.Response(404, json={"message": "Not Found"})
@@ -352,11 +397,27 @@ def test_a_run_on_the_head_is_found_and_a_missing_workflow_has_none() -> None:
     repo = Repo()
     github = app(repo)
     repository = config().repositories[0]
-    assert run(github.light_started(repository, "pr.yml", NEW)) is False
+    since = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+    assert run(github.light_started(repository, "pr.yml", NEW, since)) is False
     repo.runs["pr.yml"] = 1
-    assert run(github.light_started(repository, "pr.yml", NEW)) is True
+    assert run(github.light_started(repository, "pr.yml", NEW, since)) is True
+    # only the runs created since the head's Review 1 comment are asked for
+    assert repo.created == [">=2027-01-15T08:00:00Z", ">=2027-01-15T08:00:00Z"]
     repo.runs["pr.yml"] = None
-    assert run(github.light_started(repository, "pr.yml", NEW)) is False
+    assert run(github.light_started(repository, "pr.yml", NEW, since)) is False
+
+
+def test_the_head_of_the_pull_request_is_read_at_github() -> None:
+    repo = Repo()
+    assert run(app(repo).head_of(config().repositories[0], 9)) == NEW
+    repo.head = "not a sha"
+    assert run(app(repo).head_of(config().repositories[0], 9)) is None
+
+
+def test_no_review_1_has_no_time() -> None:
+    repo = Repo()
+    repo.comments = [review_comment(NEW, user=5)]
+    assert run(app(repo).first_review_at(config().repositories[0], 9, NEW)) is None
 
 
 @pytest.mark.parametrize(("status", "answer"), [(204, "dispatched"), (404, "absent"), (422, "refused")])

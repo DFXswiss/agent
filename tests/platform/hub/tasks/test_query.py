@@ -908,8 +908,8 @@ def test_the_database_gives_back_no_more_groups_than_the_bound(desk: Desk, monke
     seen: list[int] = []
     counted = read._counted
 
-    def spy(*args: Any) -> Any:
-        found = counted(*args)
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        found = counted(*args, **kwargs)
         seen.append(len(found[1]))
         return found
 
@@ -1166,7 +1166,15 @@ def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -
     listed = _get(writer, routes[0][0], status="todo", order="urgency").json()
     assert ([row["task_id"] for row in listed["tasks"]], set(listed)) == ([task], {"tasks", "next_before"})
     counted = _get(writer, routes[1][0], status="todo").json()
-    assert set(counted) == {"by_status", "by_urgency", "by_overview", "by_situation", "total"}
+    assert set(counted) == {
+        "by_status",
+        "by_urgency",
+        "by_overview",
+        "by_situation",
+        "by_work_state",
+        "done_today",
+        "total",
+    }
     assert (counted["total"], _get(writer, routes[2][0]).json()["total"]) == (1, 1)
 
 
@@ -1498,18 +1506,22 @@ def test_a_statement_over_its_time_is_refused_and_the_connection_stays_usable(
     """A statement of a request with a query that runs longer than `STATEMENT_TIMEOUT_MS` is stopped by the database
     and answered `413 quota_exceeded` with the quota of the scope `query` - on the list and on both counters, never
     a failure. The connection goes back to the pool without the setting and answers the next request; a request
-    without a query is not bounded."""
+    without a query is not bounded.
+
+    The slow statement takes 75 ms: above the 50 ms of the test's bound, and below the 100 ms budget of every hub
+    statement, which the unbounded request runs in full (a sleep of 400 ms there was a hub statement over the budget,
+    `tests/platform/hub/statement_budget.py`)."""
     task = _capture(desk)
     writer = desk.scene.writer
     monkeypatch.setattr(query, "STATEMENT_TIMEOUT_MS", 50)
     real_count, real_list = read.count_tasks, read.list_tasks
 
     def slow_count(connection: Any, *args: Any, **options: Any) -> Any:
-        connection.execute("SELECT pg_sleep(0.4)")
+        connection.execute("SELECT pg_sleep(0.075)")
         return real_count(connection, *args, **options)
 
     def slow_list(connection: Any, *args: Any, **options: Any) -> Any:
-        connection.execute("SELECT pg_sleep(0.4)")
+        connection.execute("SELECT pg_sleep(0.075)")
         return real_list(connection, *args, **options)
 
     monkeypatch.setattr(read, "count_tasks", slow_count)

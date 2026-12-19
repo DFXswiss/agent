@@ -40,7 +40,6 @@
   "placement.vm_per_task_note": "Jede Aufgabe läuft in einer frischen VM mit dem aktuellen Stand, die sie mit keiner anderen Session teilt und die nach der Aufgabe gelöscht wird. Für Tests wie den Betriebstest eines Releases.",
   "placement.cancel": "Abbrechen",
   "placement.auto": "Automatisch",
-  "placement.line": "Gerät: {device}",
   "placement.stale": "ein altes Standardgerät gilt nicht mehr",
   "vm-switch.line": "{vm}: Eine neue Fassung ist verfügbar ({golden}).",
   "vm-switch.moves": "Sie wechselt auf die neue Fassung, sobald ihre Sessions pausiert sind.",
@@ -67,5 +66,11 @@
   "vm-switch.requested": "Wechsel angefordert um {time}.",
   "list.more": "{count} weitere Workgroups – anzeigen",
   "list.above": "{count} Workgroups darüber – anzeigen",
-  "list.top": "Zurück zum Anfang"
+  "column.name": "Name",
+  "column.access": "Zugriff",
+  "column.devices": "Geräte",
+  "column.place": "Wo Tasks laufen",
+  "column.actions": "Aktionen",
+  "empty": "Noch keine Workgroups.",
+  "vm-switch.item": "Jetzt wechseln: {vm}"
 }

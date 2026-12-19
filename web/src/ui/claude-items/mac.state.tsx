@@ -3,9 +3,10 @@
 // with `⎿` lines: the box with its model and chip, until when it is reserved, its runtime and that it is erased. A body
 // that does not follow the contract is a dim line with the code. The detailed transcript (Ctrl+O) puts the time above
 // it.
+import { logTime } from '../../core/calm/time';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { formatRuntime } from '../../core/chat/workvm';
-import { formatEventTime, localTimeZone } from '../../core/i18n';
+import { localTimeZone } from '../../core/i18n';
 import { parseTime } from '../../core/encoding/time';
 import { macTitleKey, parseMacState } from '../../core/mac/state';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
@@ -27,7 +28,7 @@ function State({ item }: ChatItemProps) {
   const lines = [
     ...(mac.box === null ? [] : [t('mac.box', { box: mac.box, model: mac.model ?? '', chip: mac.chip ?? '' })]),
     ...(mac.state === 'assigned' && mac.until !== null
-      ? [`${t('mac.until')} ${formatEventTime(parseTime(mac.until), { locale, timeZone: localTimeZone(), now })}`]
+      ? [`${t('mac.until')} ${logTime(parseTime(mac.until), { locale, timeZone: localTimeZone(), now })}`]
       : []),
     ...(released ? [t('mac.runtime', { runtime: formatRuntime(mac.runtime_ms) }), t('mac.erase')] : []),
   ];
