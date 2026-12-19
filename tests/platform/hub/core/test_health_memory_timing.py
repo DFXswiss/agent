@@ -1,8 +1,10 @@
 """The time of one pass of `health.memory_release` (`agent_hub.health.memory`, task 01a28f8b), marked `timing`: each
 single pass gives the freed memory of many threads back to the system within the hub's budget of 100 ms
 (`agent_hub.http.timing.BUDGET_SECONDS`, ADR-1191), so a request thread that allocates from the arena being trimmed
-never waits that long. It runs in the job `timing` of `platform-runner.yml`, one test at a time and untraced
-(CONTRIBUTING, "Tests marked `timing`"), and in a fresh process, so no other test's allocations count."""
+never waits that long. It runs in the job `timing` of `platform-runner.yml`, one test at a time with its call untraced
+(CONTRIBUTING, "Tests marked `timing`"), and measures in a fresh process, so no other test's allocations count. That
+process may be traced by coverage's subprocess patch; the timed part is the one C call `malloc_trim`, which the tracer
+does not slow."""
 
 from __future__ import annotations
 
@@ -63,7 +65,7 @@ def test_every_single_pass_stays_within_the_budget() -> None:
         capture_output=True,
         text=True,
         check=True,
-        timeout=300,
+        timeout=120,
         env=dict(os.environ),
     )
     passes = json.loads(done.stdout.strip().splitlines()[-1])
