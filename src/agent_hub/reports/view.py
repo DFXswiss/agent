@@ -1,0 +1,388 @@
+"""The five reports of ADR-906 section 7 (work package WM-12), each read from the projections of
+`agent_hub.reports.projection`; no report reads the audit or the tasks.
+
+- **Burndown** of a sprint (`burndown`): per day of the sprint what is left - the estimate, in the unit of the sprint's
+  board, of its tasks that are not done - and the ideal line from what the sprint held at its start to nothing at its
+  last day.
+- **Burnup** of a sprint (`burnup`): per day the estimate of all its tasks (`scope`) and of the done ones
+  (`completed`), and in the unit `time` the work logged on its tasks (`logged`).
+- **Velocity** of a board (`velocity`): per closed sprint, newest first, what it held at its start (`committed`) and the
+  done tasks it held at its completion (`completed`), in the board's unit, and the average of `completed` over the
+  sprints of the page.
+- **Cumulative flow** of a topic (`cumulative_flow`): per day the number of its tasks per status (`bands`, one per
+  category and own status, the default status of a category with `status_id` null).
+- **Created against resolved** of a topic (`created_resolved`): per day how many tasks entered the topic and how many
+  reached the category `completed` in it, and both summed from the first day of the page.
+
+**Days** (ADR-906 section 12, invariant 15): every day is a calendar day of the time zone the request names (`tz`, UTC
+without one), and the value of a day is the state at its end - the newest stored quarter hour before the start of the
+next day; a day that has not begun on the hub's clock has no value (null). A sprint's days are its stored days; a
+topic's page is `from` to `to` (both included), by default the `WINDOW_DEFAULT` days up to the reader's day. A page
+holds at most `DAYS_PAGE` days: a sprint's page starts at `from` (by default its first day) and names the first day of
+the next page in `next_from` (null at its last day); a topic's page longer than that is refused (`400 request_invalid`
+at `/to`).
+
+**Who counts** (invariant 2): every figure counts only the tasks of the workgroups the reader reads - as sprint health
+does (`agent_hub.workplan.health`), since the invariant names no exception for a report -, so a reader who cannot read
+a task finds no trace of it in any figure, and the answers of a reader of every workgroup and of a reader of some are
+alike in form. A report reads, per day, one row per workgroup the reader reads that has rows of the scope
+(`hub.report_scope_wg`), or the one row of `ALL` when the reader reads every such workgroup: its cost is a probe per
+day and workgroup, whatever the number of tasks and the length of the history.
+
+Every answer names `projected_at`, the time the job last reached the head of the audit chain (null before), so a client
+can say how fresh the figures are without a count of anything.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.read import readable_workgroups
+from agent_hub.boards import store as boards
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.orgs import rights
+from agent_hub.reports import projection
+from agent_hub.reports.projection import ALL, CATEGORIES, CREATED, RESOLVED, SPRINT_SERIES, TOPIC_SERIES, Vector
+from agent_hub.tasks import days
+from agent_hub.tasks.fields import topic_known
+from agent_hub.workplan import store as sprints
+
+Connection = psycopg.Connection[Any]
+DAYS_PAGE = 92
+"""The most days one page of a report holds (a quarter of a year)."""
+WINDOW_DEFAULT = 30
+"""The days of a topic's page without `from` and `to`: the reader's day and the 29 before it."""
+VELOCITY_DEFAULT, VELOCITY_MAX = 7, 20
+"""The closed sprints of a page of the velocity, by default and at most."""
+_UNIT_COLUMNS = {sprints.POINTS: "points", sprints.TIME: "seconds", sprints.TASKS: "tasks"}
+
+
+def _invalid(pointer: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+def _scope_wgs(connection: Connection, scope: UUID, readable: Sequence[UUID]) -> list[UUID]:
+    """The workgroups whose rows a report of `scope` reads for this reader (module docstring)."""
+    held = {row[0] for row in connection.execute(
+        "SELECT wg_id FROM hub.report_scope_wg WHERE scope_id = %s", (scope,)
+    ).fetchall()}
+    if not held:
+        return []
+    shown = set(readable)
+    return [ALL] if held <= shown else sorted(held & shown)
+
+
+def states_at(
+    connection: Connection, series: projection._Series, scope: UUID, wgs: Sequence[UUID], instants: Sequence[datetime]
+) -> list[Vector]:
+    """The state of `scope` at each instant summed over `wgs`: per instant and workgroup the newest row before it."""
+    found: list[Vector] = [{} for _ in instants]
+    if not wgs or not instants:
+        return found
+    rows = connection.execute(
+        f"SELECT k.i, {', '.join('r.' + c for c in series.columns)} FROM unnest(%s::timestamptz[]) WITH ORDINALITY"
+        " k(e, i) CROSS JOIN unnest(%s::uuid[]) w(wg) CROSS JOIN LATERAL"
+        f" (SELECT {', '.join(series.columns)} FROM hub.{series.table} t WHERE t.{series.scope} = %s"
+        " AND t.wg_id = w.wg AND t.bucket < k.e ORDER BY t.bucket DESC LIMIT 1) r",
+        (list(instants), list(wgs), scope),
+    ).fetchall()
+    for row in rows:
+        index = int(row[0]) - 1
+        found[index] = projection._plus(found[index], series.decode(row[1:]))
+    return found
+
+
+def projected_at(connection: Connection) -> str | None:
+    found = projection.cursor(connection)[1]
+    return None if found is None else format_time(found)
+
+
+def _day(text: str | None, pointer: str) -> date | None:
+    if text is None:
+        return None
+    found = days.parse_day(text) if len(text) <= len("YYYY-MM-DD") else None
+    if found is None:
+        raise _invalid(pointer)
+    return found
+
+
+def _ends(first: date, last: date, zone: tzinfo) -> list[datetime]:
+    """The first instant after each day from `first` to `last`."""
+    return [days.day_start(first + timedelta(days=offset + 1), zone) for offset in range((last - first).days + 1)]
+
+
+def _begun(day: date, zone: tzinfo, now: datetime) -> bool:
+    return days.day_start(day, zone) <= now
+
+
+# --- sprints -----------------------------------------------------------------------------------------------------
+
+
+def _sprint_window(held: sprints.Sprint, given: str | None) -> tuple[date, date, date | None] | None:
+    """`(first, last, next_from)` of a sprint's page, None for a sprint without days."""
+    if held.start_date is None or held.end_date is None:
+        if given is not None:
+            raise _invalid("/from")
+        return None
+    first = _day(given, "/from") or held.start_date
+    if not held.start_date <= first <= held.end_date:
+        raise _invalid("/from")
+    last = min(held.end_date, first + timedelta(days=DAYS_PAGE - 1))
+    return first, last, (last + timedelta(days=1)) if last < held.end_date else None
+
+
+def _committed(connection: Connection, sprint: UUID, readable: Sequence[UUID]) -> tuple[Vector, Vector | None]:
+    """What the sprint held at its start and the done tasks at its completion (None before), over `readable`."""
+    rows = connection.execute(
+        "SELECT committed_tasks, committed_points, committed_seconds, completed_tasks, completed_points,"
+        " completed_seconds FROM hub.report_sprint WHERE sprint_id = %s AND wg_id = ANY(%s::uuid[])",
+        (sprint, list(readable)),
+    ).fetchall()
+    committed: Vector = {"tasks": 0, "points": 0, "seconds": 0}
+    completed: Vector = {"tasks": 0, "points": 0, "seconds": 0}
+    for row in rows:
+        for index, name in enumerate(("tasks", "points", "seconds")):
+            committed[name] += int(row[index] or 0)
+            completed[name] += int(row[index + 3] or 0)
+    return committed, completed
+
+
+def _sprint_base(
+    connection: Connection, user: UUID, org: UUID, sprint: UUID
+) -> tuple[sprints.Sprint, str, list[UUID]]:
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    held = sprints.of_org(connection, org, sprint)
+    unit = cast(tuple[Any, ...], sprints.board_row(connection, held.board_id))[4]
+    return held, str(unit), readable_workgroups(connection, org, user)
+
+
+def _ideal(held: sprints.Sprint, committed: int, day: date) -> float | None:
+    """The ideal line at the end of `day`: the committed estimate, falling evenly to nothing at the last day."""
+    if held.state == sprints.PLANNED or held.start_date is None or held.end_date is None:
+        return None
+    total = (held.end_date - held.start_date).days + 1
+    left = (held.end_date - day).days
+    return round(committed * left / total, 3)
+
+
+def sprint_report(
+    connection: Connection, user: UUID, org: UUID, sprint: UUID, *, kind: str, given_from: str | None,
+    now: datetime, zone: tzinfo,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup` (module docstring)."""
+    held, unit, readable = _sprint_base(connection, user, org, sprint)
+    window = _sprint_window(held, given_from)
+    column = _UNIT_COLUMNS[unit]
+    wgs = _scope_wgs(connection, sprint, readable)
+    committed_all, completed_all = _committed(connection, sprint, readable)
+    started = held.state != sprints.PLANNED
+    committed = committed_all[column] if started else None
+    rows: list[dict[str, Any]] = []
+    if window is not None:
+        first, last, _ = window
+        ends = _ends(first, last, zone)
+        found = states_at(connection, SPRINT_SERIES, sprint, wgs, ends)
+        for offset, vector in enumerate(found):
+            day = first + timedelta(days=offset)
+            begun = _begun(day, zone, now)
+            scope, done = vector.get(column, 0), vector.get(f"done_{column}", 0)
+            entry: dict[str, Any] = {"day": day.isoformat()}
+            if kind == "burndown":
+                entry["remaining"] = scope - done if begun else None
+                entry["ideal"] = None if committed is None else _ideal(held, committed, day)
+            else:
+                entry["scope"] = scope if begun else None
+                entry["completed"] = done if begun else None
+                if unit == sprints.TIME:
+                    entry["logged"] = vector.get("logged_seconds", 0) if begun else None
+            rows.append(entry)
+    current = states_at(connection, SPRINT_SERIES, sprint, wgs, [now + projection.QUARTER])[0]
+    scope_now, done_now = current.get(column, 0), current.get(f"done_{column}", 0)
+    figures: dict[str, Any]
+    if kind == "burndown":
+        figures = {
+            "committed": committed,
+            "completed": completed_all[column] if held.state == sprints.CLOSED else done_now,
+            "remaining": scope_now - done_now,
+        }
+    else:
+        figures = {"scope": scope_now, "completed": done_now}
+        if unit == sprints.TIME:
+            figures["logged"] = current.get("logged_seconds", 0)
+    return {
+        "report": {
+            "sprint_id": str(sprint),
+            "state": held.state,
+            "unit": unit,
+            "days": rows,
+            "figures": figures,
+            "from": None if window is None else window[0].isoformat(),
+            "to": None if window is None else window[1].isoformat(),
+            "next_from": None if window is None or window[2] is None else window[2].isoformat(),
+            "projected_at": projected_at(connection),
+        }
+    }
+
+
+def velocity(
+    connection: Connection, user: UUID, org: UUID, board: UUID, *, before: int | None, limit: int
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/boards/{board}/reports/velocity` (module docstring): the closed sprints of the board, newest
+    number first, `limit` per page before the number `before`."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    row = sprints.board_row(connection, board)
+    if row is None or row[0] != org:
+        raise HubError("not_found")
+    unit = str(row[4])
+    column = _UNIT_COLUMNS[unit]
+    readable = readable_workgroups(connection, org, user)
+    page = " AND number < %s" if before is not None else ""
+    found = connection.execute(
+        "SELECT id, number, started_at, completed_at FROM hub.sprint WHERE board_id = %s AND state = 'closed'"
+        f"{page} ORDER BY number DESC LIMIT %s",
+        (board, *(() if before is None else (before,)), limit + 1),
+    ).fetchall()
+    shown = found[:limit]
+    figures = {
+        row[0]: row[1:]
+        for row in connection.execute(
+            f"SELECT sprint_id, sum(committed_{column}), sum(COALESCE(completed_{column}, 0)) FROM hub.report_sprint"
+            " WHERE sprint_id = ANY(%s::uuid[]) AND wg_id = ANY(%s::uuid[]) GROUP BY sprint_id",
+            ([item[0] for item in shown], list(readable)),
+        ).fetchall()
+    }
+    items = []
+    for sprint, number, started_at, completed_at in shown:
+        committed, completed = figures.get(sprint, (0, 0))
+        items.append(
+            {
+                "sprint_id": str(sprint),
+                "number": int(number),
+                "started_at": None if started_at is None else format_time(started_at),
+                "completed_at": None if completed_at is None else format_time(completed_at),
+                "committed": int(committed),
+                "completed": int(completed),
+            }
+        )
+    average = None if not items else round(sum(item["completed"] for item in items) / len(items), 3)
+    return {
+        "report": {
+            "board_id": str(board),
+            "unit": unit,
+            "sprints": items,
+            "average": average,
+            "next_before": items[-1]["number"] if len(found) > limit else None,
+            "projected_at": projected_at(connection),
+        }
+    }
+
+
+# --- topics ------------------------------------------------------------------------------------------------------
+
+
+def topic_window(given_from: str | None, given_to: str | None, today: date) -> tuple[date, date]:
+    """The days of a topic's page (module docstring); `400 request_invalid` at `/from` or `/to`."""
+    if given_from is None and given_to is None:
+        return today - timedelta(days=WINDOW_DEFAULT - 1), today
+    first = _day(given_from, "/from")
+    if first is None:
+        raise _invalid("/from")
+    last = _day(given_to, "/to")
+    if last is None or last < first or (last - first).days + 1 > DAYS_PAGE:
+        raise _invalid("/to")
+    return first, last
+
+
+def _topic_base(connection: Connection, user: UUID, org: UUID, topic: UUID) -> list[UUID]:
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    if not topic_known(connection, org, topic):
+        raise HubError("not_found")
+    return readable_workgroups(connection, org, user)
+
+
+def _band(key: str) -> tuple[int, str]:
+    category, _, status = key.partition("/")
+    return CATEGORIES.index(category), status
+
+
+def cumulative_flow(
+    connection: Connection, user: UUID, org: UUID, topic: UUID, *, window: tuple[date, date], now: datetime,
+    zone: tzinfo,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` (module docstring)."""
+    readable = _topic_base(connection, user, org, topic)
+    first, last = window
+    found = states_at(connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), _ends(first, last, zone))
+    keys = sorted(
+        {key for vector in found for key, count in vector.items() if not key.startswith("+") and count}, key=_band
+    )
+    rows = []
+    for offset, vector in enumerate(found):
+        day = first + timedelta(days=offset)
+        begun = _begun(day, zone, now)
+        bands = None
+        if begun:
+            bands = [
+                {
+                    "category": key.partition("/")[0],
+                    "status_id": key.partition("/")[2] or None,
+                    "count": vector.get(key, 0),
+                }
+                for key in keys
+            ]
+        rows.append({"day": day.isoformat(), "bands": bands})
+    return {"report": _topic_answer(topic, first, last, rows, connection)}
+
+
+def created_resolved(
+    connection: Connection, user: UUID, org: UUID, topic: UUID, *, window: tuple[date, date], now: datetime,
+    zone: tzinfo,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` (module docstring)."""
+    readable = _topic_base(connection, user, org, topic)
+    first, last = window
+    instants = [days.day_start(first, zone), *_ends(first, last, zone)]
+    found = states_at(connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), instants)
+    rows = []
+    created_sum = resolved_sum = 0
+    for offset in range(len(instants) - 1):
+        day = first + timedelta(days=offset)
+        if not _begun(day, zone, now):
+            rows.append({"day": day.isoformat(), "created": None, "resolved": None, "created_sum": None,
+                         "resolved_sum": None})
+            continue
+        before, after = found[offset], found[offset + 1]
+        created = after.get(CREATED, 0) - before.get(CREATED, 0)
+        resolved = after.get(RESOLVED, 0) - before.get(RESOLVED, 0)
+        created_sum += created
+        resolved_sum += resolved
+        rows.append({"day": day.isoformat(), "created": created, "resolved": resolved, "created_sum": created_sum,
+                     "resolved_sum": resolved_sum})
+    answer = _topic_answer(topic, first, last, rows, connection)
+    answer["figures"] = {"created": created_sum, "resolved": resolved_sum}
+    return {"report": answer}
+
+
+def _topic_answer(topic: UUID, first: date, last: date, rows: list[dict[str, Any]], connection: Connection) -> dict[str, Any]:
+    return {
+        "topic_id": str(topic),
+        "days": rows,
+        "from": first.isoformat(),
+        "to": last.isoformat(),
+        "projected_at": projected_at(connection),
+    }
+
+
+def board_id(text: str) -> UUID:
+    """The board of a velocity's path: a stored board (a UUIDv7); the computed default board has no sprints, so its
+    path is `404 not_found` like an unknown board."""
+    found = boards.parse_board(text)
+    if found.board is None:
+        raise HubError("not_found")
+    return found.board

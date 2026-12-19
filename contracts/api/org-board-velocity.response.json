@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-velocity.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/reports/velocity response",
+  "description": "The velocity of the board.",
+  "type": "object",
+  "properties": {
+    "report": {
+      "type": "object",
+      "properties": {
+        "board_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "points",
+            "time",
+            "tasks"
+          ]
+        },
+        "sprints": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "sprint_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000
+              },
+              "started_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "completed_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "committed": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "sprint_id",
+              "number",
+              "started_at",
+              "completed_at",
+              "committed",
+              "completed"
+            ],
+            "additionalProperties": false
+          },
+          "description": "the closed sprints of the board, newest number first, with what each held at its start and its done tasks at its completion, over the workgroups the caller reads"
+        },
+        "average": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the average of completed over the sprints of the page"
+        },
+        "next_before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projected_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time the projection last reached the head of the audit chain, null before"
+        }
+      },
+      "required": [
+        "board_id",
+        "unit",
+        "sprints",
+        "average",
+        "next_before",
+        "projected_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "report"
+  ],
+  "additionalProperties": false
+}

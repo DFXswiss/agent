@@ -2693,6 +2693,42 @@ holds for a task with points, which the same request may give.
 `sprint.profile` (org scope, a member's, `ref` the sprint ID) holds `{name, goal?}`: a name of 1-60 characters on one
 line and a goal of 1-1000 characters; the hub never reads it.
 
+#### 4.6.15 Reports (WM-12, ADR-906 §7)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`).
+Every figure comes from the hub's projections of the audit rows (02-data-model.md §2.4.12), which the job
+`reports.project` keeps (`agent_hub.reports.projection`); no route reads the audit or the tasks, so a route's cost is a
+probe per day and workgroup, whatever the number of tasks of the topic and the length of the history.
+Every figure counts only the tasks of the workgroups the caller reads (ADR-906 §12 invariant 2), as sprint health does.
+The days are calendar days of the zone `tz` names (UTC without it, ADR-906 §12 invariant 15): the value of a day is the
+state at its end, to the quarter hour; a day that has not begun is null.
+Every answer names `projected_at`, the time the job last reached the head of the audit chain (null before its first
+pass); a change shows once the job applied it, within seconds.
+Unknown, malformed and foreign IDs answer `404 not_found` alike; a malformed parameter is `400 request_invalid` at its
+pointer.
+
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown`
+  - Right: org:member
+  - Body / response: `?tz=&from=` → `{report}`: `{sprint_id, state, unit, days:[{day, remaining, ideal}], figures:{committed, completed, remaining}, from, to, next_from, projected_at}` in the unit of the sprint's board.
+    `remaining` is the estimate of the sprint's tasks that are not done at the end of the day; `ideal` the estimate the sprint held at its start falling evenly to nothing at its last day (null for a planned sprint).
+    A page holds at most 92 days of the sprint, from `from` (a day of the sprint, `400` at `/from` otherwise; by default its first day) to `to`; `next_from` names the next page's first day, null at the last; a sprint without days answers no days.
+    `committed` is the estimate the sprint held at its start (null for a planned sprint), `completed` that of its done tasks at its completion (now for a sprint that is not closed), `remaining` that of its tasks not done now
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup`
+  - Right: org:member
+  - Body / response: `?tz=&from=` → `{report}`: as the burndown with `days:[{day, scope, completed, logged?}]` and `figures:{scope, completed, logged?}`: the estimate of all the sprint's tasks and of its done ones; in the unit `time` also the seconds of work logged on its tasks while they stood in the sprint
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
+  - Right: org:member
+  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at}`: the closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001); `committed` what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
+    The computed default board has no sprints (`404`)
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
+  - Right: org:member
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], from, to, projected_at}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
+    `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
+  - Right: org:member
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved}, from, to, projected_at}`: per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; the window as for the cumulative flow
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
