@@ -59,8 +59,10 @@ describe('the two key steps', () => {
     fireEvent.click(screen.getByTestId('release.keys.create.other'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(made.auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
-    // one line says that both keys are registered (never "ready": nobody confirmed an allowlist), no notice repeats it
-    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('Your two approval keys are registered.');
+    // one line says that both keys are registered (not allowlisted), no notice repeats it
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
+      'Your two approval keys are registered. They approve a release once an operator has allowlisted them',
+    );
     expect(screen.queryByTestId('release.keys.notice')).toBeNull();
     expect(screen.queryByTestId('release.keys.create')).toBeNull();
     // the operator's details: closed until asked for

@@ -12,7 +12,7 @@
   "keys.second.explain": "Step 2 of 2: create your second approval key. It must be a key of its own; it may be on the same device.",
   "keys.second.create": "Create second approval key",
   "keys.other": "Use a security key or another device instead",
-  "keys.ready": "Your two approval keys are registered. They count once an operator has added them to the target's allowlist.",
+  "keys.ready": "Your two approval keys are registered. They approve a release once an operator has allowlisted them on the target.",
   "keys.cancelled": "The passkey step was cancelled – try again.",
   "keys.exists": "This passkey provider already holds your other approval key and refused a second one. Choose another passkey provider or a security key for this key.",
   "keys.details": "Details for an operator",
