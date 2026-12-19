@@ -11,8 +11,8 @@ import { axeViolations } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 /** The tokens `surface-page` and `text` of each theme, as the browser computes them (`theme/tokens.ts`). */
-const PAGE = { light: 'rgb(246, 248, 252)', dark: 'rgb(11, 20, 38)' } as const;
-const TEXT = { light: 'rgb(11, 20, 38)', dark: 'rgb(241, 245, 251)' } as const;
+const PAGE = { light: 'rgb(246, 248, 252)', dark: 'rgb(17, 18, 20)' } as const;
+const TEXT = { light: 'rgb(11, 20, 38)', dark: 'rgb(236, 236, 238)' } as const;
 
 async function look(page: Page) {
   return page.evaluate(() => ({
@@ -24,7 +24,7 @@ async function look(page: Page) {
   }));
 }
 
-const DARK = { theme: 'dark', page: PAGE.dark, text: TEXT.dark, scheme: 'dark', bar: '#111b2e' };
+const DARK = { theme: 'dark', page: PAGE.dark, text: TEXT.dark, scheme: 'dark', bar: '#1a1b1e' };
 const LIGHT = { theme: 'light', page: PAGE.light, text: TEXT.light, scheme: 'normal', bar: '#ffffff' };
 
 test('the pages follow the device until the person chooses, and the choice is saved for the account', async ({

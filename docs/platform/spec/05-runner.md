@@ -309,7 +309,16 @@ CPU and disk.
   - Notes: ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a)
 - Name: `ARCHIVE_URL`
   - Default: empty
-  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6b); the channel itself is a later step
+  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6b)
+- Name: `ARCHIVE_LISTEN` / `ARCHIVE_TLS`
+  - Default: empty / empty
+  - Notes: D-538-6, pull request #1632, a central executor only (both or neither, only with `ARCHIVE_URL`, refused on org devices): the `host:port` its archive channel listens on with its own TLS front, and the directory with that front's `cert.pem` and `key.pem` for the name of `ARCHIVE_URL`.
+    While one is missing or the TLS material does not load the executor announces no `central.builds` (`agent_runner.central.buildseams.channel_ready`)
+- Name: `BUILD_CREDENTIALS_SOCKET`
+  - Default: empty
+  - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of the operator's per-device secrets repository (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
+    An external image rule reads its credentials there at each step, into memory only (`agent_runner.central.credsocket`); unset, or a socket that is missing, no socket, of another owner, open to others or does not answer, refuses every step of such a rule, which never falls back to a central secret.
+    While the builds are configured and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
@@ -4972,7 +4981,9 @@ Pipeline for every `request_operation`:
 - Type: `github.get_pull_request`
   - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
     REST is the fallback - for the whole read when the query cannot answer or the `graphql` budget is used up (no wait for it, ADR-1052 section 6), for the checks alone (as `github.get_checks`) when the query cannot name their state as REST does.
-    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` (REST only) `/files` (paginated) and `/issues/{n}/comments`
+    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
+    the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out, to at least one character), the last files, the title, then patches while they fit;
+    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5030,7 +5041,10 @@ Pipeline for every `request_operation`:
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
 - Type: `github.get_issue`
-  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`)
+  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0);
+    cut to 48 KiB, what a session reads in one answer (the body first down to one character, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`, the last one cut instead of left out, on a page of several with `note` as well;
+    on a page of one comment its text starts at `comment_offset` and a cut one goes on with `comment_next_offset`, not `truncated`); each cut keeps the longest prefix whose JSON fits;
+    a guest without `READABLE` gets the former order (comments before the body, the body `truncated`) and no `comment_offset`
 - Type: `github.create_issue`
   - Steps: `POST /repos/{r}/issues` `{title, body?, labels?}`
 - Type: `github.update_issue`

@@ -188,6 +188,9 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
+CENTRAL_BUILD = "ci.central_build"
+"""Announced by a device with a CI area: it builds the central images the hub places on it (`features`;
+`agent_runner.ci.central_build.FEATURE`)."""
 CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
@@ -289,6 +292,10 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+        # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
+        # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root
+        # signed and an executor that announced `central.builds`
+        found.append(CENTRAL_BUILD)
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):
@@ -297,6 +304,8 @@ def features(context: Any) -> tuple[str, ...]:
 
     if buildrun.configured(context):
         found.append(builds.FEATURE)  # ADR-538 section 4c point 9: the setting and the archive channel
+    if buildrun.socket_ready(context):
+        found.append(builds.SOCKET_FEATURE)  # section 4c point 11: the secrets socket of the external rules
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 

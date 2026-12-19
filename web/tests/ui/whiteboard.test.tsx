@@ -49,16 +49,21 @@ async function orgScreen(options: { member?: boolean } = {}) {
 
 const items = () => screen.queryAllByTestId('whiteboard.item');
 
+/** An action of a note: History, Edit and Delete are in the note's row menu (the design's sticky note). */
+const menuItem = (entry: HTMLElement, id: string) => {
+  fireEvent.click(within(entry).getByTestId('whiteboard.note.more'));
+  return within(entry).getByTestId(id);
+};
+
 describe('org board', () => {
   it('creates, edits, deletes and shows the history as the admin', async () => {
     const { w } = await orgScreen();
     expect(screen.getByTestId('whiteboard.title')).toHaveTextContent('Organization whiteboard');
     expect(await screen.findByTestId('whiteboard.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('whiteboard.readonly')).toBeNull();
-    // create: cancel, then save (disabled while empty), with notify
-    fireEvent.click(screen.getByTestId('whiteboard.create'));
-    fireEvent.click(screen.getByTestId('whiteboard.editor.cancel'));
-    fireEvent.click(screen.getByTestId('whiteboard.create'));
+    // create in the inline "New entry" (no Cancel): save is disabled while empty, with notify
+    expect(screen.getByTestId('whiteboard.create')).toHaveTextContent('New entry');
+    expect(screen.queryByTestId('whiteboard.editor.cancel')).toBeNull();
     expect(screen.getByTestId('whiteboard.editor.save')).toBeDisabled();
     fireEvent.change(screen.getByTestId('whiteboard.editor.text'), { target: { value: 'First *note*' } });
     fireEvent.click(screen.getByTestId('whiteboard.editor.notify'));
@@ -68,25 +73,27 @@ describe('org board', () => {
     const sent = w.client.of('POST /v1/events')[0]!.body as { events: { notify?: boolean }[] };
     expect(sent.events[0]!.notify).toBe(true);
     expect(within(entry).getByTestId('whiteboard.item.author')).toHaveTextContent('Name not known yet');
+    // the inline form is empty again for the next entry
+    expect(screen.getByTestId('whiteboard.editor.text')).toHaveValue('');
     // edit: a failure keeps the editor with the message, then the edit succeeds
-    fireEvent.click(within(entry).getByTestId('whiteboard.item.edit'));
-    expect(screen.queryByTestId('whiteboard.editor.notify')).toBeNull();
-    fireEvent.click(screen.getByTestId('whiteboard.editor.cancel'));
-    fireEvent.click(within(entry).getByTestId('whiteboard.item.edit'));
-    expect(screen.getByTestId('whiteboard.editor.text')).toHaveValue('First *note*');
+    fireEvent.click(menuItem(entry, 'whiteboard.item.edit'));
+    expect(within(entry).queryByTestId('whiteboard.editor.notify')).toBeNull();
+    fireEvent.click(within(entry).getByTestId('whiteboard.editor.cancel'));
+    fireEvent.click(menuItem(entry, 'whiteboard.item.edit'));
+    expect(within(entry).getByTestId('whiteboard.editor.text')).toHaveValue('First *note*');
     w.client.on('POST /v1/events', () => {
       throw new HubError('forbidden', 403);
     });
-    fireEvent.change(screen.getByTestId('whiteboard.editor.text'), { target: { value: 'Second' } });
-    fireEvent.click(screen.getByTestId('whiteboard.editor.save'));
-    expect(await screen.findByTestId('whiteboard.editor.error')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.change(within(entry).getByTestId('whiteboard.editor.text'), { target: { value: 'Second' } });
+    fireEvent.click(within(entry).getByTestId('whiteboard.editor.save'));
+    expect(await within(entry).findByTestId('whiteboard.editor.error')).toHaveAttribute('data-code', 'forbidden');
     serve(w);
-    fireEvent.click(screen.getByTestId('whiteboard.editor.save'));
+    fireEvent.click(within(entry).getByTestId('whiteboard.editor.save'));
     await waitFor(() => expect(within(entry).getByTestId('whiteboard.item.edited')).toBeInTheDocument());
     // delete: cancel, a failure, then the delete
-    fireEvent.click(within(entry).getByTestId('whiteboard.item.delete'));
+    fireEvent.click(menuItem(entry, 'whiteboard.item.delete'));
     fireEvent.click(within(entry).getByTestId('whiteboard.item.delete.cancel'));
-    fireEvent.click(within(entry).getByTestId('whiteboard.item.delete'));
+    fireEvent.click(menuItem(entry, 'whiteboard.item.delete'));
     w.client.on('POST /v1/events', () => {
       throw new HubError('unavailable', 503);
     });
@@ -95,9 +102,10 @@ describe('org board', () => {
     serve(w);
     fireEvent.click(within(entry).getByTestId('whiteboard.item.delete.confirm'));
     expect(await within(entry).findByTestId('whiteboard.item.deleted')).toBeInTheDocument();
-    expect(within(entry).queryByTestId('whiteboard.item.edit')).toBeNull();
+    // a deleted entry keeps only its history in the menu
+    fireEvent.click(menuItem(entry, 'whiteboard.item.history'));
+    expect(screen.queryByTestId('whiteboard.item.edit')).toBeNull();
     // history: three versions newest first; the history load failed (unknown route), the versions are shown anyway
-    fireEvent.click(within(entry).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
     expect(within(dialog).getAllByTestId('whiteboard.history.version')).toHaveLength(3);
     expect(
@@ -138,8 +146,8 @@ describe('org board', () => {
     });
     const entry = await screen.findByTestId('whiteboard.item');
     expect(within(entry).getByTestId('whiteboard.item.author')).toHaveTextContent('Ada');
+    expect(menuItem(entry, 'whiteboard.item.history')).toBeInTheDocument();
     expect(within(entry).queryByTestId('whiteboard.item.edit')).toBeNull();
-    expect(within(entry).getByTestId('whiteboard.item.history')).toBeInTheDocument();
   });
 
   it('shows neutral rows, placeholders, paging and load errors', async () => {
@@ -216,6 +224,10 @@ describe('workgroup screen', () => {
     expect(await screen.findByTestId('whiteboard.title')).toHaveTextContent('Whiteboard of Workgroup');
     const levels = screen.getAllByTestId('whiteboard.level');
     expect(levels.map((level) => level.dataset.level)).toEqual(['org', w.wg, w.research]);
+    // each level a touch target of 44 px below md, the segmented control's 36 px from md (06-web.md section 12.3a)
+    for (const level of levels) {
+      expect(level.className.split(' ')).toEqual(expect.arrayContaining(['min-h-11', 'md:min-h-9']));
+    }
     expect(screen.getByTestId('whiteboard.readonly')).toBeInTheDocument();
     fireEvent.click(levels[1]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/w/${w.wg}/whiteboard`));

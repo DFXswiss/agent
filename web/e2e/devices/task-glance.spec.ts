@@ -1,12 +1,13 @@
-// The head of the task page with the task at a glance (`GET /v1/tasks/{task}/glance`, contracts/changes/TASK-GLANCE.md,
-// 06-web.md sections 12.3a and 12.3c) against the real hub with the device double, on the desktop and both phones. The
-// pull requests and their stages are the rows the pull reader and the job `glance.stages` would write, seeded by the
-// director (`POST /tasks/<id>/glance`, scripts/hub_test_glance.py): no pull request, one open, several, merged on
-// develop only, on staging, on production, reverted and every reason of an unknown stage. A new state seeded while the
-// page is open shows without a reload (the director publishes the task's frame, as the stage job does). A question and
-// an approval of the agent are the most prominent part of the head and are answered right there. Without a glance - the
-// suite's hub has the switch `task_glance` on, so the browser is given a failed first read - the page keeps the head of
-// before.
+// The task at a glance on the task page (`GET /v1/tasks/{task}/glance`, contracts/changes/TASK-GLANCE.md, 06-web.md
+// sections 5.1e, 12.3a and 12.3c) against the real hub with the device double, on the desktop and both phones: the
+// design's head with the pull requests in its sub-line, the last step on the tab "Details" and the cards of the pull
+// requests on the tab "Pull requests". The pull requests and their stages are the rows the pull reader and the job
+// `glance.stages` would write, seeded by the director (`POST /tasks/<id>/glance`, scripts/hub_test_glance.py): no pull
+// request, one open, several, merged on develop only, on staging, on production, reverted and every reason of an unknown
+// stage. A new state seeded while the page is open shows without a reload (the director publishes the task's frame, as
+// the stage job does). A question and an approval of the agent stand right below the head and are answered right
+// there. Without a glance - the suite's hub has the switch `task_glance` on, so the browser is given a failed first
+// read - the page keeps the head of before.
 import { expect, type Page } from '@playwright/test';
 import { directorOrigin } from '../fixtures/env.ts';
 import { test } from '../fixtures/test.ts';
@@ -45,11 +46,11 @@ async function seed(task: string, scenario: Scenario, reason?: string): Promise<
   return data.numbers;
 }
 
-/** Opens the task page in the app (no reload: the identity stays unlocked) and waits for the glance. */
+/** Opens the cards of the task's pull requests, their full list `/o/:org/t/:task/pulls`, in the app (no reload: the
+ *  identity stays unlocked; the tab "Pull requests" is the one table and leads there). */
 async function openTask(page: Page, org: string, task: string): Promise<void> {
-  await navigateInApp(page, `/o/${org}/t/${task}`);
-  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-glance', 'ready');
-  await expect(page.getByTestId('glance')).toBeVisible();
+  await navigateInApp(page, `/o/${org}/t/${task}/pulls`);
+  await expect(page.getByTestId('glance.pulls.page')).toBeVisible();
 }
 
 /** The task's main session, started and working (as the runner reports it). */
@@ -74,7 +75,7 @@ const stagesOf = async (pull: ReturnType<Page['getByTestId']>) =>
       nodes.map((node) => [(node as HTMLElement).dataset.branch, (node as HTMLElement).dataset.state]),
     );
 
-test('the head shows the pull requests and where each change is, and follows a new state without a reload', async ({
+test('the tab "Pull requests" shows the cards of the pull requests and where each change is, and follows a new state without a reload', async ({
   page,
   baseURL,
 }) => {
@@ -101,16 +102,19 @@ test('the head shows the pull requests and where each change is, and follows a n
   for (const name of names) await working(task[name]);
   for (const name of names) await seed(task[name], name);
 
-  // what the task is, its state and figures; no pull request yet
-  await openTask(page, user.org, task.none);
+  // what the task is: the head with its number; its last step on the tab "Details"; no pull request yet
+  await navigateInApp(page, `/o/${user.org}/t/${task.none}`);
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-glance', 'ready');
   await expect(page.getByTestId('task.title')).toContainText('Glance none');
-  await expect(page.getByTestId('glance.key')).toHaveText(/^Task #\d+$/);
-  await expect(page.getByTestId('glance.owner')).toHaveText(/^Started by /);
-  await expect(page.getByTestId('glance.state.word')).toHaveText('Working');
-  await expect(page.getByTestId('glance.facts')).toBeVisible();
+  await expect(page.getByTestId('task.subline')).toContainText(/#\d+/);
+  await expect(page.getByTestId('task.subline.none')).toHaveText('no pull request');
   await expect(page.getByTestId('glance.waiting')).toHaveCount(0);
-  await expect(page.getByTestId('glance.pulls.count')).toHaveText('none yet');
-  await expect(page.getByTestId('glance.pulls.none')).toHaveText('This task has no pull request yet.');
+  await expect(page.getByTestId('task.details.step')).toBeVisible();
+  // the tab "Pull requests" is the one table; without a pull request no way to the cards
+  await page.getByTestId('task.tabs.pulls').click();
+  await expect(page.getByTestId('task.pulls.stages')).toHaveCount(0);
+  await openTask(page, user.org, task.none);
+  await expect(page.getByTestId('glance.pulls.page.empty')).toHaveText('This task has no pull request yet.');
   expect(await layoutProblems(page)).toEqual([]);
 
   // live: a pull request opened while the page is open shows without a reload
@@ -118,11 +122,9 @@ test('the head shows the pull requests and where each change is, and follows a n
   const pull = page.getByTestId('glance.pull');
   await expect(pull).toHaveCount(1, { timeout: 20_000 });
   await expect(pull).toHaveAttribute('data-number', String(opened));
-  await expect(page.getByTestId('glance.pulls.count')).toHaveText('1 pull request');
-  await expect(page.getByTestId('glance.pulls.none')).toHaveCount(0);
+  await expect(page.getByTestId('glance.pulls.page.empty')).toHaveCount(0);
 
-  // one open pull request: its state, author, Review 1 done on its head, CI running, a conflict; no stages. The head
-  // is the one place of its state word and conflict state (Review 2 of #1245)
+  // one open pull request: its state, author, Review 1 done on its head, CI running, a conflict; no stages
   await openTask(page, user.org, task.open);
   const open = page.getByTestId('glance.pull');
   await expect(open).toHaveCount(1);
@@ -136,26 +138,27 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(open.getByTestId('glance.pull.state')).toHaveText('Open');
   await expect(open.getByTestId('glance.pull.author')).toHaveText('by glance-e2e');
   await expect(open.getByTestId('glance.stages')).toHaveCount(0);
-  // the model as a link to the head of the conversation
-  await expect(page.getByTestId('glance.model.link')).toHaveAttribute('href', `/o/${user.org}/t/${task.open}?tab=chat`);
-  // a person links it on the tab "Pull requests": the card keeps its state words, the tab's row leaves them out
+  // a person links it on the tab "Pull requests", the one table: its row keeps its state word; the head's sub-line
+  // names it as a link to the tab, and the tab leads to the cards
   const number = await open.getAttribute('data-number');
   await navigateInApp(page, `/o/${user.org}/t/${task.open}?tab=pulls`);
+  await expect(page.getByTestId('task.subline.pull')).toHaveAttribute(
+    'href',
+    `/o/${user.org}/t/${task.open}?tab=pulls`,
+  );
   await page.getByTestId('pulls.link.input').fill(`https://github.com/dfxswiss/agent/pull/${number}`);
   await page.getByTestId('pulls.link.submit').click();
   await expect(page.getByTestId('pulls.link.created')).toBeVisible();
   const row = page.getByTestId('pulls.item');
   await expect(row).toHaveCount(1, { timeout: 20_000 });
-  await expect(row).toHaveAttribute('data-glance', 'yes');
-  await expect(row.getByTestId('pulls.conflict')).toHaveCount(0);
-  await expect(row.locator('[data-testid="pulls.state"][data-state="open"]')).toHaveCount(0);
-  await expect(open.getByTestId('glance.pull.state')).toHaveText('Open');
-  await expect(open.getByTestId('glance.pull.mergeable')).toHaveText('Conflict');
+  await expect(row).toHaveAttribute('data-glance', 'no');
+  await expect(page.getByTestId('glance.pull')).toHaveCount(0);
+  await expect(page.getByTestId('task.pulls.stages')).toHaveAttribute('href', `/o/${user.org}/t/${task.open}/pulls`);
   expect(await layoutProblems(page)).toEqual([]);
 
   // several: a draft, one ready to merge, a closed one
   await openTask(page, user.org, task.several);
-  await expect(page.getByTestId('glance.pulls.count')).toHaveText('3 pull requests');
+  await expect(page.getByTestId('glance.pulls.page.count')).toHaveAttribute('data-count', '3');
   const several = page.getByTestId('glance.pull');
   await expect(several).toHaveCount(3);
   expect(await several.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.state).sort())).toEqual(
@@ -214,23 +217,18 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(page.getByTestId('glance.stages')).toHaveCount(1);
 });
 
-test('more than ten pull requests: the head shows ten and "Show all" opens their full list', async ({
-  page,
-  baseURL,
-}) => {
+test('more than ten pull requests: the tab leads to their full list of cards', async ({ page, baseURL }) => {
   test.setTimeout(180_000);
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = (await api.log(user.org)).state.defaultWg;
   const [task] = await api.createTasks(user.org, wg, ['Glance many']);
   const numbers = await seed(task!, 'many');
-  await openTask(page, user.org, task!);
-  await expect(page.getByTestId('glance.pulls.count')).toHaveText(`${numbers.length} pull requests`);
-  await expect(page.getByTestId('glance.pull')).toHaveCount(10);
-  // calm pages C3/C4: a link to the sub-page with its own address, never a disclosure on the landing page
-  await expect(page.getByTestId('glance.pulls.more.toggle')).toHaveCount(0);
-  const all = page.getByTestId('glance.pulls.overview.show-all');
-  await expect(all).toHaveText(`Show all ${numbers.length}`);
+  await navigateInApp(page, `/o/${user.org}/t/${task!}?tab=pulls`);
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-glance', 'ready');
+  // calm pages C4: a link to the sub-page with its own address, never a disclosure on the tab
+  const all = page.getByTestId('task.pulls.stages');
+  await expect(all).toHaveText('Where each change is');
   await all.click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/t/${task}/pulls$`));
   const list = page.getByTestId('glance.pulls.page');
@@ -275,7 +273,7 @@ test('an unknown stage names its reason in words', async ({ page, baseURL }) => 
   }
 });
 
-test('a question of the agent is answered right in the head', async ({ page, baseURL }) => {
+test('a question of the agent is answered right below the head', async ({ page, baseURL }) => {
   test.setTimeout(180_000);
   const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Prepare the release notes');
@@ -286,13 +284,13 @@ test('a question of the agent is answered right in the head', async ({ page, bas
   await expect(card.getByTestId('glance.waiting.title')).toHaveText('The agent asks a question');
   await expect(card.getByTestId('glance.waiting.person')).toContainText('It waits for you');
   await expect(card.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
-  await expect(page.getByTestId('glance.state.word')).toHaveText('Waiting');
-  // the card is the first part below the title, before the state
+  // the card is the first part below the head, before the tabs
   const order = await page
-    .getByTestId('glance')
+    .getByTestId('task.screen')
     .locator('[data-testid]')
     .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.testid));
-  expect(order.indexOf('glance.waiting')).toBeLessThan(order.indexOf('glance.state'));
+  expect(order.indexOf('task.title')).toBeLessThan(order.indexOf('glance.waiting'));
+  expect(order.indexOf('glance.waiting')).toBeLessThan(order.indexOf('task.tabs'));
   // the shell's "Home" link with its attention badge included
   expect(await layoutProblems(page)).toEqual([]);
   await card.getByTestId('attention.answer').fill('Version 2.4');
@@ -303,7 +301,7 @@ test('a question of the agent is answered right in the head', async ({ page, bas
   await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Version 2.4');
 });
 
-test('an approval is given right in the head with exactly "Approved."', async ({ page, baseURL }) => {
+test('an approval is given right below the head with exactly "Approved."', async ({ page, baseURL }) => {
   test.setTimeout(180_000);
   const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Deploy the website');
@@ -339,11 +337,11 @@ test('without a glance the page keeps the head of before', async ({ page, baseUR
   await navigateInApp(page, `/o/${user.org}/t/${task}`);
   await expect(page.getByTestId('task.screen')).toHaveAttribute('data-glance', 'off');
   expect(reads).toBeGreaterThan(0);
-  await expect(page.getByTestId('glance')).toHaveCount(0);
+  await expect(page.getByTestId('task.details.step')).toHaveCount(0);
   await expect(page.getByTestId('task.title')).toContainText('Without a glance');
   await expect(page.getByTestId('task.state')).toBeVisible();
   // the tab "Details" keeps its fields of before
   await expect(page.getByTestId('task.details.summary')).toBeVisible();
-  await expect(page.getByTestId('task.details.title')).toBeVisible();
+  await expect(page.getByTestId('task.details.created')).toBeVisible();
   expect(await layoutProblems(page)).toEqual([]);
 });

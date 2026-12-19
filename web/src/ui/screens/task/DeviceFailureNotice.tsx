@@ -10,7 +10,8 @@
 // ADR-631 section 6) gets no device failure line: the move note shows it (`TaskMoveNote`). A main session that
 // continues a start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as
 // amended) gets its own line instead of the device failure line.
-import { localTimeZone, formatClock, formatEventTime } from '../../../core/i18n';
+import { logTime } from '../../../core/calm/time';
+import { localTimeZone, formatClock } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';
 import { recovery } from '../../../core/sessions/recovery';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -34,13 +35,13 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
   if (failure?.interruptedAt != null)
     return (
       <div
-        className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm break-words text-amber-900"
+        className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 px-4 py-2 text-sm break-words text-amber-900"
         role="status"
         data-testid="task.device-failure.interrupted"
       >
         <p>
           {t('resume.interrupted', {
-            time: formatEventTime(failure.interruptedAt, { locale, timeZone: localTimeZone(), now }),
+            time: logTime(failure.interruptedAt, { locale, timeZone: localTimeZone(), now }),
           })}
         </p>
       </div>

@@ -35,7 +35,7 @@ export function useRowWindow(total: number, size: number): RowWindow {
   };
 }
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 /** "Rows 201–400 of 650" with "Previous" and "Next" (`<testId>.window`, `.previous`, `.next`); nothing while all fit. */
 export function RowWindowNav({

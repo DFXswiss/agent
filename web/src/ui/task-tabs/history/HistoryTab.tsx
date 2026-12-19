@@ -1,13 +1,17 @@
 // Tab "History" of a task (ADR-455 section 1): who changed which field when, old → new, oldest first – the join of the
 // task's audit rows and its verified `task.meta` / `task.fields` events (`core/tasks/history.ts`). Each entry names the
 // actor (a person by the member directory – for an agent account the person behind it, marked "by agent" –, an agent
-// session, a device, the platform), the time, the field and
-// both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
+// session, a device, the platform), the time (the kit's relative time with the exact local time on demand), the field
+// and both values, the change in bold as the design's title column; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
 // a source had more pages than are read, the tab names it and how far it read: the audit rows, the task's sealed field
-// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end).
+// events, or both. The entries are a `WindowedList` (oldest first, the newest at the end) in the design's capped card
+// table (`CAPPED` of `look.ts`: at most 480 px from `md`, the head of the columns sticky at its top).
+import { Card } from '../../calm/Card';
+import { CAPPED, CARD_BODY } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { AGENT, DEVICE } from '../../../core/log/state';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
@@ -217,78 +221,97 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
       }
     }
   };
-  const time = (at: number) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
   return (
-    // the tab names the section already ("History"): no heading repeats it, the section keeps it as its name
-    <section
-      className="flex flex-col gap-3"
-      aria-label={t('ticketing.history.heading')}
-      data-testid="task.history"
-      aria-busy={loaded.status === 'loading'}
-    >
-      {loaded.status === 'loading' && (
-        <p className="text-gray-600" data-testid="task.history.loading">
-          {t('ticketing.history.loading')}
-        </p>
-      )}
-      {loaded.status === 'error' && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="task.history.error">
-          <span>{t('ticketing.history.failed', { reason: error(loaded.code).title })}</span>
-          <button type="button" className="min-h-11 underline" onClick={() => setRound(round + 1)}>
-            {t('ticketing.history.retry')}
-          </button>
+    // the design's card "History": its title, the entries as its rows; no number beside the title, the hub may cut
+    // the history (its notes "partial", rule E-58)
+    <Card title={t('ticketing.history.heading')} titleId={`${taskId}-history`} headBelow={16} testId="task.history">
+      <div className={CARD_BODY} aria-busy={loaded.status === 'loading'} data-testid="task.history.body">
+        {loaded.status === 'loading' && (
+          <p className="text-gray-600" data-testid="task.history.loading">
+            {t('ticketing.history.loading')}
+          </p>
+        )}
+        {loaded.status === 'error' && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="task.history.error">
+            <span>{t('ticketing.history.failed', { reason: error(loaded.code).title })}</span>
+            <button type="button" className="min-h-11 underline" onClick={() => setRound(round + 1)}>
+              {t('ticketing.history.retry')}
+            </button>
+          </div>
+        )}
+        {/* which source was cut: the audit rows, the task's sealed field events, or both */}
+        {loaded.status === 'ready' && !loaded.auditComplete && (
+          <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="audit">
+            {t('ticketing.history.partial.audit', { count: formatNumber(loaded.rows.length, locale) })}
+          </p>
+        )}
+        {loaded.status === 'ready' && !loaded.eventsComplete && (
+          <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="event">
+            {t('ticketing.history.partial.events', { count: formatNumber(loaded.events, locale) })}
+          </p>
+        )}
+        {/* events that failed verification are never shown: the tab says how many were left out */}
+        {loaded.status === 'ready' && loaded.unverified > 0 && (
+          <p className="text-sm text-gray-700" data-testid="task.history.unverified">
+            {t('ticketing.history.unverified', { count: formatNumber(loaded.unverified, locale) })}
+          </p>
+        )}
+        {loaded.status === 'ready' && entries.length === 0 && (
+          <p className="text-gray-700" data-testid="task.history.empty">
+            {t('ticketing.history.empty')}
+          </p>
+        )}
+        {/* the design's capped card table (`CAPPED`): from `md` the rows scroll in a frame of at most 480 px under a
+            head that stays in view; below `md` the page scrolls as a whole */}
+        <div
+          className={CAPPED}
+          tabIndex={0}
+          role="region"
+          aria-label={t('ticketing.history.heading')}
+          data-capped=""
+          data-testid="task.history.frame"
+        >
+          {/* the card table's head: quiet column names on the card's surface with a line below them */}
+          {entries.length > 0 && (
+            <div
+              className={`${COLUMNS} hidden border-b border-gray-200 px-4 pb-2 pt-2 text-xs font-medium text-gray-500 md:sticky md:top-0 md:z-[2] md:grid md:bg-white`}
+              aria-hidden="true"
+            >
+              <span>{t('task.history.col.when')}</span>
+              <span>{t('task.history.col.who')}</span>
+              <span>{t('task.history.col.change')}</span>
+            </div>
+          )}
+          <WindowedList
+            listId="task.history"
+            items={entries.map((entry): Shown => ({
+              entry,
+              now,
+              who: who(entry),
+              byAgent: t('ticketing.history.by-agent'),
+              what: EVENTS.has(entry.field)
+                ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
+                : t('ticketing.history.change', {
+                    field: fieldName(entry.field),
+                    old: value(entry.old),
+                    new: value(entry.new),
+                  }),
+            }))}
+            getKey={shownKey}
+            Row={EntryRow}
+            same={sameShown}
+            newest="end"
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            as="ol"
+            className="flex flex-col"
+            rowClassName={`${COLUMNS} items-baseline gap-y-1 border-b border-gray-100 px-4 py-2 text-sm last:border-b-0`}
+            rowAttributes={entryAttributes}
+            testId="task.history.list"
+          />
         </div>
-      )}
-      {/* which source was cut: the audit rows, the task's sealed field events, or both */}
-      {loaded.status === 'ready' && !loaded.auditComplete && (
-        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="audit">
-          {t('ticketing.history.partial.audit', { count: formatNumber(loaded.rows.length, locale) })}
-        </p>
-      )}
-      {loaded.status === 'ready' && !loaded.eventsComplete && (
-        <p className="text-sm text-gray-700" data-testid="task.history.partial" data-source="event">
-          {t('ticketing.history.partial.events', { count: formatNumber(loaded.events, locale) })}
-        </p>
-      )}
-      {/* events that failed verification are never shown: the tab says how many were left out */}
-      {loaded.status === 'ready' && loaded.unverified > 0 && (
-        <p className="text-sm text-gray-700" data-testid="task.history.unverified">
-          {t('ticketing.history.unverified', { count: formatNumber(loaded.unverified, locale) })}
-        </p>
-      )}
-      {loaded.status === 'ready' && entries.length === 0 && (
-        <p className="text-gray-700" data-testid="task.history.empty">
-          {t('ticketing.history.empty')}
-        </p>
-      )}
-      <WindowedList
-        listId="task.history"
-        items={entries.map((entry): Shown => ({
-          entry,
-          time: time(entry.at),
-          who: who(entry),
-          byAgent: t('ticketing.history.by-agent'),
-          what: EVENTS.has(entry.field)
-            ? t(`ticketing.history.event.${entry.field}`, { old: value(entry.old), new: value(entry.new) })
-            : t('ticketing.history.change', {
-                field: fieldName(entry.field),
-                old: value(entry.old),
-                new: value(entry.new),
-              }),
-        }))}
-        getKey={shownKey}
-        Row={EntryRow}
-        same={sameShown}
-        newest="end"
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        as="ol"
-        className="flex flex-col gap-2"
-        rowClassName="flex flex-col gap-1 rounded border border-gray-200 p-2 text-sm"
-        rowAttributes={entryAttributes}
-        testId="task.history.list"
-      />
-    </section>
+      </div>
+    </Card>
   );
 }
 
@@ -299,7 +322,8 @@ const MAX_ROWS = 200;
 /** One entry of the list with its texts. */
 interface Shown {
   readonly entry: HistoryEntry;
-  readonly time: string;
+  /** The clock of the list's relative times. */
+  readonly now: number;
   readonly who: string;
   readonly byAgent: string;
   readonly what: string;
@@ -307,7 +331,11 @@ interface Shown {
 
 const shownKey = (item: Shown): string => item.entry.key;
 const sameShown = (a: Shown, b: Shown): boolean =>
-  a.time === b.time && a.who === b.who && a.what === b.what && a.entry.byAgent === b.entry.byAgent;
+  a.entry.at === b.entry.at &&
+  a.now === b.now &&
+  a.who === b.who &&
+  a.what === b.what &&
+  a.entry.byAgent === b.entry.byAgent;
 const entryAttributes = (item: Shown) => ({
   'data-testid': 'task.history.entry',
   'data-field': item.entry.field,
@@ -318,20 +346,26 @@ function EntryRow({ item }: RowProps<Shown>) {
   const { entry } = item;
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-2 text-xs text-gray-600">
-        <time dateTime={new Date(entry.at).toISOString()} data-testid="task.history.time">
-          {item.time}
-        </time>
+      {/* the kit's relative time with the exact local time on demand (the design's time) */}
+      <TimeLabel at={entry.at} now={item.now} testId="task.history.time" />
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-500 md:text-sm md:text-gray-900">
         <span data-testid="task.history.who">{item.who}</span>
         {entry.byAgent && (
-          <span className="rounded bg-purple-100 px-2 text-purple-900" data-testid="task.history.by-agent">
+          <span className="text-gray-500" data-testid="task.history.by-agent">
             {item.byAgent}
           </span>
         )}
-      </div>
-      <p className="whitespace-pre-wrap break-words" data-testid="task.history.what">
+      </span>
+      <p
+        className="col-span-2 whitespace-pre-wrap font-semibold text-gray-900 [overflow-wrap:anywhere] md:col-span-1"
+        data-testid="task.history.what"
+      >
         {item.what}
       </p>
     </>
   );
 }
+
+/** The columns of a history row and of its head: the time and who on one line and the change below on a phone; from
+ *  `md` the card table's three columns When, Who and Change. */
+const COLUMNS = 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 md:grid-cols-[160px_200px_minmax(0,1fr)] md:gap-x-4';

@@ -7,6 +7,8 @@ a pull request that waits for a named person (label `waits-for:<login>`) is left
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -197,6 +199,67 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert [row[2] for row in _orders(ops, repo)] == [HEAD, NEXT_HEAD]
+
+
+def _handed(ops: Ops) -> tuple[str, UUID, UUID, UUID]:
+    """A task whose idle main session was handed the notice of its open pull request: the task, the order, the session
+    and the device."""
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    return task, UUID(notice["id"]), UUID(session), UUID(str(ops.device.id))
+
+
+def _reported(ops: Ops, order: UUID, session: UUID, device: UUID, outcome: str) -> tuple[dict[str, Any], Any]:
+    """The answer of the outcome in a transaction of its own, and that transaction's ID when it got one (a row it locked
+    or wrote: its commit waits for a flush of the write-ahead log)."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        answer = pull.outcome(connection, device, order, outcome, session=session, covers=[order], now=_now(ops))
+        [(xid,)] = connection.execute("SELECT pg_catalog.pg_current_xact_id_if_assigned()").fetchall()
+    return answer, xid
+
+
+def test_an_outcome_that_changes_nothing_takes_no_row_lock(ops: Ops) -> None:
+    """ADR-1191: `held`, `refused` and a repeated `delivered` read the order without its row lock, so their transaction
+    gets no transaction ID and its commit waits for no flush of the write-ahead log; only the first `delivered` takes
+    the order's row and writes it."""
+    task, order, session, device = _handed(ops)
+    assert _reported(ops, order, session, device, "held") == ({"state": "open"}, None)
+    assert _reported(ops, order, session, device, "refused") == ({"state": "open"}, None)
+    answer, xid = _reported(ops, order, session, device, "delivered")
+    assert (answer, xid is not None) == ({"state": "delivered"}, True)
+    assert _reported(ops, order, session, device, "delivered") == ({"state": "delivered"}, None)
+    assert _reported(ops, order, session, device, "held") == ({"state": "delivered"}, None)
+    assert _steps(ops, task) == ["notice", "delivered"]
+
+
+def test_a_second_report_of_a_delivery_waits_for_the_first_and_writes_nothing(ops: Ops) -> None:
+    """The first `delivered` takes the order's row before it writes (`_HANDED_LOCKED`): a second report that read the
+    order undelivered while the first was not committed waits for the row and then finds it delivered - one update and
+    one audit row."""
+    task, order, session, device = _handed(ops)
+    waiting = (
+        "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database()"
+        " AND wait_event_type = 'Lock'"
+    )
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        with ops.hub.pool.connection() as first, first.transaction():
+            answer = pull.outcome(first, device, order, "delivered", session=session, covers=[order], now=_now(ops))
+            assert answer == {"state": "delivered"}
+            second = executor.submit(_reported, ops, order, session, device, "delivered")
+            deadline = time.monotonic() + 30
+            while ops.desk.rows(waiting) == [(0,)]:  # the second report waits for the order's row
+                assert time.monotonic() < deadline
+                assert not second.done()
+                time.sleep(0.01)
+        assert second.result(timeout=30)[0] == {"state": "delivered"}
+    finally:
+        executor.shutdown()
+    assert _steps(ops, task) == ["notice", "delivered"]
 
 
 def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:

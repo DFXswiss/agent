@@ -64,7 +64,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/centralsecrets/buildrule.py",
-      "sha256": "c407ac98c1cb2a90318af4b67e7d4085e0b8be1c997630f8d6f726dad68de4cc",
+      "sha256": "115eca5e81df37c50126024c94708627805dcc66567333e9c07516ca1dabdbd2",
       "source": "src/agent_hub/central/buildrule.py"
     },
     {

@@ -1,4 +1,5 @@
-// Chat item `session.output` (06-web.md section 5.2): one assistant message as Markdown (section 2.1 rules; loaded
+// Chat item `session.output` (06-web.md section 5.2): one assistant message, the design's message of the agent
+// (`MessageBubble`: the round mark "Ag", "Agent" and the time on its first line), as Markdown (section 2.1 rules; loaded
 // lazily, plain text with its URLs as links until then and when the chunk cannot be loaded); a cut message says so. A very long message
 // shows `CLIP_CHARS` characters at a time, the rest behind "Show more" (HOT-05); the Markdown is built only once the
 // row comes near the viewport (ADR-086 section 1), before that the message's first line is shown. An output of an
@@ -14,6 +15,7 @@ import { EventTime } from '../task-tabs/chat/EventTime';
 import { LinkedText } from '../task-tabs/chat/LinkedText';
 import { useClipped } from '../lists/Clipped';
 import { Near } from '../lists/near';
+import { MessageBubble } from '../task-tabs/chat/MessageBubble';
 
 const Markdown = lazy(() => import('../task-tabs/chat/Markdown'));
 
@@ -29,9 +31,15 @@ function Output({ item }: ChatItemProps) {
       <LinkedText text={text} keys={keys} />
     </p>
   );
+  // the design's message of the agent (`MessageBubble`: the round mark "Ag" and the bubble on the surface)
   return (
-    <div className="flex max-w-full flex-col gap-1" data-testid="chat.output">
-      <EventTime at={at} />
+    <MessageBubble
+      sender="agent"
+      sign={t('task.chat.mark.agent')}
+      name={t('task.chat.author.agent')}
+      time={<EventTime at={at} />}
+      testId="chat.output"
+    >
       <Near text={text}>
         <ChunkBoundary fallback={plain(true)}>
           <Suspense fallback={plain(false)}>
@@ -46,7 +54,7 @@ function Output({ item }: ChatItemProps) {
         </p>
       )}
       <AdoptAction session={sessionId} text={full} />
-    </div>
+    </MessageBubble>
   );
 }
 

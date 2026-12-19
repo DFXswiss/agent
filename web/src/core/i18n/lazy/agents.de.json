@@ -48,5 +48,10 @@
   "unconfirmed.dialog.body": "Du bestätigst, dass du {name} bewusst angehörst. Ihre Geräte erhalten dann wieder deine Zugangsdaten. Kennst du diese Organisation nicht, bestätige sie nicht, sondern verlasse sie.",
   "unconfirmed.dialog.confirm": "{name} bestätigen",
   "unconfirmed.dialog.failed": "Die Organisation konnte nicht bestätigt werden: {reason}",
-  "unconfirmed.unnamed": "Der Name der Organisation wird geladen…"
+  "unconfirmed.unnamed": "Der Name der Organisation wird geladen…",
+  "col.agent": "Agent",
+  "col.state": "Zustand",
+  "col.used": "Zuletzt benutzt",
+  "col.created": "Verbunden",
+  "col.actions": "Aktionen"
 }

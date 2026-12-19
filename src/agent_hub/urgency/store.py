@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
@@ -91,10 +91,16 @@ def open_hold(connection: Connection, session: UUID | str) -> OpenHold | None:
 def held_sessions(connection: Connection, sessions: Sequence[UUID]) -> set[UUID]:
     """The sessions of `sessions` with an open hold: one statement for all of them on the partial unique index of the
     open hold (the attention derivation, `agent_hub.attention.store`)."""
-    rows = connection.execute(
+    return held_sessions_sent(connection, sessions)()
+
+
+def held_sessions_sent(connection: Connection, sessions: Sequence[UUID]) -> Callable[[], set[UUID]]:
+    """`held_sessions` with its statement sent now and its answer read by the returned function: in a pipeline the
+    caller sends further statements before it waits for this one (`agent_hub.attention.store.read_inputs_all`)."""
+    sent = connection.execute(
         "SELECT session_id FROM hub.urgency_hold WHERE session_id = ANY(%s) AND released_at IS NULL", (list(sessions),)
-    ).fetchall()
-    return {UUID(str(row[0])) for row in rows}
+    )
+    return lambda: {UUID(str(row[0])) for row in sent.fetchall()}
 
 
 def open_holds(connection: Connection, sessions: Sequence[UUID]) -> dict[UUID, OpenHold]:

@@ -39,7 +39,7 @@ function StalePersonRow({ item }: RowProps<PersonEntry>) {
   const { locale } = useI18n();
   return (
     <div
-      className="flex min-w-0 items-center justify-between gap-3"
+      className="flex min-w-0 items-center justify-between gap-4"
       data-testid="pulls.people.row"
       data-person={item.person}
     >

@@ -110,13 +110,18 @@ export function Levels({ scope, all = false }: { readonly scope: PullsScope; rea
   const { t } = useI18n();
   if (scope.workgroups.length < 2) return null;
   return (
-    <nav aria-label={t('pulls.levels')} className="flex min-w-0 flex-wrap gap-1" data-testid="pulls.levels">
+    // the design's tabs of the workgroups (the prototype's `pullTabs`): the current one in the text colour on a 2 px line
+    <nav
+      aria-label={t('pulls.levels')}
+      className="flex min-w-0 gap-1 overflow-x-auto border-b border-gray-200 [scrollbar-width:none]"
+      data-testid="pulls.levels"
+    >
       {scope.workgroups.map((id) => (
         <Link
           key={id}
           to={scope.path(id, all)}
           aria-current={levelCurrent(id, scope.wg)}
-          className="flex min-h-11 min-w-0 items-center rounded-full border border-gray-200 px-3 text-sm text-gray-800 [overflow-wrap:anywhere] aria-[current=page]:border-blue-700 aria-[current=page]:bg-blue-50 aria-[current=page]:font-medium aria-[current=page]:text-blue-800"
+          className="-mb-px flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent px-4 text-sm font-medium text-gray-600 hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 aria-[current=page]:border-blue-700 aria-[current=page]:text-gray-900"
           data-testid="pulls.level"
           data-wg={id}
         >

@@ -328,6 +328,41 @@ describe('loadIdentities', () => {
     expect(t.store.getState().githubIdentities.status).toBe('unknown');
     await expect(loadIdentities(t.context)).rejects.toMatchObject({ code: 'unauthorized' });
   });
+
+  it('never replaces the answer of a later load with one of an earlier load that lands after it', async () => {
+    const { t, hub } = await world();
+    company(hub, COMPANY);
+    let entered!: () => void;
+    const asked = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    t.client.on('GET /v1/me/github-identities', async () => {
+      calls += 1;
+      const listed = structuredClone(hub.list()); // the hub's answer when it was asked
+      if (calls === 1) {
+        entered();
+        await held;
+      }
+      return listed;
+    });
+    const earlier = loadIdentities(t.context);
+    await asked;
+    // the App is registered meanwhile; a later load reads it and lands first
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    expect((await loadIdentities(t.context))[0]!.app).toEqual({ appId: 4242, slug: 'acme-agent' });
+    release();
+    expect((await earlier)[0]!.app).toBeNull();
+    expect(t.store.getState().githubIdentities.identities[0]!.app).toEqual({ appId: 4242, slug: 'acme-agent' });
+    // the next load is stored again
+    company(hub, COMPANY);
+    await loadIdentities(t.context);
+    expect(t.store.getState().githubIdentities.identities[0]!.app).toBeNull();
+  });
 });
 
 describe('changes', () => {

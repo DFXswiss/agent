@@ -42,7 +42,6 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <p className="text-sm text-gray-600">{t('credentials.program-subscription.intro')}</p>
       <ProgramLogin stored={stored} onDone={onSaved} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
@@ -51,7 +50,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
         <input
           id={`${TEST_ID}-input`}
           type="password"
-          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          className="min-h-11 rounded border border-gray-400 px-4 font-mono"
           autoComplete="off"
           spellCheck={false}
           value={token}
@@ -62,7 +61,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
         <input
           id={`${TEST_ID}-expires`}
           type="text"
-          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          className="min-h-11 rounded border border-gray-400 px-4 font-mono"
           autoComplete="off"
           spellCheck={false}
           value={expiresAt}

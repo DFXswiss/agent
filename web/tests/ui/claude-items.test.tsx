@@ -27,6 +27,9 @@ import { BROWSER, BROWSER2, state as browserState } from '../core/browser/world'
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
+/** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
+const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
+
 const OP = '0190f000-0000-7000-8000-0000000000b1';
 const OP2 = '0190f000-0000-7000-8000-0000000000b2';
 const EARLIER = '0190f000-0000-7000-8000-0000000000a0';
@@ -1125,7 +1128,7 @@ describe('the chat keeps its cards for what the tab draws differently', () => {
     );
     expect(screen.getByTestId('chat.tool.error')).toHaveTextContent('Error');
     expect(screen.getByTestId('chat.tool')).toHaveTextContent(/1[.,]5 s/);
-    expect(screen.getAllByTestId('chat.hook').map((hook) => hook.firstChild!.textContent)).toEqual([
+    expect(oldestFirst(screen.getAllByTestId('chat.hook')).map((hook) => hook.firstChild!.textContent)).toEqual([
       'Blocked: Bash (outside)',
       'Blocked: Bash',
       'Blocked: action',

@@ -334,8 +334,8 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?,subagent_model_id?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`;
     KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
-    `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and while the feature `work_management` is on, `settings` (also in `GET /v1/me`) and the audit row `settings.put` carry it.
-    While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11).
+    `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and `settings` (also in `GET /v1/me`) and the audit row `settings.put` always carry it.
+    The theme is the one setting of work management that the feature switch `work_management` (ADR-906 §11) does not hold back (owner decision of 2026-12-18): the hub takes and answers it whether the feature is on or off; the other fields of work management stay behind the switch.
     **(ADR-906 §9, WM-16a)** While the feature `work_management` is on, `settings` also carries `work_notifications`, the person's preference per notification kind of work management (§4.9): one boolean per preference key (`assigned`, `status`, `changed`, `mentioned`; a later package adds the key of its kind), true unless the person switched it off;
     stored centrally (rule E-50, `hub.user_settings.work_notifications`).
     The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
@@ -1178,6 +1178,14 @@ A captured task nobody started has the record `done/unstarted` (HOT-53; before: 
 Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for
 `…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
+The counts also answer `by_work_state {merge,waiting,working,noagent,done}`, the five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), under the same filters as `by_situation`.
+Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting` and `working` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
+`done_today` is the part of `done` closed at or after the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`).
+Each `attention_row` names its state as `work_state`.
+The list and both counts take `work_state=merge|waiting|working|noagent|done` and keep, or count, only the tasks of that state (`agent_hub.attention.read.work_state_clause`), so a list of one state holds exactly the tasks `by_work_state` counts for it.
+`by_overview`, `by_situation` and `by_work_state` ignore the filter, as they ignore `overview` and `situation`; another value is `400 request_invalid` `/work_state`.
+Each entry of `people` (`people=1`) also names `by_work_state`: the person's tasks that `open` counts, per state with the same mapping (a task without an attention record yet in none).
+The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
@@ -2830,7 +2838,9 @@ The access key is the record's ID, for the primary record `own:<owner>`.
 `status` is the status of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first (`401`, `403`, `429`, `402`, `model_not_in_plan`; a `success` row of the same push is never taken), null for a refusal of the runner's own check; the provider's error text is stored nowhere and not part of the answer.
 `identity` is the record version the limit was made for (null for the primary record's).
 `end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
+A new version of the record also ends an `exhausted` mark of the primary record, unless the hub can tell it is a login of the same account (a device's renewal, or an upload naming the account the current version's upload named): its `end` is `version` from `hub.access_limit.ended_by` (ADR-818 §6 amendment 2026-12-17).
 The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
+That holds for an end the hub infers from a new version; an `exhausted` mark a new version ended keeps the time of that write, or the mark's own `at` when that is later, in `hub.access_limit.ended_at`, and `at` names it also after later versions.
 A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or an older one when the record's current version was written before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, a greater one until the record reaches that version.
 A current version written at the very time the limit was made counts as written after it.
 `readable` tells whether the caller reads the session's workgroup (`by_session` of `GET /v1/me/subscriptions/usage`); `wg_id`, `org_id` and `device_id` only then.
@@ -3207,7 +3217,8 @@ Follow-up requests
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; indexes of migration `0084_audit_time_window`);
-    `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (index of migration `20261218190123_audit_target`);
+    `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (the indexes of migration `20261218203702_audit_target_action`);
+    with `target` a request reads at most 2,000 of the target's newest rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
 - Endpoint: `GET /v1/me/audit`
   - Right: user
@@ -3816,7 +3827,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
 - Method and path: `GET /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
-  - Answer: `{rules: [item]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label (ADR-538 §4c; read resource `platform.build_rules`)
+  - Answer: `{rules: [item], published: [{rule_id, label, image, head, digest, tag, at}]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label, and the newest image every external image rule published with its signed digest and revision tag (ADR-538 §4c; read resource `platform.build_rules`)
 - Method and path: `POST /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
   - Answer: body `{item}` (04-crypto.md §4.15i) → `{id, version, result, reason?}`: `stored`, `kept`, `stale`, `conflict` or `refused` with its reason (below); a bad signature `400 params_invalid`; audit `build_rule.put` `{result, version}` when it was stored
@@ -3881,7 +3892,7 @@ judges only the newest of each device, the one with the highest `seq`.
     `result_gone` carries no signature, because it carries no sealed bytes and the hub decides `gone` itself through `peek`, so a forged `result_gone` gains nothing beyond what the hub can do anyway (an `answer_lost`).
   - Large result: a sealed result above 256 KiB is no such value: its `result` is the seal to the boot key whose body names only the chunked form (`{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, 04-crypto.md §4.15f kind `result`), next to the key item of its data key, and its parts travel over the archive channel (below).
     Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
-    A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
+    A result is at most 64 MiB, so every result type has a path (`web.request`, `dfx.debug`, `mail.find` with bodies).
   - Effect: the hub records that the value came (metadata only, `hub.central_transfer`), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
     The session's device is the one that asked for a re-delivery last, else the one that registered the operation; for `check` the device of the route.
     The device reads the value's entry in `central.transfers` of its desired state (§6.1) after the hint `reconcile`, and `peek` answers it.
@@ -3906,7 +3917,7 @@ judges only the newest of each device, the one with the highest `seq`.
     The executor verifies `boot_sig` against the key of exactly the device the entry names, from its own verified platform log, seals its own copy of the result anew to that key and answers it as `result` (04-crypto.md §4.15f, re-delivery), or answers `result_gone`; the operation does not run again.
     With the result it seals its kept git metadata answer anew to the device key of that device and answers it as `gitstate`, signed as every answer.
     The executor keeps its own sealed copy of a result and its git metadata answer at least 30 minutes after the operation ended, so a re-delivery asked within that time finds them.
-- The archive channel **(Target of ADR-538 §4b point 3, step P4, not built; D-538-6 decided as option (a))**: not a route of the hub.
+- The archive channel **(Target of ADR-538 §4b point 3, step P4; D-538-6 decided as option (a); built for the image builds of ADR-538 §4c point 4 by pull request #1632, not yet for the operations of handed-over sessions)**: not a route of the hub.
   - Where: the central executor's TLS front, beside the relay (`RELAY_URL` of ADR-538 §3a); the hub hands no byte of it and sees only metadata (operation, kind, size).
   - Address: the executor reports the URL of its channel - its setting `ARCHIVE_URL`, beside `RELAY_URL` - in the outbox item `central_channel {url, at}` (§6.1, accepted only from a valid central executor).
     Each report is appended as routing metadata and never changed or deleted (E-66), and the newest row per executor counts; the hub names it as routing metadata in the answer of `central-checks/route` (`channel`) and in the entries of `central.transfers`.
@@ -3918,6 +3929,12 @@ judges only the newest of each device, the one with the highest `seq`.
   - Downwards it gives the parts of a result (an archive or a large result) or of a large git metadata answer (kind `gitstate`) only to the device that registered the operation, as the `operations` entry it executed named it, or to a device a `central.redeliveries` entry names for that operation.
     After a move of the session that is the new device, which asked with `redeliver`; and it gives them only while the executor still keeps its copy of that result.
   - Bounds: an archive at most 512 MiB, a large result or git metadata at most 64 MiB, parts of at most 1 MiB in order, one transfer per operation and direction at a time; a broken transfer is sent again from its first part.
+  - The image builds (built, `agent_runner.central.archive`): the executor listens on `ARCHIVE_LISTEN` with its own TLS front (`ARCHIVE_TLS`), at the URL of `ARCHIVE_URL`, under `/archive/v1/builds/<build_id>/`.
+    - `POST .../ci_head` opens the head archive's transfer and answers `{descriptor: {bytes, parts, sha256}, key}`, the key item of `K` sealed to the device's key (04-crypto.md §4.15f), signed with `central-answer-sig` of kind `key` over the answer's bytes in the header `X-Agent-Signature`; `GET .../ci_head/<i>` answers part `i`, signed with `archive-channel`.
+    - `POST .../ci_image` takes `{transfer}`, the envelope of the image archive (its descriptor and `K` sealed to the executor), and answers `{parts}` signed as above; `PUT .../ci_image/<i>` takes part `i` and answers its acknowledgement, signed with `archive-channel` over the part it took.
+    - Every request names the device (`X-Agent-Device`) and the placement (`X-Agent-Placement`) and is signed by the device's key over `P‖"archive-request\0"‖canonical({build_id, device, executor, kind, method, part, placement, sha256, v: 1})` (`part` -1 for an opening, `sha256` of the body) in `X-Agent-Signature`.
+    - The executor serves `ci_head` only to the device of the build's current placement while it builds and takes `ci_image` only from it while it uploads, by the orders of its own desired state; the image archive at most the rule's `max_bytes`, with the size and SHA-256 the device reported to the hub, renamed to its final name only after its last part.
+    - Refusals (JSON `{error}`): `403` `signature_invalid`, `not_placed`; `409` `part_order`; `413` `oversized`; `404` `head_missing`; `400` `request_invalid`, `part_invalid`, `image_mismatch`, `image_incomplete`.
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -3971,6 +3988,8 @@ A rule it does not take is `refused` with `reason`: the content check (`build_br
 The checks across the rules refuse with `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force), `label_taken` (a version of another ID ever carried the label: a label belongs to one ID for good), `label_changed` (the version renames its rule) or `task_unknown` (the rule's fixed task does not exist).
 An item the root did not sign is `params_invalid`.
 `GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`removed` true, `rule` null) included, by label.
+It lists in `published` the newest image every external image rule published, `{rule_id, label, image, head, digest, tag, at}`: the digest the executor signed and read back and its immutable revision tag, the reference a consumer pins (ADR-538 §4c, amendment of #1632).
+A rule is a branch rule, or with `kind` `external` an external image rule (04-crypto.md §4.15i); the route stores exactly the fields the root signed.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
@@ -3984,6 +4003,7 @@ the runners provision their sessions directly again and return to the relay once
 The operator names a central executor with
 `agent-hub platform central --device ID`, which signs the certificate at the head of the platform log it verified
 itself.
+The external image rules (amendment of #1632) store no central secret: their credentials stay on the executor's own device, in its secrets socket (`agent_runner.central.credsocket`).
 
 **The operation protocol** (ADR-538 §4b, step P4; `limits.api` 6): the transfer relay and the six routes above marked as step P4 are built (`agent_hub.central.transfer`, `agent_hub.central.transfers`).
 The hub's side of the hand-over of a registration is built as well (`handover`, `boot_key`, `boot_sig`, §8.3): the registration is routed only to the executor of the operation's newest route, else `rejected` with `params_lost` (`agent_hub.central.store.route_operation`).
@@ -4337,7 +4357,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
-  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,kind,cpus,timeout_seconds,max_bytes,head,placement,state}]` - `kind` `branch` or `external` names the fixed command.
+    No repository, branch, path, image or tag; absent for every other device.
     `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
     ADR-538 §4b (step P4, `agent_hub.central.device_state`): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them, so it keeps the behaviour of `api` 2.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
@@ -4639,6 +4660,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended).
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
     Since ADR-1153 a task with an open obligation, or with a merged link whose facts were never read, is not closed this way either: it stays `open` with `waiting` `obligation` or `reviews`.
+    One request closes at most 5 of the tasks the completion books (`agent_hub.tasks.completion.CLOSE_IN_REQUEST`, the first by task ID; ADR-1191 section 4, accept and return).
+    Every other one is `open` with `waiting` `completing`, its outcomes stored with the request; the job `contexts.pulls_done` below closes it within its next pass with the same close and audit, and the device's next report of it answers `closed` (contracts/changes/ADR-1191-pr-outcomes-completing.md).
     A prompt afterwards reopens the task as before.
     Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
     the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
@@ -4652,7 +4675,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
 - Endpoint: `POST /v1/device/central-builds/steps` **(ADR-538 §4c)**
   - Right: device:session
-  - Request → Response: `{build_id,step,outcome,reason?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
+  - Request → Response: `{build_id,step,outcome,reason?,digest?,tag?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
+    `published` of an external image rule names `digest` (`sha256:<64 hex>`, the signed manifest) and `tag` (its revision tag), both or neither; the hub keeps them on the row and in the audit row `central_build.state`.
+    The hub takes `digest` and `tag` only with `published` of the step `publish` of an external rule's build in `upload` or `publish`, and `published` of an external rule only with them; any other report that names them, or lacks them there, changes nothing (`agent_hub.centralbuilds.loop.on_step`).
     `judge` ends `build`, `unchanged` or `retagged`, `fetch` ends `fetched`, `publish` reports `received` and ends `published` or `failed`; every step may end `head_moved`, `unreachable` (ordered again, at most five times per head) or `error` with its reason.
     Only from the build's executor (else `404 not_found`); a report that does not fit the build's state changes nothing and answers its state; the build's executor and device receive the hint `reconcile {}` (`agent_hub.centralbuilds.store.step_report`).
 - Endpoint: `POST /v1/device/central-builds/reports` **(ADR-538 §4c)**
@@ -4879,6 +4904,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A `401`/`403` of a further subscription that names another version than the record's current one blocks nothing and is no act of the session (an older one: a token a later write replaced; a newer one: a version the hub does not hold yet).
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
+    A `429` of an owner's own subscription names no version: while the owner's record was written within 60 s before it or after it it counts for nothing, so a late `429` of a former login never marks a new one (ADR-818 §6 amendment 2026-12-17).
+    A new version of an owner's own subscription ends its `exhausted` marks (`ended_by` `version`) unless the hub can tell it is a login of the same account, a device's renewal or an upload naming the account the current version was named with (ADR-818 §6 amendment 2026-12-17).
+    Only the stored naming of the current version's upload makes the next upload of that account the same login: a measurement of that account leaves it, a measurement of another account replaces it, and an upload replaces a stored naming also when its time is ahead of the hub's (ADR-081 §8 amendment 2026-12-18).
     The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).
     The block of a record of the organization ends by itself (`ended_at`, `ended_by`) at a readable `quota` reading of the record, or at a `usage` item with output tokens and `at` of a session whose order in effect at `at` named the record, that comes after the block and after the record's current version was written.
@@ -4897,6 +4925,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`; HOT-39, ADR-081 §8) or `{owner_id,unavailable:true,fetched_at}` (the usage endpoint refused the token, KOR-05); either form may carry `need:{cause,blocker}` (only to a hub with `subscriptions.api >= 4`;
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it)
+    An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`
   - Body: `{samples:[metric sample]}`
   - Effect: `metric_sample`
@@ -5674,13 +5703,18 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace; `git clone` of it in the work VM is a clean checkout of `ref` with the commit's file modes and the base commit, for `agent a38 run`;
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
-  - Params: `{repo,number,brief?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1
+  - Params: `{repo,number,brief?,body_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144, not with `brief: true`
   - Dedupe fields: –
   - Window: –
-  - Result: `brief` true or absent (HOT-52; the default since 2026-12-09, PR 844): `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
+  - Result: `brief` true, or absent without `body_offset` (HOT-52; the default since 2026-12-09, PR 844):
+    `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
     without `checks` GitHub refused reading them for good (their state is unknown), a rate limit or a failure a retry may mend fails the read as any other;
-    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}]}` (patches ≤ 1 MiB total, flagged `truncated`);
+    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}`
+    (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer:
+    the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`);
+    `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
+    with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
@@ -5763,11 +5797,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     flood limit 10 GitHub pages per operation: a page not filled by then is answered with what was found, `truncated: true`, `next_page: null` and a `note` on how to go on (labels, state, `direction`); a page cut by the result budget gets a `note` too (smaller `per_page`);
     entries that break the result contract are left out (they keep their place in the count) and titles cut to 1024 chars (`truncated`)
 - Type: `github.get_issue`
-  - Params: `{repo,number,comments_page?,comments_per_page?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100)
+  - Params: `{repo,number,comments_page?,comments_per_page?,body_offset?,comment_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–100000 (1) with `comments_page` × `comments_per_page` ≤ 100000; `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
   - Dedupe fields: –
   - Window: –
-  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated}`: one page of comments, oldest first; the result stays within 200 KiB of JSON (the newest comments of the page, then the body are cut first, `truncated`);
+  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first;
+    the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`);
+    the last one is cut instead of left out (on a page of several with `note` as well), and on a page of one comment its text starts at `comment_offset` and goes on with `comment_next_offset`, not `truncated`;
+    `body_offset` (0-262144) starts the body there, above 0 without reading comments;
     `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`)
 - Type: `github.create_issue`
   - Params: `{repo,title,body?,labels?}`

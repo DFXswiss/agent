@@ -107,6 +107,7 @@ describe('board window', () => {
       events: [],
       next_before: target.includes('before=') ? null : 1,
     }));
+    fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
     fireEvent.click(await within(dialog).findByTestId('whiteboard.history.list.load-more'));
@@ -151,6 +152,7 @@ describe('history window', () => {
       ),
     ]);
     w.client.on(`GET /v1/whiteboards/long/history`, () => ({ events: [] }));
+    fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
     const versions = () => within(dialog).getAllByTestId('whiteboard.history.version');

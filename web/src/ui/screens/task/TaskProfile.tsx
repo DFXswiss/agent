@@ -2,14 +2,15 @@
 // profile's name; writers of the workgroup choose a profile of the workgroup or none, saved with
 // `PUT /v1/tasks/{task}/agent-profile` (it applies at once to the task's sessions and their subagents; `409
 // peer_outdated` when a device of the organization runs an older runner). The profile of an analysis task is never
-// widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task. The
+// widened (ADR-097 section 2): it shows no change button but a link to start an ordinary task, the reason as the
+// value's tooltip. It is a part of the card "Agent" (the DFX Work design): its title, the profile and "Change". The
 // built-in roles only the platform gives (`PLATFORM_ONLY`) are never a choice: `orchestrator` comes only with the
 // creation of a hosted orchestrator, and a task with it shows no change button, because its profile never changes
 // (ADR-320 section 3); `task_orchestrator` comes only with a task's handling, computed for its main session (ADR-1012
 // section 2). Whether the profile may be changed
 // (not for an analysis or an orchestrator task) and whether the task is still open are the hub's `actions`
 // (`set_profile`, `close`; contracts/changes/TASK-SESSION-FACTS.md); `writer` is the right the client verified itself.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import {
@@ -27,13 +28,13 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/profiles';
-
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+import { BUTTON, FACT_VALUE, PART, PART_HEAD, PART_TITLE, PRIMARY, QUIET, TOOLS } from './look';
 const NONE = '';
 
 export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
+  const heading = useId();
   const current = profileOf(row.agent_profile);
   const analysis = isAnalysis(row);
   const [choices, setChoices] = useState<readonly ListedProfile[] | null>(null);
@@ -54,36 +55,46 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
     );
   };
   return (
-    <div className="flex flex-col gap-2 text-sm" data-testid="task.profile">
-      <p className="flex flex-wrap items-center gap-2">
-        <span>{t('profiles.task.current')}</span>
-        <span data-testid="task.profile.name" data-profile={current?.name ?? ''}>
-          {profileLabel(current, t('profiles.task.none'))}
-        </span>
+    <section className={PART} aria-labelledby={heading} data-testid="task.profile">
+      <div className={PART_HEAD}>
+        <h3 id={heading} className={PART_TITLE}>
+          {t('profiles.task.current')}
+        </h3>
         {writer && taskAction(row, 'set_profile') && choices === null && (
-          <button type="button" className={BUTTON} onClick={edit} data-testid="task.profile.change">
-            {t('profiles.task.change')}
-          </button>
+          <div className={TOOLS}>
+            <button type="button" className={QUIET} onClick={edit} data-testid="task.profile.change">
+              {t('profiles.task.change')}
+            </button>
+          </div>
         )}
-      </p>
-      {analysis && (
-        <p className="flex flex-wrap items-center gap-2 text-gray-700" data-testid="task.profile.analysis">
-          <span>{t('analysis.profile.locked')}</span>
-          {writer && taskAction(row, 'close') && (
+        {/* an analysis task keeps its profile: the way to an ordinary task instead of "Change" (ADR-097 section 2) */}
+        {analysis && writer && taskAction(row, 'close') && (
+          <div className={TOOLS}>
             <Link
-              className="flex min-h-11 items-center text-blue-800 underline"
+              className={QUIET}
               to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
               data-testid="task.profile.new"
             >
               {t('analysis.profile.new')}
             </Link>
-          )}
-        </p>
-      )}
+          </div>
+        )}
+      </div>
+      {/* why an analysis task's profile stays is the value's tooltip, never a sentence below it */}
+      <p
+        className={FACT_VALUE}
+        title={analysis ? t('analysis.profile.locked') : undefined}
+        data-testid="task.profile.name"
+        data-profile={current?.name ?? ''}
+        data-locked={analysis ? 'true' : 'false'}
+      >
+        {profileLabel(current, t('profiles.task.none'))}
+      </p>
       {choices !== null && (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            className="min-h-11 rounded border border-gray-300 px-2"
+            className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
+            aria-label={t('profiles.task.current')}
             value={value}
             onChange={(event) => setValue(event.target.value)}
             data-testid="task.profile.select"
@@ -95,12 +106,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className="min-h-11 rounded bg-blue-700 px-3 text-white"
-            onClick={save}
-            data-testid="task.profile.save"
-          >
+          <button type="button" className={PRIMARY} onClick={save} data-testid="task.profile.save">
             {t('profiles.save')}
           </button>
           <button type="button" className={BUTTON} onClick={() => setChoices(null)} data-testid="task.profile.cancel">
@@ -109,10 +115,10 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
         </div>
       )}
       {failed !== null && (
-        <p role="alert" className="text-red-800" data-testid="task.profile.error">
+        <p role="alert" className="text-sm text-red-800" data-testid="task.profile.error">
           {error(failed).title}
         </p>
       )}
-    </div>
+    </section>
   );
 }

@@ -89,7 +89,7 @@ export function TicketForm({
   };
   const off = disabled || busy;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div className="flex flex-col gap-1 sm:col-span-2">
         <label htmlFor={`${id}-title`} className="text-sm font-medium">
           {t('tickets.field.title')}
@@ -180,7 +180,7 @@ export function TicketForm({
             />
             <button
               type="button"
-              className="min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50"
+              className="min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50"
               disabled={off || topicName.trim() === ''}
               onClick={() => void create()}
               data-testid={`${prefix}.topic.create`}

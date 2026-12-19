@@ -3,7 +3,7 @@
 // and memory or "not measured", the
 // time of the last measurement, the split per model and the breakdown per session and work VM; reloads, failures and
 // the cut list - and the consumption figures of a task list row ordered by one of them.
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exactTime } from '../../src/core/calm/time';
 import { localTimeZone } from '../../src/core/i18n';
@@ -23,6 +23,17 @@ import { mount, TASK, verified } from './chat-world';
 afterEach(() => vi.useRealTimers());
 
 const NO_EVENTS = () => ({ events: [], next_after: null, head: 0 });
+
+/** Every figure of a session in words: the sheet of its row in the session table ("Details" of the row menu). */
+function sessionText(session: string): HTMLElement {
+  const open = screen.queryByTestId('consumption.session');
+  if (open?.dataset.session === session) return open;
+  if (open !== null) fireEvent.click(screen.getByTestId('consumption.session.sheet.dismiss'));
+  const row = screen.getAllByTestId('consumption.session.row').find((node) => node.dataset.session === session)!;
+  fireEvent.click(within(row).getByTestId('consumption.session.menu.more'));
+  fireEvent.click(within(row).getByTestId('consumption.session.details'));
+  return screen.getByTestId('consumption.session');
+}
 
 async function consumptionTab(
   answer: () => unknown,
@@ -90,14 +101,22 @@ describe('the tab Consumption', () => {
       'tokens: 6,500 · requests: 4 · comparison value $0.50',
     ]);
     expect(screen.getByText('Model not reported')).toBeVisible();
-    const sessions = screen.getAllByTestId('consumption.session');
+    // the session table: Session, Model, State, Tokens, Runtime; every figure in words in the sheet of its row
+    const sessions = screen.getAllByTestId('consumption.session.row');
     expect(sessions.map((node) => node.dataset.role)).toEqual(['subagent', 'main']);
-    expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
-    expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
-    expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
-    expect(sessions[1]).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
-    expect(sessions[1]).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
-    expect(sessions[1]).not.toHaveTextContent('charged');
+    expect(within(sessions[1]!).getByTestId('consumption.session.name')).toHaveTextContent('Main session');
+    expect(within(sessions[1]!).getByTestId('consumption.session.tokens')).toHaveTextContent('6,500');
+    expect(within(sessions[1]!).getByTestId('consumption.session.runtime')).toHaveTextContent('1 h');
+    expect(within(sessions[1]!).getByTestId('session.state')).toHaveTextContent('Running');
+    const sub = sessionText(sessions[0]!.dataset.session!);
+    expect(sub).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Finished');
+    expect(sub).toHaveTextContent('CPU not measured · memory not measured');
+    const main = sessionText(sessions[1]!.dataset.session!);
+    expect(main).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Running · 1 h');
+    expect(main).toHaveTextContent('USD equivalent $2.12 · tokens: 6,500');
+    expect(main).toHaveTextContent('CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
+    expect(main).not.toHaveTextContent('charged');
+    fireEvent.click(screen.getByTestId('consumption.session.sheet.dismiss'));
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
     );
@@ -300,21 +319,24 @@ describe('the tab Consumption', () => {
     expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
     // one order, newest first: the Mac job (11:50), the lost job (requested 11:41), the test run (11:17), the work VM
-    // (measured last 11:05), the subagent (created 11:00), the main session (10:00)
+    // (measured last 11:05); the sessions are the table of the card above: the subagent (created 11:00), the main
+    // session (10:00)
     const kinds = [
       ...screen
         .getByTestId('consumption.breakdown')
         .querySelectorAll<HTMLElement>(
-          '[data-testid="consumption.session"], [data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
+          '[data-testid="consumption.workvm"], [data-testid="consumption.test-run"], [data-testid="consumption.job"]',
         ),
-    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? node.dataset.role ?? ''}`.trim());
+    ].map((node) => `${node.dataset.testid} ${node.dataset.job ?? ''}`.trim());
     expect(kinds).toEqual([
       'consumption.job j-000000000002',
       'consumption.job j-000000000001',
       'consumption.test-run',
       'consumption.workvm',
-      'consumption.session subagent',
-      'consumption.session main',
+    ]);
+    expect(screen.getAllByTestId('consumption.session.row').map((node) => node.dataset.role)).toEqual([
+      'subagent',
+      'main',
     ]);
   });
 
@@ -365,9 +387,32 @@ describe('the tab Consumption', () => {
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
-    expect(await screen.findAllByTestId('consumption.session')).toHaveLength(2);
+    expect(await screen.findAllByTestId('consumption.session.row')).toHaveLength(2);
     expect(screen.queryByTestId('consumption.summary')).toBeNull();
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+  });
+
+  it('names the sessions card and the machines breakdown each by its own title while the task row is not known', async () => {
+    const t = await taskWorld();
+    // the shared answer holds a work VM, so the breakdown shows beside the sessions card
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    // each card is a region named by its own title (its `<h2>`), never by the other card's
+    const card = async (title: string) => {
+      const heading = await screen.findByRole('heading', { level: 2, name: title });
+      const section = heading.closest('section')!;
+      expect(section).toHaveAttribute('aria-labelledby', heading.id);
+      expect(within(section).getByRole('heading', { level: 2 })).toBe(heading);
+      return section;
+    };
+    const sessions = await card('Sessions of this task');
+    const breakdown = await card('Per work VM, test run and job');
+    expect(sessions).not.toBe(breakdown);
+    expect(sessions).toHaveAccessibleName('Sessions of this task');
+    expect(breakdown).toHaveAccessibleName('Per work VM, test run and job');
+    const titles = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.id);
+    expect(new Set(titles).size).toBe(titles.length);
   });
 
   it('keeps the time running while only a job runs', async () => {
@@ -797,8 +842,8 @@ describe('a task list row and the entry of a task outside a list', () => {
     expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
     const toggle = screen.getByTestId('tasks.row.activity.toggle');
     expect(toggle.tagName).toBe('BUTTON');
-    expect(toggle.textContent).toBe('5 min. ago');
-    expect(toggle).toHaveAccessibleName('5 min. ago – show the exact time');
+    expect(toggle.textContent).toBe('5 min ago');
+    expect(toggle).toHaveAccessibleName('5 min ago – show the exact time');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // a full touch target
     expect(toggle).toHaveClass('min-h-11', 'min-w-11');
@@ -812,7 +857,7 @@ describe('a task list row and the entry of a task outside a list', () => {
     cleanup();
     // before that time the row carries no badge; a time ahead reads the same way
     mount(t, [{ path: '/', element: <TaskItem item={item({ now: Date.parse('2026-11-21T11:45:00.000Z') })} /> }], '/');
-    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min.');
+    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min');
     expect(screen.queryByTestId('tasks.row.no_pr')).toBeNull();
     cleanup();
     // the overview's row: the time is its last cell, labelled on a phone, outside the link that spans the other cells
@@ -891,7 +936,7 @@ describe('a task list row and the entry of a task outside a list', () => {
     const activity = screen.getByTestId('tasks.row.activity');
     expect(activity.parentElement).not.toHaveAttribute('title');
     expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
-    expect(screen.getByTestId('tasks.row.activity.toggle').textContent).toBe('5 min. ago');
+    expect(screen.getByTestId('tasks.row.activity.toggle').textContent).toBe('5 min ago');
     expect(screen.getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
     fireEvent.click(screen.getByTestId('tasks.row.activity.toggle'));
     expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));

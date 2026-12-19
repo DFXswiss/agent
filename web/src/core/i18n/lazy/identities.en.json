@@ -51,7 +51,6 @@
   "company.none": "This organization has no company account yet.",
   "company.unverifiable": "Not verifiable (author_not_writer): its newest version was written by an agent that was replaced or disconnected since, so the devices no longer use this account. An admin connects it again with the agent tool (a GitHub App with its App ID and key, the operator's account as before) or removes the account.",
   "company.remove.body": "The account is deleted on the hub and on every execution device. A GitHub App stays installed at GitHub; revoke its private key in the App's settings when it is no longer needed. Defaults naming it are removed.",
-  "org-default": "Default of the organization",
   "default.set": "Make default",
   "default.clear": "Remove as default",
   "wg-default.title": "GitHub account of the workgroup",
@@ -63,7 +62,17 @@
   "task.own": "the task owner's own GitHub account (where released to this workgroup)",
   "task.private": "Private organization: commits, pushes, pull requests and comments always use the task owner's own GitHub account, where the owner released it to the workgroup.",
   "task.company": "The company account commits and opens the pull requests (GitHub signs a GitHub App's commits); the person who gave the instruction is named as co-author when they have their own GitHub account – for text typed into the task's window, the task owner.",
-  "task.current": "GitHub account:",
+  "task.current": "GitHub account",
   "task.change": "Change",
-  "task.save": "Save"
+  "task.save": "Save",
+  "company.column.account": "Account",
+  "company.column.status": "Status",
+  "company.column.actions": "Actions",
+  "company.status.default": "Default",
+  "company.status.connected": "Connected",
+  "company.status.unverifiable": "Not verifiable",
+  "company.app.key.open": "New key",
+  "company.close": "Close",
+  "company.copy-command": "Copy command",
+  "company.copied": "Copied"
 }

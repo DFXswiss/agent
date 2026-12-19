@@ -13,7 +13,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-400 px-4 text-sm disabled:opacity-50';
 const MIB = 1024 * 1024;
 
 /** Offers `blob` as a file download. */

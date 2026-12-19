@@ -7,6 +7,7 @@
 import { signedOut } from '../../../core/store/slices/me';
 import type { NavEntry } from '../../nav';
 
+// the tabs of the category in the prototype's words (Overview, Usage, Manage, Access); each page keeps its heading
 export const nav: NavEntry[] = [
   {
     id: 'subscriptions',
@@ -15,7 +16,7 @@ export const nav: NavEntry[] = [
     // also on its full list and on the page "Refusals and limits" of one subscription (the other pages of the category
     // lie below `/subscriptions` as well, so not `nested`)
     also: ['/subscriptions/all', '/subscriptions/limits/:subscription'],
-    labelKey: 'shell.page.subscriptions',
+    labelKey: 'shell.tab.subscriptions',
     category: 'ai',
     hidden: signedOut,
   },
@@ -25,7 +26,7 @@ export const nav: NavEntry[] = [
     to: '/subscriptions/usage',
     // also on its full list and on the page of one subscription (`/subscriptions/usage/all`, `…/:subscription`)
     nested: true,
-    labelKey: 'shell.page.usage',
+    labelKey: 'shell.tab.usage',
     category: 'ai',
     hidden: signedOut,
   },
@@ -35,7 +36,7 @@ export const nav: NavEntry[] = [
     to: '/subscriptions/manage',
     // also on its full list (`/subscriptions/manage/all`)
     nested: true,
-    labelKey: 'shell.page.manage',
+    labelKey: 'shell.tab.manage',
     category: 'ai',
     hidden: signedOut,
   },
@@ -43,7 +44,7 @@ export const nav: NavEntry[] = [
     id: 'subscriptions-access',
     order: 20,
     to: '/subscriptions/access',
-    labelKey: 'shell.page.access',
+    labelKey: 'shell.tab.access',
     category: 'ai',
     hidden: signedOut,
   },
