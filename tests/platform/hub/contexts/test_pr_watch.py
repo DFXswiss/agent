@@ -844,3 +844,30 @@ def test_malformed_reports_are_refused(checkpoints: Checkpoints) -> None:
     for body, pointer in cases:
         found = report(checkpoints, body, extensions=NOT_CONTRACT)
         assert found == (400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}), body
+
+
+def test_a_report_stores_its_links_without_a_statement_per_link(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (`watch._batch`): a report reads the scopes and stores the watch rows of its links in one statement each
+    for all of them - here the statements of the item-by-item way (`_LINK`, `_UPSERT`) would fail -, with the states,
+    conflict starts and dropped notices the item-by-item way stores; a link the report names twice still goes item by
+    item, each item seeing the one before."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    assert device_link(checkpoints, session, sealed=sealed(task, f"device:{session}", tag=OTHER), tag=OTHER)[0] == 200
+    assert report(checkpoints, item(tag=OTHER, notice=NOTICE)) == (200, {"items": [answer("live", tag=OTHER)]})
+    with monkeypatch.context() as patched:
+        patched.setattr(hub_watch, "_LINK", "SELECT 1 / 0")
+        patched.setattr(hub_watch, "_UPSERT", "SELECT 1 / 0")
+        status, body = report(checkpoints, item(), item("clean", tag=OTHER))
+    assert (status, body) == (200, {"items": [answer(), answer(tag=OTHER)]})
+    rows = desk.rows("SELECT tag, state, conflict_key, conflict_since IS NOT NULL FROM hub.pr_link_watch ORDER BY tag")
+    assert sorted(tuple(row) for row in rows) == sorted([(TAG, "conflict", KEY, True), (OTHER, "clean", None, False)])
+    assert desk.rows("SELECT 1 FROM hub.pr_link_notice") == []  # `clean` dropped the waiting notice
+    # the same link twice: item by item, the second sees the first's conflict and keeps its start
+    [(since,)] = desk.rows("SELECT conflict_since FROM hub.pr_link_watch WHERE tag = %s", TAG)
+    assert report(checkpoints, item(), item(key=NEWER)) == (200, {"items": [answer(), answer()]})
+    assert desk.rows("SELECT conflict_key, conflict_since FROM hub.pr_link_watch WHERE tag = %s", TAG) == [
+        (NEWER, since)
+    ]

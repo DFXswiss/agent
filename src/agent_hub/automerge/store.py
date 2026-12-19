@@ -1048,6 +1048,13 @@ class Prefetched:
     1 ms to plan and 0.05 ms to run, and PostgreSQL plans it at every execution, prepared or not: read per item, it was
     about half of a report of 50 links (ADR-1191). `decide` takes a link from here and replaces the two parts the report
     itself changes before it decides the link (`_current`)."""
+    locked: dict[Key, State | None] = field(default_factory=dict)
+    """The auto-merge state of every link of the report, locked `FOR UPDATE` in one statement in the order of the keys
+    (`_locked_many`), None for a link without one: `decide` takes it instead of locking the row itself (`_locked`).
+    The report holds the audit lock from its start, so no writer of these rows commits in between."""
+    fresh: frozenset[Key] = frozenset()
+    """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
+    `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1084,18 +1091,46 @@ def _executed_many(connection: Connection, keys: tuple[Key, ...]) -> dict[Key, E
     return {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5], row[6]) for row in rows}
 
 
-def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and the links (`links`) of every link of a
-    report in three statements, whatever the number of links (ADR-1191: one statement per report instead of three per
-    link); the executor's requests follow in one more only for a report with a handed link
-    (`Prefetched.executed_of`)."""
+def prefetch(
+    connection: Connection, keys: Iterable[Key], now: datetime, *, fresh: frozenset[Key] = frozenset()
+) -> Prefetched:
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads, the links (`links`) and the locked states
+    (`_locked_many`) of every link of a report in four statements, whatever the number of links (ADR-1191: one
+    statement per report instead of four per link); the executor's requests follow in one more only for a report with
+    a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
     return Prefetched(
         hubfacts.kept_many(connection, wanted, now),
         reads.rows(connection, wanted),
         keys=tuple(wanted),
         links=links(connection, wanted),
+        locked=_locked_many(connection, wanted),
+        fresh=fresh,
     )
+
+
+_STATE_COLUMNS = (
+    "state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched, method,"
+    " readied, told_key, ordered, reason_detail, head_sha, class_reason, handed"
+)
+"""The columns of `State`, in its order (`_locked`, `_locked_many`)."""
+_LOCKED_MANY = (
+    f"SELECT wg_id, epoch, tag, {_STATE_COLUMNS} FROM hub.auto_merge_state WHERE (wg_id, epoch, tag) IN"
+    " (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))"
+    ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE'
+)
+
+
+def _locked_many(connection: Connection, keys: list[Key]) -> dict[Key, State | None]:
+    """`_locked` of every link of `keys` in one statement, the rows locked in the order of their keys (`_LOCKED_MANY`):
+    by each key as asked, None for a link without a state."""
+    if not keys:
+        return {}
+    rows = connection.execute(
+        _LOCKED_MANY, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
+    ).fetchall()
+    found = {(str(row[0]), int(row[1]), str(row[2])): State(*row[3:]) for row in rows}
+    return {key: found.get((str(UUID(key[0])), key[1], key[2])) for key in keys}
 
 
 _ENDED = (
@@ -1120,9 +1155,11 @@ def _current(connection: Connection, key: Key, prefetched: Prefetched | None, be
     found = None if prefetched is None else prefetched.links.get(key)
     if found is None:
         return links(connection, [key])[key]
-    row = connection.execute(_ENDED, key).fetchone()
+    ended = found.ended
+    if key not in cast(Prefetched, prefetched).fresh:  # the watch row was stored after the prefetch: read it anew
+        ended = bool(cast(tuple[Any, ...], connection.execute(_ENDED, key).fetchone())[0])
     handed = before is not None and before.attempt is not None and before.handed == before.attempt
-    return replace(found, state=before, ended=bool(cast(tuple[Any, ...], row)[0]), handed=handed)
+    return replace(found, state=before, ended=ended, handed=handed)
 
 
 _EXECUTED = (
@@ -1429,7 +1466,12 @@ def decide(
     """The decision on the `auto_merge` of one report item (module docstring) inside the report's transaction, which
     holds the audit lock already: `(answer, events)` - the answer's `auto_merge` and the events to count.
     `prefetched`: the report's kept facts and reads (`prefetch`); without it the link's rows are read here."""
-    before = _locked(connection, key)
+    # the state the report locked for the link, taken once: a link the report names twice reads its own write the
+    # second time (`_locked`)
+    if prefetched is not None and key in prefetched.locked:
+        before = prefetched.locked.pop(key)
+    else:
+        before = _locked(connection, key)
     link = _current(connection, key, prefetched, before)
     decision = Decision(before, [])
     reported = report.attempt

@@ -551,6 +551,29 @@ def test_a_report_appends_its_audit_rows_in_one_append(
         assert audit_chain.verify_chain(connection).ok
 
 
+def test_a_report_decides_on_the_states_and_links_it_read_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (`automerge.store.prefetch`): `decide` takes the link and its locked auto-merge state from the
+    report's one read of all of them - here the reads per link (`_locked`, `_ENDED`) would fail -, and a stop and the
+    device's new order come out as they do item by item."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    policy.set_hand_over(False)
+
+    def per_link(*_args: Any) -> Any:
+        raise AssertionError("a statement per link")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(automerge_store, "_locked", per_link)
+        patched.setattr(automerge_store, "_ENDED", "SELECT 1 / 0")
+        [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # stopped and ordered again for the device
+    assert checkpoints.outbox.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+
+
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """A report whose budget of hand-overs is used up (here none for the report) takes its ordered links back without a
     try; the next report with room hands the attempt over."""

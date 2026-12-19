@@ -140,6 +140,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -460,9 +461,154 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
         " WHERE w.wg_id = %s AND w.epoch = %s AND w.tag = %s FOR UPDATE OF w",
         (task_id, item.wg_id, item.epoch, item.tag),
     ).fetchone()
-    if item.state == "checking" and previous is not None:
+    written = _written(item, previous, now)
+    if written.polled:
         _polled(connection, item, now)
-        return cast(str | None, previous[3])
+    else:
+        connection.execute(_UPSERT, written.row)
+    if written.drops:
+        _drop_notice(connection, item)
+    return written.told_key
+
+
+_WATCH_MANY = (
+    "SELECT w.wg_id, w.epoch, w.tag, w.state, w.conflict_key, w.conflict_since,"
+    f" CASE WHEN s.task_id = k.task THEN w.told_key END, {_CONFLICT_AT}, w.checked_at"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::uuid[]) k(wg, epoch, tag, task)"
+    " JOIN hub.pr_link_watch w ON w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
+    " LEFT JOIN hub.session s ON s.id = w.told_session_id"
+    ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" FOR UPDATE OF w'
+)
+"""The watch rows `_watch` locks and reads, of several links in one statement, locked in the order of their keys
+(`_watch_all`), with `checked_at` for `_shown_anew`."""
+_POLLED_MANY = (
+    "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[]) k(wg, epoch, tag, reason)"
+    " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
+)
+"""`_polled` of several links in one statement."""
+_UPSERT_MANY = (
+    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
+    " conflict_at, reason) SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::text[],"
+    " %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::text[])"
+    " k(wg, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since, conflict_at, reason)"
+    ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
+    " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
+    " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
+    " reason = EXCLUDED.reason"
+)
+"""`_UPSERT` of several links in one statement, in the order of their keys; a key occurs at most once
+(`report` takes a link named twice item by item)."""
+_DROP_MANY = (
+    "DELETE FROM hub.pr_link_notice n USING unnest(%s::uuid[], %s::int[], %s::text[]) k(wg, epoch, tag)"
+    " WHERE n.wg_id = k.wg AND n.epoch = k.epoch AND n.tag = k.tag"
+)
+"""`_drop_notice` of several links in one statement."""
+
+
+@dataclass(frozen=True)
+class Stored:
+    """What the batch of a report (`_watch_all`) stored of an item of an open task, for the rest of `_one`: the watch
+    row before as `_one` reads it (`conflict_key, state, checked_at`, None without one), the conflict key a session of
+    the watching task was told of, and whether the item changed the stored text (`_text`)."""
+
+    previous: tuple[Any, ...] | None
+    told_key: str | None
+    texted: bool
+
+
+def _watch_all(
+    connection: Connection, open_items: list[tuple[Item, UUID]], now: datetime
+) -> dict[tuple[str, int, str], Stored]:
+    """`_watch` and `_text` of several items of open tasks (each item with its watching task, each link once) in at
+    most four statements and one per item with a text: their watch rows locked and read in the order of their keys
+    (`_WATCH_MANY`), then the renewals of `checking` (`_POLLED_MANY`), the stored states (`_UPSERT_MANY`) and the
+    dropped notices (`_DROP_MANY`), each decided by `_written` as the item-by-item `_watch` decides it. Read item by
+    item, the two reads of a watch row and its write were three round trips per link (ADR-1191)."""
+    if not open_items:
+        return {}
+    keys = [(item.wg_id, item.epoch, item.tag) for item, _task in open_items]
+    rows = connection.execute(
+        _WATCH_MANY,
+        (
+            [key[0] for key in keys],
+            [key[1] for key in keys],
+            [key[2] for key in keys],
+            [task for _item, task in open_items],
+        ),
+    ).fetchall()
+    found = {(str(row[0]), int(row[1]), str(row[2])): tuple(row[3:]) for row in rows}
+    polled: list[Item] = []
+    upserts: list[tuple[Any, ...]] = []
+    drops: list[Item] = []
+    told: dict[tuple[str, int, str], str | None] = {}
+    for item, _task in open_items:
+        key = (item.wg_id, item.epoch, item.tag)
+        row = found.get(key)
+        written = _written(item, None if row is None else row[:5], now)
+        told[key] = written.told_key
+        if written.polled:
+            polled.append(item)
+        else:
+            upserts.append(written.row)
+        if written.drops:
+            drops.append(item)
+    if polled:
+        connection.execute(
+            _POLLED_MANY,
+            (
+                now,
+                [item.wg_id for item in polled],
+                [item.epoch for item in polled],
+                [item.tag for item in polled],
+                [item.reason for item in polled],
+            ),
+        )
+    if upserts:
+        connection.execute(_UPSERT_MANY, tuple(list(column) for column in zip(*upserts, strict=True)))
+    if drops:
+        connection.execute(
+            _DROP_MANY, ([item.wg_id for item in drops], [item.epoch for item in drops], [item.tag for item in drops])
+        )
+    stored: dict[tuple[str, int, str], Stored] = {}
+    for item, _task in open_items:
+        key = (item.wg_id, item.epoch, item.tag)
+        row = found.get(key)
+        previous = None if row is None else (row[1], row[0], row[5])
+        stored[key] = Stored(previous, told[key], _text(connection, item, now))
+    return stored
+
+
+_UPSERT = (
+    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
+    " conflict_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
+    " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
+    " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
+    " reason = EXCLUDED.reason"
+)
+"""The state a report stores of a link (`_watch`, `_Written.row`)."""
+
+
+@dataclass(frozen=True)
+class _Written:
+    """What `_watch` stores of an item, decided from the link's locked watch row before (`_written`): only `polled_at`
+    and the reason renewed (`polled`) or the row `row` of `_UPSERT`; whether a waiting notice is dropped (`drops`);
+    the conflict key a session of the watching task was told of (`told_key`)."""
+
+    polled: bool
+    row: tuple[Any, ...]
+    drops: bool
+    told_key: str | None
+
+
+def _written(item: Item, previous: tuple[Any, ...] | None, now: datetime) -> _Written:
+    """`_watch`'s decision from the link's watch row as it locked it (`state, conflict_key, conflict_since, told_key
+    of the watching task, conflict_at`, None without a row): the one rule of the per-item `_watch` and of a report's
+    batch (`_watch_all`)."""
+    drops = item.state in ("clean", *ENDED_STATES)
+    told = None if previous is None else cast(str | None, previous[3])
+    if item.state == "checking" and previous is not None:
+        return _Written(True, (), drops, told)
     conflict = item.state == "conflict"
     since = at = None
     if conflict:
@@ -472,28 +618,19 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
         # of the watching task was told of the key it replaces (`kept[3]`, `_TOLD`); else `develop` resets it forever
         carried = kept is not None and (kept[1] == item.conflict_key or kept[3] != kept[1])
         at = cast(tuple[Any, ...], kept)[4] if carried else now
-    connection.execute(
-        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-        " conflict_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
-        " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
-        " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
-        " reason = EXCLUDED.reason",
-        (
-            item.wg_id,
-            item.epoch,
-            item.tag,
-            item.state,
-            item.conflict_key if conflict else None,
-            now,
-            now,
-            since,
-            at,
-            item.reason if item.state in ("conflict", "checking") else None,
-        ),
+    row = (
+        item.wg_id,
+        item.epoch,
+        item.tag,
+        item.state,
+        item.conflict_key if conflict else None,
+        now,
+        now,
+        since,
+        at,
+        item.reason if item.state in ("conflict", "checking") else None,
     )
-    if item.state in ("clean", *ENDED_STATES):
-        _drop_notice(connection, item)
-    return None if previous is None else cast(str | None, previous[3])
+    return _Written(False, row, drops, told)
 
 
 def _text(connection: Connection, item: Item, now: datetime) -> bool:
@@ -684,13 +821,38 @@ def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item)
     or told to a session that is not that one."""
     if not view.reads_wg(item.wg_id):
         return None
-    row = connection.execute(_LINK, (item.wg_id, item.epoch, item.tag)).fetchone()
+    return _scope_of(device, item, connection.execute(_LINK, (item.wg_id, item.epoch, item.tag)).fetchone())
+
+
+def _scope_of(device: UUID, item: Item, row: tuple[Any, ...] | None) -> Watched | None:
+    """`_watched`'s rule on a `_LINK` row of the item's link (None: no such link)."""
     if row is None or (row[1] == "closed" and not row[6]) or row[2] is None or str(row[4]) != str(device):
         return None
     if item.told_session_id is not None and item.told_session_id != str(row[2]):
         return None
     scope = (cast(UUID, row[5]), cast(UUID, row[0]), cast(UUID, row[2]), cast(str, row[3]))
     return Watched(*scope, task_open=row[1] != "closed")
+
+
+_LINK_MANY = (
+    f"SELECT l.wg_id, l.epoch, l.tag, {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id,"
+    f" n.state, n.device_id, t.org_id, {_PENDING}"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[]) k(wg, epoch, tag)"
+    " JOIN hub.pr_link l ON l.wg_id = k.wg AND l.epoch = k.epoch AND l.tag = k.tag"
+    f" JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
+)
+"""`_LINK` of several links in one statement, each row led by its link's key (`_links_all`)."""
+
+
+def _links_all(connection: Connection, keys: list[tuple[str, int, str]]) -> dict[tuple[str, int, str], tuple[Any, ...]]:
+    """The `_LINK` row of every link of `keys` that exists, by its key, in one statement (`_LINK_MANY`)."""
+    if not keys:
+        return {}
+    rows = connection.execute(
+        _LINK_MANY, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
+    ).fetchall()
+    return {(str(row[0]), int(row[1]), str(row[2])): tuple(row[3:]) for row in rows}
 
 
 def _audit(connection: Connection, device: UUID, item: Item, scope: Watched, *, event: str, now: datetime) -> None:
@@ -761,14 +923,10 @@ def _one(
     `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
     a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
     state, no notice, no session, no audit (module docstring, "Closed tasks")."""
-    answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
     scope = _watched(connection, view, device, item)
     if scope is None:
-        return answer, [], [], None
-    answer["found"] = True
-    previous: tuple[Any, ...] | None = None
-    told_key: str | None = None
-    texted = False
+        return _not_found(item), [], [], None
+    stored = Stored(None, None, False)
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
             "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
@@ -776,9 +934,44 @@ def _one(
             (item.wg_id, item.epoch, item.tag),
         ).fetchone()
         told_key = _watch(connection, item, scope.task_id, now)
-        texted = _text(connection, item, now)
+        stored = Stored(previous, told_key, _text(connection, item, now))
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
         _polled(connection, item, now)
+    return _rest(
+        connection,
+        device,
+        item,
+        scope,
+        stored,
+        now=now,
+        online=online,
+        effects=effects,
+        locked=locked,
+        prefetched=prefetched,
+    )
+
+
+def _not_found(item: Item) -> dict[str, Any]:
+    return {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
+
+
+def _rest(
+    connection: Connection,
+    device: UUID,
+    item: Item,
+    scope: Watched,
+    stored: Stored,
+    *,
+    now: datetime,
+    online: int,
+    effects: Effects,
+    locked: frozenset[UUID],
+    prefetched: automerge.Prefetched | None,
+) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
+    """`_one` of an item whose link the device watches (`scope`) once its watch is stored (`stored`): its auto-merge
+    decision, its conflict events and what decides its live frame."""
+    answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": True}
+    previous, told_key, texted = stored.previous, stored.told_key, stored.texted
     merged: list[str] = []
     if item.auto_merge is not None:
         key = (item.wg_id, item.epoch, item.tag)
@@ -813,6 +1006,69 @@ class Framed:
     item: Item
     org_id: UUID
     changed: bool
+
+
+Batched = tuple[Watched, Stored] | None
+"""An item of a report's batch (`_batch`): the scope of its link and what was stored of it, None for a link the device
+does not watch (answered `found: false`)."""
+
+
+def _batch(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    items: list[Item],
+    locked: frozenset[UUID],
+    *,
+    now: datetime,
+) -> dict[tuple[str, int, str], Batched]:
+    """The scopes and the stored watch of a report's items in a few statements for all of them (ADR-1191: they were
+    four to six round trips per link): one read of the links (`_links_all`) after the report took its locks, as the
+    read item by item did, then `_watch` and `_text` of the items of open tasks (`_watch_all`) and `_polled` of those
+    of closed tasks (`_POLLED_MANY`). Left to `_one` item by item, and so not in the answer, are an item whose link the
+    report names more than once (each sees the one before) and an item of a task in `locked` - a task the report may
+    start a main session for, which changes the scope of the task's later items. Every other item's scope changes only
+    with a new main session of its task started by another request: a start audits, so while the report holds the audit
+    lock (an item that audits, `_lock`) none commits in between; a report without one reads the scopes once after its
+    locks, as a report a moment earlier would have read them."""
+    counts = Counter((item.wg_id, item.epoch, item.tag) for item in items)
+    single = [item for item in items if counts[(item.wg_id, item.epoch, item.tag)] == 1]
+    rows = _links_all(
+        connection, [(item.wg_id, item.epoch, item.tag) for item in single if view.reads_wg(item.wg_id)]
+    )
+    found: dict[tuple[str, int, str], Batched] = {}
+    open_items: list[tuple[Item, UUID]] = []
+    closed: list[Item] = []
+    scopes: dict[tuple[str, int, str], Watched] = {}
+    for item in single:
+        key = (item.wg_id, item.epoch, item.tag)
+        row = rows.get(key) if view.reads_wg(item.wg_id) else None
+        if row is not None and row[0] in locked:
+            continue  # item by item (`_one`)
+        scope = _scope_of(device, item, row)
+        if scope is None:
+            found[key] = None
+            continue
+        scopes[key] = scope
+        if scope.task_open:
+            open_items.append((item, scope.task_id))
+        else:
+            closed.append(item)
+    stored = _watch_all(connection, open_items, now)
+    if closed:
+        connection.execute(
+            _POLLED_MANY,
+            (
+                now,
+                [item.wg_id for item in closed],
+                [item.epoch for item in closed],
+                [item.tag for item in closed],
+                [item.reason for item in closed],
+            ),
+        )
+    for key, scope in scopes.items():
+        found[key] = (scope, stored.get(key, Stored(None, None, False)))
+    return found
 
 
 def _untold_all(
@@ -941,6 +1197,14 @@ def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any,
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 
+_KEY_SHARE = (
+    "SELECT 1 FROM hub.pr_link l WHERE (l.wg_id, l.epoch, l.tag) IN"
+    " (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))"
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR KEY SHARE'
+)
+"""The key share of every reported link's row, in the order of the keys (`_lock`)."""
+
+
 def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
     """The locks of the report, taken before any other lock of the transaction: the prompt locks, then a key share of
     the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
@@ -971,11 +1235,11 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
     )
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
-    for wg_id, epoch, tag in sorted({(item.wg_id, item.epoch, item.tag) for item in items}):
-        connection.execute(
-            "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
-            (wg_id, epoch, tag),
-        )
+    keys = sorted({(item.wg_id, item.epoch, item.tag) for item in items})
+    if keys:
+        # one statement for every link, locked in the order of the keys (the lock is taken above the sort), as the
+        # statement per link took them: one round trip instead of one per link (ADR-1191)
+        connection.execute(_KEY_SHARE, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]))
     if any(item.state == "conflict" or item.auto_merge is not None for item in items):
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
@@ -997,12 +1261,17 @@ def report(
     `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
     locked = _lock(connection, view, device, items)
-    # the hub's kept facts and the reasons without facts of every candidate at once (two statements per report,
-    # ADR-1191), not two per link
-    prefetched = automerge.prefetch(
-        connection, [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None], now
-    )
     before = _untold_all(connection, items, now=now, online=online_seconds)  # each link's `untold` at the start
+    batch = _batch(connection, view, device, items, locked, now=now)
+    # the hub's kept facts, the reasons without facts, the links and the locked auto-merge states of every candidate
+    # at once (ADR-1191), not per link: read after the batch stored its watch rows, so a link's `ended` is current for
+    # every item of the batch (`automerge.store._current`)
+    prefetched = automerge.prefetch(
+        connection,
+        [(item.wg_id, item.epoch, item.tag) for item in items if item.auto_merge is not None],
+        now,
+        fresh=frozenset(key for key, entry in batch.items() if entry is not None),
+    )
     answers: list[dict[str, Any]] = []
     framed: list[Framed] = []
     audited = False
@@ -1012,17 +1281,34 @@ def report(
     # lock from `_lock` on, so no other row can come between them; an append in between appends the kept rows first.
     with held(connection):
         for item in items:
-            answer, events, merged, frame = _one(
-                connection,
-                view,
-                device,
-                item,
-                now=now,
-                online=online_seconds,
-                effects=effects,
-                locked=locked,
-                prefetched=prefetched,
-            )
+            key = (item.wg_id, item.epoch, item.tag)
+            if key not in batch:  # item by item (`_batch`)
+                answer, events, merged, frame = _one(
+                    connection,
+                    view,
+                    device,
+                    item,
+                    now=now,
+                    online=online_seconds,
+                    effects=effects,
+                    locked=locked,
+                    prefetched=prefetched,
+                )
+            elif (entry := batch[key]) is None:
+                answer, events, merged, frame = _not_found(item), [], [], None
+            else:
+                answer, events, merged, frame = _rest(
+                    connection,
+                    device,
+                    item,
+                    entry[0],
+                    entry[1],
+                    now=now,
+                    online=online_seconds,
+                    effects=effects,
+                    locked=locked,
+                    prefetched=prefetched,
+                )
             answers.append(answer)
             if frame is not None:
                 framed.append(frame)
