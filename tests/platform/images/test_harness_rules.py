@@ -209,6 +209,11 @@ MANDATORY = [
     "The run tests your workspace as it is, uncommitted edits included.",
     "One core is enough for editing and building in the work VM: name more cores only when the work needs them.",
     "A test suite's declaration sizes its test run, never the work VM.",
+    # ADR-1836: while the one-core rule is on, ordinary work VMs offer only 1 core; test.run keeps its sizes
+    "While the platform's one-core rule for work VMs is on, the context of your session says so",
+    "has exactly 1 core, and only that size is offered.",
+    "name no size and lower or remove the declaration; `test.run` keeps its sizes",
+    "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
     "Neither is recorded nor watched by the user",
@@ -617,6 +622,18 @@ def orchestrator_section(text: str) -> str:
 @pytest.mark.parametrize("statement", ORCHESTRATOR_DECIDES)
 def test_the_hosted_orchestrator_decides_obvious_choices_itself(text: str, statement: str) -> None:
     assert statement in orchestrator_section(text)
+
+
+def test_the_hosted_orchestrator_tells_the_hub_to_merge_on_its_users_order(text: str) -> None:
+    """ADR-1822 (the owner's order of 2026-12-19): the hosted orchestrator asks the hub to merge with `pr merge`, the
+    hub merges; its own merge operation stays refused."""
+    section = orchestrator_section(text)
+    assert (
+        "On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>`" in section
+    )
+    assert "`pr merge --all --repo <owner>/<name>` for every ready one of a repository" in section
+    assert "never into `staging` or `main`" in section
+    assert "merges of your own (`github.merge`)" in section
 
 
 def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) -> None:

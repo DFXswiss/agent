@@ -204,8 +204,8 @@
     "open_pull_guard": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -223,6 +223,14 @@
         "stg": false,
         "prd": false,
         "local": true
+      }
+    },
+    "work_vm_one_core": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "merge_requests": {

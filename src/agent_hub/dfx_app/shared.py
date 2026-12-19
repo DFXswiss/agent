@@ -5,8 +5,10 @@
 identity of `dfx_app.json`, the organization `AGENT_HUB_CORE_REPOS_ORG` the App acts for and that organization's own
 binding of the App (`binding.org_bound`, its company record that holds the App). No repository list enters it: the
 organization's installation decides which repositories the App reaches (`provider`, "Scope"). It runs only in the job
-`dfx_app.verify`, never in a request or in the hub's start, because it waits for the socket. A key whose public key is
-the reader App's (`AGENT_HUB_GITHUB_APP_KEY`) is refused (`key_reused`): no key of the reader is repurposed.
+`dfx_app.verify`, never in a request or in the hub's start, because it waits for the socket. The hub's start already
+refuses the reader App's settings next to the socket (`agent_hub.dfx_app.credentials`, no parallel credentials); a key
+whose public key is the reader App's (`AGENT_HUB_GITHUB_APP_KEY`) is still refused here (`key_reused`) as a second
+guard, so no key of the reader is ever repurposed.
 
 `current` answers the provider the job built (None before, without the settings and while the delivery fails), `refusal`
 why the last build failed, and `role` the view of one role, which a component of the hub takes for its own role only;

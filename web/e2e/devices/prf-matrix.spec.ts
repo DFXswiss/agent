@@ -15,6 +15,7 @@ import {
   type VirtualAuthenticator,
   withoutPrf,
 } from '../helpers/authenticator.ts';
+import { recoverAfterFailedSignIn } from '../helpers/cancel.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { onboard, type Onboarded } from '../helpers/onboard.ts';
 import { outputEvent, sessionEvents } from '../helpers/sessions.ts';
@@ -67,7 +68,7 @@ async function recover(
   await signOut(page);
   await lost.cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: lost.id });
   let replacement = await addAuthenticator(page, options);
-  await page.getByTestId('login.recover').click();
+  await recoverAfterFailedSignIn(page);
   await page.getByTestId('recover.code').fill(done.recoveryCode);
   await page.getByTestId('recover.submit').click();
   await page.getByTestId('recover.create-passkey').click();
