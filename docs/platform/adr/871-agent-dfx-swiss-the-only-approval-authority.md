@@ -896,3 +896,26 @@ The week of both judging that section 8 step 6 asks was not held; the owner's or
   A failed assessment also leaves the report gate unmet (`report_ok`), so no held run is released either.
 - Light checks: four of the six also lost the gate `ci-after-review-1.yml`; the CI controller dispatches their light workflows once their `.github/pr-guard.json` names `lifecycle.light_workflows` (ADR-902, addendum of 2026-12-18).
 - Rollback (section 9): take a repository out of both lists and set `workflow_approval.enabled` true in its `.github/pr-guard.json` once its guard workflows are back.
+
+## Addendum (2026-12-19): the gate's attribution patterns come from the trusted vendor list
+
+The owner decided on 2026-12-19 (task 01a28a0d, hub-only merge 6) that the live App 6 080 269 ("DFX Agent") keeps its permissions: no permission, App, installation, secret or key changes.
+The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBUTION_PATTERNS`, and every inline assessment failed closed (addendum of 2026-12-18).
+
+- Section 8 step 2 no longer needs Variables read (repository or organization) for the gate, and follow-up 7 keeps only the webhook.
+  The rows Repository: Variables and Organization: Variables of section 10 are optional: with them the gate also reads the variable, without them it does not.
+  `app.WANTED` still names both; the App's token is narrowed to what the installation grants (`app.narrowed`), so asking for them costs nothing.
+- Source: the gate's patterns are derived from the reviewed list of AI vendor and model names the platform already keeps for its own texts (`vendor_names`, ADR-657), in the pure module `agent_runner.github.attribution`, once at import: `tool_tokens` are its names, `session_headers` are `<Name>-Session` for each, and `noreply_emails` are `noreply@` and `no-reply@` at each of its mail domains.
+  The guard compares an address as a whole, so an entry is a whole address, never a domain.
+  A change of the list is a reviewed pull request of this repository.
+- Variable: where the repository's (else the organization's) variable is readable, its entries are added key by key without duplicates (`attribution.merged`).
+  A variable the guard refuses, or a union over the guard's limits (50 entries per key), is handed to the guard as it is and fails every assessment with the guard's reason: nothing of it is dropped silently.
+  A 403 or 404 leaves the trusted patterns; any other failure of the read fails the judgment as before.
+  The trusted patterns are never empty.
+- No stale verdict: the gate keeps the SHA-256 of the exact pattern value with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
+  A sweep reads the repository's patterns once and judges again every open pull request whose last verdict used other ones, also within `REJUDGE_S`; when the variable cannot be read, it judges every one again, and those judgments fail closed.
+  A new daemon (a new build may derive other patterns) puts every repository of `a38.inline` into the sweep from its start, so its first sweep (at most `SWEEP_S` after the start) judges every open pull request there, also without an event.
+  A verdict that changes publishes a new check run as before; one that stays the same is not posted again.
+- The guard action, its example workflow and `agent_cli.a38_guard` are unchanged; an adopter's guard still takes `attribution_patterns` from its own variable.
+- A pull request of the seven repositories whose title, body or commits carry a co-author, session header, banner, author or committer name or login that names one of the listed vendors or models, or uses one of the derived addresses, is red with the guard's reason, as the guard workflows judged it before.
+- 100 ms rule (ADR-1191): the derivation is pure and runs at import; no endpoint of the Agent API and no database statement changes.

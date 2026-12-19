@@ -204,7 +204,7 @@ Immutable SHA-addressed contents, trees and blobs, and a commit read by SHA when
 ## Attribution patterns
 
 The guard fails a pull request whose title, body or commits carry AI tool attribution: a `Co-Authored-By` trailer whose display name names a configured tool or whose address is a configured noreply address, a session header, a `generated with …` banner that names a tool, or a commit author, committer or login that names a tool or uses a configured noreply address.
-This repository ships no tool names.
+The guard action ships no tool names.
 The adopter supplies them through the action input `attribution_patterns`, which the [example workflow](../examples/a38-guard.yml) binds to the Actions variable `A38_ATTRIBUTION_PATTERNS`:
 
 ```yaml
@@ -246,6 +246,21 @@ That reason takes the same path as an attribution hit: `enforce` posts a failing
 The comment tells maintainers what to configure, and each run also prints one `::error` annotation.
 Closed pull requests and excluded target branches are not scanned and stay unchanged.
 An adopter that keeps an older pin is unaffected until the pin moves.
+
+### The patterns of the approval gate
+
+The approval gate of agent.dfx.swiss makes the guard's assessment itself for the repositories its policy names in `a38.inline` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-19).
+It does not depend on the Actions variable: its GitHub App holds no permission to read Actions variables.
+Its patterns are derived from the reviewed list of AI vendor and model names that the platform keeps for its own texts (`src/agent_runner/github/vendor_names.py`, [ADR-657](platform/adr/657-no-vendor-or-model-names-in-github-texts.md)), in `src/agent_runner/github/attribution.py`:
+
+- `tool_tokens`: every name of that list.
+- `session_headers`: `<Name>-Session` for every name.
+- `noreply_emails`: `noreply@<domain>` and `no-reply@<domain>` for every mail domain of that list.
+
+Where the gate can read the repository's or the organization's variable `A38_ATTRIBUTION_PATTERNS`, it adds the variable's entries to these lists, key by key and without duplicates.
+A variable the guard refuses, or a union over the limits above, fails every assessment with the guard's reason; a variable the gate cannot read (403 or 404) leaves the derived lists, which are never empty.
+The gate keeps the SHA-256 of the patterns it used with each verdict and judges a head again when they change.
+The composite action and the example workflow are unchanged: an adopter's guard still takes its patterns from the input `attribution_patterns`, and the action ships no tool names.
 
 ### Company accounts need a human co-author
 

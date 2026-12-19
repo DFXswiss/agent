@@ -1205,6 +1205,7 @@
   "runner/github/test_approval_gate.py": 0.9,
   "runner/github/test_approval_gate_a38.py": 0.6,
   "runner/github/test_approval_policy.py": 0.1,
+  "runner/github/test_attribution.py": 0.1,
   "runner/github/test_autofix.py": 17.6,
   "runner/github/test_automerge.py": 28.1,
   "runner/github/test_automerge_consumer.py": 0.8,

@@ -28,7 +28,7 @@ from agent_cli.a38_review import (
     render_review_record,
 )
 from agent_cli.local_ci import parse_comment
-from agent_runner.github import approval_gate, approval_policy
+from agent_runner.github import approval_gate, approval_policy, attribution
 from agent_runner.github.client import GitHubError
 
 REPO = "DFXswiss/agent"
@@ -121,6 +121,8 @@ class World:
     threads: list[dict[str, Any]] = field(default_factory=list)
     permissions: dict[str, str] = field(default_factory=lambda: {"author": "read"})
     patterns: str | None = PATTERNS
+    patterns_denied: bool = False
+    """GitHub answers 403 for the Actions variables (the App holds no permission Variables read)."""
     statuses: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str, Any]] = field(default_factory=list)
     unanswered: list[str] = field(default_factory=list)
@@ -272,6 +274,8 @@ class World:
         parts = urlsplit(path)
         if method == "POST" and parts.path == f"/repos/{REPO}/check-runs":
             return Answer({"id": 1})
+        if self.patterns_denied and parts.path.endswith(f"/actions/variables/{approval_gate.PATTERNS_VARIABLE}"):
+            raise GitHubError("forbidden", status=403)
         found = self._get(parts.path, parse_qs(parts.query)) if method == "GET" else None
         if found is None:
             found = self._list(parts.path) if method == "GET" else None
@@ -602,11 +606,86 @@ def test_an_attribution_of_a_tool_blocks() -> None:
     assert refused(world) == [f"- A38: commit {HEAD[:7]} message: AI session header"]
 
 
-def test_without_the_attribution_patterns_the_assessment_fails_closed() -> None:
+VENDOR_ATTRIBUTION = (
+    "Make the change.\n\nClaude-Session: https://session.example/1\nCo-Authored-By: Helper <noreply@anthropic.com>\n"
+)
+"""A commit message with a session header and a co-author at a vendor's no-reply address, both from the trusted vendor
+list (`attribution.TRUSTED`); the display name names no tool, so only the address flags the trailer."""
+VENDOR_REASONS = [
+    f"- A38: commit {HEAD[:7]} message: AI co-author trailer",
+    f"- A38: commit {HEAD[:7]} message: AI session header",
+]
+
+
+@pytest.mark.parametrize("unreadable", ["missing", "denied"])
+def test_an_unreadable_variable_leaves_the_trusted_patterns_which_flag_a_vendors_attribution(unreadable: str) -> None:
+    """The live App holds no permission Variables read (403), or no variable exists (404): the gate scans with the
+    trusted patterns derived from the vendor list, never with none (ADR-871, addendum of 2026-12-19)."""
     world = meeting_a38()
+    world.statuses = []
     world.patterns = None
+    world.patterns_denied = unreadable == "denied"
+    assert judged(world, SHIPPED) == ("success", f"{APPROVED}\n{FOOTER}")  # a clean pull request still passes
+    world.commit_messages[HEAD] = VENDOR_ATTRIBUTION
+    conclusion, summary = judged(world, SHIPPED)
+    assert conclusion == "failure"
+    assert summary.splitlines()[:-1] == VENDOR_REASONS
+    world.commit_messages[HEAD] = "Make the change.\n\nCo-Authored-By: Claude <someone@example.com>\n"
+    conclusion, summary = judged(world, SHIPPED)
+    assert summary.splitlines()[:-1] == [f"- A38: commit {HEAD[:7]} message: AI co-author trailer"]
+
+
+def test_a_readable_variable_adds_to_the_trusted_patterns() -> None:
+    world = meeting_a38()
+    world.commit_messages[HEAD] = VENDOR_ATTRIBUTION + "Zorbtool-Session: https://zorbtool.example/s/1\n"
+    assert refused(world) == VENDOR_REASONS  # one reason per kind: the variable's header and the trusted one
+    world.commit_messages[HEAD] = "Make the change.\n\nCo-Authored-By: Helper <noreply@zorbtool.example>\n"
+    assert refused(world) == [f"- A38: commit {HEAD[:7]} message: AI co-author trailer"]  # the variable's address
+
+
+@pytest.mark.parametrize(
+    ("variable", "detail"),
+    [
+        ("", "AI attribution patterns are not configured"),
+        (
+            json.dumps({**json.loads(PATTERNS), "tool_tokens": []}),
+            "AI attribution patterns are invalid: tool_tokens must be a non-empty list",
+        ),
+        (
+            json.dumps({**json.loads(PATTERNS), "tool_tokens": [f"tool{index}" for index in range(50)]}),
+            "AI attribution patterns are invalid: tool_tokens has more than 50 entries",
+        ),
+    ],
+)
+def test_an_invalid_variable_or_a_union_over_the_limits_fails_closed(variable: str, detail: str) -> None:
+    """A readable variable is never dropped: one the guard refuses, or one whose union with the trusted patterns is
+    over the guard's limits (50 valid entries of its own here), fails every assessment with the guard's reason."""
+    world = meeting_a38()
+    world.patterns = variable
     (reason,) = refused(world)
-    assert reason.startswith("- A38: AI attribution patterns are not configured")
+    assert reason.startswith(f"- A38: {detail}"), reason
+
+
+def test_a_verdict_does_not_outlive_a_change_of_the_patterns() -> None:
+    """The same daemon judges the same head again once its patterns changed: the success on the old patterns is
+    replaced by the verdict on the new ones, and the kept verdict names the version it was judged with."""
+    world = meeting_a38()
+    world.statuses = []
+    world.patterns = None
+    world.commit_messages[HEAD] = "Make the change.\n\nZorbtool-Session: https://zorbtool.example/s/1\n"
+    gate = approval_gate.Gate(clock=lambda: 100.0)
+
+    def judge() -> tuple[str, str]:
+        world.calls.clear()
+        asyncio.run(approval_gate.judge(world, gate, SHIPPED, RULE, repo=REPO, number=NUMBER))  # type: ignore[arg-type]
+        return world.verdict()
+
+    assert judge()[0] == "success"  # the trusted patterns know no such tool
+    assert gate.judged[(REPO.lower(), NUMBER)][2] == attribution.TRUSTED_PATTERNS.version
+    world.patterns = PATTERNS  # the variable becomes readable and names the tool
+    assert judge() == ("failure", f"- A38: commit {HEAD[:7]} message: AI session header\n{FOOTER}")
+    assert gate.judged[(REPO.lower(), NUMBER)][2] == attribution.merged(PATTERNS).version
+    assert gate.published[(REPO.lower(), HEAD)] != approval_gate.digest("success", (), HEAD)
 
 
 def test_the_guards_status_stays_required_in_phase_2() -> None:
