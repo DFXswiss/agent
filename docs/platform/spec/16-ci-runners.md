@@ -2910,7 +2910,9 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      A `RUN --mount` spec is read as BuildKit's CSV (`csvvalue`, quoted fields, its keys in any case), and one BuildKit could not read is refused (`build_conf_invalid`).
      A cargo build of a `RUN` in the exec form (a JSON array, read after Go's leading Unicode space as BuildKit's `parseJSON` reads it) needs `--locked` as well (#1771).
      A command counts as a cargo build whenever the word `cargo` is followed anywhere by `build`, `install` or `b`, so global options before the subcommand change nothing (#1771).
-     Its `--locked` counts only as a word of that command: commands end at `&&`, `||`, `;`, `|`, `&` and a newline outside quotes, a shell comment is dropped, and when a command runs a shell (`sh`, `bash`, `ash`, `dash`, `zsh`, `ksh`, `mksh`, by any path or after other words such as `env`) with a `c` option, every later word is checked as a script of its own (#1771).
+     Its `--locked` counts only as a word of that command: commands end at `&&`, `||`, `;`, `|`, `&` and a newline outside quotes, and a shell comment is dropped (#1771).
+     When a command runs a shell (`sh`, `bash`, `ash`, `dash`, `zsh`, `ksh`, `mksh`, by any path or after other words such as `env`) with a `c` option, every later word is checked as a script of its own and the words before the option as one text (#1771).
+     A cargo build whose words cannot be read (quotes that do not close, bash's `$'...'`) is refused as unlocked (#1771).
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).
    - The build VM runs `agent_runner.ci.build.external_command`: `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64`, the labels `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), then an SPDX SBOM with `syft` and a scan of it with `grype`, both pinned by version and SHA-256.
      Put into the OCI archive as blobs named by the index's annotations; the VM gets no credential.
