@@ -76,16 +76,10 @@ interface SearchOption {
   readonly go: () => void;
 }
 
-/** The search field with its listbox (module comment); `onDone` after it led somewhere (the dialog closes). */
-export function SearchBox({
-  org,
-  onDone,
-  autoFocus = false,
-}: {
-  readonly org: string;
-  readonly onDone?: () => void;
-  readonly autoFocus?: boolean;
-}) {
+/** The search field with its listbox (module comment); `onDone` after it led somewhere (the dialog closes). In the
+ *  dialog the field takes the focus from the dialog (`Sheet`), which gives it back to its opener when it closes - a
+ *  field focused by itself would be taken for the opener, and the focus would fall to the body after a jump. */
+export function SearchBox({ org, onDone }: { readonly org: string; readonly onDone?: () => void }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
@@ -187,8 +181,6 @@ export function SearchBox({
         id={`${id}-field`}
         type="search"
         role="combobox"
-        // only in the dialog of a phone, which opens for the search
-        autoFocus={autoFocus}
         className="min-h-11 w-full min-w-0 rounded border border-theme-border-strong bg-theme-surface px-2 text-sm text-theme-text sm:w-48 lg:w-64"
         value={text}
         maxLength={SEARCH_MAX}
@@ -267,7 +259,7 @@ function SearchButton({ org }: { readonly org: string }) {
           onClose={() => setOpen(false)}
           dismiss={t('worknav.close')}
         >
-          <SearchBox org={org} autoFocus onDone={() => setOpen(false)} />
+          <SearchBox org={org} onDone={() => setOpen(false)} />
         </Sheet>
       )}
     </>

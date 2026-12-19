@@ -1221,6 +1221,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     the key as a value to copy, and a key taken by the link form and the parent picker (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`); behind the feature `work_management`; ADR-906 §2, 06-web.md §5.2e)
   - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
   - State: done
+- Action: work-navigation
+  - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (the task list of each readable workgroup with `query`), a title (the task overview's title search);
+    "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
+  - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
+  - State: done
 - Action: boards
   - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
   - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
@@ -1715,7 +1721,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/recovery/finish`
   - Actions: recover
 - Route: `GET /v1/scopes/{scope}/events`
-  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views
+  - Actions: task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views, work-navigation
 - Route: `GET /v1/scopes/{scope}/removed-events`
   - Actions: task-removed-events
 - Route: `POST /v1/session/end`
@@ -1733,13 +1739,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/stream`
   - Actions: session-follow, platform-browser
 - Route: `POST /v1/tasks`
-  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
+  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation
 - Route: `GET /v1/orgs/{org}/issue-types`
-  - Actions: issue-types, work-parts
+  - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
-  - Actions: work-parts, task-hierarchy
+  - Actions: work-parts, task-hierarchy, work-navigation
 - Route: `GET /v1/tasks/{task}/transitions`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/resolutions`
@@ -1747,7 +1753,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/orgs/{org}/workflows/{workflow}`
   - Actions: task-status
 - Route: `GET /v1/orgs/{org}/topics/{topic}/types`
-  - Actions: task-hierarchy
+  - Actions: task-hierarchy, work-navigation
 - Route: `POST /v1/tasks/rank`
   - Actions: task-rank
 - Route: `POST /v1/tasks/{task}/links`
@@ -1757,7 +1763,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
@@ -1825,7 +1831,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/workgroups/{wg}/mac-booking/end`
   - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
-  - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
+  - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption, work-navigation
 - Route: `GET /v1/workgroups/{wg}/pr-links`
   - Actions: pr-view, task-details
 - Route: `POST /v1/workgroups/{wg}/pr-links`

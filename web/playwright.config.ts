@@ -39,6 +39,8 @@ const MOBILE_SPECS = [
   'work-parts.spec.ts',
   // the task page in two columns (ADR-906 section 10, WM-08): one column on a phone
   'task-page.spec.ts',
+  // the navigation of work management (ADR-906 section 10, WM-18): the page bar of a topic and the header's dialogs
+  'work-navigation.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

@@ -4,7 +4,7 @@
 // "Create", the one capture form preset from the page, with type and parent written after the capture; with work
 // management off the header shows neither and the capture form is as before.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -63,15 +63,27 @@ async function world(on: boolean | null = true) {
   return { t, epic };
 }
 
-function mount(t: WorkWorld, path: string, node = <WorkActions />) {
-  const router = createMemoryRouter(
-    [
-      { path: '/o/:org/t/:task', element: <p data-testid="task.page" /> },
-      { path: '/o/:org/tasks', element: <p data-testid="tasks.page" /> },
-      { path: '*', element: node },
-    ],
-    { initialEntries: [path] },
-  );
+/** `node` at `path`; with `frame` it stands beside every page, as the header does, and stays after a jump. */
+function mount(t: WorkWorld, path: string, node = <WorkActions />, frame = false) {
+  const pages = [
+    { path: '/o/:org/t/:task', element: <p data-testid="task.page" /> },
+    { path: '/o/:org/tasks', element: <p data-testid="tasks.page" /> },
+    { path: '*', element: frame ? <p data-testid="other.page" /> : node },
+  ];
+  const routes = frame
+    ? [
+        {
+          element: (
+            <>
+              {node}
+              <Outlet />
+            </>
+          ),
+          children: pages,
+        },
+      ]
+    : pages;
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
   render(
     <I18nProvider value={createI18n('en')}>
       <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
@@ -236,8 +248,10 @@ describe('the header search', () => {
 
   it('opens the search in the dialog below sm and closes it after the jump', async () => {
     const { t } = await world();
-    const router = mount(t, `/o/${t.org}/x`);
-    fireEvent.click(await screen.findByTestId('work.search.open'));
+    const router = mount(t, `/o/${t.org}/x`, <WorkActions />, true);
+    const opener = await screen.findByTestId('work.search.open');
+    opener.focus();
+    fireEvent.click(opener);
     const dialog = screen.getByTestId('work.search.dialog');
     const inside = within(dialog).getByTestId('work.search.field');
     expect(inside).toHaveFocus();
@@ -245,6 +259,8 @@ describe('the header search', () => {
     fireEvent.keyDown(inside, { key: 'Enter' });
     await waitFor(() => expect(router.state.location.hash).toBe('#q=invoices'));
     expect(screen.queryByTestId('work.search.dialog')).toBeNull();
+    // the focus goes back to the button that opened the dialog, never to the body
+    expect(screen.getByTestId('work.search.open')).toHaveFocus();
     cleanup();
     // "Close" closes the dialog without a jump
     const again = await world();

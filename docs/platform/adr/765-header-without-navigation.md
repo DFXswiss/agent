@@ -49,6 +49,9 @@ The invitations bring people onto the platform, not into an organization (that i
    It is visible on every width, so "More" no longer lists the settings.
    The header holds the brand, the
    header items (credit, organization, bell, notices) and this entry, and no other link.
+   Amended by [ADR-906](906-work-management.md) §10 (work package WM-18): while the hub has work management on, the
+   header items also hold two actions, the search of tasks and "Create", which open a task or the one capture form
+   and are no navigation (06-web.md §12.1a).
 3. Nothing else changes: the routes, the screens, the rights the hub checks and the neutral "not available" page for
    everybody else stay as they are.
    No address changes, so no redirect is needed.
