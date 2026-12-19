@@ -116,12 +116,16 @@ def test_a_new_app_on_the_record_drops_the_choice_and_the_same_app_keeps_it(stud
     assert bound(studio.org, APP_ID) == Binding()
 
 
-def test_two_records_with_different_choices_are_ambiguous(studio: Studio) -> None:
+def test_two_records_with_different_choices_are_ambiguous_whatever_the_number_of_records(studio: Studio) -> None:
     bound = org_bound(studio.hub.pool)
-    _raw_app(studio, studio.org, choice=(4242, 1001))
-    _raw_app(studio, studio.org, choice=(4242, 1001))
-    assert bound(studio.org, APP_ID) == Binding(4242, 1001)  # the same choice twice is one choice
-    _raw_app(studio, studio.org, choice=(5353, 2002))
+    for _ in range(9):  # many records with the same choice and many without: still one choice
+        _raw_app(studio, studio.org, choice=(4242, 1001))
+        _raw_app(studio, studio.org)
+    assert bound(studio.org, APP_ID) == Binding(4242, 1001)
+    # one more record with another choice, behind all of them: ambiguous, never one of the two
+    _raw_app(studio, studio.org, choice=(9999, 9001))
+    assert bound(studio.org, APP_ID) == Binding(ambiguous=True)
+    _raw_app(studio, studio.org, choice=(1, 1))  # also with a choice that sorts first
     assert bound(studio.org, APP_ID) == Binding(ambiguous=True)
 
 
