@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import threading
@@ -59,6 +60,7 @@ from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
@@ -689,6 +691,83 @@ def test_the_executor_counts_the_wait_for_a_thread(figures: timing.Timings) -> N
     assert executor.queued == 0
 
 
+def _named(names: list[str]) -> int:
+    """Note the name of the thread that runs this; 1."""
+    names.append(threading.current_thread().name)
+    return 1
+
+
+def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timings) -> None:
+    """ADR-1191: every call answers within 100 ms, also while device calls are busy, so the work of the device calls
+    runs on a lane of its own. While it holds every device thread and more device work waits, the work of a browser
+    read and of a job starts at once on the general lane; the device lane keeps as many threads as the one lane had."""
+    executor = timing.TimedExecutor(1)
+    assert (executor.max_workers, executor.device_workers, executor.threads) == (1, 1, 2)
+    release = threading.Event()
+    device = timing.Owner("POST", "/v1/device/outbox")
+    browser = timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts")
+    names: list[str] = []
+    token = timing.CURRENT.set(device)
+    try:
+        holding = executor.submit(release.wait, 10)
+        waiting = executor.submit(lambda: threading.current_thread().name)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while executor.device_busy != 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (1, 1, 1, 1)
+    token = timing.CURRENT.set(browser)
+    try:
+        read = executor.submit(_named, names)
+    finally:
+        timing.CURRENT.reset(token)
+    assert read.result(5) == 1  # not behind the device work: the device lane is still full
+    with timing.attributed("test.job"):
+        assert executor.submit(lambda: threading.current_thread().name).result(5).startswith("agent-hub-worker")
+    assert names[0].startswith("agent-hub-worker")
+    assert browser.thread_wait_seconds < 1
+    release.set()
+    assert holding.result(5) is True
+    assert waiting.result(5).startswith("agent-hub-device")
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (0, 0, 0, 0)
+    assert device.thread_wait_seconds > 0
+    with pytest.raises(RuntimeError):  # both lanes are shut down
+        executor.submit(int)
+    token = timing.CURRENT.set(device)
+    try:
+        with pytest.raises(RuntimeError):
+            executor.submit(int)
+    finally:
+        timing.CURRENT.reset(token)
+    assert (executor.queued, executor.device_queued) == (0, 0)
+
+
+def test_which_work_is_device_work() -> None:
+    assert timing.device_work(timing.Owner("GET", "/v1/device/pull"))
+    assert timing.device_work(timing.Owner("POST", "/v1/device/outbox", answered=True))
+    assert not timing.device_work(timing.Owner("GET", "/v1/orgs/{org}/pulls/open-counts"))
+    assert not timing.device_work(timing.Owner("", "/v1/device/pull", "job"))  # never a job of that name
+    assert not timing.device_work(None)
+
+
+def test_device_work_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
+    executor = timing.TimedExecutor(1, device_workers=1)
+    release = threading.Event()
+    ran: list[bool] = []
+    token = timing.CURRENT.set(timing.Owner("GET", "/v1/device/github-events"))
+    try:
+        executor.submit(release.wait, 10)
+        executor.submit(ran.append, True)
+    finally:
+        timing.CURRENT.reset(token)
+    executor.shutdown(wait=False, cancel_futures=True)
+    release.set()
+    executor.shutdown(wait=True)
+    assert (executor.queued, executor.device_queued, executor.device_busy, ran) == (0, 0, 0, [])
+
+
 def test_work_cancelled_while_it_waits_for_a_thread_waits_no_more(figures: timing.Timings) -> None:
     """A request's work cancelled in the queue (its task cancelled, a client gone) never runs: it leaves the count of
     the waiting work at once, so the watch reports no queue that is not there."""
@@ -853,7 +932,10 @@ def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any],
 
 
 def test_a_slow_statement_writes_one_line(
-    hub_pool: ConnectionPool[Any], figures: timing.Timings, lines: pytest.LogCaptureFixture
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_statements: statement_budget.SlowStatements,
 ) -> None:
     """The slow statement sleeps longer than the budget on the server, so it is over the budget on any runner and writes
     its one line; the statements at and under the budget are given their duration, independent of the clock, and write
@@ -873,6 +955,15 @@ def test_a_slow_statement_writes_one_line(
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
     assert found.largest >= 0.12
+    _take(slow_statements, "job test.slow", "SELECT pg_sleep(?), %s::text")  # made slow on purpose, every other fails
+
+
+def _take(collector: statement_budget.SlowStatements, owner: str, sql: str, count: int = 1) -> list[str]:
+    """The `hub.statement` line(s) of the statement this test made slow on purpose (`pg_sleep` on the server), taken
+    from the collector of the running test (`slow_statements`): exactly `count` of owner `owner` and shape `sql`, else
+    the test fails; every other slow statement still fails it (`tests/platform/hub/statement_budget.py`)."""
+    head, tail = f"hub.statement owner={json.dumps(owner)} ms=", f" sql={json.dumps(sql)}"
+    return collector.take(lambda text: text.startswith(head) and text.endswith(tail), count)
 
 
 # --- pipeline mode: psycopg queues, the server's time is spent in the waits of the connection ------------------------
@@ -885,7 +976,11 @@ def of_owner(figures: timing.Timings, owner: str) -> dict[str, timing.StatementF
 
 @pytest.mark.parametrize("nested", [False, True])
 def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
-    hub_pool: ConnectionPool[Any], figures: timing.Timings, lines: pytest.LogCaptureFixture, nested: bool
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_statements: statement_budget.SlowStatements,
+    nested: bool,
 ) -> None:
     """Pins that psycopg waits for a pipeline through `Connection.wait` (`TimedConnection.wait`): the statement is only
     queued and counts its send under its own shape; the server's 0.12 s is in the wait of the pipeline's exit, one
@@ -912,10 +1007,14 @@ def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
     piped = sum(found[text].seconds for text in ("SELECT pg_sleep(?), %s::text", timing.PIPELINE_WAIT))
     assert 0.12 <= piped <= counted_in + 1e-9
     assert counted_in <= passed
+    _take(slow_statements, "task pipe", timing.PIPELINE_WAIT)
 
 
 def test_begin_and_commit_in_a_pipeline_are_part_of_its_wait(
-    commits: HubDatabase, hub_pool: ConnectionPool[Any], figures: timing.Timings
+    commits: HubDatabase,
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    slow_statements: statement_budget.SlowStatements,
 ) -> None:
     """A transaction in a pipeline: psycopg queues its `BEGIN` and `COMMIT` and sends them in a wait of the pipeline,
     so they count as part of that wait, not as commands of their own; the deferred trigger's 0.12 s in the `COMMIT` is
@@ -934,6 +1033,7 @@ def test_begin_and_commit_in_a_pipeline_are_part_of_its_wait(
     assert 0.12 <= counted_in <= passed
     with hub_pool.connection() as connection:
         assert connection.execute(f"SELECT count(*) FROM {COMMIT_TABLE}").fetchone() == (1,)
+    _take(slow_statements, "task pipe tx", timing.PIPELINE_WAIT)
 
 
 def test_an_error_in_a_pipeline_raises_unchanged_and_its_wait_is_counted(
@@ -950,7 +1050,7 @@ def test_an_error_in_a_pipeline_raises_unchanged_and_its_wait_is_counted(
 
 
 def test_the_results_fetched_in_a_pipeline_wait_for_the_server(
-    hub_pool: ConnectionPool[Any], figures: timing.Timings
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, slow_statements: statement_budget.SlowStatements
 ) -> None:
     """A result read inside the pipeline (`fetchone` flushes and fetches) is a wait of the pipeline as well."""
     with timing.attributed("pipe fetch", "task"), hub_pool.connection() as connection, connection.pipeline():
@@ -959,11 +1059,16 @@ def test_the_results_fetched_in_a_pipeline_wait_for_the_server(
     wait = of_owner(figures, "task pipe fetch")[timing.PIPELINE_WAIT]
     assert wait.over == 1
     assert wait.largest >= 0.12
+    _take(slow_statements, "task pipe fetch", timing.PIPELINE_WAIT)
 
 
 @pytest.mark.parametrize("pipelined", [True, False])
 def test_executemany_is_one_statement_with_or_without_pipeline_support(
-    hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch, pipelined: bool
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    monkeypatch: pytest.MonkeyPatch,
+    slow_statements: statement_budget.SlowStatements,
+    pipelined: bool,
 ) -> None:
     """`executemany` in the pipeline psycopg opens itself where libpq supports one, and without it: one statement with
     the server's time, no `PIPELINE WAIT` (a wait inside a statement is part of it)."""
@@ -977,9 +1082,12 @@ def test_executemany_is_one_statement_with_or_without_pipeline_support(
     assert (many.count, many.over) == (1, 1)
     assert many.largest >= 0.12
     assert timing.PIPELINE_WAIT not in found
+    _take(slow_statements, "task many", "SELECT pg_sleep(%s)")
 
 
-def test_executemany_in_an_explicit_pipeline_rides_it(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+def test_executemany_in_an_explicit_pipeline_rides_it(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, slow_statements: statement_budget.SlowStatements
+) -> None:
     """Inside a pipeline of the caller `executemany` rides it: one statement, and the server's time is either in it or
     in the pipeline's wait, counted once."""
     with timing.attributed("many piped", "task") as owner, hub_pool.connection() as connection:
@@ -991,6 +1099,10 @@ def test_executemany_in_an_explicit_pipeline_rides_it(hub_pool: ConnectionPool[A
     assert found["SELECT pg_sleep(%s)"].count == 1
     assert "BEGIN" not in found
     assert 0.12 <= counted_in <= passed
+    # the server's 0.12 s is in the statement or in the pipeline's wait (above): exactly one of the two lines
+    head = 'hub.statement owner="task many piped" ms='
+    tails = (f" sql={json.dumps('SELECT pg_sleep(%s)')}", f" sql={json.dumps(timing.PIPELINE_WAIT)}")
+    slow_statements.take(lambda text: text.startswith(head) and text.endswith(tails))
 
 
 def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figures: timing.Timings) -> None:
@@ -1003,7 +1115,11 @@ def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figu
 
 
 def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
-    commits: HubDatabase, timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
+    commits: HubDatabase,
+    timed: HubHarness,
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_statements: statement_budget.SlowStatements,
 ) -> None:
     """The deferred trigger sleeps 0.12 s in the `COMMIT`: the commit is a statement of the request, in its `db_ms`,
     and writes its `hub.statement` line; the sleep on the server makes it slow on any runner, and no other statement is
@@ -1021,6 +1137,7 @@ def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
     mine = [text for text in slow if text.endswith('sql="COMMIT"')]
     assert len(mine) == 1
     assert mine[0].startswith(f'hub.statement owner="{owner}" ms=')
+    _take(slow_statements, owner, "COMMIT")
 
 
 def test_a_rollback_on_an_exception_counts_under_the_request(
@@ -1821,7 +1938,11 @@ def test_the_figures_in_the_textfile(tmp_path: Path, figures: timing.Timings, wr
 
 
 def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
-    timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture, hub_pool: ConnectionPool[Any]
+    timed: HubHarness,
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    hub_pool: ConnectionPool[Any],
+    slow_statements: statement_budget.SlowStatements,
 ) -> None:
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
     timed.anon.post(f"/v1/nothing/{PATH_ID}?token={SECRET}", content=SECRET.encode())
@@ -1834,6 +1955,7 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     assert PATH_ID not in written
     assert "token" not in written
     assert "testclient" not in written  # no client address
+    _take(slow_statements, "job test.privacy", "SELECT pg_sleep(?), ?")
 
 
 def test_the_log_configuration_enables_the_timing_lines() -> None:

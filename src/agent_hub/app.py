@@ -36,7 +36,7 @@ from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import open_pool
+from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
 from agent_hub.events import store as event_store
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
@@ -165,7 +165,10 @@ def create_app(
     async def serving(app: FastAPI) -> AsyncIterator[None]:
         own_pool = pool is None
         if pool is None:
-            active = await asyncio.to_thread(open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+            # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
+            active = await asyncio.to_thread(
+                open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS, general_size=GENERAL_POOL_MAX
+            )
         else:
             active = pool
         read_log = ReadLog(active, window=read_log_window, clock=clock)

@@ -10,9 +10,11 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.merging import freeze, grants, requests
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -378,6 +380,44 @@ def test_a_change_between_the_read_and_the_lock_is_kept(checkpoints: Checkpoints
     )
     assert (status, frozen["frozen"], frozen["set_by"]) == (200, True, scene_.writer.id)
     assert [row[3] for row in audit_rows(desk, freeze.AUDIT)] == [{"frozen": True}, {"frozen": False}]
+
+
+def test_two_first_freezes_write_once_and_audit_once(checkpoints: Checkpoints) -> None:
+    """Review 2 of #1729: for an organization without a row in `hub.merge_freeze`, `FOR UPDATE` locks nothing, so two
+    first freezes at the same time both wrote - the later one overwrote `set_by` and `set_at` and added a second audit
+    row. Here the first freeze runs in another transaction (`freeze.put`, its row and its audit row uncommitted) while
+    the request reads no row, finds none to lock and waits for that row (a wait on the other transaction, not on the
+    audit lock); once it is committed, the request answers it unchanged, so one write and one audit row stay."""
+    desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
+    hub, clock = checkpoints.outbox.hub, checkpoints.outbox.hub.clock
+    manage(checkpoints)
+    assert desk.rows("SELECT count(*) FROM hub.merge_freeze") == [(0,)]
+    first = clock()
+    clock.advance(1)
+    answers: list[Any] = []
+    waits: list[Any] = []
+    with hub.pool.connection() as holder, holder.transaction():
+        freeze.put(holder, UUID(scene_.admin.id), UUID(scene_.org), frozen_=True, now=first)
+        racing = threading.Thread(
+            target=lambda: answers.append(
+                error(scene_.admin.browser.put(freeze_path(checkpoints), json={"frozen": True}))
+            )
+        )
+        racing.start()
+        deadline = time.monotonic() + 10
+        blocked = "SELECT wait_event FROM pg_catalog.pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid))"
+        with hub.pool.connection() as probe:
+            probe.autocommit = True
+            while not (waits := probe.execute(blocked, (holder.info.backend_pid,)).fetchall()):
+                assert racing.is_alive()  # the request waits for the first freeze's row, it does not end before
+                assert time.monotonic() < deadline
+                time.sleep(0.001)
+    racing.join()
+    assert waits == [("transactionid",)]  # the row of the other transaction, not the audit lock (`advisory`)
+    [(status, frozen)] = answers
+    assert (status, frozen["frozen"], frozen["set_at"]) == (200, True, format_time(first))
+    assert desk.rows("SELECT count(*) FROM hub.merge_freeze") == [(1,)]
+    assert [row[3] for row in audit_rows(desk, freeze.AUDIT)] == [{"frozen": True}]
 
 
 def test_thawing_an_organization_that_was_never_frozen_changes_nothing(checkpoints: Checkpoints) -> None:

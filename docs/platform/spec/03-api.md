@@ -3217,7 +3217,8 @@ Follow-up requests
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; indexes of migration `0084_audit_time_window`);
-    `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (index of migration `20261218190123_audit_target`);
+    `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (the indexes of migration `20261218203702_audit_target_action`);
+    with `target` a request reads at most 2,000 of the target's newest rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
 - Endpoint: `GET /v1/me/audit`
   - Right: user
@@ -3891,7 +3892,7 @@ judges only the newest of each device, the one with the highest `seq`.
     `result_gone` carries no signature, because it carries no sealed bytes and the hub decides `gone` itself through `peek`, so a forged `result_gone` gains nothing beyond what the hub can do anyway (an `answer_lost`).
   - Large result: a sealed result above 256 KiB is no such value: its `result` is the seal to the boot key whose body names only the chunked form (`{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, 04-crypto.md §4.15f kind `result`), next to the key item of its data key, and its parts travel over the archive channel (below).
     Both are ciphertext: nothing the relay holds names the size or the `sha256` of the result.
-    A result is at most 64 MiB, so every result type has a path (`github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies).
+    A result is at most 64 MiB, so every result type has a path (`web.request`, `dfx.debug`, `mail.find` with bodies).
   - Effect: the hub records that the value came (metadata only, `hub.central_transfer`), keeps it in the transfer relay for the session's device, names it in that device's `central.transfers` and hints `reconcile` to it.
     The session's device is the one that asked for a re-delivery last, else the one that registered the operation; for `check` the device of the route.
     The device reads the value's entry in `central.transfers` of its desired state (§6.1) after the hint `reconcile`, and `peek` answers it.
@@ -5701,13 +5702,18 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace; `git clone` of it in the work VM is a clean checkout of `ref` with the commit's file modes and the base commit, for `agent a38 run`;
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
-  - Params: `{repo,number,brief?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1
+  - Params: `{repo,number,brief?,body_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144, not with `brief: true`
   - Dedupe fields: –
   - Window: –
-  - Result: `brief` true or absent (HOT-52; the default since 2026-12-09, PR 844): `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
+  - Result: `brief` true, or absent without `body_offset` (HOT-52; the default since 2026-12-09, PR 844):
+    `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
     without `checks` GitHub refused reading them for good (their state is unknown), a rate limit or a failure a retry may mend fails the read as any other;
-    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}]}` (patches ≤ 1 MiB total, flagged `truncated`);
+    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}`
+    (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer:
+    the body gives way first, to a part of at least one character from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments (the last one cut instead of left out), the last files and the title (`truncated`);
+    `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
+    with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
@@ -5790,11 +5796,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     flood limit 10 GitHub pages per operation: a page not filled by then is answered with what was found, `truncated: true`, `next_page: null` and a `note` on how to go on (labels, state, `direction`); a page cut by the result budget gets a `note` too (smaller `per_page`);
     entries that break the result contract are left out (they keep their place in the count) and titles cut to 1024 chars (`truncated`)
 - Type: `github.get_issue`
-  - Params: `{repo,number,comments_page?,comments_per_page?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100)
+  - Params: `{repo,number,comments_page?,comments_per_page?,body_offset?,comment_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–100000 (1) with `comments_page` × `comments_per_page` ≤ 100000; `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
   - Dedupe fields: –
   - Window: –
-  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated}`: one page of comments, oldest first; the result stays within 200 KiB of JSON (the newest comments of the page, then the body are cut first, `truncated`);
+  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first;
+    the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`);
+    the last one is cut instead of left out (on a page of several with `note` as well), and on a page of one comment its text starts at `comment_offset` and goes on with `comment_next_offset`, not `truncated`;
+    `body_offset` (0-262144) starts the body there, above 0 without reading comments;
     `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`)
 - Type: `github.create_issue`
   - Params: `{repo,title,body?,labels?}`
