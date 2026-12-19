@@ -4279,7 +4279,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
-> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
+> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, ADR-538 §2), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
@@ -5624,9 +5624,15 @@ The device decides nothing (rule E-76); the hub decides every use.
 The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
 It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
 It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
-The central executor's side is built in `agent_runner.central.operations` (part 3 of P4) and not wired yet, since no reconcile step calls it: it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
-Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error` and refuses what needs the archive channel; the execution part adds its reconcile step.
-It keeps its copies and the items of its pre-checks sealed in its store (`runner.central_kept_copy`, `runner.central_kept_params`, 02-data-model.md §4), so a restart loses none of them; a copy goes 30 minutes after the hub no longer lists its operation, the items 30 minutes after they came.
+The central executor's side is built in `agent_runner.central.operations` (part 3 of P4): it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
+It answers every pre-check without a central pre-check of its type `rejected` with `upstream_error` and refuses what needs the archive channel.
+Its execution is built in `agent_runner.central.execution` (part 6 of P4, ADR-538 §4b point 8): every operation of `central.operations` with the hand-over it ends once, visibly, with the result event and the transition `failed` in its own outbox.
+The code is `params_lost` (retryable) without kept items of the operation's pre-check and `params_invalid` for a `boot_sig` that does not verify or items that do not belong to the operation.
+It is `upstream_error` (retryable) for an upward transfer and for a type it does not execute yet, which is every type so far.
+The reconcile step `central_operations` runs both, only while a valid central certificate names the installation; no executor is certified in production until the container mode of the logins is built (ADR-538 §7 step 5), so there it makes no call and writes nothing.
+It keeps its copies, the items of its pre-checks and the operations it ended in its store (`runner.central_kept_copy`, `runner.central_kept_params`, `runner.central_ended`, 02-data-model.md §4), so a restart loses none of them and ends no operation twice.
+A copy goes 30 minutes after the hub no longer lists its operation, the items 30 minutes after they came or with the end of their operation, a record of an end 30 minutes after it was written once the hub no longer lists the operation.
+The note that a copy's post is no longer due changes only the copy that was posted (`version`): a newer result of the operation kept meanwhile stays due.
 
 - **Which session.**
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
