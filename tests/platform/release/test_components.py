@@ -550,8 +550,9 @@ def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None
 
 def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
     """A file of its own tree the daemon reads at runtime (`Path(__file__).resolve().parents[3] / ...`) is part of the
-    runner: a release that changes it must restart the daemon; nothing else of the tree is (the pins are read only by
-    the doctor and image commands, through `golden.load_source`)."""
+    runner: a release that changes it must restart the daemon. Of the pins, the daemon reads only the work image's own
+    (`workvm/image.py` `SOURCE_PINS`, through `source_tag`); the others only the doctor and image commands read,
+    through `golden.load_source`."""
     reads = re.compile(r"""parents\[3\]((?:\s*/\s*"[^"]+")+)""")
     found = {
         "/".join(re.findall(r'"([^"]+)"', match))
