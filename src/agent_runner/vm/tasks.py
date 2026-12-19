@@ -16,7 +16,8 @@ manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33). 
 it gets `vm.on_demand`: no golden and no pool VM until a VM session needs one; the first step of `vm-pool` removes the
 pool VMs and goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
 in the background (`start_build`). While a valid central certificate names this installation (`central.role.current`,
-ADR-538 section 1) it keeps no pool VM (`VmEnv.pool_size`).
+ADR-538 section 1) it keeps no pool VM (`VmEnv.pool_size`), nor while the hub's newest device state names no warm
+reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824; `warm_pool_of`).
 Every VM state change becomes an outbox item `vm_state` (RUN-02 `runtime(context).enqueue`, then the pusher is
 woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity, e.g. `pool_ready`, changed); a
 device that is not enrolled has no outbox, its `vm_state` items are written as fact lines to the log. Once the daemon
@@ -56,7 +57,7 @@ from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
-from agent_runner.vm.pool import VmEnv, VmSettings
+from agent_runner.vm.pool import VmEnv, VmSettings, warm_pool_named, warm_pool_unreadable
 from agent_runner.vm.records import TokenStore
 
 POOL_INTERVAL_S = 60.0
@@ -111,6 +112,24 @@ def figures_of(context: Any, providers: list[Any]) -> Any:
     return figures
 
 
+def warm_pool_of(context: Any) -> bool | None:
+    """The hub's `warm_pool` of the newest device state of this daemon (`vm.pool.warm_pool_named`, ADR-1824): None
+    while there is none yet."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session area builds the service
+
+    service = running_service(context)
+    return warm_pool_named(None if service is None else service.env.desired)
+
+
+def warm_pool_unreadable_of(context: Any) -> bool:
+    """Whether the newest device state of this daemon names `warm_pool` with a value that is no boolean
+    (`vm.pool.warm_pool_unreadable`, ADR-1824)."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session area builds the service
+
+    service = running_service(context)
+    return warm_pool_unreadable(None if service is None else service.env.desired)
+
+
 def build_manager(context: Any) -> VmManager:
     config = context.config
     log = functools.partial(_line, context)
@@ -151,6 +170,8 @@ def build_manager(context: Any) -> VmManager:
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
         central=functools.partial(role.current, context),
+        warm_pool=functools.partial(warm_pool_of, context),
+        warm_pool_unreadable=functools.partial(warm_pool_unreadable_of, context),
     )
     env.session_room = room.checker(
         env,

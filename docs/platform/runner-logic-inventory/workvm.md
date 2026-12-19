@@ -249,6 +249,7 @@
 - since ADR-1085 (2026-12-14, rule E-84): a pool work VM has 4 cores (the former `standard`), and a request takes it only when it names 4 cores; any other request gets a fresh clone.
 - inputs: `WORKVM_POOL_SIZE` (default 1), the local queue, RAM, disk.
 - hub knows today: `pool_ready` in the capacity report.
+- since ADR-1824 (2026-12-19): the hub decides whether the device keeps a warm work VM at all; its `warm_pool` of the device state keeps no entry while the switch `warm_vm_pool` is off.
 - two devices differ: start times and free RAM differ per device setting.
 - verdict: moves
 - why: the pool target is a demand forecast and belongs to the hub (sent in the desired state); the health check before hand-over stays.

@@ -2105,6 +2105,166 @@ def test_without_a_pool_nothing_is_kept_warm(world: World) -> None:
     assert any("pooled=0" in line for line in world.logs)
 
 
+def warm_logs(world: World) -> list[str]:
+    return [line.removeprefix("runner.workvm warm_pool state=") for line in world.logs if "warm_pool state=" in line]
+
+
+def test_the_warm_pool_is_off_without_the_hubs_word() -> None:
+    """ADR-1824: `Deps.warm_pool` defaults to off, so a construction that names no switch keeps no reserve."""
+    nothing: Any = None
+    deps = manager_module.Deps(
+        start_request=None,
+        db=nothing,
+        settings=manager_module.Settings(
+            slots=1, max_cpus=8, idle_seconds=60, queue_seconds=60, ssh_port_base=47200, test_mode=True, pool_size=1
+        ),
+        now=nothing,
+        lima_for=nothing,
+        shell_for=nothing,
+        base_for=nothing,
+        boundary_ok=nothing,
+        free_memory_mib=nothing,
+        log=print,
+    )
+    assert deps.warm_pool() is False
+    assert deps.warm_pool_unreadable() is False
+    assert WorkVms(deps).pool_target() == 0
+
+
+def test_switched_off_the_pool_stays_empty_and_a_request_goes_cold(world: World) -> None:
+    """ADR-1824, the switch `warm_vm_pool` off: zero reserve at rest, pass after pass; a request clones on demand."""
+    pooled(world, size=2, slots=3)
+    world.warm = False
+
+    async def body(vms: WorkVms) -> tuple[list[int], dict[str, Any]]:
+        started = [await vms.pool_pass() for _ in range(3)]
+        return started, await request(vms)
+
+    started, result = world.run(body)
+    assert started == [0, 0, 0]
+    assert pool_rows(world) == []
+    assert (result["created"], result["state"]) == (True, "running")
+    assert any("pooled=0" in line for line in world.logs)
+    assert warm_logs(world) == ["off"]  # once per change, not per pass
+
+
+def test_switching_off_gives_back_the_ready_entries_and_keeps_the_work_vms(world: World) -> None:
+    """Deactivation with ready entries and a work VM that came from the pool: the entries go, the work VM stays."""
+    pooled(world, size=2, slots=3)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], int]:
+        await vms.pool_pass()
+        await vms.pool_pass()
+        taken = await request(vms)  # takes a ready entry
+        world.warm = False
+        return taken, await vms.pool_pass()
+
+    taken, started = world.run(body)
+    assert started == 0
+    assert pool_rows(world) == []
+    assert [(row["id"], row["state"]) for row in rows(world)] == [(taken["workvm_id"], "running")]
+    assert any(operation == "delete" for operation, _ in world.calls)
+    assert warm_logs(world) == ["on", "off"]
+
+
+def test_switched_off_entries_stay_while_the_volume_is_away(world: World) -> None:
+    """No entry goes while the volume of the slot homes is away: its deletion would count as done while its disk
+    stays; the next pass with the volume back gives it back."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await vms.pool_pass()
+        world.warm = False
+        world.volume = False
+        await vms.pool_pass()
+        away = len(await records.pool(vms.deps.db))
+        world.volume = True
+        await vms.pool_pass()
+        return away, len(await records.pool(vms.deps.db))
+
+    assert world.run(body) == (1, 0)
+
+
+def test_before_the_first_device_state_the_pool_is_held(world: World) -> None:
+    """While the switch is unknown (no device state named it yet) the switch neither drops nor starts an entry, and
+    none is handed out; the entries of an earlier daemon go with its reconciliation anyway (13-work-vm.md §7)."""
+    pooled(world, size=2, slots=3)
+
+    async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
+        await vms.pool_pass()
+        world.warm = None
+        return await vms.pool_pass(), await request(vms)
+
+    started, result = world.run(body)
+    assert started == 0
+    assert len(pool_rows(world)) == 1  # held, not filled up to 2 and not dropped
+    assert result["created"] is True
+    assert warm_logs(world) == ["on", "unknown"]
+
+
+def test_an_entry_that_finishes_starting_after_the_switch_went_off_goes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refill race: the hub switched the reserve off while an entry was starting; it never becomes ready."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> int:
+        start = vms._clone_and_start
+
+        async def switched(vm: Any, *rest: Any) -> None:
+            await start(vm, *rest)
+            world.warm = False
+
+        monkeypatch.setattr(vms, "_clone_and_start", switched)
+        return await vms.pool_pass()
+
+    assert world.run(body) == 0
+    assert pool_rows(world) == []
+    assert not any("pool_ready" in line for line in world.logs)
+    assert any(operation == "delete" for operation, _ in world.calls)
+
+
+def test_switched_off_concurrent_requests_each_get_a_cold_vm(world: World) -> None:
+    pooled(world, slots=3)
+    world.warm = False
+    other = session("0193000a-0000-7000-8000-0000000000b2", task_id=TASK_B)
+
+    async def poll(_seconds: float) -> None:
+        await asyncio.sleep(0.01)  # really yields: the kit's sleep moves its clock at once, a queued one would time out
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        vms.deps.sleep = poll  # the second request waits in the queue while the first VM boots
+        return list(await asyncio.gather(request(vms), request(vms, local=other)))
+
+    first, second = world.run(body)
+    assert first["workvm_id"] != second["workvm_id"]
+    assert sorted(row["state"] for row in rows(world)) == ["running", "running"]
+    assert pool_rows(world) == []
+
+
+def test_an_unreadable_switch_keeps_no_entry_and_is_reported(world: World) -> None:
+    """ADR-820 §5: a `warm_pool` that is no boolean is kept off - every entry goes - and logged as decision_missing."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> int:
+        await vms.pool_pass()
+        world.warm, world.unreadable = False, True
+        return await vms.pool_pass()
+
+    assert world.run(body) == 0
+    assert pool_rows(world) == []
+    assert "runner.workvm warm_pool state=unreadable cause=decision_missing" in world.logs
+
+
+def test_switching_on_again_restores_the_pool(world: World) -> None:
+    pooled(world)
+    world.warm = False
+    assert world.run(lambda vms: vms.pool_pass()) == 0
+    world.warm = True
+    assert world.run(lambda vms: vms.pool_pass()) == 1
+    assert [entry["state"] for entry in pool_rows(world)] == ["ready"]
+
+
 def test_a_larger_size_is_cloned_and_the_pool_stays(world: World) -> None:
     pooled(world)
 
