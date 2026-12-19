@@ -776,6 +776,13 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\n" + r"""RUN bash -c "cargo build --target-dir \$'a\\' --locked '" """ + "\n",
         f"FROM rust{PIN}\n" + r"""RUN ["bash","-c","cargo build --target-dir $'a\\' --locked '"]""" + "\n",
         f"FROM rust{PIN}\n" + r"RUN cargo build $'a\' --locked 'b'" + "\n",  # quotes that close for POSIX
+        # Review 1 of #1771 at f6e61b63: a `--locked` the shell takes as a file name or expands away
+        f"FROM rust{PIN}\nRUN cargo build > --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build 2> --locked\n",
+        f"FROM rust{PIN}\nRUN cargo build ${{UNSET+ --locked }}\n",
+        f"FROM rust{PIN}\nRUN cargo build $(true --locked )\n",
+        f"FROM rust{PIN}\nRUN cargo build `true --locked `\n",
+        f"FROM rust{PIN}\nRUN sh -c 'cargo build > --locked'\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -909,6 +916,8 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "cargo install --locked --root /usr/local server",
         '["cargo", "build", "--locked", "--release"]',
         "sh -ec 'cargo fetch --locked; cargo build --frozen --release'",
+        "cargo build --locked --release -j $(nproc)",
+        "cargo build --locked -j ${JOBS} > /tmp/log 2>&1",
     ],
 )
 def test_honest_recipes_pass(run: str) -> None:

@@ -105,6 +105,8 @@ CARGO_BUILD_RE = re.compile(r"(?<![\w-])(?:build|install|b)(?![\w-])")
 build`, `cargo +nightly b`) count as well (Review 1 of #1771); such a command needs `--locked` or `--frozen` as a word
 of its own (`LOCKED_WORDS`)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
+UNSAFE_MARKS = ("<", ">", "`", "$(", "${")
+"""A word holding one of these is a redirection or an expansion: `locked` counts no `--locked` after it."""
 COMMAND_RE = re.compile(
     r"""(?:[^;&|\n'"\\# \t\r\f\v]|[ \t\r\f\v]|\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|(?<=[^ \t\r\f\v\n;&|])#)*"""
 )
@@ -506,8 +508,20 @@ def _check_cargo(texts: list[str]) -> None:
             parts = shell_parts(words)
             if parts is not None:
                 pending.extend(parts)
-            elif not LOCKED_WORDS.intersection(words):
+            elif not locked(words):
                 raise Refused(CARGO_UNLOCKED)
+
+
+def locked(words: list[str]) -> bool:
+    """A word of `LOCKED_WORDS` stands before the first word that holds a redirection or an expansion (`<`, `>`, a
+    backtick, `$(` or `${`): after one, the shell may take `--locked` as a file name or expand it away (Review 1 of
+    #1771 at f6e61b63), so it counts for nothing there (fail closed)."""
+    for word in words:
+        if any(mark in word for mark in UNSAFE_MARKS):
+            return False
+        if word in LOCKED_WORDS:
+            return True
+    return False
 
 
 def shell_commands(text: str) -> list[str]:
