@@ -1180,6 +1180,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
+        ("handed", U),  # 20261219082642_auto_merge_handed (ADR-1660 section 3)
     ],
     # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
     "auto_merge_order": [
@@ -1235,6 +1236,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("ended_at", TS),
         ("claim_id", U),
+        ("enqueued_at", TS),
+        ("looked_at", TS),
     ],
     "merge_freeze": [
         ("org_id", U),
@@ -1267,6 +1270,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_at", TS),
         ("ended_by", U),
         ("ended_at", TS),
+    ],
+    # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)
+    "wg_merge_constraints": [
+        ("wg_id", U),
+        ("org_id", U),
+        ("scope_seq", BI),
+        ("event_id", U),
+        ("passed_verdicts", INT),
+        ("verdict_profile", T),
+        ("checks_green", BOOL),
+        ("github_approvals", INT),
+        ("separate_duties", BOOL),
+        ("protected_branches", A),
+        ("published_kind", T),
+        ("published_by", U),
+        ("published_at", TS),
+        ("disputed_at", TS),
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1352,7 +1372,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("finished_at", TS),
     ],
     # the public part of a company record that holds a GitHub App (ADR-681, migration 0080_github_app)
-    "github_app": [("identity_id", U), ("app_id", BI), ("slug", T), ("set_by", U), ("set_at", TS)],
+    # and the installation the organization chose for it (ADR-1759 section 1, 20261219114809_github_app_installation)
+    "github_app": [
+        ("identity_id", U),
+        ("app_id", BI),
+        ("slug", T),
+        ("set_by", U),
+        ("set_at", TS),
+        ("installation_id", BI),
+        ("account_id", BI),
+    ],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
     # with their routed fields only sealed for the platform key, and the daily counters
@@ -4141,6 +4170,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",

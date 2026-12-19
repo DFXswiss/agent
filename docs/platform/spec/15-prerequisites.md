@@ -97,14 +97,16 @@ packages that add them.
 - Code: `build_conf_invalid`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`, an `escape` directive other than `\`, an `ONBUILD`, a heredoc of `RUN`, `COPY` or `ADD`) (ADR-538 §4c point 11)
+  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`, an `escape` directive other than `\`, an `ONBUILD`, a heredoc of `RUN`, `COPY` or `ADD`, a `RUN --mount` spec BuildKit's CSV reading refuses) (ADR-538 §4c point 11)
+    A `SHELL` other than `/bin/` or `/usr/bin/` `sh`, `bash`, `ash` or `dash` with fixed options and `-c` last is no text of a recipe either.
   - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` or the Dockerfile; the next head is built
   - Started by: operator
 - Code: `cargo_unlocked`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: a cargo build of the recipe's Dockerfile does not pass `--locked`, so the build would not be reproducible (ADR-538 §4c point 11)
+  - Why it is needed: a cargo build of the recipe's Dockerfile, in a `RUN` of the shell or the exec form, does not prove `--locked` literally (a plain command `[NAME=value ...] cargo [options] build|install|b ... --locked ...` without quotes, `$`, redirections, backticks, globs, comments or a shell running cargo), so the build may not be reproducible (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner adds `--locked`; the next head is built
+    A command naming `cargo` with a quote, `$` or another character the contract excludes after it counts as a cargo build even without one (fail closed); the owner writes it without them.
   - Started by: operator
 - Code: `context_overflow`
   - Where: session failure

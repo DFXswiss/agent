@@ -464,8 +464,9 @@ def executions(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> 
 
 def cold_cases(org: str, wg: str, member: str, deep: int) -> tuple[dict[str, Case], dict[str, Case]]:
     """The cold phase's statements (#1755), each on rows no statement read before it: the timed ones and the explained
-    ones. A scattered target (`cold-0` to `cold-5`) puts each of its rows on its own page of the table, so each row the
-    window reads is one more page; with a filter that matches nothing the window is read whole."""
+    ones. A scattered target (`cold-0` to `cold-7`, `COLD_ROWS`) puts each of its rows on its own page of the table, on
+    pages no other cold target uses, so each row the window reads is one more page; with a filter that matches nothing
+    the window is read whole."""
     timed: dict[str, Case] = {
         "scattered target": ({"target": "cold-0"}, None, None),
         "scattered target&wg, nothing matches": ({"target": "cold-1", "wg": wg}, None, None),

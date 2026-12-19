@@ -65,7 +65,10 @@ def test_the_engine_assesses_the_requested_head_on_the_kept_facts(scene: Scene, 
     scene.context.config = type(scene.context.config)(features=Switches("dev", frozenset({MERGE_EXECUTOR})))
     scene.run(built())
     request = _request(scene)
-    assessor = engine.HubAssessor(scene.desk.hub.pool, scene.desk.hub.clock)
+    # the workgroup's kept constraints held (their own check is ADR-1316 D-7's, tested with it)
+    assessor = engine.HubAssessor(
+        scene.desk.hub.pool, scene.desk.hub.clock, criteria_on_hub=True, criteria=lambda _connection, _request: None
+    )
     pinned = Pinned(str(request), "dfxswiss/app", support.NUMBER, "develop", HEAD, engine.VERSION, 0)
     found = assessor.assess(pinned)
     assert (found.passes, found.head_sha, found.policy_version, found.reasons) == (True, HEAD, engine.VERSION, ())

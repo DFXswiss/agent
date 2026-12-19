@@ -286,6 +286,10 @@
         "hub_pr_live": {
           "type": "boolean",
           "description": "ADR-1661 step 5: the job prflow.live carries out the recorded GitHub writes of the orchestration over a scoped call of the agent's one existing GitHub App installation (dfx-agent), and writes nothing until the hub's start hands it that call; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_criteria_hub": {
+          "type": "boolean",
+          "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

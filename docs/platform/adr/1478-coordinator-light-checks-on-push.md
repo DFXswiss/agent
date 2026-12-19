@@ -24,7 +24,7 @@ The decision text for this ADR, one sentence per line:
 - The evidence of task #1654 (30 days to 2026-12-16): about 490 rounds in which a light check went red after Review 1 had passed, each a Review 1 spent on a head that a fix then replaced.
 - ADR-902 starts no run that takes a runner before a Review 1 comment names the head; the CI gate `ci after review 1` checks that comment and dispatches the light workflows for exactly that head.
 - The gate's script is pinned by its SHA-256 (`tests/platform/test_ci_start_rule.py`) and starts nothing without the comment.
-- The hub holds no GitHub write credential (ADR-1417 §6, open decision D-1 of ADR-1316), and the only device orders with a write account are auto-merge's start of the gate and its Ready, which E-88 does not let grow.
+- The hub's only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write), and the only device orders with a write account are auto-merge's start of the gate and its Ready, which E-88 does not let grow.
 - The light workflows themselves start on `workflow_dispatch` with the input `head` and fail in their first step when it is not the branch's tip.
 - A session already starts workflows of its own pull request's branch through the operation `github.workflow_dispatch` (ADR-1259): only pairs of the allowlist in its contract, only the head branch of an open pull request of the task in the repository itself (never a fork's branch: check H4c of the hub), only as the default branch holds the workflow file, and held to the checked head.
 

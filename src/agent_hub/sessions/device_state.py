@@ -64,7 +64,8 @@
   subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
-  section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM.
+  section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
+  starts such a session without a lifetime (`agent_runner.sessions.lifetime`, change of 2026-12-19).
   `logs_read: true` once the hub ran a production log query for a session of the task that answered or has not
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's

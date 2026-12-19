@@ -1,11 +1,12 @@
 """The job of the build loop (ADR-538 section 4c point 2, an ADR-1316 job): `centralbuilds.loop`, every
 `INTERVAL_SECONDS`.
 
-A pass reads the rules in force (`store.to_read`), reads the head of each rule's branch with the hub's read-only App
-(ADR-1137: `AGENT_HUB_GITHUB_APP_*`, its own client and its own event loop in the job's worker thread, as the pull
+A pass reads the rules in force (`store.to_read`), reads the head of each rule's branch with the hub's read-only client
+(the pull reader's: the one App's role `reader` with `AGENT_HUB_DFX_APP_*`, ADR-1759 section 7, else the reader App of
+ADR-1137 with `AGENT_HUB_GITHUB_APP_*`; its own client and its own event loop in the job's worker thread, as the pull
 reader keeps one) outside any transaction, then decides every next row in one transaction (`store.decide`) and tells
-each executor and device whose orders changed to read its desired state (`reconcile`). Without the App variables every
-read gives `not_configured`; a read GitHub refused or that did not reach it gives GitHub's code, message and HTTP
+each executor and device whose orders changed to read its desired state (`reconcile`). Without a client every read
+gives `not_configured`; a read GitHub refused or that did not reach it gives GitHub's code, message and HTTP
 status (`agent_hub.pulls.github_app.GitHubAppError`) with the App account's quota (`RateGuard`), a branch that does
 not exist `not_found` - each recorded for the rule and shown, never a silent wait (ADR-1316 section 4). Nothing is
 read while no rule is in force.
@@ -24,6 +25,7 @@ from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.centralbuilds")
@@ -73,12 +75,16 @@ _state: dict[str, Heads | None] = {"heads": None}
 
 
 def heads_of(context: Any) -> Heads:
-    """The head reads of this hub process, made on the first pass from the App credentials of the configuration."""
+    """The head reads of this hub process, made on the first pass with the client the pull reader makes from the
+    configuration (`agent_hub.pulls.reader.app_of`: the one App's role `reader` with `AGENT_HUB_DFX_APP_*`, else the
+    reader App of ADR-1137); while the one App's key has not arrived from the secrets socket there is no client yet,
+    and the next pass asks again (ADR-1759 section 7)."""
     found = _state["heads"]
     if found is None:
-        credentials = context.config.github_app
-        found = Heads(None if credentials is None else GitHubApp(credentials))
+        found = Heads(reader_app_of(context.config))
         _state["heads"] = found
+    elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
+        found.app = reader_app_of(context.config)
     return found
 
 
