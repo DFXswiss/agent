@@ -102,10 +102,8 @@ def test_the_device_reports_a_refused_vm_with_its_placement(desk: Desk, executor
     for body in (
         {"build_id": build, "outcome": "failed", "reason": "refused"},  # without its placement
         {"build_id": build, "outcome": "failed", "reason": "error", "placement": 1},  # a placement without refused
-        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 0},
-        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 5},
-        {"build_id": build, "outcome": "failed", "reason": "refused", "placement": "1"},
-    ):
+        {"build_id": build, "outcome": "started", "placement": 1},
+    ):  # a placement outside 1 to 4 is refused by the contract itself (`invalid/placement-out-of-range.json`)
         assert client.post(REPORTS, json=body).status_code == 400, body
     stale = {"build_id": build, "outcome": "failed", "reason": "refused", "placement": 2}
     assert client.post(REPORTS, json=stale).json() == {"state": "building"}  # another placement: nothing
