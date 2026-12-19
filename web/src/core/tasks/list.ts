@@ -175,7 +175,11 @@ export async function pullMissing(
 ): Promise<void> {
   const { store } = context;
   const missing = (wg: string) => rows.some((row) => row.wg_id === wg && isMissing(row, store.getState()));
-  const scopes = new Map(rows.filter((row) => missing(row.wg_id)).map((row) => [row.wg_id, row.org_id]));
+  // the workgroups with a missing row in one pass over the rows: asking `missing` per row walked every row again for
+  // each row, quadratic in the list (1500 listed tasks: over two million checks on every batch of live frames, KOR-39)
+  const scopes = new Map<string, string>();
+  const state = store.getState();
+  for (const row of rows) if (!scopes.has(row.wg_id) && isMissing(row, state)) scopes.set(row.wg_id, row.org_id);
   const queues = titleQueues.get(store) ?? new Map<string, TitleQueue>();
   titleQueues.set(store, queues);
   await Promise.all(
