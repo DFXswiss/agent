@@ -1035,13 +1035,16 @@ class Prefetched:
     held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
     """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
     most once per report and organization (`_held`) and kept up to date by the report's own tries."""
-    executed: Mapping[Key, tuple[UUID, str, str | None]] | None = None
-    """The executor's request of every handed attempt of the report as `(attempt, state, reason)`, read with the
-    report's other rows while the hub hands over (`_EXECUTED_MANY`); None: `_executed` reads each link's own."""
+    executed: Mapping[Key, Executed] | None = None
+    """The executor's request of every handed attempt of the report (`Executed`), read with the report's other rows
+    (`_EXECUTED_MANY`), also while the hand-over is off and its links are let go; None (a decision without the report's
+    reads): `_executed` and `_stopped` read each link's own."""
 
 
+Executed = tuple[UUID, str, str | None, bool]
+"""The executor's request of a handed attempt as the report read it: `(attempt, state, reason, cancel_requested)`."""
 _EXECUTED_MANY = (
-    "SELECT s.wg_id, s.epoch, s.tag, s.attempt, m.state, m.reason"
+    "SELECT s.wg_id, s.epoch, s.tag, s.attempt, m.state, m.reason, m.cancel_requested"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN hub.auto_merge_state s ON s.wg_id = w.wg AND s.epoch = w.epoch AND s.tag = w.tag AND s.handed = s.attempt"
     " JOIN hub.merge_request m ON m.wg_id = s.wg_id AND m.actor_kind = 'hub'"
@@ -1053,12 +1056,12 @@ an ended request never comes back to life, so a read before the link's lock only
 
 
 def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Prefetched:
-    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and, while the hub hands over, the
-    executor's requests of every link of a report in three statements, whatever the number of links (ADR-1191: one
-    statement per report instead of one or two per link)."""
+    """The kept facts that are fresh at `now` (`hubfacts.fresh`), the reads and the executor's requests of every link
+    of a report in three statements, whatever the number of links (ADR-1191: one statement per report instead of one or
+    three per link)."""
     wanted = list(dict.fromkeys(keys))
-    executed = None
-    if merging_policy.hands_over() and wanted:
+    executed: dict[Key, Executed] = {}
+    if wanted:
         rows = connection.execute(
             _EXECUTED_MANY,
             {
@@ -1067,7 +1070,7 @@ def prefetch(connection: Connection, keys: Iterable[Key], now: datetime) -> Pref
                 "tags": [tag for _wg, _epoch, tag in wanted],
             },
         ).fetchall()
-        executed = {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5]) for row in rows}
+        executed = {(str(row[0]), int(row[1]), str(row[2])): (row[3], str(row[4]), row[5], row[6]) for row in rows}
     return Prefetched(hubfacts.kept_many(connection, wanted, now), reads.rows(connection, wanted), executed=executed)
 
 
@@ -1090,7 +1093,7 @@ def _key_of(attempt: UUID) -> str:
 
 
 def _executed(
-    connection: Connection, link: Link, state: State, *, gone: bool, known: tuple[UUID, str, str | None] | None
+    connection: Connection, link: Link, state: State, *, gone: bool, known: Executed | None
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
@@ -1101,7 +1104,7 @@ def _executed(
     when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
-        row: Sequence[Any] | None = known[1:]
+        row: Sequence[Any] | None = known[1:3]
     else:
         row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1293,7 +1296,9 @@ def _gone(link: Link, state: State, facts: Facts | None) -> bool:
     return not merging_policy.hands_over() or not link.candidate or state.restarted or moved
 
 
-def _stopped(connection: Connection, link: Link, state: State, gone: bool, now: datetime) -> Outcome | None:
+def _stopped(
+    connection: Connection, link: Link, state: State, gone: bool, now: datetime, *, known: Executed | None
+) -> Outcome | None:
     """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
     executor stopped, its App is gone, D-7 is off), the link is no candidate any more (a person's `off`, a closed task,
     the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are other ones than
@@ -1301,14 +1306,20 @@ def _stopped(connection: Connection, link: Link, state: State, gone: bool, now: 
     `outdated` when the request ended now; None while the executor still has to let it go, and `decide` then keeps the
     attempt for its outcome only (`State.restarted`), so the executor's end of it never counts against the head. Only
     the executor lets a written request go (one counted or in a merge queue): while it does not run (switched off,
-    without its App) such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first."""
+    without its App) such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first.
+    `known`: the report's read of the request (`Prefetched.executed`); a request it read as marked already costs no
+    statement, and one it read as running is only marked (ADR-1191: a drain adds no statements per report)."""
     if not gone:
         return None
+    read = known if known is not None and known[0] == state.attempt else None
+    if read is not None and read[3]:
+        return None  # marked at an earlier report: only the executor ends it
     values = {"wg": link.wg_id, "key": _key_of(cast(UUID, state.attempt)), "now": now}
-    ended = connection.execute(_STOP_QUEUED, values).fetchone()
-    if ended is not None:
-        merge_requests.audit(connection, ended, "cancel", now=now, actor=None)
-        return Outcome(cast(UUID, state.attempt), "outdated", None)
+    if read is None or read[1] != "running":
+        ended = connection.execute(_STOP_QUEUED, values).fetchone()
+        if ended is not None:
+            merge_requests.audit(connection, ended, "cancel", now=now, actor=None)
+            return Outcome(cast(UUID, state.attempt), "outdated", None)
     marked = connection.execute(_STOP_LIVE, values).fetchone()
     if marked is not None:
         merge_requests.audit(connection, marked, "cancel", now=now, actor=None)
@@ -1376,7 +1387,7 @@ def decide(
         executed = None if prefetched is None or prefetched.executed is None else prefetched.executed.get(key)
         reported = _executed(connection, link, before, gone=gone, known=executed)
         if reported is None:
-            reported = _stopped(connection, link, before, gone, now)
+            reported = _stopped(connection, link, before, gone, now, known=executed)
             if reported is None and gone and not before.restarted:
                 # the hub asked the executor to let the request go: the link keeps the attempt for its outcome only
                 # (`restarted`), so its end is the hub's own stop at every later report, also once the ground is back

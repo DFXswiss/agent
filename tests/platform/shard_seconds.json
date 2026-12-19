@@ -296,7 +296,7 @@
   "hub/automerge/rules/test_text_parity.py": 1.3,
   "hub/automerge/rules/test_text_read_parity.py": 1.3,
   "hub/automerge/test_conditions.py": 0.9,
-  "hub/automerge/test_executor_handover.py": 9.3,
+  "hub/automerge/test_executor_handover.py": 9.8,
   "hub/automerge/test_merge_inputs_lifecycle.py": 9.0,
   "hub/automerge/test_decision.py": 93.5,
   "hub/automerge/test_declared.py": 3.6,

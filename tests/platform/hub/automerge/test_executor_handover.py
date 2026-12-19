@@ -16,6 +16,7 @@ import pytest
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
+from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
@@ -393,17 +394,25 @@ def observe(monkeypatch: pytest.MonkeyPatch) -> list[automerge_store.Prefetched]
 def test_a_freeze_since_the_reports_read_ends_its_tries(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A freeze set after the report read the organization's freeze (here the report's read answers no freeze): the
-    hub's queue refuses the try (`frozen`), the report keeps it as frozen, and its later links try nothing."""
+    """A manager freezes the organization's merges after the report read the freeze (a real row, committed from another
+    connection while the hub's queue checks the pull request): the queue refuses the try (`frozen`), the report keeps it
+    as frozen, and its later links try nothing."""
     ready(checkpoints)
     core_repo(checkpoints)
     desk = checkpoints.outbox.desk
-    desk.execute(
-        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
-        desk.org,
-        checkpoints.scene.admin.id,
-    )
-    monkeypatch.setattr(automerge_store, "_frozen", lambda _connection, org, known: known.get(org, False))
+
+    def freezing(*args: Any, **kwargs: Any) -> Any:
+        found = checked(*args, **kwargs)
+        desk.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())"
+            " ON CONFLICT (org_id) DO NOTHING",
+            desk.org,
+            checkpoints.scene.admin.id,
+        )
+        return found
+
+    checked = merge_requests._checked_pull
+    monkeypatch.setattr(merge_requests, "_checked_pull", freezing)
     seen = observe(monkeypatch)
     items = automerge_store.HAND_OVERS_PER_REPORT + 2
     found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
@@ -417,29 +426,36 @@ def test_a_freeze_since_the_reports_read_ends_its_tries(
 def test_a_hold_since_the_reports_read_counts_its_try(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live request written after the report read its pull requests' live requests (here the report's read answers
-    none): the hub's queue refuses each try (`duplicate`) and each counts against the report's budget, so a report's
-    tries never grow with its links."""
+    """Another side's live request written after the report read its pull requests' live requests (a real row,
+    committed from another connection while the hub's queue checks the pull request): the queue refuses the try
+    (`duplicate`), the try counts against the report's budget, and the report keeps the pull request as held, so its
+    later links try nothing."""
     ready(checkpoints)
     core_repo(checkpoints)
     desk = checkpoints.outbox.desk
-    desk.execute(
-        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
-        " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop', %s,"
-        " 'hub', 'coordinator', 'coordinator-live-3', 'queued', now(), now())",
-        str(uuid7()),
-        desk.org,
-        desk.wg,
-        NUMBER,
-        "a" * 40,
-    )
-    monkeypatch.setattr(automerge_store, "_held", lambda *_args: False)
+
+    def holding(*args: Any, **kwargs: Any) -> Any:
+        found = checked(*args, **kwargs)
+        desk.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+            " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s, 'develop',"
+            " %s, 'hub', 'coordinator', 'coordinator-live-3', 'queued', now(), now()) ON CONFLICT DO NOTHING",
+            str(uuid7()),
+            desk.org,
+            desk.wg,
+            NUMBER,
+            "a" * 40,
+        )
+        return found
+
+    checked = merge_requests._checked_pull
+    monkeypatch.setattr(merge_requests, "_checked_pull", holding)
     seen = observe(monkeypatch)
     items = automerge_store.HAND_OVERS_PER_REPORT + 2
     found = decided(checkpoints, *(merge_item(facts()) for _ in range(items)))
     assert [entry["attempt"] for entry in found] == [None] * items
-    assert [len(entry.tried) for entry in seen] == [automerge_store.HAND_OVERS_PER_REPORT]
-    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+    assert [len(entry.tried) for entry in seen] == [1]
+    assert desk.rows("SELECT idempotency_key FROM hub.merge_request") == [("coordinator-live-3",)]
 
 
 def test_a_new_head_during_a_freeze_is_decided(checkpoints: Checkpoints) -> None:
@@ -472,7 +488,7 @@ def test_a_report_reads_the_executors_requests_once(checkpoints: Checkpoints, mo
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
     attempt = attempt_of(checkpoints)
     [prefetched] = seen
-    assert list((prefetched.executed or {}).values()) == [(UUID(attempt), "queued", None)]
+    assert list((prefetched.executed or {}).values()) == [(UUID(attempt), "queued", None, False)]
     desk.execute(
         "UPDATE hub.merge_request SET state = 'failed', reason = 'attempts_exhausted', ended_at = now() WHERE id = %s",
         first,
@@ -517,6 +533,30 @@ def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
     [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
     assert (found["state"], found["attempt"]) == ("merging", None)
     assert desk.rows("SELECT updated_at, cancel_requested FROM hub.merge_request WHERE id = %s", ident) == before
+
+
+def test_a_drain_costs_no_statement_per_link(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the hand-over is off and the executor lets a marked request go (the runbook's drain), a report knows the
+    request from its one read of the executor's requests (`_EXECUTED_MANY`): no read of its own and no stop
+    statement for the link (here every per-link statement would fail)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    decided(checkpoints, merge_item(facts()))
+    ident = request_of(checkpoints)[0]
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = now() + interval '1 minute', claim_id = %s"
+        " WHERE id = %s",
+        ident,
+        ident,
+    )
+    policy.set_hand_over(False)
+    decided(checkpoints, merge_item(facts()))  # the hand-over went: marked for the executor
+    assert desk.rows("SELECT cancel_requested FROM hub.merge_request WHERE id = %s", ident) == [(True,)]
+    for name in ("_EXECUTED", "_STOP_QUEUED", "_STOP_LIVE"):
+        monkeypatch.setattr(automerge_store, name, "SELECT 1 / 0")
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert (found["state"], found["attempt"]) == ("merging", None)
 
 
 def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpoints: Checkpoints) -> None:
