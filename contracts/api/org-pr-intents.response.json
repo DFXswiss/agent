@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pr-intents.response.json",
+  "title": "GET /v1/orgs/{org}/pr-intents response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/pr-intents (ADR-1661, only while the switch hub_pr_orchestration is on): the organization's newest 200 intents the hub's pull request orchestration recorded (hub.core_pull_intent), newest first, each with its repository as owner/name and the outcome of its run (hub.core_pull_intent_run): done, stale, failed or refused:<code>, claimed while the run has only its claim, null for an intent that never ran. summary counts the listed intents per kind and per mode; cut is true when older intents were left out (they stay, E-66). Metadata only (KONZEPT E-67): codes, never a name of a person, a title or a text.",
+  "type": "object",
+  "properties": {
+    "intents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "description": "the repository as owner/name; null while the hub holds no name for its row",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ci_cancel",
+              "draft_hold",
+              "status",
+              "review_1",
+              "review_2",
+              "fix_review",
+              "ci_dispatch",
+              "ci_recover",
+              "ci_rerun",
+              "fix_checks",
+              "conflict",
+              "ready",
+              "merge_request",
+              "ask"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "live"
+            ]
+          },
+          "detail": {
+            "description": "the planner's codes of the intent: cycle, description (the explanation of a status), needs_person, reason and route, each only when recorded as a code",
+            "type": "object",
+            "properties": {
+              "cycle": {
+                "$ref": "#/$defs/code"
+              },
+              "description": {
+                "$ref": "#/$defs/code"
+              },
+              "needs_person": {
+                "$ref": "#/$defs/code"
+              },
+              "reason": {
+                "$ref": "#/$defs/code"
+              },
+              "route": {
+                "$ref": "#/$defs/code"
+              }
+            },
+            "additionalProperties": false
+          },
+          "recorded_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(claimed|done|stale|failed|refused:[a-z0-9_]{1,40})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "head_sha",
+          "kind",
+          "mode",
+          "detail",
+          "recorded_at",
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 200
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "kinds": {
+          "description": "the number of listed intents per kind; a kind without one is left out",
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "ci_cancel",
+              "draft_hold",
+              "status",
+              "review_1",
+              "review_2",
+              "fix_review",
+              "ci_dispatch",
+              "ci_recover",
+              "ci_rerun",
+              "fix_checks",
+              "conflict",
+              "ready",
+              "merge_request",
+              "ask"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "modes": {
+          "description": "the number of listed intents per mode; a mode without one is left out",
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "shadow",
+              "live"
+            ]
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "required": [
+        "kinds",
+        "modes"
+      ],
+      "additionalProperties": false
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "intents",
+    "summary",
+    "cut"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+([:,.-][a-z0-9_]+)*$",
+      "maxLength": 128
+    }
+  }
+}
