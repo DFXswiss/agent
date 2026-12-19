@@ -256,10 +256,9 @@ def _admit_run(
     task: TaskRow,
     device: UUID,
     req: Request,
+    *,
     seq: int,
     now: datetime,
-    *,
-    need: int,
     disk_need: int,
     online: int,
     refused: bool,
@@ -267,26 +266,42 @@ def _admit_run(
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `run` placed by itself (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 2).
 
-    Every device of the task's workgroup is judged by the order of ADR-1452 (`judge` with the strain of point 7, the
-    occupancy read after the placement lock) - the caller's own device among them and never first because it is the
-    caller's. The first one that can take the start now wins: the caller when its disk fits, it holds no other grant,
-    it did not just refuse and no older ticket of it is due (`stay`); another device when it is a certified platform
-    device that announced `run.placed` and did not refuse or lose this ticket (`runplace.eligible_targets`), offers the
-    size with no other open grant, is not strained, holds the disk of the size in its own class now, and its reported
-    RAM covers the size and its bookings (`room.has_room`, the bookings read for at most `WEIGHED` devices, ADR-1191).
-    Such a device gets the attempt (`runplace.place`): the answer `placed`, and the session stays where it is - no
-    release, no move, no other VM touched. When none can take it now the ticket waits on the caller's reason
-    (`stay`), is judged again after `RETRY` like every ticket - so a device that comes free or comes online later takes
-    it - and the backstop bounds a wait for disk; `impossible` only when no device could ever hold the disk."""
+    **One path for every device.** Every device of the task's workgroup that may take a placed run - an active
+    certified platform device that announced `run.placed` and did not refuse or lose this ticket
+    (`runplace.eligible_targets`), the caller's own device among them - is judged with the same checks, in the order
+    of ADR-1452 (`judge` with the strain of point 7, the occupancy read after the placement lock): it offers the size
+    in its own class and holds no other open grant (`_offering`), is not strained, holds the disk of the size in its
+    class now (`disk.judge`), and its reported RAM covers the size and everything booked on it (`room.has_room` with
+    `room.booked_many`: the bookings of every ranked device read at once, so the last ranked device is weighed exactly
+    like the first - no device is skipped for the cost of reading it, ADR-1191). The first that passes gets the attempt
+    (`runplace.place`), also when it is the caller's own device: the run then takes the same placed path - order,
+    stream, start and result through the hub - as on any other device (rule E-92: one device or two makes no
+    difference). The session stays where it is; no release, no move, no other VM touched.
+
+    **One authorization per operation.** An operation that already has a live attempt or one that started under
+    another ticket (a duplicate delivery, a repetition after a restart) gets that attempt's answer with `duplicate`,
+    and no second attempt is made (`runplace.of_operation`; the unique indexes of migration
+    `20261219103000_run_placement` hold it at the database as well).
+
+    **Fairness and waiting.** While an older ticket of the same caller is due (`turn`) this one waits one retry
+    interval, so the caller's starts keep their order. When no device can take it now the ticket waits with the reason
+    (`disk`: no eligible device holds the disk now; `busy`: one does, but its grant, strain or RAM holds it back), is
+    judged again after `RETRY` - so a device that comes free or online later takes it - and the backstop bounds a wait
+    for the disk; `impossible` only when no eligible device can ever hold the disk. A caller that is no device of
+    placed runs (an own device, without keys in the platform log) keeps its runs on itself as before (`stay`)."""
     caller = str(device)
+    assert req.operation_id is not None
+    other = runplace.of_operation(db, req.operation_id, seq)
+    if other is not None:
+        return ("placed", None), other
     source = room.device(db, device, now)
     local_disk = disk.judge(source.capacity, disk_need)
-    free = caller in _offering(db, [caller], req.cpus, now)
 
     def stay() -> Verdict:
+        """The caller's own judgement where placed runs are not available to it (the built state before ADR-1776)."""
         if local_disk not in (disk.FITS, disk.YIELD):
             return "waiting", DISK
-        if not free:
+        if caller not in _offering(db, [caller], req.cpus, now):
             return "waiting", BUSY
         if refused:
             return "waiting", REFUSED
@@ -298,33 +313,30 @@ def _admit_run(
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
     classes = runplace.eligible_targets(db, caller, [item.device_id for item in candidates], seq)
+    if not classes:
+        return stay(), None
+    if turn:
+        return ("waiting", TURN), None
     offering = _offering(db, list(classes), req.cpus, now)
     sizes: dict[str, tuple[int, int]] = {}
+    fits_somewhere = False
     for item in candidates:
         cls = classes.get(item.device_id)
-        if item.device_id not in offering or cls is None or cls not in CLASSES or req.cpus not in CLASSES[cls].cpus:
+        if cls is None or cls not in CLASSES or req.cpus not in CLASSES[cls].cpus:
             continue
         target_disk = disk.need_mib(req.cpus, cls)
-        if item.capacity.strain() or disk.judge(item.capacity, target_disk) != disk.FITS:
+        if disk.judge(item.capacity, target_disk) != disk.FITS:
             continue
-        sizes[item.device_id] = (memory_mib(req.cpus, cls), target_disk)
-    available = [item for item in candidates if item.device_id == caller or item.device_id in sizes]
+        fits_somewhere = True
+        if item.device_id in offering and not item.capacity.strain():
+            sizes[item.device_id] = (memory_mib(req.cpus, cls), target_disk)
+    available = [item for item in candidates if item.device_id in sizes]
     ranked = judge(load.refreshed(db, available), now, strain=True)
-    weighed = 0
+    booked = room.booked_many(db, [item.device_id for _, item, _fit in ranked.eligible], now)
     for _, item, _fit in ranked.eligible:
-        if item.device_id == caller:
-            if stay()[0] in ("grant", GRANT_YIELD) and local_disk == disk.FITS:
-                return stay(), None
-            continue  # the caller cannot take it now: the devices after it are weighed
         target_need, target_disk = sizes[item.device_id]
-        if not room.has_room(item, target_need, 0):
+        if not room.has_room(item, target_need, booked[item.device_id]):
             continue
-        if weighed == WEIGHED:
-            break
-        weighed += 1
-        if not room.has_room(item, target_need, room.booked_mib(db, item.device_id, now)):
-            continue
-        assert req.operation_id is not None
         attempt = runplace.place(
             db,
             work_start=seq,
@@ -339,13 +351,13 @@ def _admit_run(
             now=now,
         )
         return ("placed", None), runplace.answer(attempt)
-    if local_disk == disk.NEVER and not any(
+    if not any(
         disk.judge(item.capacity, disk.need_mib(req.cpus, classes[item.device_id])) != disk.NEVER
         for item in candidates
         if classes.get(item.device_id) in CLASSES and req.cpus in CLASSES[classes[item.device_id]].cpus
     ):
         return (IMPOSSIBLE, DISK), None
-    return stay(), None
+    return ("waiting", BUSY if fits_somewhere else DISK), None
 
 
 def _placed_run(db: room.Connection, seq: int, now: datetime, *, closed: bool) -> dict[str, Any] | None:
@@ -415,6 +427,14 @@ def _close(db: room.Connection, key: tuple[Any, ...], now: datetime) -> dict[str
         " AND closed_at IS NULL",
         (now, *key),
     )
+    if key[3] == "run":  # a closed run ticket ends its live attempt: the target stops once its orders drop it
+        db.execute(
+            "UPDATE hub.run_placement p SET state='cancelled',reason='operation_ended',ended_at=%s"
+            " FROM hub.work_start w WHERE p.work_start=w.seq"
+            " AND w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+            " AND p.state IN ('placed','accepted','running')",
+            (now, *key),
+        )
     return {"state": "closed"}
 
 
@@ -514,7 +534,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     db.execute(
         "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
     )
-    if held:
+    if held and req.kind != "run":  # a placed run never waits for its session's move (rule E-92)
         if now - created >= BACKSTOP:
             answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
             return _end(db, seq, MOVING, answer, now)
@@ -533,6 +553,25 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
         (seq, device, now, now - RETRY, now, DISK),
     ).fetchone()
+    if req.kind == "run":
+        (result, reason), placed = _admit_run(
+            db,
+            task,
+            device,
+            req,
+            seq=seq,
+            now=now,
+            disk_need=disk_need,
+            online=online,
+            refused=req.action == "refuse",
+            turn=ahead is not None,
+        )
+        if placed is not None:
+            db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + RETRY, seq))
+            return placed
+        return _judged(
+            db, device, req, seq=seq, now=now, created=created, disk_need=disk_need, verdict=(result, reason)
+        )
     result, reason = _admit(
         db,
         task,
@@ -548,6 +587,23 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         refused=req.action == "refuse",
         turn=ahead is not None,
     )
+    return _judged(db, device, req, seq=seq, now=now, created=created, disk_need=disk_need, verdict=(result, reason))
+
+
+def _judged(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    *,
+    seq: int,
+    now: datetime,
+    created: datetime,
+    disk_need: int,
+    verdict: Verdict,
+) -> dict[str, Any]:
+    """Record a judgement that placed nothing elsewhere: `impossible` ends the ticket, a wait past the backstop too;
+    else the grant on the caller (or none) with the retry time and the reason."""
+    result, reason = verdict
     if result == IMPOSSIBLE:
         return _end(db, seq, reason, impossible(source_max(db, device), disk_need, req.cpus), now)
     granted = result in ("grant", GRANT_YIELD)

@@ -100,6 +100,22 @@ def booked_mib(connection: Connection, device_id: UUID | str) -> int:
     return int(cast(tuple[int], row)[0]) * CHILD_MIB
 
 
+def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]:
+    """`booked_mib` of several devices in one statement (`agent_hub.capacity.room.booked_many`): the same children,
+    counted per device; a device without one is absent."""
+    if not device_ids:
+        return {}
+    rows = connection.execute(
+        "SELECT c.device_id::text, count(*) FROM hub.session c LEFT JOIN hub.device_presence d"
+        " ON d.device_id = c.device_id WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)"
+        " GROUP BY c.device_id",
+        (device_ids,),
+    ).fetchall()
+    return {str(row[0]): int(row[1]) * CHILD_MIB for row in rows}
+
+
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
     """The eligible candidate's device has room for one more child beyond everything booked on it (module
     docstring)."""

@@ -89,9 +89,9 @@ def new_key() -> bytes:
 def placement_fields(
     *, placement_id: str, operation_id: str, session_id: str, source: str, target: str
 ) -> dict[str, object]:
-    """The checked fields `F` of one placement (`header_invalid` for an ID that is no UUID, or one device twice: a run
-    the hub keeps on the session's device is no placed run and is sealed to nobody)."""
-    found: dict[str, object] = {
+    """The checked fields `F` of one placement (`header_invalid` for an ID that is no UUID). The source and the target
+    may be one device: a run the hub places on the session's own device takes the same sealed path (rule E-92)."""
+    return {
         "operation_id": fields.uuid(operation_id),
         "placement_id": fields.uuid(placement_id),
         "session_id": fields.uuid(session_id),
@@ -99,9 +99,6 @@ def placement_fields(
         "target": fields.uuid(target),
         "v": VERSION,
     }
-    if found["source"] == found["target"]:
-        fail("header_invalid")
-    return found
 
 
 def check_fields(value: object) -> dict[str, object]:
