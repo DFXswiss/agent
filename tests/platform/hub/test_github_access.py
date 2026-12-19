@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import time
 from collections.abc import Iterator
 from datetime import timedelta
@@ -25,6 +26,8 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
+from agent_hub.centralbuilds import jobs as centraljobs
+from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
 from agent_hub.features import Switches
@@ -33,7 +36,7 @@ from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import core_repos, reader, sync
 from agent_hub.pulls.core_repos import CoreRepo
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, RestAnswer
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -113,13 +116,19 @@ def _context(pool: Any, clock: FixedClock, environment: str, org: str | None = O
     )
 
 
-def _client(context: Any, recorded: Recorded, clock: FixedClock) -> GitHubApp:
+INSTALLED = frozenset({"synthetic-org/alpha", "synthetic-org/beta", "synthetic-other/gamma"})
+"""What the installation reaches as GitHub reports it (`InstalledRepositories`; here taken with `set_installed`)."""
+
+
+def _client(context: Any, recorded: Recorded, clock: FixedClock, installed: frozenset[str] = INSTALLED) -> GitHubApp:
     """The client `github_access.client_of` builds - the installation's credentials, endpoint and scope - with the
-    double's transport (`test_the_hub_builds_every_client_with_the_organization_s_scope` holds the two together)."""
+    double's transport (`test_the_hub_builds_every_client_with_the_organization_s_scope` holds the two together); the
+    installation reaches `installed`."""
     found = github_access.installation_of(context.config)
     scope = github_access.scope_of(context)
     assert found is not None
     assert scope is not None
+    scope.set_installed(installed)
     return GitHubApp(
         found.credentials,
         transport=recorded.transport(),
@@ -167,6 +176,63 @@ def test_the_same_reader_reads_only_the_organization_s_scope_in_every_environmen
     }
     assert recorded.repos_read() == {"synthetic-org/alpha"}
     assert recorded.hosts() == {HOST}
+
+
+def test_the_scope_is_what_the_installation_reaches_and_the_organization_lists(
+    writer: psycopg.Connection[Any], pool: Any
+) -> None:
+    """Neither half alone authorizes: the organization lists alpha and beta, its installation reaches beta and gamma,
+    so only beta is read; a name of `core_repos.json` the installation does not reach is in no scope."""
+    clock = FixedClock()
+    _list(writer, ORG_A, (ALPHA, BETA), clock)
+    context = _context(pool, clock, "prd")
+    recorded = Recorded()
+    reached = frozenset({"synthetic-org/beta", "synthetic-other/gamma"})
+    found = reader.Reader(_client(context, recorded, clock, reached), github_access.scope_of(context))
+    found.run(context)
+    assert _rows(writer) == {
+        (ORG_A, "synthetic-org/alpha"): ("not_configured", []),
+        (ORG_A, "synthetic-org/beta"): ("ok", [5]),
+    }
+    assert recorded.repos_read() == {"synthetic-org/beta"}
+
+
+def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_requests() -> None:
+    """`InstalledRepositories`: GitHub's `/installation/repositories` with a metadata-only token, page after page up to
+    `MAX_INSTALLED`; a failed read keeps the last answer; `Scope.refresh_installed` asks at most every
+    `INSTALLED_SECONDS`."""
+    calls: list[str] = []
+    pages = {page: [f"synthetic-org/repo-{page}-{index}" for index in range(100)] for page in range(1, 13)}
+    failing = [False]
+
+    def github(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if failing[0]:
+            return httpx.Response(503, json={"message": "unavailable"})
+        if request.url.path.endswith("/access_tokens"):
+            assert json.loads(request.content) == {"permissions": {"metadata": "read"}}
+            return httpx.Response(201, json={"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z"})
+        page = int(request.url.params["page"])
+        names = pages[page]
+        return httpx.Response(200, json={"total_count": 1200, "repositories": [{"full_name": n} for n in names]})
+
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    source = github_access.InstalledRepositories(found, transport=httpx.MockTransport(github))
+    now = [1000.0]
+    scope = github_access.Scope(ORG_A, source, clock=lambda: now[0])
+    scope.refresh_installed()
+    assert len(scope._installed) == github_access.MAX_INSTALLED  # 10 pages, the rest in no scope
+    assert calls.count("/installation/repositories") == 10
+    before = len(calls)
+    now[0] += 10
+    scope.refresh_installed()
+    assert len(calls) == before  # not due yet
+    failing[0] = True
+    now[0] += github_access.INSTALLED_SECONDS
+    scope.refresh_installed()
+    assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
+    source.close()
 
 
 # --- scenario 2 and 3: outside the scope and another organization's repository look alike ---------------------------
@@ -242,6 +308,7 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
         return httpx.Response(200, json={"merged": True, "sha": "c" * 40})
 
     scope = github_access.Scope(ORG_A)
+    scope.set_installed(INSTALLED)
     with pool.connection() as connection:
         assert scope.refresh(connection) == frozenset({"synthetic-org/alpha"})
     tokens = Tokens()
@@ -340,7 +407,7 @@ def test_no_module_of_the_hub_builds_an_app_client_of_its_own() -> None:
     """Every GitHub path of the hub takes its client from `github_access.client_of` (ADR-1778): no other module
     constructs `GitHubApp`."""
     root = Path(github_access.__file__).parent
-    allowed = {root / "github_access.py", root / "pulls" / "github_app.py"}
+    allowed = {root / "github_access.py"}
     found = []
     for path in sorted(root.rglob("*.py")):
         if path in allowed:
@@ -365,6 +432,8 @@ def test_the_scope_is_one_keyed_statement_within_100_ms(writer: psycopg.Connecti
                     (uuid7(), org, f"{prefix}/repo-{index:03d}"),
                 )
     scope = github_access.Scope(ORG_A)
+    reached = {f"{prefix}/repo-{index:03d}" for prefix in ("synthetic-org", "synthetic-other") for index in range(300)}
+    scope.set_installed(frozenset(reached))
     worst = 0.0
     for _ in range(20):
         started = time.perf_counter()
@@ -384,6 +453,7 @@ def test_a_listed_repository_leaves_the_scope_when_the_organization_unlists_it(w
     clock = FixedClock()
     _list(writer, ORG_A, (ALPHA, BETA), clock)
     scope = github_access.Scope(ORG_A)
+    scope.set_installed(INSTALLED)
     with writer.transaction():
         assert scope.refresh(writer) == frozenset({"synthetic-org/alpha", "synthetic-org/beta"})
     with writer.transaction():
@@ -391,3 +461,56 @@ def test_a_listed_repository_leaves_the_scope_when_the_organization_unlists_it(w
     with writer.transaction():
         assert scope.refresh(writer) == frozenset({"synthetic-org/alpha"})
     assert not scope.permits(ORG_A, "synthetic-org/beta")
+
+
+# --- central builds: the rule's own organization --------------------------------------------------------------------
+
+
+class HeadApp:
+    """The central builds' App client: the head of a branch for every path it is asked."""
+
+    def __init__(self) -> None:
+        self.paths: list[str] = []
+        self.guard = RateGuard(remaining=4999, reset_at=1797440400.0, limit=5000)
+
+    async def rest(self, path: str) -> RestAnswer:
+        self.paths.append(path)
+        return RestAnswer(data={"commit": {"sha": HEAD}})
+
+
+def _rule(rule_id: str, repo: str, task: str) -> centralstore.RuleView:
+    rule = {"repo": repo, "branch": "main", "task": task}
+    return centralstore.RuleView({"id": rule_id, "version": 1, "label": rule_id, "removed": False, "rule": rule})
+
+
+def test_a_build_rule_is_read_only_for_its_own_organization(writer: psycopg.Connection[Any]) -> None:
+    """A rule whose task belongs to another organization, or to no task the hub holds, reads exactly what a repository
+    outside the scope reads - `not_found` (404) with the same quota - and nothing is sent for it (ADR-1778)."""
+    _list(writer, ORG_A, (ALPHA,), FixedClock())
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(INSTALLED)
+    with writer.transaction():
+        scope.refresh(writer)
+    app = HeadApp()
+    heads = centraljobs.Heads(app, scope)  # type: ignore[arg-type]
+    task_a, task_b = str(uuid7()), str(uuid7())
+    rules = [
+        _rule("a-alpha", "synthetic-org/alpha", task_a),
+        _rule("b-alpha", "synthetic-org/alpha", task_b),  # B's rule on A's repository
+        _rule("b-nowhere", "synthetic-org/nowhere", task_b),
+        _rule("a-beta", "synthetic-org/beta", task_a),  # A's rule outside A's scope
+        _rule("x-alpha", "synthetic-org/alpha", str(uuid7())),  # a task the hub does not hold
+    ]
+    connection = SimpleNamespace(
+        execute=lambda _sql, _params: SimpleNamespace(fetchall=lambda: [(task_a, ORG_A), (task_b, ORG_B)])
+    )
+    orgs = centraljobs.task_orgs(connection, rules)
+    assert orgs == {"a-alpha": ORG_A, "b-alpha": ORG_B, "b-nowhere": ORG_B, "a-beta": ORG_A}
+    read = heads.read(rules, orgs)
+    assert read["a-alpha"] == centralstore.Read(HEAD)
+    refused = {rule_id: read[rule_id] for rule_id in ("b-alpha", "b-nowhere", "a-beta", "x-alpha")}
+    assert len(set(refused.values())) == 1
+    assert next(iter(refused.values())).code == "not_found"
+    assert next(iter(refused.values())).status == 404
+    assert app.paths == ["/repos/synthetic-org/alpha/branches/main"]
+    heads.loop.close()

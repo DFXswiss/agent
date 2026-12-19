@@ -383,6 +383,8 @@ def run_pass(context: Any, app: App | None) -> list[UUID]:
     with transaction(context.pool) as connection:
         changed += reverts(connection, now)
     if app is not None and _spare(app, now):
+        if STATE.scope is not None:
+            STATE.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
         with transaction(context.pool) as connection:
             if STATE.scope is not None:
                 STATE.scope.refresh(connection)  # one keyed statement per pass (ADR-1778)

@@ -26,10 +26,10 @@ from tests.platform.hub.contexts.conftest import (
 def fail_closed() -> Iterator[None]:
     """Every test starts and ends with the shipped assessor and writer (`policy.Unassessed`, `policy.Unconfigured`)."""
     policy.configure()
-    jobs._Wired.done, jobs._Wired.tried_at, jobs._Wired.scope = False, None, None
+    jobs._Wired.done, jobs._Wired.scope = False, None
     yield
     policy.configure()
-    jobs._Wired.done, jobs._Wired.tried_at, jobs._Wired.scope = False, None, None
+    jobs._Wired.done, jobs._Wired.scope = False, None
 
 
 __all__ = [

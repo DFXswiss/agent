@@ -614,10 +614,3 @@ class RestAnswer:
 def reader_status(app: GitHubApp | None) -> dict[str, Any]:
     """The reader's state of every answer: `not_configured` without the App's variables (ADR-1137 section 2)."""
     return {"reader": "not_configured"} if app is None else app.status()
-
-
-def from_environ(environ: Mapping[str, str], *, transport: httpx.AsyncBaseTransport | None = None) -> GitHubApp | None:
-    """The hub's App client, or None (`not_configured`) without the variables; `ConfigError` when they are out of
-    form."""
-    found = credentials(environ)
-    return None if found is None else GitHubApp(found, transport=transport)

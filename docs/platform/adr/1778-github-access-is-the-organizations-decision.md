@@ -4,9 +4,9 @@ Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub pa
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Whether the hub reads or writes a repository is decided by the organization's own configuration on that hub, never by repository code, an environment name or a host name.
-  The trusted hub resolves, per organization, the organization-owned GitHub installation it holds and the repositories that organization authorized, and every GitHub path of the hub asks it.
-  A credential is loaded only on the hub, the environment and the organization it was provisioned for.
+- Summary: Whether the hub reads or writes a repository is decided by the organization's own GitHub installation and its own configuration on that hub, never by repository code, an environment name or a host name.
+  The trusted hub resolves, per organization, the installation it holds and the repositories that installation reaches as GitHub reports them and the organization lists, and every GitHub path checks the organization it acts for.
+  A credential is loaded only on the exact hub, for the organization, at the API and with the key its provisioning record names.
   DEV and STG are isolated by configuration: their own organizations and their own test installation or GitHub double, never a real DFX credential.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -18,55 +18,63 @@ Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub pa
    No hardcoded DFX repository list, tenant or organization name and no host-based blanket ban is an authorization decision; core repository lists describe inventory only.
 2. Every feature and job keeps working in every environment (DEV, STG, PRD, local); no job returns early because of its environment.
 3. DEV and STG never receive real DFX access or credentials: they are isolated by separate organization configuration and identities (their own organizations, their own test installation or none) and by authorized test fixtures on synthetic data; no credential is shared across environments.
-4. Fail-closed protections stay until the isolation is verified: a hub that holds no installation for an organization reads and writes nothing for it, a credential not provisioned for this hub's environment and organization is never loaded, and misconfiguration fails closed; other organizations are not denied wholesale.
+4. Fail-closed protections stay until the isolation is verified: a hub that holds no installation for an organization reads and writes nothing for it, a credential not provisioned for this hub and organization is never loaded, and misconfiguration fails closed; other organizations are not denied wholesale.
 
 This replaces the first version of this ADR in the same pull request, which keyed every GitHub path on the environment `prd` and refused GitHub's hosts outside it.
 
 ## Context
 
-- The hub holds one organization-owned GitHub installation today: the App of `AGENT_HUB_GITHUB_APP_*` ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2), installed for the organization `AGENT_HUB_CORE_REPOS_ORG` (section 1).
-- That organization's core repository list and overview setting are rows of `hub.core_repo` with its `org_id`, written by `pulls.sync`; `core_repos.json` only names candidates.
+- The hub holds one organization-owned GitHub installation today: the App of `AGENT_HUB_GITHUB_APP_*` ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2), provisioned for the organization `AGENT_HUB_CORE_REPOS_ORG` (section 1).
+- `pulls.sync` writes rows of `hub.core_repo` for that organization from `core_repos.json` and the organization's overview setting; those rows say what the organization lists, but the file is the repository's inventory, so the rows alone are no authorization.
+- GitHub itself knows which repositories the organization's installation reaches (`GET /installation/repositories`): that is the organization's own decision at GitHub.
 - The hub reaches GitHub on these paths of its own: the pull reader and everything it carries (the facts of auto-merge, the merge assessment's inputs, the coordinator's carry-over and scope), the central builds' head reads, the glance's stage checks and the merge executor's writer ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md)).
   The orchestration's live writer ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)) has no production wiring yet.
-- Before this decision the reader, the builds and the glance each built their own client from the credential and read every listed row of every organization; nothing tied a credential to the hub or the organization it was made for.
 
 ## Decision
 
 ### 1. The organization's installation and scope (`agent_hub.github_access`)
 
 1. **Installation**: `installation_for(config, org)` answers the installation the hub holds for organization `org`, and None for every other organization.
-   Today a hub holds at most one, the App of `AGENT_HUB_GITHUB_APP_*` for `AGENT_HUB_CORE_REPOS_ORG`, at the endpoint `AGENT_HUB_GITHUB_API_URL` (default `https://api.github.com`).
-2. **Scope**: `Scope(org).refresh(connection)` reads the organization's authorized repositories, its listed rows of `hub.core_repo`, in one statement keyed by `org_id` (index `core_repo_org`); `Scope.permits(org, repo)` answers from memory.
-   A job reads the scope at the start of its pass; no request path reads it ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
-3. **Scoped client**: `client_of(context)` builds the installation's App client with the scope as its predicate (`GitHubApp(scope=...)`); a REST path `/repos/{owner}/{name}/...` or a GraphQL query whose `owner` and `name` lie outside the scope, or a call that names no repository, is refused `not_found (404)` before a token is asked or a request is sent.
-   No other module of the hub constructs `GitHubApp` (a test holds that).
-4. **Refusal without disclosure**: a repository outside the scope, one another organization lists and one that exists nowhere get the same code, status and text, so no answer reveals whether a repository exists.
+   Today a hub holds at most one, the App of `AGENT_HUB_GITHUB_APP_*` for `AGENT_HUB_CORE_REPOS_ORG`, at the API its record names (section 3).
+2. **Scope**: the intersection of what the installation reaches as GitHub reports it and what the organization lists.
+   `InstalledRepositories` reads `GET /installation/repositories` with a token that may read metadata only, at most every 300 seconds and at most 1,000 repositories, outside every request and transaction, and keeps the answer in the process (a failed read keeps the last answer; before the first answer the scope is empty).
+   `Scope.refresh(connection)` reads the organization's listed rows of `hub.core_repo` in one statement keyed by `org_id` (index `core_repo_org`) at the start of a job's pass ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+   A name of `core_repos.json` or of the merge mandate is in no scope unless the installation reaches it and the organization lists it.
+3. **The organization of every call**: `Scope.permits(org, repo)` holds only for the installation's organization; every path checks the organization it acts for before it calls (section 2).
+4. **Scoped client**: `client_of(context)` builds the installation's App client with the scope as its predicate (`GitHubApp(scope=...)`); a REST path `/repos/{owner}/{name}/...` or a GraphQL query whose `owner` and `name` lie outside the scope, or a call that names no repository, is refused `not_found (404)` before a token is asked or a request is sent.
+   No other module of the hub constructs `GitHubApp` (a test holds that); the unscoped `pulls.github_app.from_environ` is removed.
+5. **Refusal without disclosure**: a repository outside the scope, one of another organization and one that exists nowhere get the same code, status and text, so no answer reveals whether a repository exists.
 
-### 2. Every GitHub path of the hub and its scope
+### 2. Every GitHub path of the hub and its organization
 
-| Path | Scoped by |
+| Path | Organization checked |
 | --- | --- |
-| Pull reader `pulls.reader` | the client and `Reader.scope` |
-| Auto-merge facts, merge inputs | the reader's scoped repositories and client |
-| Coordinator carry-over and scope | the reader's scoped client |
-| Central builds `centralbuilds.jobs` | the client; scope read per pass |
-| Glance stages `glance.check` | due rows filtered; scoped client |
-| Merge writer `merging.github_writer` | `access` = `Scope.permits` |
-| Auto-merge hand-over `app` | needs the installation |
-| Device build orders | only from heads read in scope |
+| Pull reader `pulls.reader` | the row's `org_id` |
+| Auto-merge facts, merge inputs | the reader's permitted rows |
+| Coordinator carry-over and scope | the task's `org_id` |
+| Central builds `centralbuilds.jobs` | the rule's task's `org_id` |
+| Glance stages `glance.check` | the pull's `org_id` |
+| Merge writer `merging.github_writer` | the request's `org` |
+| Device build orders | only heads read in scope |
 | Orchestration live writer `prflow.live` | not wired here; see section 6 |
 
-- The reader reads only the listed repositories of the installation's organization that its scope covers; every other listed row, of the same or another organization, shows `not_configured`.
-- The merge writer refuses a request of another organization or outside the scope before any token is asked: the merge `refused` with `not_found`, a read `WriterError` `not_found`, a dequeue unknown (`False`); `merging.jobs.wire` wires no writer without the installation, and `app._merging_started` hands no auto-merge order over without it.
+- The reader reads only the listed rows of the installation's organization that its scope covers; every other row, of the same or another organization, shows `not_configured`.
+- The coordinator's `TASK_PULL` joins a task only to the core pull requests of a repository its own organization lists (`r.org_id = t.org_id`), and `judge_due` reads only for a task whose organization's installation covers the repository.
+- The central builds read a rule's head only when the organization of the rule's task (`TASK_ORGS`, one statement keyed by the task's primary key per pass) holds the installation and its scope covers the repository; any other rule reads exactly what a repository outside the scope reads.
+- The merge writer refuses a request of another organization or outside the scope before any token is asked: the merge `refused` with `not_found`, a read `WriterError` `not_found`, a dequeue unknown (`False`).
 - The person's merge grant in the request's workgroup ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1) still applies on top: a grant of one workgroup covers no request of another, a person without a grant none.
 
 ### 3. Credentials bound to their hub (`AGENT_HUB_GITHUB_APP_PROVISIONED`)
 
-1. A credential carries its provisioning record `<environment>:<organization ID>:<SHA-256 of the DER public key of the App key>`, written by the operator who provisions it for exactly one hub.
-2. `load_config` loads the credential only when the record names this hub's environment (`features.environment_of` of `AGENT_HUB_PUBLIC_URL`), its organization `AGENT_HUB_CORE_REPOS_ORG` and the key it holds.
-3. Otherwise the credential is never loaded and the hub keeps running: `HubConfig.github_refused` names the reason (`provisioning_missing`, `provisioning_invalid`, `other_environment`, `no_organization`, `other_organization`, `other_key`) and the start writes one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>`, never a value.
-4. A record of another environment or organization does not even parse the key; a malformed credential of a matching record stops the start as before ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2).
-5. So a production credential copied to a DEV or STG host, or a hub whose public URL looks like production while its record names DEV, holds no credential: misconfiguration fails closed.
+1. A credential carries its provisioning record `origin=<hub public origin>;org=<organization ID>;key=<SHA-256 of the DER public key of the App key>;api=<API origin>;writer=<yes|no>`, written by the operator who provisions it for exactly one hub.
+2. `load_config` loads the credential only when `origin` is this hub's `AGENT_HUB_PUBLIC_URL` origin, `org` its `AGENT_HUB_CORE_REPOS_ORG`, `api` its `AGENT_HUB_GITHUB_API_URL` and `key` the key it holds.
+   `AGENT_HUB_GITHUB_API_URL` has no default: with a credential set and the setting unset nothing is loaded.
+3. No environment class decides it: a host the record does not name loads no credential, also a host the feature switches count as `prd` because it has no `dev-` or `stg-` prefix.
+4. Otherwise the credential is never loaded and the hub keeps running: `HubConfig.github_refused` names the reason, and the start writes one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>`, never a value.
+   The reasons are `provisioning_missing`, `provisioning_invalid`, `other_origin`, `no_organization`, `other_organization`, `api_missing`, `other_api` and `other_key`.
+5. A record of another hub, organization or API does not even parse the key; a malformed credential of a matching record stops the start as before ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2).
+6. **What the record guards**: a credential copied or configured by mistake - a production credential with its record on a DEV or STG host, a record of another hub, organization, key or API - loads nothing.
+   The record is not signed: a person who can set the hub's environment can also write a record that matches it, so it does not stop a deliberate forgery by such a person; that needs a record signed with a key the hub cannot write, which this change does not build.
 
 ### 4. The runner (`agent_runner.hub_binding`)
 
@@ -75,38 +83,42 @@ This replaces the first version of this ADR in the same pull request, which keye
   Every request of its `GitHubClient` is then refused before it is sent (`rights_denied`, `hub_mismatch`), and so are the external build's `git ls-remote` and `git fetch` (`source_not_allowed`).
 - No host is refused as such: a DEV or STG device talks to the GitHub its hub's organizations configured, a test account or the double.
 
-### 5. DEV and STG
+### 5. DEV and STG, and the merge executor's token source
 
-- A DEV or STG hub has its own organizations, its own `AGENT_HUB_CORE_REPOS_ORG` and its own installation of a test GitHub account or of the GitHub double (`agent_doubles.github`, `AGENT_HUB_GITHUB_API_URL`) on synthetic data, or none.
-- The double serves that installation: `agent_doubles.github.hubseed` writes its seed (an App with the public key of a key pair generated for that hub, installed for a synthetic account on synthetic repositories with `contents` and `pull_requests` at write), and the double answers the hub reader's queries `Reconcile` and `Pull`, the token exchange narrowed to one repository and the merge.
-- The merge executor's token source there is the organization's own installation (`github_access.InstallationTokens`): without a shared provider (`context.github_tokens`, #1759) `merging.jobs.wire` wires the writer on it once the installation answers that it holds `contents` and `pull_requests` at write, and asks again every five minutes until then.
-  A read-only installation, as the PRD reader App is, wires nothing, so PRD stays as it is.
+- A DEV or STG hub has its own organizations, its own `AGENT_HUB_CORE_REPOS_ORG` and its own installation of a test GitHub account or of the GitHub double (`agent_doubles.github`) on synthetic data, or none.
+- The double serves that installation: `agent_doubles.github.hubseed` writes its seed, an App with the public key of a key pair generated for that hub, installed for a synthetic account on synthetic repositories with `contents` and `pull_requests` at write.
+  The double answers the installation's repositories, the hub reader's queries `Reconcile` and `Pull`, the token exchange narrowed to one repository and the merge.
+- The merge executor has exactly one token source, chosen by configuration and never by what an App reports about itself (`merging.jobs`):
+  - the shared credential provider (`context.github_tokens`, #1759, #1765, #1770) when the hub's start put it in place; then nothing else is used;
+  - else the organization's own installation (`github_access.InstallationTokens`, a token of one repository and the asked permissions), only when its provisioning record says `writer=yes`, the operator's decision.
+- PRD's record of its read-only reader App says `writer=no`, so PRD wires no executor writer on it, as before.
 - The auto-merge hand-over (`app._merging_started`) still needs the shared provider at the start, so on DEV and STG auto-merge orders stay with the device until #1759 provides it; merge requests of the routes go to the executor.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
-- No credential is shared across environments: each hub's credential carries the record of its own environment and organization.
 
 ### 6. Not changed here, owned elsewhere
 
 - The orchestration's live writer and its environment list of #1780 (`prflow.jobs`, `prflow.live.LIVE_ENVIRONMENTS`) are reworked by #1793 to write only through the writer registered for the intent's own organization; this pull request no longer touches `prflow`.
 - The merge grants and merge requests admit only the repositories of the owner's mandate (`merging.MERGE_REPOS` and the `CHECK` of `hub.merge_grant` and `hub.merge_request`, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 1).
-  That list is an owner mandate of which repositories the hub merges, enforced in the database; turning it into the organization's own configuration needs a migration and its own decision, so it stays, and the writer's scope check applies on top of it.
-- The shared credential provider of the one App (#1759, #1765, #1770) holds its own tenant and repository scope and its own production check by origin; it must resolve its tenant and repositories through `github_access` and drop the origin check for the provisioning record of section 3 when it lands.
+  That list is an owner mandate of which repositories the hub merges, enforced in the database; turning it into the organization's own configuration needs a migration and its own decision, so it stays, and the writer's organization and scope checks apply on top of it.
+- The shared credential provider of the one App (#1759, #1765, #1770) holds its own tenant and repository scope and its own production check by origin; it must resolve its tenant and repositories through `github_access` and take the provisioning record of section 3 when it lands.
 
 ### 7. Tests
 
-`tests/platform/hub/test_github_access.py`, `tests/platform/hub/pulls/test_pull_config.py` and `tests/platform/runner/test_hub_binding.py` run the same code under different organization permissions on synthetic data only: invented organizations, repositories and hosts, generated keys, the pull reader's GitHub double behind a mock transport.
-`tests/platform/hub/test_github_double_e2e.py` runs the networked double seeded by `hubseed`: the same reader and the executor's writer on the organization's own token source read and merge in DEV, STG, PRD and local, and a read-only installation wires no writer.
-They cover organization A on its scope, A outside it, organization B on A's repositories, a workgroup restriction and a person without a grant, a hub without an installation, every misconfiguration of section 3, the device's hub mismatch, parity of the reader in DEV, STG, PRD and local, no request to any other host, and the scope's statement within 100 ms on every run.
+`tests/platform/hub/test_github_access.py`, `tests/platform/hub/pulls/test_pull_config.py`, `tests/platform/hub/coordinator/test_carry.py` and `tests/platform/runner/test_hub_binding.py` run the same code under different organization permissions on synthetic data only: invented organizations, repositories and hosts, generated keys, the pull reader's GitHub double behind a mock transport.
+`tests/platform/hub/test_github_double_e2e.py` runs the networked double seeded by `hubseed`: the installation's repositories, the same reader and the executor's writer on the organization's own token source read and merge in DEV, STG, PRD and local; without `writer=yes` no writer is wired, and with the shared provider the installation is never the token source.
+They cover the intersection of installation and list, organization A on its scope, A outside it, and organization B on A's repositories on the reader, the central builds and the coordinator.
+They cover a workgroup restriction and a person without a grant, a hub without an installation, and every misconfiguration of section 3: another origin, a copied production record, a forged origin, a missing or wrong API.
+They cover the device's hub mismatch, no request to any other host, and the scope's statement within 100 ms on every run.
 
 ### 8. Operator steps
 
 1. Remove every real DFX credential from the DEV and STG hosts and devices.
-2. Provision each hub's installation for its own organization: set `AGENT_HUB_GITHUB_APP_*`, `AGENT_HUB_CORE_REPOS_ORG` and `AGENT_HUB_GITHUB_APP_PROVISIONED` together (runbook [hub-operation.md](../runbooks/hub-operation.md) section 2.1).
-3. On DEV and STG use a test GitHub account's App or the double, with `AGENT_HUB_GITHUB_API_URL` pointing to it, and the DEV or STG organization's own ID (runbook section 2.3).
+2. Provision each hub's installation for its own organization: set `AGENT_HUB_GITHUB_APP_*`, `AGENT_HUB_CORE_REPOS_ORG`, `AGENT_HUB_GITHUB_API_URL` and `AGENT_HUB_GITHUB_APP_PROVISIONED` together (runbook [hub-operation.md](../runbooks/hub-operation.md) section 2.1).
+3. On DEV and STG use a test GitHub account's App or the double, and the DEV or STG organization's own ID (runbook section 2.3).
 4. After each deploy, check the start log: no line `github.credential_not_loaded` where an installation is expected, and that line where none is.
 
 ## Consequences
 
-- PRD keeps its reader, builds, glance and merge path once its record is set; without the record its credential is not loaded (an operator step of the deploy).
+- PRD keeps its reader, builds and glance once its record and `AGENT_HUB_GITHUB_API_URL` are set and its installation reaches its listed repositories; without them its credential is not loaded (an operator step of the deploy).
 - DEV and STG run every feature; with their own installation they read and write their own synthetic repositories, without one they read nothing.
-- A pull request that adds a GitHub path takes its client from `github_access.client_of` or binds its writer to `Scope.permits`.
+- A pull request that adds a GitHub path takes its client from `github_access.client_of`, checks the organization it acts for with `Scope.permits`, or binds its writer to it.

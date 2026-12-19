@@ -59,10 +59,10 @@ def isolated(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(core_repos, "load", lambda path=core_repos.PATH: (ALPHA,))
     previous = set_publisher(MemoryPublisher())
     policy.configure()
-    jobs._Wired.done, jobs._Wired.tried_at, jobs._Wired.scope = False, None, None
+    jobs._Wired.done, jobs._Wired.scope = False, None
     yield
     policy.configure()
-    jobs._Wired.done, jobs._Wired.tried_at, jobs._Wired.scope = False, None, None
+    jobs._Wired.done, jobs._Wired.scope = False, None
     set_publisher(previous)
 
 
@@ -100,9 +100,10 @@ def _double(**permissions: str) -> GitHubDouble:
     return double
 
 
-def _context(pool: Any, environment: str, url: str) -> SimpleNamespace:
+def _context(pool: Any, environment: str, url: str, *, writer: bool = True) -> SimpleNamespace:
     features = Switches(environment, frozenset({MERGE_EXECUTOR}))
-    return SimpleNamespace(pool=pool, clock=FixedClock(), config=installation.config(features, github_api_url=url))
+    config = installation.config(features, github_api_url=url, github_writer=writer)
+    return SimpleNamespace(pool=pool, clock=FixedClock(), config=config)
 
 
 def _list(writer: psycopg.Connection[Any], org: str, clock: FixedClock) -> None:
@@ -135,15 +136,15 @@ def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_doub
         head = writer.execute("SELECT head_sha FROM hub.core_pull WHERE org_id = %s", (ORG_A,)).fetchone()
         assert head is not None
 
-        # the executor's writer on the organization's own installation (no shared provider on this hub)
+        # the scope came from GitHub's word on the installation (alpha and beta) and A's list (alpha)
+        scope = github_access.scope_of(context)
+        assert scope is not None
+        assert scope.repos == frozenset({"synthetic-org/alpha"})
+        # the executor's writer on the organization's own installation (no shared provider, the record's writer=yes)
         assert jobs.tokens_of(context) is None
         assert jobs.wire(context) is True
         merger = policy.writer()
         assert isinstance(merger, AppWriter)
-        scope = github_access.scope_of(context)
-        assert scope is not None
-        with pool.connection() as connection:
-            assert scope.refresh(connection) == frozenset({"synthetic-org/alpha"})
         for org, repo in ((ORG_B, "synthetic-org/alpha"), (ORG_A, "synthetic-org/beta")):
             refused = merger.merge(_pinned(org, repo, head[0]), "merge")
             assert (refused.outcome, refused.code) == ("refused", "not_found")
@@ -154,20 +155,33 @@ def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_doub
         assert double.world.repos["synthetic-org/beta"].pulls[1].merged_at is None
         merger.close()
     finally:
+        github_access.reset()  # closes the installation's connections before the double stops
         double.stop()
     served = urlsplit(double.url)
     assert hosts
     assert set(hosts) == {f"{served.hostname}:{served.port}"}
 
 
-def test_a_read_only_installation_wires_no_writer(pool: Any, hosts: list[str]) -> None:
-    """An installation without contents and pull requests at write (the PRD reader App) wires no executor writer:
-    the executor stays fail-closed there, as before."""
-    double = _double(contents="read", pull_requests="read")
+def test_an_installation_that_may_write_wires_no_writer_without_the_record_s_decision(
+    pool: Any, hosts: list[str]
+) -> None:
+    """The App's permissions decide nothing: an installation with contents and pull requests at write wires no
+    executor writer unless its provisioning record says `writer=yes`; and with a shared provider in place the
+    installation is never the token source (one way to a token). Nothing is asked of GitHub for it."""
+    double = _double()
     try:
-        context = _context(pool, "prd", double.url)
+        context = _context(pool, "prd", double.url, writer=False)
         assert jobs.wire(context) is False
         assert isinstance(policy.writer(), policy.Unconfigured)
+        provider = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+        shared = _context(pool, "prd", double.url, writer=True)
+        shared.github_tokens = provider
+        assert jobs.wire(shared) is True
+        merger = policy.writer()
+        assert isinstance(merger, AppWriter)
+        assert merger._tokens is provider
+        merger.close()
     finally:
+        github_access.reset()  # closes the installation's connections before the double stops
         double.stop()
-    assert len(hosts) == 1
+    assert hosts == []

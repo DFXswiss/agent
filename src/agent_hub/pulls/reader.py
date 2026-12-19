@@ -139,6 +139,8 @@ class Reader:
 
     async def _pass(self, context: Any) -> set[UUID]:
         now = context.clock()
+        if self.scope is not None:
+            self.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
         with transaction(context.pool) as connection:
             if self.scope is not None:
                 self.scope.refresh(connection)

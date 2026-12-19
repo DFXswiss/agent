@@ -104,9 +104,10 @@ host of `PUBLIC_URL`).
 
 The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
 Since the owner's decision of 2026-12-19 no new App is created for it: an operator sets up no further reader App, the existing reader runs as it is, and the single-App work replaces it by "DFX Agent" ([hub-only-merge-github-enforcement.md](hub-only-merge-github-enforcement.md)).
-Which repositories the hub reads and writes is the organization's decision ([ADR-1778](../adr/1778-github-access-is-the-organizations-decision.md)): the installation belongs to the organization `AGENT_HUB_CORE_REPOS_ORG`, and its scope is that organization's listed core repositories (its list and overview setting), never another organization's.
+Which repositories the hub reads and writes is the organization's decision ([ADR-1778](../adr/1778-github-access-is-the-organizations-decision.md)): the installation belongs to the organization `AGENT_HUB_CORE_REPOS_ORG`.
+Its scope is what the installation reaches as GitHub reports it (`/installation/repositories`, read every five minutes) and the organization lists (its core list and overview setting), never another organization's.
 Only production holds a real DFX installation; DEV and STG provision the installation of their own organization on a test GitHub account or the GitHub double with synthetic data, or none, and never a real DFX credential.
-A credential is loaded only with its provisioning record (step 4); without it, or with a record of another environment, organization or key, the hub starts, loads nothing, names the reason in one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>` and reads and writes nothing for any organization.
+A credential is loaded only with its provisioning record (step 4); without it, or with a record of another hub origin, organization, API or key, the hub starts, loads nothing, names the reason in one line `agent-hub: github.credential_not_loaded environment=<env> reason=<reason>` and reads and writes nothing for any organization.
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
@@ -131,8 +132,11 @@ With them the job `pulls.read` reconciles every listed repository every 60 secon
    - `AGENT_HUB_GITHUB_APP_KEY`: the private key, the whole `.pem` file in base64 on one line (`base64 -w0 key.pem`); delete the downloaded file afterwards.
    - `AGENT_HUB_CORE_REPOS_ORG`: the ID of the organization this installation belongs to in this environment (on DEV and STG the ID of their own organization, never production's).
    - `AGENT_HUB_CORE_REPO_ALIASES`: the names of the core repositories `docs/a38.md` does not name, as `api=DFXswiss/<name>,internal=DFXswiss/<name>`.
-   - `AGENT_HUB_GITHUB_APP_PROVISIONED`: the provisioning record `<environment>:<organization ID>:<key SHA-256>` of exactly this hub: its environment (`prd`, `stg`, `dev` or `local`, as the hub derives it from `AGENT_HUB_PUBLIC_URL`), the organization ID above and the SHA-256 of the key's public key, `openssl pkey -in key.pem -pubout -outform DER | sha256sum`.
-   - `AGENT_HUB_GITHUB_API_URL` (optional): the GitHub API of the installation, default `https://api.github.com`; DEV and STG name their test endpoint here, for example the GitHub double.
+   - `AGENT_HUB_GITHUB_API_URL`: the GitHub API origin of the installation, `https://api.github.com` on PRD; there is no default, and without it no credential loads.
+   - `AGENT_HUB_GITHUB_APP_PROVISIONED`: the provisioning record of exactly this hub, `origin=<AGENT_HUB_PUBLIC_URL origin>;org=<the organization ID above>;key=<SHA-256>;api=<AGENT_HUB_GITHUB_API_URL>;writer=<yes|no>`.
+     The SHA-256 is that of the key's public key, `openssl pkey -in key.pem -pubout -outform DER | sha256sum`.
+     `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
+     The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
 
 Rotating the key: generate a new private key on the App's page, replace `AGENT_HUB_GITHUB_APP_KEY` and the key's SHA-256 in `AGENT_HUB_GITHUB_APP_PROVISIONED` together, restart, then delete the old key at GitHub.
@@ -173,7 +177,8 @@ The double serves the App's JWT, installation tokens narrowed to one repository,
 2. **Seed**: `python -m agent_doubles.github.hubseed --public-key app.pub --account <account> --repo <account>/<name> [--repo ...] > github-double.json` (App 4242, installation 77, `contents` and `pull_requests` at write; `--app-id` and `--installation-id` change them).
    The repository names are labels of synthetic data on the double: names of `core_repos.json` (for example the account `DFXswiss`) are listed by the organization's core list and admitted by the merge grants of the mandate; any other name the organization adds through its repository overview setting.
 3. **The double** as a service of the host: `python -m agent_doubles.github --seed github-double.json --host 127.0.0.1 --port 8790`; its state lives in memory and is seeded anew at every start.
-4. **The hub's service environment**: `AGENT_HUB_GITHUB_APP_ID=4242`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID=77`, `AGENT_HUB_GITHUB_APP_KEY` the base64 of `app.pem`, `AGENT_HUB_CORE_REPOS_ORG` the DEV or STG organization's own ID, `AGENT_HUB_GITHUB_API_URL=http://127.0.0.1:8790` and `AGENT_HUB_GITHUB_APP_PROVISIONED=<dev|stg>:<organization ID>:<SHA-256 of app.pub in DER>` (§2.1 step 4).
+4. **The hub's service environment**: `AGENT_HUB_GITHUB_APP_ID=4242`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID=77`, `AGENT_HUB_GITHUB_APP_KEY` the base64 of `app.pem`, `AGENT_HUB_CORE_REPOS_ORG` the DEV or STG organization's own ID and `AGENT_HUB_GITHUB_API_URL=http://127.0.0.1:8790`.
+   `AGENT_HUB_GITHUB_APP_PROVISIONED=origin=<this hub's origin>;org=<organization ID>;key=<SHA-256 of app.pub in DER>;api=http://127.0.0.1:8790;writer=yes` (§2.1 step 4; `writer=yes` lets the executor merge on the double).
 5. Restart the hub: no line `github.credential_not_loaded`; the summary route shows the organization's repositories with `read_at`, and with `merge_executor` on the log line `merging.execute wired the organization's installation` says the executor merges there.
 
 Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.

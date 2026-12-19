@@ -87,11 +87,12 @@ GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
 GITHUB_APP_PROVISIONED = "AGENT_HUB_GITHUB_APP_PROVISIONED"
-"""The provisioning record of that App's credential: `<environment>:<organization ID>:<SHA-256 of its public key>`;
-the credential is loaded only on the hub and for the organization it names (`agent_hub.github_access`, ADR-1778)."""
+"""The provisioning record of that App's credential, `origin=...;org=...;key=...;api=...;writer=yes|no`: the credential
+is loaded only on the hub, for the organization, at the API and with the key it names (`agent_hub.github_access`,
+ADR-1778)."""
 GITHUB_API_URL = "AGENT_HUB_GITHUB_API_URL"
-"""The GitHub API the organization's installation lives at (default `https://api.github.com`; a DEV or STG hub may
-name a test endpoint such as the GitHub double, ADR-1778)."""
+"""The GitHub API the organization's installation lives at; no default - a credential needs it, equal to its record's
+`api` (a DEV or STG hub names a test endpoint such as the GitHub double, ADR-1778)."""
 GITHUB_CREDENTIAL_VARIABLES = (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
 SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
@@ -441,13 +442,17 @@ class HubConfig:
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
     start without naming it); None = the pull reader does not run and every repository says `not_configured`. Loaded
-    only when `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's environment, `core_repos_org` and the key
+    only when `AGENT_HUB_GITHUB_APP_PROVISIONED` names this hub's public origin, `core_repos_org`, the API and the key
     (`agent_hub.github_access.admit`, ADR-1778); otherwise None and `github_refused` says why."""
     github_refused: str | None = None
     """Why credential variables that are set were not loaded (`agent_hub.github_access.REASONS`), None when they were
     loaded or none is set; named once at the start (`agent_hub.cli`), never a value."""
-    github_api_url: str = "https://api.github.com"
-    """`AGENT_HUB_GITHUB_API_URL`: the GitHub API of the organization's installation (ADR-1778)."""
+    github_api_url: str | None = None
+    """The GitHub API of the organization's installation: `AGENT_HUB_GITHUB_API_URL` as the loaded credential's
+    record names it (ADR-1778); None without a loaded credential. There is no default."""
+    github_writer: bool = False
+    """The loaded record's `writer=yes`: the operator's decision that the organization's own installation is the merge
+    executor's token source where no shared provider is configured (`merging.jobs.wire`, ADR-1778)."""
     slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
     """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
     `hub.stall` (1 to 600000 ms; default 1000)."""
@@ -929,7 +934,8 @@ def load_config(
     trusted = _trusted_proxies(environ)
     features = _features(public, features_path)
     core_repos_org = parse_core_repos_org(_value(environ, CORE_REPOS_ORG))
-    admitted = _github_app(environ, features.environment, core_repos_org)
+    api_url = _github_api_url(environ)
+    admitted = _github_app(environ, public.origin, core_repos_org, api_url)
     return HubConfig(
         public=public,
         database=database,
@@ -999,38 +1005,41 @@ def load_config(
         ),
         github_app=admitted.credentials,
         github_refused=admitted.reason,
-        github_api_url=_github_api_url(environ),
+        github_api_url=admitted.api_url,
+        github_writer=admitted.writer,
         slow_request_ms=_bounded_int(
             environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
         ),
     )
 
 
-def _github_app(environ: Mapping[str, str], environment: str, org_id: str | None) -> Admission:
-    """The App's credentials, checked at the start (ADR-1137 section 2), loaded only for the environment and the
-    organization their provisioning record names (`agent_hub.github_access.admit`, ADR-1778). Imported here: the
-    client module imports the names and `ConfigError` of this module."""
+def _github_app(environ: Mapping[str, str], origin: str, org_id: str | None, api_url: str | None) -> Admission:
+    """The App's credentials, checked at the start (ADR-1137 section 2), loaded only on the hub, for the organization,
+    at the API and with the key their provisioning record names (`agent_hub.github_access.admit`, ADR-1778). Imported
+    here: the client module imports the names and `ConfigError` of this module."""
     from agent_hub.github_access import admit  # noqa: PLC0415
     from agent_hub.pulls.github_app import credentials  # noqa: PLC0415
 
     return admit(
         environ,
-        environment,
+        origin,
         org_id,
+        api_url,
         variables=GITHUB_CREDENTIAL_VARIABLES,
         provisioned=GITHUB_APP_PROVISIONED,
         load=credentials,
     )
 
 
-_API_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?")
+_API_URL_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
 
 
-def _github_api_url(environ: Mapping[str, str]) -> str:
-    """`AGENT_HUB_GITHUB_API_URL`: an `http(s)://host[:port]` without path, query or user (default the real API)."""
+def _github_api_url(environ: Mapping[str, str]) -> str | None:
+    """`AGENT_HUB_GITHUB_API_URL`: an `http(s)://host[:port]` in lower case without path, query or user; None unset (no
+    default: a credential needs it and its record names it, ADR-1778)."""
     value = _value(environ, GITHUB_API_URL)
     if value is None:
-        return "https://api.github.com"
+        return None
     if _API_URL_RE.fullmatch(value) is None:
         raise ConfigError(f"{GITHUB_API_URL} must be an http(s) origin without path, query or user")
     return value

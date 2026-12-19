@@ -1,34 +1,36 @@
 """GitHub access is the organization's decision (ADR-1778, the owner's decisions of 2026-12-19).
 
-Whether the hub reads or writes a repository on GitHub follows from the organization's own configuration on this hub,
-never from repository code, an environment name or a host name. Every GitHub path of the hub asks this module.
+Whether the hub reads or writes a repository on GitHub follows from the organization's own configuration and its own
+GitHub installation, never from repository code, an environment name or a host name. Every GitHub path of the hub asks
+this module, with the organization it acts for.
 
 - **The installation of an organization** (`Installation`): the organization-owned GitHub installation the hub holds
   for one organization. Today a hub holds at most one: the App of `AGENT_HUB_GITHUB_APP_*` (ADR-1137 section 2),
-  installed for the organization `AGENT_HUB_CORE_REPOS_ORG` (ADR-1137 section 1). `installation_for(org_id)` answers
-  it for that organization and None for every other one: an organization without an installation on this hub gets
-  nothing read or written for it, and the hub keeps running.
-- **The authorized scope** (`Scope`): the repositories the organization authorized its installation for, the listed
-  rows of `hub.core_repo` of that organization (its core repository list and overview setting, kept by
-  `pulls.sync`). `core_repos.json` names candidates only (inventory); a repository becomes part of the scope only
-  through the organization's own rows. `Scope.refresh` reads them in one keyed statement at the start of a job's pass,
-  outside every request (ADR-1191), and `Scope.permits(org_id, repo)` answers from memory.
-- **The scoped client** (`client_of`): an App client of the installation, built with the scope as its predicate
-  (`GitHubApp(scope=...)`): a REST path `/repos/{owner}/{name}/...` or a GraphQL query whose `owner` and `name` lie
-  outside the scope is refused `not_found` before a token is asked or a request is sent, so another organization's
-  repository and one outside the scope look alike and nothing reveals whether it exists.
-- **The provisioning record** (`admit`): a credential is bound to the environment and organization it was provisioned
-  for, `AGENT_HUB_GITHUB_APP_PROVISIONED` = `<environment>:<organization ID>:<SHA-256 of the App key's public key>`.
-  The start loads the credential only when the record names this hub's environment (`features.environment_of` of its
-  public URL), its organization `AGENT_HUB_CORE_REPOS_ORG` and the key it holds. Without a record, with a record of
-  another environment, another organization or another key, the credential is never loaded (the key is not even
-  parsed for a record of another environment or organization), the hub keeps running and its start names the reason
-  once (`start_line`), never a value. So a credential copied to a hub it was not provisioned for does nothing there.
-- **The endpoint** (`AGENT_HUB_GITHUB_API_URL`): the GitHub API the installation lives at, `https://api.github.com`
-  by default. A DEV or STG hub has its own organizations and its own installation, of a test GitHub account or of the
-  GitHub double (`agent_doubles.github`) on synthetic data, or none; the code is the same in every environment.
-
-Nothing here names an environment, a tenant or a repository: the decision is the configuration's.
+  provisioned for the organization `AGENT_HUB_CORE_REPOS_ORG`. `installation_for(org_id)` answers it for that
+  organization and None for every other one: an organization without an installation on this hub gets nothing read or
+  written for it, and the hub keeps running.
+- **The authorized scope** (`Scope`): the intersection of what the organization's installation reaches as GitHub
+  reports it (`GET /installation/repositories`, `InstalledRepositories`, read outside every request at most every
+  `INSTALLED_SECONDS`, bounded by `MAX_INSTALLED`, kept in the process) and what the organization lists (its listed
+  rows of `hub.core_repo`, `AUTHORIZED`, one statement keyed by `org_id` per pass). `core_repos.json` and the merge
+  mandate name candidates only (inventory): a name in them is in no scope unless the organization's installation
+  reaches it and the organization lists it. Before GitHub has answered once the scope is empty.
+- **The organization of every call**: `Scope.permits(org_id, repo)` holds only for the installation's organization;
+  every path checks the organization it acts for (the reader's row, the build rule's task, the coordinator's task,
+  the merge request) before it calls, and the scoped client (`client_of`, `GitHubApp(scope=...)`) refuses a
+  repository outside the scope `not_found` before a token is asked, so another organization's repository, one outside
+  the scope and one that exists nowhere look alike.
+- **The provisioning record** (`admit`): a credential is bound to the exact hub, organization, key and API it was
+  provisioned for, `AGENT_HUB_GITHUB_APP_PROVISIONED` = `origin=<hub public origin>;org=<organization ID>;`
+  `key=<SHA-256 of the key's public key>;api=<API origin>;writer=<yes|no>` (one line, fields in any order).
+  The start loads the credential only when `origin` is this hub's `AGENT_HUB_PUBLIC_URL` origin, `org` its
+  `AGENT_HUB_CORE_REPOS_ORG`, `api` its `AGENT_HUB_GITHUB_API_URL` (which has no default once a credential is set) and
+  `key` the key it holds. No environment class decides it: a host the record does not name loads no credential. The
+  record guards against a credential copied or configured by mistake; it is not signed, so it does not stop a person
+  who can set the hub's environment from writing a matching record (ADR-1778 section 3).
+- **The writer** (`writer=yes`): the operator's decision that the organization's own installation is the merge
+  executor's token source (`InstallationTokens`) where no shared provider is configured; without it the executor's
+  writer is wired only on the shared provider.
 """
 
 from __future__ import annotations
@@ -46,26 +48,31 @@ from cryptography.hazmat.primitives import serialization
 if TYPE_CHECKING:
     from agent_hub.pulls.github_app import AppCredentials, GitHubApp
 
-DEFAULT_API_URL = "https://api.github.com"
 NOT_FOUND = "not_found"
 """The code of every refusal of the scope: a repository outside it and one of another organization look alike."""
-_PROVISIONED_RE = re.compile(
-    r"(?P<environment>[a-z]{1,16}):(?P<org>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-    r":(?P<key>[0-9a-f]{64})"
-)
+_ORIGIN_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_KEY_RE = re.compile(r"[0-9a-f]{64}")
+RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
 AUTHORIZED = (
     "SELECT lower(full_name) FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
 )
-"""The authorized repositories of one organization: its listed core repositories (module docstring); keyed by
-`org_id`, one statement per pass."""
+"""What one organization lists: its listed core repositories (module docstring); keyed by `org_id`, one statement per
+pass."""
+INSTALLED_SECONDS = 300.0
+"""How long the repositories GitHub reports for the installation are kept before they are read again."""
+MAX_INSTALLED = 1000
+"""The most repositories read of an installation (10 pages of 100); any beyond are in no scope (fail closed)."""
 
 REASONS = (
     "provisioning_missing",
     "provisioning_invalid",
-    "other_environment",
+    "other_origin",
     "no_organization",
     "other_organization",
+    "api_missing",
+    "other_api",
     "other_key",
 )
 """Why a credential set in the environment was not loaded (`Admission.reason`)."""
@@ -73,19 +80,33 @@ REASONS = (
 
 @dataclass(frozen=True)
 class Provisioning:
-    """A provisioning record (module docstring): the environment, the organization and the key it was made for."""
+    """A provisioning record (module docstring)."""
 
-    environment: str
+    origin: str
     org_id: str
     key_sha256: str
+    api: str
+    writer: bool
 
 
 def parse_provisioning(value: str | None) -> Provisioning | None:
-    """The record of `AGENT_HUB_GITHUB_APP_PROVISIONED`, None when it is absent or out of form."""
-    found = None if value is None else _PROVISIONED_RE.fullmatch(value)
-    if found is None:
+    """The record of `AGENT_HUB_GITHUB_APP_PROVISIONED`, None when it is absent or out of form (every field once)."""
+    if value is None:
         return None
-    return Provisioning(found["environment"], found["org"], found["key"])
+    fields: dict[str, str] = {}
+    for part in value.split(";"):
+        name, sep, found = part.partition("=")
+        if not sep or name in fields:
+            return None
+        fields[name] = found
+    if tuple(sorted(fields)) != tuple(sorted(RECORD_FIELDS)):
+        return None
+    origin, org, key, api, writer = (fields[name] for name in RECORD_FIELDS)
+    if not (_ORIGIN_RE.fullmatch(origin) and _ORIGIN_RE.fullmatch(api) and _UUID_RE.fullmatch(org)):
+        return None
+    if not _KEY_RE.fullmatch(key) or writer not in ("yes", "no"):
+        return None
+    return Provisioning(origin, org, key, api, writer == "yes")
 
 
 def key_sha256(key: Any) -> str:
@@ -97,50 +118,58 @@ def key_sha256(key: Any) -> str:
 
 @dataclass(frozen=True)
 class Admission:
-    """What the start made of the GitHub credential variables: the credentials, or None with the reason (None as well
-    when no variable is set)."""
+    """What the start made of the GitHub credential variables: the credentials with the record's API and writer
+    decision, or None with the reason (None as well when no variable is set)."""
 
     credentials: AppCredentials | None
     reason: str | None = None
+    api_url: str | None = None
+    writer: bool = False
 
 
 def admit(
     environ: Mapping[str, str],
-    environment: str,
+    origin: str,
     org_id: str | None,
+    api_url: str | None,
     *,
     variables: tuple[str, ...],
     provisioned: str,
     load: Callable[[Mapping[str, str]], AppCredentials | None],
 ) -> Admission:
-    """Load the credential only for the environment and organization it was provisioned for (module docstring).
-
-    `variables` are the credential's variable names, `provisioned` the name of the record's variable and `load` the
-    parser of the credential (`agent_hub.pulls.github_app.credentials`, which stops the start for a malformed value of
-    a record that matches)."""
+    """Load the credential only on the hub, for the organization, at the API and with the key its record names (module
+    docstring). `origin` is the hub's public origin, `api_url` the setting `AGENT_HUB_GITHUB_API_URL` (None unset),
+    `variables` the credential's variable names, `provisioned` the record's variable and `load` the parser of the
+    credential (`agent_hub.pulls.github_app.credentials`, which stops the start for a malformed value of a record
+    that matches)."""
     if not any(environ.get(name) for name in variables):
         return Admission(None)
-    record = parse_provisioning(environ.get(provisioned) or None)
-    refused = _record_refusal(environ.get(provisioned) or None, record, environment, org_id)
+    raw = environ.get(provisioned) or None
+    record = parse_provisioning(raw)
+    refused = _record_refusal(raw, record, origin, org_id, api_url)
     if refused is not None or record is None:
         return Admission(None, refused)
-    found = load(environ)  # parsed only now: a record of another environment or organization never reads the key
+    found = load(environ)  # parsed only now: a record of another hub, organization or API never reads the key
     if found is None or key_sha256(found.key) != record.key_sha256:
         return Admission(None, "other_key")
-    return Admission(found)
+    return Admission(found, None, record.api, record.writer)
 
 
-def _record_refusal(raw: str | None, record: Provisioning | None, environment: str, org_id: str | None) -> str | None:
-    """Why the record does not admit a credential on this hub, before the key is read; None when it may."""
-    if raw is None:
-        return "provisioning_missing"
+def _record_refusal(
+    raw: str | None, record: Provisioning | None, origin: str, org_id: str | None, api_url: str | None
+) -> str | None:
+    """Why the record does not admit a credential on this hub, before the key is read; None when it may (the first
+    failing check of `REASONS`, in their order)."""
     if record is None:
-        return "provisioning_invalid"
-    if record.environment != environment:
-        return "other_environment"
-    if org_id is None:
-        return "no_organization"
-    return "other_organization" if record.org_id != org_id else None
+        return "provisioning_missing" if raw is None else "provisioning_invalid"
+    checks = (
+        ("other_origin", record.origin != origin),
+        ("no_organization", org_id is None),
+        ("other_organization", record.org_id != org_id),
+        ("api_missing", api_url is None),
+        ("other_api", record.api != api_url),
+    )
+    return next((reason for reason, failed in checks if failed), None)
 
 
 def start_line(reason: str | None, environment: str) -> str | None:
@@ -156,16 +185,19 @@ class Installation:
 
     org_id: str
     credentials: AppCredentials = field(repr=False)
-    api_url: str = DEFAULT_API_URL
+    api_url: str
+    writer: bool = False
+    """The record's `writer=yes`: the operator decided that this installation is the merge executor's token source."""
 
 
 def installation_of(config: Any) -> Installation | None:
     """The installation the configuration provisioned for its organization, None without one."""
     credentials = getattr(config, "github_app", None)
     org_id = getattr(config, "core_repos_org", None)
-    if credentials is None or org_id is None:
+    api_url = getattr(config, "github_api_url", None)
+    if credentials is None or org_id is None or api_url is None:
         return None
-    return Installation(str(org_id), credentials, str(getattr(config, "github_api_url", DEFAULT_API_URL)))
+    return Installation(str(org_id), credentials, str(api_url), bool(getattr(config, "github_writer", False)))
 
 
 def installation_for(config: Any, org_id: Any) -> Installation | None:
@@ -175,26 +207,53 @@ def installation_for(config: Any, org_id: Any) -> Installation | None:
 
 
 class Scope:
-    """The authorized repositories of one organization's installation, as the last pass read them (module
-    docstring). Empty until the first `refresh`: nothing is permitted before the organization's rows were read."""
+    """The authorized repositories of one organization's installation (module docstring): what it lists (`refresh`)
+    and what its installation reaches (`refresh_installed`), both as last read. Empty until both were read."""
 
-    def __init__(self, org_id: str) -> None:
+    def __init__(
+        self,
+        org_id: str,
+        installed: Callable[[], frozenset[str] | None] | None = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.org_id = org_id
-        self._repos: frozenset[str] = frozenset()
+        self._source = installed
+        self._clock = clock
+        self._listed: frozenset[str] = frozenset()
+        self._installed: frozenset[str] = frozenset()
+        self._installed_at: float | None = None
 
     def refresh(self, connection: Any) -> frozenset[str]:
-        """Read the organization's authorized repositories (`AUTHORIZED`, one keyed statement)."""
+        """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
         rows = connection.execute(AUTHORIZED, (self.org_id,)).fetchall()
-        self._repos = frozenset(str(row[0]) for row in rows)
-        return self._repos
+        self._listed = frozenset(str(row[0]) for row in rows)
+        return self.repos
+
+    def refresh_installed(self) -> frozenset[str]:
+        """Ask GitHub again which repositories the installation reaches, at most every `INSTALLED_SECONDS` (never
+        inside a request or a transaction); a failed read keeps the last answer. The scope after it."""
+        now = self._clock()
+        if self._source is not None and (self._installed_at is None or now - self._installed_at >= INSTALLED_SECONDS):
+            self._installed_at = now
+            found = self._source()
+            if found is not None:
+                self._installed = found
+        return self.repos
+
+    def set_installed(self, repos: frozenset[str]) -> None:
+        """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
+        self._installed = frozenset(repo.lower() for repo in repos)
+        self._installed_at = self._clock()
 
     @property
     def repos(self) -> frozenset[str]:
-        return self._repos
+        return self._listed & self._installed
 
     def covers(self, repo: str) -> bool:
         """Whether `repo` (`owner/name`, any case) is in the scope."""
-        return repo.lower() in self._repos
+        name = repo.lower()
+        return name in self._listed and name in self._installed
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
         """Whether organization `org_id` may have `repo` read or written through this installation."""
@@ -214,6 +273,77 @@ def repo_of_variables(variables: Mapping[str, Any] | None) -> str | None:
     return f"{owner}/{name}" if isinstance(owner, str) and isinstance(name, str) and owner and name else None
 
 
+class _AppHttp:
+    """A synchronous HTTP client of one installation's App at its API (`InstalledRepositories`,
+    `InstallationTokens`)."""
+
+    def __init__(
+        self, installation: Installation, *, transport: Any = None, clock: Callable[[], float] = time.time
+    ) -> None:
+        import httpx  # noqa: PLC0415 - the client library of the hub's GitHub calls
+
+        self._installation = installation
+        self._clock = clock
+        self._client = httpx.Client(
+            base_url=installation.api_url,
+            timeout=10.0,
+            transport=transport,
+            follow_redirects=False,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+        )
+
+    def _jwt(self) -> str:
+        from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
+
+        return app_jwt(self._installation.credentials, self._clock())
+
+    def _mint(self, body: Mapping[str, Any]) -> str | None:
+        """An installation token for `body` (`repositories`, `permissions`), None when GitHub gives none."""
+        path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
+        answer = self._client.post(path, json=dict(body), headers={"Authorization": f"Bearer {self._jwt()}"})
+        found = answer.json() if answer.status_code == 201 else {}
+        token = found.get("token") if isinstance(found, dict) else None
+        return token if isinstance(token, str) and token else None
+
+    def close(self) -> None:
+        """Close the connections."""
+        self._client.close()
+
+
+class InstalledRepositories(_AppHttp):
+    """What the installation reaches as GitHub reports it (`GET /installation/repositories`), with a token that may
+    read metadata only; at most `MAX_INSTALLED` repositories. None when GitHub does not answer."""
+
+    def __call__(self) -> frozenset[str] | None:
+        import httpx  # noqa: PLC0415
+
+        try:
+            token = self._mint({"permissions": {"metadata": "read"}})
+            if token is None:
+                return None
+            found: set[str] = set()
+            for page in range(1, MAX_INSTALLED // 100 + 1):
+                answer = self._client.get(
+                    "/installation/repositories",
+                    params={"per_page": 100, "page": page},
+                    headers={"Authorization": f"token {token}"},
+                )
+                data = answer.json() if answer.status_code == 200 else None
+                repos = data.get("repositories") if isinstance(data, dict) else None
+                if not isinstance(repos, list):
+                    return None
+                found.update(
+                    str(repo["full_name"]).lower()
+                    for repo in repos
+                    if isinstance(repo, dict) and isinstance(repo.get("full_name"), str)
+                )
+                if len(repos) < 100:
+                    break
+            return frozenset(found)
+        except (httpx.HTTPError, ValueError):
+            return None
+
+
 class _Process:
     """The installation and its scope of this hub process, made once from the configuration."""
 
@@ -230,7 +360,9 @@ def _made(config: Any) -> None:
             return
         installation = installation_of(config)
         _Process.installation = installation
-        _Process.scope = None if installation is None else Scope(installation.org_id)
+        _Process.scope = (
+            None if installation is None else Scope(installation.org_id, InstalledRepositories(installation))
+        )
         _Process.config = config
 
 
@@ -242,8 +374,8 @@ def scope_of(context: Any) -> Scope | None:
 
 def client_of(context: Any) -> GitHubApp | None:
     """A scoped App client of this hub's installation (module docstring), None without one: every job of the hub that
-    reads GitHub takes its client here and nowhere else. Each job keeps its own (one per event loop, as before), and
-    all share the installation's one scope."""
+    reads GitHub takes its client here and nowhere else. Each job keeps its own (one per event loop), and all share
+    the installation's one scope; each job checks the organization it acts for with `Scope.permits` before it calls."""
     _made(context.config)
     installation, scope = _Process.installation, _Process.scope
     if installation is None or scope is None:
@@ -254,7 +386,7 @@ def client_of(context: Any) -> GitHubApp | None:
 
 
 def refresh(context: Any, connection: Any) -> Scope | None:
-    """Read the scope again at the start of a pass (one keyed statement); None without an installation."""
+    """Read what the organization lists again at the start of a pass (one keyed statement); None without one."""
     found = scope_of(context)
     if found is not None:
         found.refresh(connection)
@@ -263,18 +395,14 @@ def refresh(context: Any, connection: Any) -> Scope | None:
 
 TOKEN_RENEW_SECONDS = 1800
 """A token of the installation is used for at most half of GitHub's hour."""
-WRITES = {"contents": "write", "pull_requests": "write"}
-"""The installation permissions without which the executor's writer is not wired (`InstallationTokens.writes`)."""
 
 
-class InstallationTokens:
-    """The merge executor's token source (`merging.policy.TokenSource`) from the organization's own installation
-    (ADR-1778): a token narrowed to exactly one repository of the scope and exactly the asked permissions, exchanged
-    with the App's JWT at the installation's endpoint, never installation-wide. A repository outside the scope is
-    refused `repository_refused` before anything is sent; a refusal of GitHub (or the double) is `scope_refused`, no
-    answer `unreachable`. `writes` asks the installation once whether it holds `WRITES`: a read-only installation
-    (the PRD reader App) wires no writer, so nothing changes there; a DEV or STG organization's installation on the
-    GitHub double (`agent_doubles.github.hubseed`) does. Used in the executor's job only, never in a request."""
+class InstallationTokens(_AppHttp):
+    """The merge executor's token source (`merging.policy.TokenSource`) from the organization's own installation,
+    wired only where the record says `writer=yes` and no shared provider is configured (`merging.jobs.wire`): a token
+    narrowed to exactly one repository of the scope and exactly the asked permissions, never installation-wide. A
+    repository outside the scope is refused `repository_refused` before anything is sent; a refusal of GitHub (or the
+    double) is `scope_refused`, no answer `unreachable`. Used in the executor's job only, never in a request."""
 
     def __init__(
         self,
@@ -284,41 +412,13 @@ class InstallationTokens:
         transport: Any = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        import httpx  # noqa: PLC0415 - the client library of the hub's GitHub calls
-
-        self._installation = installation
+        super().__init__(installation, transport=transport, clock=clock)
         self._scope = scope
-        self._clock = clock
         self._lock = threading.Lock()
         self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, float]] = {}
-        self._client = httpx.Client(
-            base_url=installation.api_url,
-            timeout=10.0,
-            transport=transport,
-            follow_redirects=False,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-tokens"},
-        )
 
     def __repr__(self) -> str:
         return f"InstallationTokens(org={self._installation.org_id})"
-
-    def _jwt(self) -> str:
-        from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
-
-        return app_jwt(self._installation.credentials, self._clock())
-
-    def writes(self) -> bool:
-        """Whether the installation holds `WRITES`; False when it does not or does not answer."""
-        import httpx  # noqa: PLC0415
-
-        path = f"/app/installations/{self._installation.credentials.installation_id}"
-        try:
-            answer = self._client.get(path, headers={"Authorization": f"Bearer {self._jwt()}"})
-        except httpx.HTTPError:
-            return False
-        found = answer.json() if answer.status_code == 200 else {}
-        permissions = found.get("permissions") if isinstance(found, dict) else None
-        return isinstance(permissions, dict) and all(permissions.get(key) == level for key, level in WRITES.items())
 
     def token(self, repo: str, permissions: Mapping[str, str]) -> str:
         import httpx  # noqa: PLC0415
@@ -333,15 +433,11 @@ class InstallationTokens:
             kept = self._tokens.get(key)
             if kept is not None and kept[1] > now:
                 return kept[0]
-        path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
-        body = {"repositories": [repo.split("/", 1)[1]], "permissions": dict(permissions)}
         try:
-            answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
-        except httpx.HTTPError:
+            token = self._mint({"repositories": [repo.split("/", 1)[1]], "permissions": dict(permissions)})
+        except (httpx.HTTPError, ValueError):
             raise TokenUnavailable("unreachable") from None
-        found = answer.json() if answer.status_code == 201 else {}
-        token = found.get("token") if isinstance(found, dict) else None
-        if not isinstance(token, str) or not token:
+        if token is None:
             raise TokenUnavailable("scope_refused")
         with self._lock:
             self._tokens[key] = (token, now + TOKEN_RENEW_SECONDS)
@@ -353,14 +449,22 @@ class InstallationTokens:
             if self._tokens.get(key, ("", 0.0))[0] == token:
                 del self._tokens[key]
 
-    def close(self) -> None:
-        """Close the connections (a source that is not wired, and a hub's stop)."""
-        self._client.close()
-
 
 def reset() -> None:
     """Forget the process's installation (tests, and a hub's stop)."""
     with _Process.lock:
+        closing = getattr(_Process.scope._source, "close", None) if _Process.scope is not None else None
+        if callable(closing):
+            closing()
         _Process.config = None
         _Process.installation = None
         _Process.scope = None
+
+
+def refresh_installed(context: Any) -> Scope | None:
+    """Ask the installation's repositories again when due (`Scope.refresh_installed`), outside every request and
+    transaction; None without an installation."""
+    found = scope_of(context)
+    if found is not None:
+        found.refresh_installed()
+    return found

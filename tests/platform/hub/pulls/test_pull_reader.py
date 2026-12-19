@@ -1009,7 +1009,9 @@ def test_the_job_makes_one_reader_from_the_configuration(
         # ADR-1778: credentials without the organization they were provisioned for are no installation
         assert reader.reader_of(SimpleNamespace(config=SimpleNamespace(github_app=credentials))).app is None
         reader._state["reader"] = None
-        configured = SimpleNamespace(github_app=credentials, core_repos_org=ORG_A)
+        configured = SimpleNamespace(
+            github_app=credentials, core_repos_org=ORG_A, github_api_url="https://github.invalid"
+        )
         made = reader.reader_of(SimpleNamespace(config=configured))
         assert made.app is not None
         assert repr(made.app) == "GitHubApp(app_id=42, installation_id=77)"
