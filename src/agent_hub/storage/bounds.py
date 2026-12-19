@@ -188,6 +188,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision (E-66); read by its key, one work VM and session at a time, and by the rollup pass through the"
             " index ci_vm_recorded: the rows recorded since its last pass",
         ),
+        "test_vm": (
+            "entity",
+            "one row per test VM and session whose samples named the purpose test_run or ci (20261219183000_test_vm),"
+            " kept by decision (E-66); written once by the metrics handler, read by its key, by the rollup pass through"
+            " the index test_vm_recorded and per purpose and window through test_vm_seen",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"

@@ -111,6 +111,21 @@ async def live(db: Any, *states: str) -> list[WorkVm]:
     return [WorkVm(**row) for row in rows]
 
 
+ENDED_LIMIT = 500
+"""Rows `ended_since` returns at most per call (a sampling round)."""
+
+
+async def ended_since(db: Any, since: datetime, scopes: Sequence[str]) -> list[WorkVm]:
+    """The work VMs of `scopes` deleted after `since`, oldest first, at most `ENDED_LIMIT` (ADR-1836 section 4: the one
+    sample of a test VM that ended between two sampling rounds)."""
+    query = (
+        f"SELECT {COLUMNS} FROM runner.workvm WHERE state = 'deleted' AND scope = ANY(%s) AND deleted_at > %s"
+        " ORDER BY deleted_at, id LIMIT %s"
+    )
+    rows = await _rows(db, query, (list(scopes), since, ENDED_LIMIT))
+    return [WorkVm(**row) for row in rows]
+
+
 def _values(vm: WorkVm) -> tuple[Any, ...]:
     return (
         vm.id,

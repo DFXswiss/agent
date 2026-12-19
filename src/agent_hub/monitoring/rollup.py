@@ -601,13 +601,19 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
 HOUR_SECONDS = 3600
 """The hour of `runner_usage_hour` (UTC, a multiple of 3600 s since the epoch): the bar of the hourly charts."""
 _HOUR = f"to_timestamp(floor(extract(epoch FROM {{ts}}) / {HOUR_SECONDS}) * {HOUR_SECONDS})"
-HOUR_KINDS = ("session", "workvm", "ci")
-"""The kinds of `runner_usage_hour`: a session (a "Claude session"), a work VM (an "Ubuntu VM") and a CI VM - a work VM
-that `hub.ci_vm` names with the session it counts for (migration `20261215132200_runner_usage_hour`)."""
+HOUR_KINDS = ("session", "workvm", "ci", "test_run")
+"""The kinds of `runner_usage_hour`: a session (a "Claude session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
+work VM that `hub.ci_vm` names, or `hub.test_vm` with the purpose `ci`, with the session it counts for (migration
+`20261215132200_runner_usage_hour`) - and the test VM of one `test.run` - a work VM `hub.test_vm` names with the
+purpose `test_run` (ADR-1836, migration `20261219183000_test_vm`). Each VM counts in exactly one kind."""
 _HOUR_KIND = (
     "CASE WHEN r.entity_kind = 'session' THEN 'session'"
     # by its ID and its session: a later work VM that draws the random ID of a former CI VM stays a work VM
     " WHEN EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = r.entity_id AND c.session_id = u.session_id) THEN 'ci'"
+    " WHEN EXISTS (SELECT 1 FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id"
+    " AND t.purpose = 'ci') THEN 'ci'"
+    " WHEN EXISTS (SELECT 1 FROM hub.test_vm t WHERE t.vm_id = r.entity_id AND t.session_id = u.session_id"
+    " AND t.purpose = 'test_run') THEN 'test_run'"
     " ELSE 'workvm' END"
 )
 _HOUR_SUMS = (
@@ -640,10 +646,15 @@ TOUCHED_HOURS = (
     + _HOUR.format(ts="r.ts")
     + " FROM hub.ci_vm c JOIN hub.metric_rollup r ON r.entity_kind = 'workvm' AND r.entity_id = c.vm_id"
     f" WHERE c.recorded_at > {_SINCE_CURSOR}"
+    " UNION SELECT DISTINCT "
+    + _HOUR.format(ts="r.ts")
+    + " FROM hub.test_vm t JOIN hub.metric_rollup r ON r.entity_kind = 'workvm' AND r.entity_id = t.vm_id"
+    f" WHERE t.recorded_at > {_SINCE_CURSOR}"
 )
 """The hours the pass recomputes: those of the samples received since the cursor (the rule of `ROLLUP`), and every hour
 of the 5-minute rollups of a CI VM recorded since then (`hub.ci_vm.recorded_at`), so a CI VM whose first `runtime` item
-arrives after its samples moves to CI however late it arrives."""
+arrives after its samples moves to CI however late it arrives; the same for a test VM whose purpose was recorded since
+then (`hub.test_vm.recorded_at`, ADR-1836)."""
 RANGE_HOURS = (
     "SELECT generate_series(%(since)s::timestamptz, %(before)s::timestamptz - interval '1 hour',"
     " interval '1 hour') AS hour"

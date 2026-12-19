@@ -81,7 +81,8 @@ from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import EXIT_REFUSED
 
 BROWSER_CPUS = 4
-"""The cores of a platform browser VM (8 GiB RAM, `agent_runner.vm_size`), named at its request."""
+"""The cores of a platform browser VM (8 GiB RAM, `agent_runner.vm_size`), named at its request; at most the hub's cap
+of an ordinary work VM while it names one (`WorkVms.cores_for`, ADR-1836)."""
 IMPLICIT_NOTICE = "A browser was opened for this call (browser.open)."
 RESTART_NOTICE = "The browser VM failed and was started again; open pages, cookies and sign-ins are gone."
 RESTARTED_ERROR = "The browser was started again before this action, so it did not run: open a URL first."
@@ -576,7 +577,7 @@ class Browsers:
         call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
         wait = operation_id is not None
-        await self.workvms.check_new(session, cpus=BROWSER_CPUS, wait=wait)
+        await self.workvms.check_new(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
         opened = self.now()
         draft = BrowserRow(
             browser_id=new_browser_id(),
@@ -616,8 +617,10 @@ class Browsers:
     async def _start_vm(
         self, session: LocalSession, *, implicit: bool, workvm_id: str | None, wait: bool = True
     ) -> WorkVm:
+        # at most the hub's cap of an ordinary work VM (ADR-1836): no multi-core browser while it holds
+        cpus = self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS)
         vm = await self.workvms.obtain(
-            session, scope=BROWSER_SCOPE, cpus=BROWSER_CPUS, implicit=implicit, workvm_id=workvm_id, wait=wait
+            session, scope=BROWSER_SCOPE, cpus=cpus, implicit=implicit, workvm_id=workvm_id, wait=wait
         )
         try:
             ready = await self._probe(vm, START_PROBE_TIMEOUT)
@@ -651,10 +654,14 @@ class Browsers:
 
     async def _ensure(self, session: LocalSession, row: BrowserRow, *, wait: bool) -> tuple[WorkVm, bool]:
         """The running VM of an open browser session, or a fresh one (`True`: restarted); `wait` False inside a tool
-        call: no wait for the volume of the slot homes."""
+        call: no wait for the volume of the slot homes. A browser VM larger than the hub's cap of an ordinary work VM
+        (one opened before the cap, ADR-1836) takes no further action: it is replaced like a lost one by a VM within
+        the cap (a browser VM holds no files of the session; its pages and sign-ins go, as the restart notice says)."""
         vm = await self._running(row)
-        if vm is not None:
+        if vm is not None and self.workvms.drained(vm) is None:
             return vm, False
+        if vm is not None:
+            self.log(f"resized browser_id={row.browser_id} workvm_id={vm.id} cpus={vm.cpus}")
         old = None if row.workvm_id is None else await vm_records.get(self.db, row.workvm_id)
         reason = "vm_lost"
         if old is not None:

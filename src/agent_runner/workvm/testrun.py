@@ -401,9 +401,11 @@ class TestRuns:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        choice = self.workvms.size_for(need, requested)
+        # the one-run test VM keeps the sizes of the class table, also while the hub caps ordinary work VMs (ADR-1836):
+        # its scope `run` is set here, by this executor, never by a caller
+        choice = self.workvms.size_for(need, requested, ordinary=False)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
-            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus()))
+            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus(), ordinary=False))
         return choice
 
     async def _run(

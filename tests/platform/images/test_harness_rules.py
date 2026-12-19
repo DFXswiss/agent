@@ -209,6 +209,11 @@ MANDATORY = [
     "The run tests your workspace as it is, uncommitted edits included.",
     "One core is enough for editing and building in the work VM: name more cores only when the work needs them.",
     "A test suite's declaration sizes its test run, never the work VM.",
+    # ADR-1836: while the one-core rule is on, ordinary work VMs offer only 1 core; test.run keeps its sizes
+    "While the platform's one-core rule for work VMs is on, the context of your session says so",
+    "has exactly 1 core, and only that size is offered.",
+    "`test.run` keeps its sizes for tests that need more cores.",
+    "A larger work VM from before the rule starts no new job",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
     "Neither is recorded nor watched by the user",
