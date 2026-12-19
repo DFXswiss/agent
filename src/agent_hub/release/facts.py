@@ -41,18 +41,20 @@ PULLS_PER_PASS = 20
 _OPEN = (
     "SELECT r.org_id, p.number FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
     " AND p.base = %(branch)s AND p.head = %(head)s"
-    " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.org_id = ANY(%(orgs)s::uuid[])"
+    " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated AND r.org_id = ANY(%(orgs)s::uuid[])"
     " ORDER BY r.org_id, p.number LIMIT %(limit)s"
 )
 """The open release pull requests of the organizations a token can be given for (`core_repo_listed_name`, then the
-unique `(repo_id, number)` of `hub.core_pull`)."""
+unique `(repo_id, number)` of `hub.core_pull`); only of a coordinated repository (ADR-1516 section 2: one the hub reads
+only for the overview is what an unlisted one is)."""
 CHECK = (
     "SELECT p.state, p.base, p.head, p.head_sha, f.head_sha, f.main_sha, f.merge_sha, f.parent_base, f.parent_head,"
     " f.tree, f.read_at FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""One indexed read of the reader's row and the kept facts of one pull request (`check`)."""
+"""One indexed read of the reader's row and the kept facts of one pull request (`check`); a repository that is not
+coordinated has no release pull request for the gate (`not_open`, ADR-1516 section 2)."""
 _KEEP = (
     "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head, tree,"
     " read_at, read_error, error_at) VALUES (%(org)s, %(number)s, %(head)s, %(main)s, %(merge)s, %(first)s,"

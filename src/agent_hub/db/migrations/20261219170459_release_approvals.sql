@@ -48,6 +48,8 @@ CREATE TABLE hub.release_request (
 );
 CREATE INDEX release_request_number ON hub.release_request (wg_id, number, created_at DESC, id DESC);
 CREATE UNIQUE INDEX release_request_merge ON hub.release_request (merge_request_id) WHERE merge_request_id IS NOT NULL;
+-- the open requests the job `release.facts` checks against the observed facts every pass (`release.stale.sweep`)
+CREATE INDEX release_request_open ON hub.release_request (id) WHERE state = 'open';
 
 CREATE TABLE hub.release_approval (
   id             uuid        PRIMARY KEY,

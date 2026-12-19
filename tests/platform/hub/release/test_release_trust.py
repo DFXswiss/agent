@@ -333,3 +333,36 @@ def test_a_first_approval_that_stopped_counting_orders_nothing_and_another_key_s
     assert (status, ordered["state"], ordered["count"]) == (200, "ordered", 2)
     assert _merge_count(checkpoints) == 1
     assert ordered["reason"] == ("key_not_allowlisted" if change == "withdrawn" else "key_retired")  # still shown
+
+
+def test_the_fixture_lets_a_test_hub_read_its_own_temporary_configuration(tmp_path: Path) -> None:
+    """`AGENT_HUB_RELEASE_TRUST_FIXTURE=1` (the browser regression's hub): the files of a temporary directory the test
+    wrote, owned by the hub process's own user, hold; without it the same files are foreign (`unsafe`) and nothing
+    counts; without `AGENT_HUB_RELEASE_TRUST_DIR` no default path is read (`not_configured`)."""
+    rp_id = load_config(hub_environ()).public.rp_id  # the allowlist counts keys of the hub's own RP ID
+    key = Authenticator(rp_id, ORIGIN)
+    directory, target, _raw = _config(tmp_path, [key])
+    plain = load_config(hub_environ(AGENT_HUB_RELEASE_TRUST_DIR=str(directory)))
+    assert plain.release_trust_owner == trust.OWNER_UID
+    fixture = load_config(hub_environ(AGENT_HUB_RELEASE_TRUST_DIR=str(directory), AGENT_HUB_RELEASE_TRUST_FIXTURE="1"))
+    assert fixture.release_trust_owner == os.geteuid()
+    if os.geteuid() != trust.OWNER_UID:  # as root the root-owned check holds anyway
+        assert jobs.reload_trust(SimpleNamespace(config=plain, clock=lambda: None)) == 0
+        assert trust.problem() == "unsafe"
+    assert jobs.reload_trust(SimpleNamespace(config=fixture, clock=lambda: None)) == 1
+    found = trust.current()
+    assert found is not None
+    assert (found.target, found.fingerprints) == (target, frozenset({fingerprint_of(key)}))
+    unset = load_config(hub_environ(AGENT_HUB_RELEASE_TRUST_FIXTURE="1"))
+    assert jobs.reload_trust(SimpleNamespace(config=unset, clock=lambda: None)) == 0
+    assert (trust.current(), trust.problem()) == (None, "not_configured")
+    assert config.RELEASE_TRUST_FIXTURE in config.KNOWN_VARIABLES
+
+
+def test_the_production_hub_refuses_the_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "_production", lambda _origin: True)
+    with pytest.raises(ConfigError, match="AGENT_HUB_RELEASE_TRUST_FIXTURE is refused on the production hub"):
+        config._release_trust_owner({"AGENT_HUB_RELEASE_TRUST_FIXTURE": "1"}, production=config._production("x"))
+    with pytest.raises(ConfigError, match="AGENT_HUB_RELEASE_TRUST_FIXTURE must be 1 or unset"):
+        load_config(hub_environ(AGENT_HUB_RELEASE_TRUST_FIXTURE="yes"))
+    assert config._release_trust_owner({}, production=True) == trust.OWNER_UID

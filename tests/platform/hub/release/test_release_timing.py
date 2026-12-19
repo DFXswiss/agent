@@ -8,7 +8,9 @@ two approvals, `FACTS` kept facts of other organizations, beside the scene's rel
 Calls (each `CALLS` times after `WARM`, measured by the auto-fix timing test's timer around the whole ASGI stack):
 `GET` of the pull request with `SHOWN` requests; `POST` of a first approval (the request reset outside the timer
 before each call), of an idempotent repetition, and of the second approval that orders the merge (request and merge
-request reset outside the timer). The executor's check is timed `CALLS` times on a fresh connection."""
+request reset outside the timer). The executor's check is timed `CALLS` times on a fresh connection, and so is the
+background void of a collecting request whose head moved (`stale.sweep_once`, the job `release.facts`, ADR-1821
+section 6), each time in a transaction rolled back."""
 
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ import pytest
 
 from agent_hub.http import limits
 from agent_hub.merging import requests
-from agent_hub.release import gate, text
+from agent_hub.release import gate, stale, text
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -150,6 +152,21 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
             assert gate.check_merge(connection, row, hub.clock()) is None
             checks.append(time.perf_counter() - started)
     measured["executor check"] = checks
+    # the background void of ADR-1821 section 6 (`stale.sweep_once`, the job `release.facts`): the scene's collecting
+    # request (1/2) whose head moved, among the volume's void requests, voided in a transaction rolled back each time
+    reset_open()
+    owner.execute(
+        "UPDATE hub.release_fact SET head_sha = %s WHERE org_id = %s AND number = %s",
+        ("1" * 40, checkpoints.outbox.desk.org, NUMBER),
+    )
+    sweeps = []
+    with hub.pool.connection() as connection:
+        for _ in range(CALLS):
+            with connection.transaction(force_rollback=True):
+                started = time.perf_counter()
+                assert len(stale.sweep_once(connection, hub.clock())) == 1
+                sweeps.append(time.perf_counter() - started)
+    measured["background void"] = sweeps
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: [round(v * 1000, 1) for v in found if v >= BOUND_SECONDS] for name, found in measured.items()}

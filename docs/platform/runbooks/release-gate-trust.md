@@ -9,6 +9,8 @@ This runbook names the files and how an operator sets and changes them; it chang
 - `AGENT_HUB_RELEASE_TRUST_DIR`: the absolute path of the directory in the environment of the hub process, for example `/etc/agent-hub/release-trust`.
 - Without the setting no release ever counts (`trust_unavailable`, `release_untrusted`).
 - The hub does not check the directory at start; the job `release.trust` reads it every 30 seconds into memory, and a request never reads it.
+- The hub has no default path: it never reads a directory the setting does not name.
+- `AGENT_HUB_RELEASE_TRUST_FIXTURE=1` is for a test hub only (the browser regression of the release gate): the directory and files its test wrote into a temporary directory are then owned by the hub process's own user instead of `root`; every other check stays, and the production hub refuses to start with it.
 
 ## The files
 

@@ -1692,6 +1692,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `GET /v1/workgroups/{wg}/release-approvals`: 4.6 / 4.6 / 2.8.
 - `POST /v1/workgroups/{wg}/release-approvals`: an idempotent repetition 11.2 / 11.2 / 2.9; the second approval that checks the trust, the target and the allowlist, verifies both signatures and creates the merge request 11.7 / 11.7 / 7.6.
 - The executor's release check (`agent_hub.release.gate.check_merge`, a job, held to the same bound), 100 executions: 1.1 / 1.1 / 0.6.
+- The background void of a collecting request whose observed facts moved (`agent_hub.release.stale.sweep_once`, the job `release.facts`, ADR-1821 section 6), one statement over the partial index `release_request_open` and the audit row, 100 executions each in a transaction rolled back, measured 2026-12-19 on a work VM with 1 core at the same volume: 1.4 / 1.4 / 0.7.
 - Every statement lies within its request's figure, so none is over 100 ms; the test suite's statement guard reported none over the bound.
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.

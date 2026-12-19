@@ -32,10 +32,11 @@ A retry after a lost reply - the caller's stored approval of the same request wi
 same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
 ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture.
 
-A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in its own commit before the
-refusal, keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce. A stored
-approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at every
-count); the approval that makes two distinct counting fingerprints creates, in the same transaction, the one merge
+A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in the background as soon as the
+hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
+the refusal; it keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce.
+A stored approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at
+every count); the approval that makes two distinct counting fingerprints creates, in the same transaction, the one merge
 request of ADR-1660 for exactly the text's pull request, base `main` and head (`merging.requests`, origin `release`,
 the approving person and grant, linked as `merge_request_id`), and the request is `ordered`; with fewer it stays
 `open` and another allowlisted key may approve. Every write is one `pr.release_approval` audit
@@ -143,6 +144,15 @@ def _counts(fingerprint: str, active: bool) -> bool:
     return bool(active) and gate.allowlisted(fingerprint)
 
 
+def counting(connection: Connection, ids: list[UUID]) -> dict[UUID, int]:
+    """The number of stored approvals of each request that count now (`_counts`), one indexed statement."""
+    found: dict[UUID, int] = dict.fromkeys(ids, 0)
+    if ids:
+        for release, fingerprint, _person, _at, _signature, active in connection.execute(_APPROVALS, (ids,)).fetchall():
+            found[release] += int(_counts(fingerprint, active))
+    return found
+
+
 def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
     """The answer form of requests (`api/objects.json#/$defs/release_approval_request`), with their approvals and merge
     requests (two more indexed statements for any number of requests)."""
@@ -209,8 +219,7 @@ def _void(connection: Connection, row: tuple[Any, ...], reason: str, *, user: UU
         (reason, now, row[0]),
     ).fetchone()
     if done is not None:
-        count = sum(_counts(item[1], item[5]) for item in connection.execute(_APPROVALS, ([row[0]],)).fetchall())
-        _audit(connection, done, "void", user=user, now=now, count=count)
+        _audit(connection, done, "void", user=user, now=now, count=counting(connection, [row[0]])[row[0]])
 
 
 def _proposal(connection: Connection, wg: UUID, body: Approval, release: Release) -> None:
