@@ -13,7 +13,7 @@ where the hub times it (`agent_hub.http.timing.TimedConnection._timed_wait`)."""
 
 from __future__ import annotations
 
-import threading
+from threading import local as thread_state
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -51,7 +51,7 @@ class Waits:
     """The pipeline waits of `completion.report` in the thread that runs it (the hub's worker thread)."""
 
     def __init__(self) -> None:
-        self.inside = threading.local()
+        self.inside = thread_state()
         self.count = 0
 
     def report(self, original: Callable[..., Any]) -> Callable[..., Any]:
