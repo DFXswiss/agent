@@ -150,12 +150,13 @@ describe('parseFleet', () => {
       ],
     });
     // the operator's ID is left out: the page names no person
+    // `tests`: an older hub sends none (null, not known), never a zero the hub did not count
     expect(fleet.devices.map((item) => [item.active, item.pause])).toEqual([
       [
-        { sessions: 3, vms: 2 },
+        { sessions: 3, vms: 2, tests: null },
         { at: pause.at, reason: 'firmware update' },
       ],
-      [{ sessions: 0, vms: 0 }, null],
+      [{ sessions: 0, vms: 0, tests: null }, null],
     ]);
     // an older hub: no active work, no pause and none of the new figures - never a zero the hub did not count
     const older = parseFleet({ ...body(), summary: OLDER_SUMMARY });
@@ -163,7 +164,14 @@ describe('parseFleet', () => {
       [null, null],
       [null, null],
     ]);
-    expect(older.summary).toEqual({ ...OLDER_SUMMARY, paused: null, active_vms: null, active_sessions: null });
+    expect(older.summary).toEqual({
+      ...OLDER_SUMMARY,
+      paused: null,
+      active_vms: null,
+      active_sessions: null,
+      test_vms: null,
+      active_test_vms: null,
+    });
     // malformed values read as not known, the device stays
     for (const active of [null, {}, { sessions: -1, vms: 0 }, { sessions: 1, vms: 1.5 }, 'x']) {
       expect(parseFleet({ ...body(), devices: [deviceJson({ active })] }).devices[0]!.active).toBeNull();
@@ -208,10 +216,12 @@ describe('parseFleet', () => {
       memory_alarms: 1,
       active_vms: 1,
       active_sessions: 2,
+      test_vms: { ci: 0, test_run: 0 },
+      active_test_vms: { ci: 0, test_run: 0 },
     });
     // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
     // are inventory only
-    expect(fleet.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
+    expect(fleet.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: 0 });
     expect(fleet.devices[0]!.pause).toBeNull();
     expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
     const device = fleet.devices[0]!;
@@ -231,6 +241,7 @@ describe('parseFleet', () => {
       ['pool', 1, 1],
       ['work', 1, 1],
       ['ci', 0, 0],
+      ['test_run', 0, 0],
       ['stopped', 1, 1],
       ['broken', 1, 1],
     ]);
@@ -283,10 +294,11 @@ describe('groups', () => {
       ['pool', 1, ['vm-00000002']],
       ['work', 1, ['wvm-00000003']],
       ['ci', 1, ['vm-00000007']],
+      ['test_run', 0, []],
       ['stopped', 2, ['wvm-00000004', 'vm-00000006']],
       ['broken', 1, ['vm-00000005']],
     ]);
-    expect(groupsOf(fleet, fleet.devices[1]!).map((entry) => entry.count)).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(groupsOf(fleet, fleet.devices[1]!).map((entry) => entry.count)).toEqual([1, 0, 0, 0, 0, 0, 0]);
     expect(fleet.devices[0]!.device_id).toBe(DEVICE);
   });
 });

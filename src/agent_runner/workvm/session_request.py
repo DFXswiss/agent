@@ -15,7 +15,6 @@ from typing import Any
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import work_cap
-from agent_runner.workvm.service import existing
 
 
 def harness_line(cap: int) -> str:
@@ -29,6 +28,8 @@ def harness_line(cap: int) -> str:
 
 
 async def amend(context: Any, _session: LocalSession, request: dict[str, Any]) -> None:
+    from agent_runner.workvm.service import existing  # noqa: PLC0415 - the service imports the session area
+
     workvms = existing(context)
     if workvms is None:
         return

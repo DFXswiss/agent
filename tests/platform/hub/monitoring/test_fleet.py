@@ -267,7 +267,15 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert (groups[ids["agent"]], groups[ids["stopped"]], groups[ids["broken"]]) == ("agent", "stopped", "broken")
     assert (groups[ids["pool"]], groups[WVM], groups[STOPPED_WVM]) == ("pool", "work", "stopped")
     assert [item["group"] for item in fixture["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
-    assert own["group_counts"] == {"agent": 1, "pool": 0, "work": 1, "ci": 0, "stopped": 2, "broken": 1}
+    assert own["group_counts"] == {
+        "agent": 1,
+        "pool": 0,
+        "work": 1,
+        "ci": 0,
+        "test_run": 0,
+        "stopped": 2,
+        "broken": 1,
+    }
     # no central work start waits in this scene (WORK-DISK.md; the counts: `test_work_start_disk`)
     assert own["work_starts"] is None
     assert set(fixture["devices"][0]["work_starts"]) == {"waiting", "oldest_since", "oldest_seconds", "reasons"}
@@ -276,6 +284,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "pool": 1,
         "work": 1,
         "ci": 0,
+        "test_run": 0,
         "stopped": 0,
         "broken": 0,
     }
@@ -289,6 +298,9 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         # the active work of the uncut lists: what the devices' `active` add up to
         "active_vms": sum(item["active"]["vms"] for item in found["devices"]),
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
+        # ADR-1836: no test VM in this scene
+        "test_vms": {"ci": 0, "test_run": 0},
+        "active_test_vms": {"ci": 0, "test_run": 0},
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -362,8 +374,9 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     found = read(reader, extensions={"contract": True})
     devices = {item["device_id"]: item for item in found["devices"]}
     own, shared = devices[watch.own.id], devices[watch.shared.id]
-    assert own["active"] == {"sessions": 1, "vms": 2}  # the agent VM with its session, the running work VM
-    assert shared["active"] == {"sessions": 0, "vms": 1}  # the other org's running work VM; not the idle agent VM
+    assert own["active"] == {"sessions": 1, "vms": 2, "tests": 0}  # the agent VM with its session, the running work VM
+    # the other org's running work VM; not the idle agent VM
+    assert shared["active"] == {"sessions": 0, "vms": 1, "tests": 0}
     # the inventory keeps the stopped, the broken VM and the stopped work VM, the pool VM of the other device as well
     assert sum(own["group_counts"].values()) == 5
     assert shared["group_counts"]["pool"] == 1
@@ -374,7 +387,11 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     ended = watch.session(watch.own, watch.mine.default_wg, state="stopped")[1]
     watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = ANY(%s)", ids["agent"], [second, ended])
     found = read(reader)
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 2, "vms": 2}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {
+        "sessions": 2,
+        "vms": 2,
+        "tests": 0,
+    }
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (3, 2)
     # stale samples: the device stopped reporting, so its VMs carry no work the page may show as active
     watch.desk.execute(
@@ -385,14 +402,14 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     )
     found = read(reader)
     assert WVM in {item["vm_id"] for item in found["vms"]}  # still listed: within the grace of a work VM
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (1, 0)
     # set aside after a failed restart: never active, also with a session and a fresh sample
     watch.sample("vm", ids["agent"], watch.own, age=1, state="broken")
     found = read(reader)
     agent = next(item for item in found["vms"] if item["vm_id"] == ids["agent"])
     assert (agent["group"], agent["sessions"]) == ("broken", 2)
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
     assert found["summary"]["active_sessions"] == 0
 
 
@@ -404,7 +421,7 @@ def test_a_stopped_agent_vm_with_a_session_is_no_active_work(watch: Watch) -> No
     watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
     watch.sample("vm", vm, watch.own, age=1)
     found = read(reader)
-    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
+    assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0, "tests": 0}
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (0, 0)
 
 
@@ -439,10 +456,63 @@ def test_is_active_reads_the_group_the_state_and_the_freshness() -> None:
     assert not fleet.is_active(vm(kind="pool", group="pool", sessions=0))
     assert fleet.is_active(vm(kind="work", group="work", sessions=None))
     assert not fleet.is_active(vm(kind="work", group="work", sessions=None, state="starting"))
-    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    # ADR-1836: a running test VM carries work too, counted apart from the agent and ordinary work VMs
+    assert fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    assert fleet.is_active(vm(kind="test_run", group="test_run", sessions=None))
+    assert not fleet.is_active(vm(kind="test_run", group="stopped", sessions=None, state="stopped"))
     work = vm(kind="work", group="work", sessions=None)
-    assert fleet.active_of([vm(sessions=3), work, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 2}
-    assert fleet.active_of([]) == {"sessions": 0, "vms": 0}
+    tests = [vm(kind="ci", group="ci", sessions=None), vm(kind="test_run", group="test_run", sessions=None)]
+    assert fleet.active_of([vm(sessions=3), work, vm(stale=True, sessions=5), *tests]) == {
+        "sessions": 3,
+        "vms": 2,
+        "tests": 2,
+    }
+    assert fleet.active_of([]) == {"sessions": 0, "vms": 0, "tests": 0}
+
+
+def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: Watch) -> None:
+    """ADR-1836: a work VM `hub.test_vm` names with its session is of the kind `ci` or `test_run` whatever its state,
+    with its actual vCPUs; a work VM without that row stays `work` (no kind from a size or a name), one of another
+    session with the same ID too; a test VM whose newest sample says it ended is listed no more. The summary counts
+    every VM once and the test VMs apart from the active ordinary work."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    test, check, ended, borrowed = "wvm-44444444", "wvm-55555555", "wvm-66666666", "wvm-77777777"
+    watch.sample("workvm", test, watch.own, session=session, cpus=8)
+    watch.sample("workvm", check, watch.own, session=session, state="stopped", cpus=4)
+    watch.sample("workvm", ended, watch.own, session=session, state="deleted", cpus=2)
+    watch.sample("workvm", borrowed, watch.own, session=session, cpus=16)  # large, but no test VM
+    other = watch.session(watch.own, watch.mine.default_wg)[1]
+    for vm_id, owner, purpose in (
+        (test, session, "test_run"),
+        (check, session, "ci"),
+        (ended, session, "test_run"),
+        (borrowed, other, "ci"),
+    ):
+        watch.desk.execute(
+            "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
+            " VALUES (%s, %s, %s, %s, 1, now())",
+            vm_id,
+            owner,
+            purpose,
+            watch.own.id,
+        )
+    found = read(reader, extensions={"contract": True})
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    assert (vms[test]["kind"], vms[test]["group"], vms[test]["size"]["cpus"]) == ("test_run", "test_run", 8)
+    assert (vms[check]["kind"], vms[check]["group"], vms[check]["size"]["cpus"]) == ("ci", "stopped", 4)
+    assert (vms[borrowed]["kind"], vms[borrowed]["group"]) == ("work", "work")
+    assert vms[WVM]["kind"] == "work"
+    assert ended not in vms
+    own = {item["device_id"]: item for item in found["devices"]}[watch.own.id]
+    assert (own["group_counts"]["test_run"], own["group_counts"]["ci"]) == (1, 0)
+    assert own["active"] == {"sessions": 0, "vms": 2, "tests": 1}  # the running work VMs and the running test VM
+    summary = found["summary"]
+    assert summary["vms"] == len(found["vms"])
+    assert summary["test_vms"] == {"ci": 1, "test_run": 1}
+    assert summary["active_test_vms"] == {"ci": 0, "test_run": 1}
+    assert summary["active_vms"] == sum(item["active"]["vms"] for item in found["devices"])
 
 
 def test_an_org_that_is_not_private_has_no_owner(watch: Watch) -> None:
