@@ -136,6 +136,9 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ("cat <<< `pytest`", "pytest"),
         ('jq . <<< "$json"\necho `pytest`', "pytest"),
         ("echo $((1<<2))\necho `npm test`", "npm test"),
+        # Review 2 of #1606: a `#` right after a substitution or a line continuation inside a word is no comment
+        ("echo $(true)#`pytest`", "pytest"),
+        ("echo a\\\nb#`pytest`", "pytest"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
 )
@@ -187,6 +190,9 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
         'echo "\\`npm test\\`"',
         'echo "\\$(pytest)"',
         "make build # `pytest` later",
+        # Review 2 of #1606: after a line continuation a `#` at the start of a word still starts a comment
+        "make build \\\n# `pytest` later",
+        "make build \\\n  # `npm test`",
         "cat <<'EOF' > notes.md\nrun `pytest` and $(npm test)\nEOF",
         # arithmetic and a here-string are no command
         'echo "$((1 + 2))"',

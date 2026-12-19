@@ -202,7 +202,8 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
     """The commands of the substitutions the shell runs but `resources._tokens` keeps as text: a backtick substitution
     (`` `pytest` ``, also inside double quotes) and a `$(...)` inside double quotes (`"$(pytest)"`, to its matching
     parenthesis, `resources._matching`). What the shell does not run is skipped: single-quoted text, a character after
-    a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end)
+    a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end;
+    a line continuation keeps the word state, and a substitution outside quotes is part of its word, `_past_substitution`)
     and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
     delimiter, whose substitutions the shell would run: a limit of ADR-1594). Arithmetic `$((...))` is skipped whole
     and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote or backtick ends
@@ -215,8 +216,10 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
     while index < length:
         char = command[index]
         if char == "\\":
+            # a line continuation is removed before the words are split, so the word state goes on unchanged
+            # (`resources._tokens` does the same); any other escaped character is part of a word
+            word_start = word_start and command.startswith("\n", index + 1)
             index += 2
-            word_start = False
         elif char == "'" and not double:
             end = command.find("'", index + 1)
             if end < 0:
@@ -239,6 +242,10 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
             index = matching + 1
         elif double:
             index += 1
+        elif (substituted := _past_substitution(command, index)) is not None:
+            if substituted < 0:
+                break
+            index, word_start = substituted, False
         elif char == "#" and word_start:
             newline = command.find("\n", index)
             index = length if newline < 0 else newline
@@ -253,6 +260,20 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
             word_start = char in " \t;&|()<>"
             index += 1
     return found
+
+
+def _past_substitution(command: str, index: int) -> int | None:
+    """Where `hidden` goes on after a command or process substitution outside double quotes that starts at `index`
+    (`$(...)`, `<(...)`, `>(...)`, not the arithmetic `$((...))`): after its matching parenthesis, as a part of the
+    word around it, so a `#` right after it is no comment (`echo $(true)#x` is one word). `resources._tokens` hands
+    its command to `program` on its own, which reads it with `hidden` again. None for anything else, -1 for one that
+    does not close."""
+    if command.startswith("$((", index):
+        return None
+    if not (command.startswith("$(", index) or command.startswith("<(", index) or command.startswith(">(", index)):
+        return None
+    matching = resources._matching(command, index + 1)
+    return -1 if matching is None else matching + 1
 
 
 def _past_operator(command: str, index: int, heredocs: list[tuple[str, bool]]) -> int | None:
