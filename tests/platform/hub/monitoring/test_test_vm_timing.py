@@ -9,10 +9,10 @@ kinds and days.
 
 Measured at the hub as ADR-1191 section 2 says (`Timer` around the app's whole ASGI stack), the slowest of `CALLS`
 calls each, after one warm call: `GET /v1/platform/fleet` (with `fleet.KIND_SQL`, and for the record with it
-replaced by the CI rule alone, the read from before the change) and `GET /v1/monitoring/runner-hours` of every range. The statements
-of one rollup pass that read `hub.test_vm` (the hours it recomputes, `TOUCHED_HOURS` and `_HOUR_KIND`) are timed one by
-one through `psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and held to 100 ms; the tables are
-vacuumed and analyzed first (`tests.platform.hub.quiet`)."""
+replaced by the CI rule alone, the read from before the change) and `GET /v1/monitoring/runner-hours` of every
+range. The statements of one rollup pass that read `hub.test_vm` (the hours it recomputes, `TOUCHED_HOURS` and
+`_HOUR_KIND`) are timed one by one through `psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and
+held to 100 ms; the tables are vacuumed and analyzed first (`tests.platform.hub.quiet`)."""
 
 from __future__ import annotations
 
