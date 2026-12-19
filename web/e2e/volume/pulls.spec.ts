@@ -6,7 +6,8 @@ import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
-// (`open-pulls.spec.ts`); the default workgroup's page is `/o/:org/w/:wg/pulls`
+// (`open-pulls.spec.ts`); the default workgroup's page is `/o/:org/w/:wg/pulls`, and its former sub-pages
+// `/o/:org/pulls/all`, `/people` and `/obligations` are measured through their redirect to it
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',

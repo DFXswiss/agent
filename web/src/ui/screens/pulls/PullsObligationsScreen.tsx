@@ -1,14 +1,14 @@
 // The merged pull requests of a workgroup whose merge left reviews or fixes owed (ADR-1153 decision 8: a merge never
-// waives Review 2 or its fixes; calm pages, ADR-796): `/o/:org/w/:wg/pulls/obligations` (the default workgroup's
-// former `/o/:org/pulls/obligations` leads here, ADR-1516 section 6), the sub-page the landing page's "Merged, reviews or fixes pending" leads to. A
-// merged pull request is no open pull request, so the landing page and its full list (`state=open`) never show it;
-// this page reads exactly the links whose obligation the hub keeps as open (`state=obligation`) and shows each as the
-// other lists do (`PullRow`, with its line "Merged, review pending" or "Merged, fix pending"). In the shared sub-page
-// shell (`FullListPage`): the way back, the heading with the workgroup's name, one sentence what the list is, the level
-// bar of the workgroups the user reads (the same list of another workgroup), a search over the pull requests
-// (`owner/name#n`, in the fragment, D-796-4) and "Load more" while the hub has further pages. The client decides
-// nothing: which links are listed and their state are the hub's (CONTRIBUTING "The frontend shows what the database
-// holds").
+// waives Review 2 or its fixes; calm pages, ADR-796): `/o/:org/w/:wg/pulls/obligations` (the default workgroup's former
+// `/o/:org/pulls/obligations` leads here, ADR-1516 section 6), the sub-page the landing page's "Merged, reviews or
+// fixes pending" leads to. A merged pull request is no open pull request, so the landing page and its full list
+// (`state=open`) never show it; this page reads exactly the links whose obligation the hub keeps as open
+// (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
+// "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
+// name, one sentence what the list is, the level bar of the workgroups the user reads (the same list of another
+// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4) and "Load more" while the hub
+// has further pages. The client decides nothing: which links are listed and their state are the hub's (CONTRIBUTING
+// "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { FullListPage } from '../../calm/FullListPage';
