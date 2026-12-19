@@ -239,3 +239,17 @@ def test_a_device_without_a_lima_home_reads_the_volume_it_would_lie_on(tmp_path:
     assert volume_path(lima_home({"HOME": str(home)})) == str(home / ".lima")
     assert volume_path("/no/such/path/at/all") == "/"
     assert volume_path(lima_home({"LIMA_HOME": str(tmp_path / "x" / "y"), "HOME": str(home)})) == str(tmp_path)
+
+
+def test_the_root_alone_is_no_complete_read_where_a_task_volume_is_expected() -> None:
+    """A work VM has a task volume of its own: a read of its root alone (`/workspace` absent, unreadable or on the root)
+    is `task_unreadable` with the root's figures kept - never `ok`; a session VM has no task volume to expect."""
+
+    async def shell(_argv: Any, **_kwargs: Any) -> ShellResult:
+        return ShellResult(1, b"a1 4096 100 50 40 10 5 /\n", False)
+
+    work = asyncio.run(guestdisk.read(shell, running=True, timeout=2.0, task_expected=True))
+    assert work.status == guestdisk.TASK_UNREADABLE
+    assert work.disk is not None
+    assert (work.disk.root.used_bytes, work.disk.task) == (50 * 4096, None)
+    assert asyncio.run(guestdisk.read(shell, running=True, timeout=2.0)).status == guestdisk.OK

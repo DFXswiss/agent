@@ -36,7 +36,10 @@ ARGV = ("stat", "-f", "-c", FORMAT, ROOT_PATH, TASK_PATH)
 LIMIT = 4096
 """Bytes of output at most (two short lines)."""
 OK, NOT_RUNNING, TIMEOUT, FAILED, NO_CHANNEL = "ok", "not_running", "timeout", "failed", "no_channel"
-STATUSES = (OK, NOT_RUNNING, TIMEOUT, FAILED, NO_CHANNEL)
+TASK_UNREADABLE = "task_unreadable"
+"""The root was read, the task volume a work VM must have was not (absent, unreadable, or no file system of its own):
+the root's figures are kept, the task volume's are a gap with this reason - never a complete read."""
+STATUSES = (OK, TASK_UNREADABLE, NOT_RUNNING, TIMEOUT, FAILED, NO_CHANNEL)
 """The statuses of a guest read (`hub.metric_sample.disk_guest_probe`)."""
 HOST_OK, HOST_NO_PERMISSION, HOST_NOT_RUNNING, HOST_FAILED = "ok", "no_permission", "not_running", "failed"
 """The statuses of the host's read of a VM's backing disk (`hub.metric_sample.disk_host_probe`)."""
@@ -123,10 +126,11 @@ Shell = Callable[..., Awaitable[Any]]
 
 
 async def read(  # noqa: PLR0911 - each status has its own answer
-    shell: Shell | None, *, running: bool, timeout: float
+    shell: Shell | None, *, running: bool, timeout: float, task_expected: bool = False
 ) -> Reading:
     """The guest's disk (module docstring): `NOT_RUNNING` for a VM that does not run, `NO_CHANNEL` without a shell to
-    it, else one `stat -f` within `timeout`. `stat` exits 1 when the task volume is absent; the root still counts."""
+    it, else one `stat -f` within `timeout`. `stat` exits 1 when the task volume is absent; the root still counts, and
+    where the task volume is expected (`task_expected`, a work VM) the read is `TASK_UNREADABLE`, not `OK`."""
     if not running:
         return Reading(NOT_RUNNING)
     if shell is None:
@@ -142,4 +146,7 @@ async def read(  # noqa: PLR0911 - each status has its own answer
     if result.returncode not in (0, 1) or result.truncated:
         return Reading(FAILED)
     disk = parse(result.stdout.decode("utf-8", "replace"))
-    return Reading(FAILED) if disk is None else Reading(OK, disk)
+    if disk is None:
+        return Reading(FAILED)
+    # a work VM has its task volume of its own (13-work-vm.md): the root alone is no complete read
+    return Reading(TASK_UNREADABLE if task_expected and disk.task is None else OK, disk)

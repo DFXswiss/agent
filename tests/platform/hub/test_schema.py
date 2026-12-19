@@ -2034,6 +2034,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cpu_psi_some_total_usec", BI),
         ("load1", R),
         ("cpu_probe", T),
+        # the disk reads and the guest's file systems (DISK-SERIES, migration 20261219200000_disk_series)
+        ("disk_host_probe", T),
+        ("disk_guest_probe", T),
+        ("disk_avail_bytes", BI),
+        ("host_work_total_bytes", BI),
+        ("host_work_used_bytes", BI),
+        ("host_work_avail_bytes", BI),
+        ("guest_root_total_bytes", BI),
+        ("guest_root_used_bytes", BI),
+        ("guest_root_avail_bytes", BI),
+        ("guest_root_inodes_free", BI),
+        ("guest_task_total_bytes", BI),
+        ("guest_task_used_bytes", BI),
+        ("guest_task_avail_bytes", BI),
+        ("guest_task_inodes_free", BI),
     ],
     # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 20261210090918_cpu_health)
     "job_memory": [
@@ -2562,6 +2577,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
         ("received_through", TS),
+        # disk peaks, low watermarks and coverage (DISK-SERIES, migration 20261219200000_disk_series)
+        ("guest_root_used_bytes_max", BI),
+        ("guest_root_avail_bytes_min", BI),
+        ("guest_task_used_bytes_max", BI),
+        ("guest_task_avail_bytes_min", BI),
+        ("guest_root_inodes_free_min", BI),
+        ("guest_task_inodes_free_min", BI),
+        ("disk_avail_bytes_min", BI),
+        ("host_work_avail_bytes_min", BI),
+        ("disk_probed", INT),
+        ("disk_missing", INT),
     ],
     "usage_counter": [
         ("session_id", U),

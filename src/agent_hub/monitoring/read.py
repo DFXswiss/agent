@@ -86,7 +86,15 @@ from agent_hub.consumption.totals import context_share
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, GAUGES, MEMORY_GAUGES, RAW_RETENTION, cores
+from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
+    GAUGES,
+    MEMORY_GAUGES,
+    RAW_RETENTION,
+    cores,
+    disk_measured,
+    disk_probed,
+)
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
 from agent_hub.stream.sse import readable_scopes
@@ -156,6 +164,10 @@ answer has none)."""
 DISK_COLUMNS = (
     "disk_host_probe",
     "disk_guest_probe",
+    "disk_avail_bytes",
+    "host_work_total_bytes",
+    "host_work_used_bytes",
+    "host_work_avail_bytes",
     "guest_root_total_bytes",
     "guest_root_used_bytes",
     "guest_root_avail_bytes",
@@ -184,7 +196,30 @@ RAW_ONLY = ("state", "cpu_probe")
 MEMORY_SERIES = (*MEMORY_GAUGES, "oom_kills")
 """The memory inside a VM or work VM that is also a series (raw and rollups): the reserve, the light and the alarms are
 judgements of one sample, no series."""
-METRICS = frozenset((*(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY), *MEMORY_SERIES))
+DISK_PEAK_SERIES = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems as their peak per point (DISK-SERIES, #1865): what a job wrote never disappears in an
+average; read from the rollups' `_max`."""
+DISK_LOW_SERIES = (
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+)
+"""The room left as its lowest value per point (the low watermark); read from the rollups' `_min`."""
+DISK_COVERAGE = "disk_coverage"
+"""The share of a point's samples of a measured entity that carried the disk (0..1): what was measured against what
+was sampled; a point without any sample has none (a gap of the whole series, never a zero)."""
+METRICS = frozenset(
+    (
+        *(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY),
+        *MEMORY_SERIES,
+        *DISK_PEAK_SERIES,
+        *DISK_LOW_SERIES,
+        DISK_COVERAGE,
+    )
+)
 RATE_METRICS = {"net_rx_rate": "net_rx_bytes", "net_tx_rate": "net_tx_bytes"}
 """The derived series of `GET /v1/monitoring/series`: rate metric -> the counter it is the rate of."""
 RANGES = {
@@ -765,6 +800,8 @@ def aggregate(metric: str, rollup: bool) -> str:
     """The SQL value of `metric` over a bucket of raw samples or rollups (module docstring, "Series"): a gauge's
     average (the rollups weighted by their sample count), else the newest value. `cpu_ratio` of raw samples is the
     cores the rollup takes for it (`rollup.cores`), so a series reads the same figure from either table."""
+    if metric in (*DISK_PEAK_SERIES, *DISK_LOW_SERIES, DISK_COVERAGE):
+        return disk_aggregate(metric, rollup)
     if metric in GAUGES:
         if rollup:
             return (
@@ -773,6 +810,19 @@ def aggregate(metric: str, rollup: bool) -> str:
         return f"avg({cores('') if metric == 'cpu_ratio' else metric})::float8"
     value = "reachable::int" if metric == "reachable" else metric
     return f"(array_agg({value} ORDER BY ts DESC) FILTER (WHERE {value} IS NOT NULL))[1]"
+
+
+def disk_aggregate(metric: str, rollup: bool) -> str:
+    """The SQL value of a disk series (DISK-SERIES): the peak of the used bytes, the lowest of the room left, and the
+    coverage - probed samples against the samples of a measured entity, from the rollups' counts or the raw samples."""
+    if metric in DISK_PEAK_SERIES:
+        return f"max({metric}_max)" if rollup else f"max({metric})"
+    if metric in DISK_LOW_SERIES:
+        return f"min({metric}_min)" if rollup else f"min({metric})"
+    if rollup:
+        return "sum(disk_probed)::float8 / NULLIF(sum(disk_probed) + sum(disk_missing), 0)"
+    probed, measured = disk_probed(""), disk_measured("")
+    return f"(count(*) FILTER (WHERE {probed}))::float8 / NULLIF(count(*) FILTER (WHERE {measured}), 0)"
 
 
 def is_rollup(query: SeriesQuery, now: datetime) -> bool:

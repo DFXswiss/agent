@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import read
 from agent_hub.monitoring.rollup import roll_up
 from agent_hub.outbox.bodies import MetricSample
@@ -68,26 +69,54 @@ def test_a_work_vm_sample_with_its_file_systems_and_its_host_read() -> None:
         {"guest_root_used_bytes": 11 * GIB},  # used above total
         {"guest_task_avail_bytes": 36 * GIB},  # available above total
         {"guest_task_used_bytes": None},  # a task volume without its used bytes
+        {"disk_guest_probe": "task_unreadable"},  # a task volume beside a read that says it has none
     ],
 )
-def test_a_guest_read_outside_the_rules_is_refused(changes: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError):
-        MetricSample.model_validate({**WORKVM, **GUEST, **changes})
+def test_a_bad_disk_reading_is_a_gap_on_its_sample_alone(changes: dict[str, Any]) -> None:
+    """One bad reading never costs a batch (#1865): its disk becomes a gap with the status `failed`, while the sample
+    with its CPU and RAM is kept (the rest of the item as well)."""
+    sample = MetricSample.model_validate({**WORKVM, **GUEST, **changes, "cpu_ratio": 0.5, "mem_used_bytes": 7})
+    assert sample.disk_guest_probe == "failed"
+    assert all(getattr(sample, name) is None for name in GUEST if name != "disk_guest_probe")
+    assert (sample.cpu_ratio, sample.mem_used_bytes) == (0.5, 7)
+
+
+def test_a_work_vm_whose_task_volume_is_unreadable_keeps_its_root() -> None:
+    root_only = {key: value for key, value in GUEST.items() if "task" not in key}
+    sample = MetricSample.model_validate({**WORKVM, **root_only, "disk_guest_probe": "task_unreadable"})
+    assert (sample.disk_guest_probe, sample.guest_root_used_bytes, sample.guest_task_used_bytes) == (
+        "task_unreadable",
+        5 * GIB,
+        None,
+    )
+
+
+def test_a_devices_volume_figures_and_their_gaps() -> None:
+    device = {**BASE, "entity_kind": "device", "entity_id": "0193000a-0000-7000-8000-0000000000a4"}
+    good = {"disk_limit_bytes": 100 * GIB, "disk_avail_bytes": 40 * GIB, "disk_host_probe": "ok"}
+    work = {"host_work_total_bytes": 100 * GIB, "host_work_used_bytes": 15 * GIB, "host_work_avail_bytes": 85 * GIB}
+    sample = MetricSample.model_validate({**device, **good, **work})
+    assert (sample.disk_avail_bytes, sample.host_work_avail_bytes) == (40 * GIB, 85 * GIB)
+    for bad in ({"disk_avail_bytes": 101 * GIB}, {"host_work_used_bytes": None}, {"host_work_avail_bytes": 101 * GIB}):
+        gap = MetricSample.model_validate({**device, **good, **work, **bad})
+        assert (gap.disk_avail_bytes, gap.host_work_total_bytes) == (None, None)
+        assert gap.disk_limit_bytes == 100 * GIB
+    on_a_vm = MetricSample.model_validate({**WORKVM, **work, "disk_avail_bytes": GIB})
+    assert (on_a_vm.disk_avail_bytes, on_a_vm.host_work_total_bytes) == (None, None)
 
 
 def test_only_vms_have_a_guest_read_and_only_work_vms_a_task_volume() -> None:
     session = {**BASE, "entity_kind": "session", "entity_id": "0193000a-0000-7000-8000-0000000000a2"}
     with pytest.raises(ValidationError):
-        MetricSample.model_validate({**session, "disk_guest_probe": "not_running"})
-    with pytest.raises(ValidationError):
-        MetricSample.model_validate({**session, **GUEST})
+        MetricSample.model_validate({**session, "disk_guest_probe": "not_running"})  # a wrong form: refused
+    figures_only = {key: value for key, value in GUEST.items() if key != "disk_guest_probe"}
+    on_a_session = MetricSample.model_validate({**session, **figures_only})
+    assert on_a_session.guest_root_used_bytes is None  # a gap, the sample kept
     vm = {**BASE, "entity_kind": "vm", "entity_id": "vm-0a1b2c3d"}
     root_only = {key: value for key, value in GUEST.items() if "task" not in key}
     assert MetricSample.model_validate({**vm, **root_only}).guest_root_total_bytes == 10 * GIB
-    with pytest.raises(ValidationError):
-        MetricSample.model_validate({**vm, **GUEST})  # a session VM has no task volume of its own
-    with pytest.raises(ValidationError):
-        MetricSample.model_validate({**WORKVM, "disk_guest_probe": "ok"})  # ok without the root
+    assert MetricSample.model_validate({**vm, **GUEST}).disk_guest_probe == "failed"  # no task volume on a session VM
+    assert MetricSample.model_validate({**WORKVM, "disk_guest_probe": "ok"}).disk_guest_probe == "failed"
 
 
 def test_the_rollup_keeps_peaks_low_watermarks_and_coverage(watch: Watch) -> None:
@@ -106,6 +135,10 @@ def test_the_rollup_keeps_peaks_low_watermarks_and_coverage(watch: Watch) -> Non
         **{**root_only, "guest_root_used_bytes": 9 * GIB, "guest_root_avail_bytes": GIB},
     )
     watch.sample("vm", vm, watch.own, age=age - 30, disk_guest_probe="timeout")
+    # a stopped VM: its guest cannot answer, its disk file was read on the host - covered, no gap
+    watch.sample("vm", vm, watch.own, age=age - 45, disk_guest_probe="not_running", disk_host_probe="ok")
+    # a work VM's root alone where its task volume was expected - a gap
+    watch.sample("vm", vm, watch.own, age=age - 60, disk_guest_probe="not_running", disk_host_probe="failed")
     watch.sample("device", str(watch.own.id), watch.own, age=age)  # an older runner: no status
     watch.sample("device", str(watch.own.id), watch.own, age=age - 15, disk_host_probe="ok", disk_used_bytes=GIB)
     with watch.hub.pool.connection() as connection:
@@ -118,7 +151,7 @@ def test_the_rollup_keeps_peaks_low_watermarks_and_coverage(watch: Watch) -> Non
                 (vm, str(watch.own.id)),
             ).fetchall()
         }
-    assert rows["vm"] == (9 * GIB, GIB, 600000, 2, 1)
+    assert rows["vm"] == (9 * GIB, GIB, 600000, 3, 2)
     assert rows["device"] == (None, None, None, 1, 1)
 
 
@@ -133,3 +166,37 @@ def test_the_newest_sample_carries_the_reads_and_their_gaps() -> None:
         "failed",
         None,
     )
+
+
+def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> None:
+    """The history of a VM's disk read through `GET /v1/monitoring/series` (the Agent API, the only source of the
+    charts): the peak used and the lowest room per point, the coverage of measured against sampled, and a minute
+    without any sample as an empty point - an outage, never a zero."""
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+    start = watch.now().replace(second=0, microsecond=0) - timedelta(minutes=10)
+    age = (watch.now() - start).total_seconds() - 1
+    root_only = {key: value for key, value in GUEST.items() if "task" not in key}
+    watch.sample("vm", vm, watch.own, age=age, **root_only)
+    watch.sample("vm", vm, watch.own, age=age - 20, **{**root_only, "guest_root_used_bytes": 8 * GIB})
+    watch.sample("vm", vm, watch.own, age=age - 40, disk_guest_probe="timeout")
+    # the second minute: no sample at all; the third: one read
+    watch.sample("vm", vm, watch.own, age=age - 130, **{**root_only, "guest_root_avail_bytes": 2 * GIB})
+
+    def series(metric: str) -> list[Any]:
+        query = {
+            "entity_kind": "vm",
+            "entity_id": vm,
+            "metric": metric,
+            "from": format_time(start),
+            "to": format_time(start + timedelta(minutes=3)),
+            "step": "60",
+        }
+        response = watch.member.browser.get("/v1/monitoring/series", params=query)
+        assert response.status_code == 200, response.text
+        return [value for _, value in response.json()["points"]]
+
+    assert series("guest_root_used_bytes") == [8 * GIB, None, 5 * GIB]
+    assert series("guest_root_avail_bytes") == [4 * GIB, None, 2 * GIB]
+    coverage = series("disk_coverage")
+    assert coverage[1] is None  # no sample: an outage of the whole series
+    assert (round(coverage[0], 4), coverage[2]) == (round(2 / 3, 4), 1.0)

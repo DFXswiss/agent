@@ -1363,6 +1363,9 @@
    "MAX_VCPUS": "integer",
    "PROBE_LIMIT": "size"
   },
+  "src/agent_runner/metrics/guestdisk.py": {
+   "LIMIT": "size"
+  },
   "src/agent_runner/metrics/memory.py": {
    "MAX_COUNT": "integer"
   },

@@ -173,7 +173,7 @@ class Sampler:
                 row.id, row.wg_id, guest.vm if guest is not None else None, self.context.config.vm_disk_free_min_mib
             ),
             guest_disk=session_vm_disk(row.state in PROBED_STATES, guest),
-            disk_host_probe=guestdisk.HOST_NOT_RUNNING if host is None else host.disk_host_probe,
+            disk_host_probe=guestdisk.HOST_FAILED if host is None else host.disk_host_probe,
         )
 
     def _workvm_cpu(self, entries: tuple[workvm.WorkvmEntry, ...]) -> tuple[workvm.WorkvmEntry, ...]:

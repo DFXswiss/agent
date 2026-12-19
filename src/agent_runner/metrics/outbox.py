@@ -76,6 +76,10 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "free_vm_slots": None,
         "free_mem_bytes": None,
         "disk_host_probe": None,
+        "disk_avail_bytes": None,
+        "host_work_total_bytes": None,
+        "host_work_used_bytes": None,
+        "host_work_avail_bytes": None,
         **guestdisk.NONE_FIELDS,
         **NO_CPU,
     }
@@ -157,6 +161,10 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             free_vm_slots=capacity.slots_free,
             # the device's own volume (`device.values`): read or not, never a silent gap (#1865)
             disk_host_probe=guestdisk.HOST_FAILED if values.disk_used_bytes is None else guestdisk.HOST_OK,
+            disk_avail_bytes=values.disk_avail_bytes,
+            host_work_total_bytes=None if values.work is None else values.work.total_bytes,
+            host_work_used_bytes=None if values.work is None else values.work.used_bytes,
+            host_work_avail_bytes=None if values.work is None else values.work.avail_bytes,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )

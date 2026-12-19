@@ -57,6 +57,9 @@ class Tools:
     read_text: Callable[[str], str | None] = read_text
     stat: Callable[[str], os.stat_result] = os.stat
     blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread
+    statvfs: Callable[[str], os.statvfs_result] = os.statvfs
+    """The counters of the file system holding a path (#1865: the device's volumes, on macOS and Linux alike)."""
+    is_mount: Callable[[str], bool] = os.path.ismount
 
 
 async def probe[T](

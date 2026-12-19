@@ -17,8 +17,13 @@ live `metrics` frames) get optional properties:
 
 - `disk_host_probe`: the host's read of the entity's disk (`disk_used_bytes`): `ok`, `no_permission` (a VM in an
   isolated slot account's home: never read), `not_running`, `failed`; null for a session and from an older runner.
+- `disk_avail_bytes` (device): what can still be written on the volume of the VM storage, beside `disk_used_bytes`
+  and `disk_limit_bytes` (one `statvfs`, on macOS and Linux; a device without a Lima home reads the volume that home
+  would lie on); `host_work_total_bytes`, `host_work_used_bytes`, `host_work_avail_bytes` (device): the work VMs' volume
+  while it has a limit of its own, apart and never added to the container's figures.
 - `disk_guest_probe` (vm and workvm): the read of the guest's file systems over its control channel - one bounded
-  `stat -f`, no file content, no scan: `ok`, `not_running`, `timeout`, `failed`, `no_channel`.
+  `stat -f`, no file content, no scan: `ok`, `task_unreadable` (the root was read, the task volume a work VM must have
+  was not: the root's figures are kept), `not_running`, `timeout`, `failed`, `no_channel`.
 - `guest_root_total_bytes`, `guest_root_used_bytes`, `guest_root_avail_bytes` (what a process without root's reserve can
   still write, `f_bavail`), `guest_root_inodes_free`: the guest's root file system.
 - `guest_task_total_bytes`, `guest_task_used_bytes`, `guest_task_avail_bytes`, `guest_task_inodes_free` (workvm only):
@@ -26,8 +31,11 @@ live `metrics` frames) get optional properties:
   On the host `/var/lib/workvm-task` preallocates that volume (13-work-vm.md); the host's figures and the guest's are
   reported apart and never added.
 
-The hub refuses a sample whose guest figures come without a VM or work VM, without `disk_guest_probe` `ok`, without the
-root's total and used bytes, with a task volume outside a work VM, or with used or available bytes above the total.
+A disk reading that breaks its rules - guest figures without an `ok` or `task_unreadable` read, a root without its
+total and used bytes, a task volume outside a work VM, used or available bytes above the total, a device's volume
+figures on another entity - is stored as a gap with the status `failed` on that sample alone: the sample's CPU and RAM
+and the rest of the item are kept, so one bad reading never costs a batch. Only a guest read status on an entity that is
+no VM is refused, as a wrong form.
 A null figure beside a status other than `ok` is the gap with its reason; a sample without any status (an older runner)
 is a gap as well, never a zero. A workgroup VM's guest reports its root's total and used bytes today; its available
 bytes and free inodes stay null until its own `GET /v1/metrics` carries them (the guest's slice, a linked pull request).

@@ -89,10 +89,17 @@ def _allocated(tools: Tools, path: str) -> tuple[int | None, str]:
 
 
 async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, HostVm]:
-    """Host-side values of the running `instances`, by Lima name."""
+    """Host-side values of the `instances`, by Lima name: of a running one every value, of one that does not run only
+    its disk file (#1865: a stopped VM keeps its disk, which the device still holds; no process value is made up for
+    it)."""
+    stopped = {
+        instance.name: _stopped(await tools.blocking(_allocated, tools, _disk(instance)))
+        for instance in instances
+        if not instance.running
+    }
     running = [instance for instance in instances if instance.running]
     if not running:
-        return {}
+        return stopped
     agents = {instance.name: _pid(tools.read_text(os.path.join(instance.dir, "ha.pid"))) for instance in running}
     holders = await probe(tools, (LSOF, "-F", "pn", *(_disk(i) for i in running)), parsers.parse_lsof, ANY_EXIT_0_1)
     vz: dict[str, int | None] = {}
@@ -126,7 +133,12 @@ async def host_values(tools: Tools, instances: Sequence[Instance]) -> dict[str, 
             net_rx_bytes=None if net is None else net[0],
             net_tx_bytes=None if net is None else net[1],
         )
-    return found
+    return {**stopped, **found}
+
+
+def _stopped(disk: tuple[int | None, str]) -> HostVm:
+    """The host values of a VM that does not run: its disk file alone, with the status of its read."""
+    return HostVm(None, None, None, None, None, disk[0], None, None, disk[1])
 
 
 async def guest_metrics(manager: VmManager, row: VmRow) -> GuestMetrics | None:

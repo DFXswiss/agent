@@ -961,6 +961,7 @@
               "type": "string",
               "enum": [
                 "ok",
+                "task_unreadable",
                 "not_running",
                 "timeout",
                 "failed",
@@ -971,7 +972,51 @@
               "type": "null"
             }
           ],
-          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok, else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok; task_unreadable = the root was read, the task volume a work VM must have was not; else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+        },
+        "disk_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written on the volume of the VM storage (f_bavail), beside disk_used_bytes and disk_limit_bytes; null where not read"
+        },
+        "host_work_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): the size of the work VMs' volume while it has a limit of its own (a legacy APFS quota); reported apart, never added to the container's figures"
+        },
+        "host_work_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): its used bytes"
+        },
+        "host_work_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written there"
         },
         "guest_root_total_bytes": {
           "anyOf": [

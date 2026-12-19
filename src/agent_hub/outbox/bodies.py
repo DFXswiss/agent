@@ -842,6 +842,63 @@ REAL_SAMPLE_FIELDS = (
 """The float fields of `MetricSample` stored in `real` columns of `hub.metric_sample` (`MetricSample._real`)."""
 
 
+GUEST_DISK_FIELDS = (
+    "guest_root_total_bytes",
+    "guest_root_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_total_bytes",
+    "guest_task_used_bytes",
+    "guest_task_avail_bytes",
+    "guest_task_inodes_free",
+)
+"""The guest's file systems of a VM or work VM sample (DISK-SERIES)."""
+DEVICE_DISK_FIELDS = ("disk_avail_bytes", "host_work_total_bytes", "host_work_used_bytes", "host_work_avail_bytes")
+"""The device's volume figures beside `disk_used_bytes` and `disk_limit_bytes` (DISK-SERIES): device samples only."""
+
+
+def _guest_disk_consistent(sample: MetricSample) -> bool:
+    """The guest figures follow their rules (`MetricSample._guest_disk`)."""
+    figures = [getattr(sample, name) for name in GUEST_DISK_FIELDS]
+    root = (sample.guest_root_total_bytes, sample.guest_root_used_bytes)
+    task = (sample.guest_task_total_bytes, sample.guest_task_used_bytes)
+    task_given = any(
+        value is not None for value in (*task, sample.guest_task_avail_bytes, sample.guest_task_inodes_free)
+    )
+    read = sample.disk_guest_probe in ("ok", "task_unreadable")
+    if any(value is not None for value in figures):
+        if sample.entity_kind not in ("vm", "workvm") or not read or None in root:
+            return False
+        if task_given and (sample.entity_kind != "workvm" or None in task or sample.disk_guest_probe != "ok"):
+            return False
+    elif read:
+        return False  # a read that names figures carries the root's
+    for total, part in (
+        (sample.guest_root_total_bytes, sample.guest_root_used_bytes),
+        (sample.guest_root_total_bytes, sample.guest_root_avail_bytes),
+        (sample.guest_task_total_bytes, sample.guest_task_used_bytes),
+        (sample.guest_task_total_bytes, sample.guest_task_avail_bytes),
+    ):
+        if total is not None and part is not None and part > total:
+            return False
+    return True
+
+
+def _device_volume_consistent(sample: MetricSample) -> bool:
+    """A device's volume figures are at most their totals and its work volume comes whole."""
+    work = (sample.host_work_total_bytes, sample.host_work_used_bytes, sample.host_work_avail_bytes)
+    if any(value is not None for value in work) and None in work:
+        return False
+    for total, part in (
+        (sample.disk_limit_bytes, sample.disk_avail_bytes),
+        (sample.host_work_total_bytes, sample.host_work_used_bytes),
+        (sample.host_work_total_bytes, sample.host_work_avail_bytes),
+    ):
+        if total is not None and part is not None and part > total:
+            return False
+    return True
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -891,7 +948,11 @@ class MetricSample(Strict):
     # DISK-SERIES (#1865): optional (an older runner sends none), the status of each disk read and the guest's file
     # systems of a VM or work VM (`agent_runner.metrics.guestdisk`)
     disk_host_probe: Literal["ok", "no_permission", "not_running", "failed"] | None = None
-    disk_guest_probe: Literal["ok", "not_running", "timeout", "failed", "no_channel"] | None = None
+    disk_guest_probe: Literal["ok", "task_unreadable", "not_running", "timeout", "failed", "no_channel"] | None = None
+    disk_avail_bytes: Count | None = None
+    host_work_total_bytes: Count | None = None
+    host_work_used_bytes: Count | None = None
+    host_work_avail_bytes: Count | None = None
     guest_root_total_bytes: Count | None = None
     guest_root_used_bytes: Count | None = None
     guest_root_avail_bytes: Count | None = None
@@ -913,34 +974,21 @@ class MetricSample(Strict):
 
     @model_validator(mode="after")
     def _guest_disk(self) -> MetricSample:
-        """The guest's file systems (DISK-SERIES): only on a VM or work VM sample, only with the guest read `ok`, the
-        root's total and used together, used and available at most the total; the task volume only on a work VM."""
-        root = (self.guest_root_total_bytes, self.guest_root_used_bytes)
-        task = (self.guest_task_total_bytes, self.guest_task_used_bytes)
-        rest = (self.guest_root_avail_bytes, self.guest_root_inodes_free, self.guest_task_avail_bytes)
-        figures = [*root, *task, *rest, self.guest_task_inodes_free]
-        if any(value is not None for value in figures):
-            if self.entity_kind not in ("vm", "workvm") or self.disk_guest_probe != "ok":
-                raise ValueError("the guest's disk comes only with a VM or work VM sample whose guest read is ok")
-            if None in root:
-                raise ValueError("the guest's root file system comes with its total and used bytes")
-            task_given = any(
-                value is not None for value in (*task, self.guest_task_avail_bytes, self.guest_task_inodes_free)
-            )
-            if task_given and (self.entity_kind != "workvm" or None in task):
-                raise ValueError("a task volume comes only with a work VM sample, with its total and used bytes")
-        elif self.disk_guest_probe == "ok":
-            raise ValueError("a guest read that is ok carries the guest's root file system")
+        """The disk reads (DISK-SERIES, #1865). A reading that breaks its rules - guest figures without an `ok` or
+        `task_unreadable` read, a root without its total and used bytes, a task volume outside a work VM or without its
+        own read, used or available bytes above the total, a device volume's figures on another entity - is not stored
+        as a figure: its disk fields become a gap with the status `failed` on this sample alone, and the sample with its
+        CPU and RAM and the rest of the item are kept (one bad reading never costs a batch). Only the status fields of
+        another kind than a VM are refused, as a wrong form."""
         if self.disk_guest_probe is not None and self.entity_kind not in ("vm", "workvm"):
             raise ValueError("only a VM or work VM sample has a guest read")
-        for total, part in (
-            (self.guest_root_total_bytes, self.guest_root_used_bytes),
-            (self.guest_root_total_bytes, self.guest_root_avail_bytes),
-            (self.guest_task_total_bytes, self.guest_task_used_bytes),
-            (self.guest_task_total_bytes, self.guest_task_avail_bytes),
-        ):
-            if total is not None and part is not None and part > total:
-                raise ValueError("a file system's used or available bytes are at most its total")
+        if not _guest_disk_consistent(self):
+            for name in GUEST_DISK_FIELDS:
+                object.__setattr__(self, name, None)
+            object.__setattr__(self, "disk_guest_probe", "failed")
+        if self.entity_kind != "device" or not _device_volume_consistent(self):
+            for name in DEVICE_DISK_FIELDS:
+                object.__setattr__(self, name, None)
         return self
 
     @model_validator(mode="after")

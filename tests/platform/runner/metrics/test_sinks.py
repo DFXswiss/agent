@@ -429,6 +429,11 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         # DISK-SERIES (#1865): a stopped work VM's guest cannot answer, and its host read says why it has no figure
         "disk_host_probe": "not_running",
         **guestdisk.Reading(guestdisk.NOT_RUNNING).fields(),
+        # the device's volume figures belong to device samples alone
+        "disk_avail_bytes": None,
+        "host_work_total_bytes": None,
+        "host_work_used_bytes": None,
+        "host_work_avail_bytes": None,
     }
     assert 'agent_runner_vm_state{vm="vm-0000dead",wg="' in textfile.render(textfile.metrics_of(found))
 

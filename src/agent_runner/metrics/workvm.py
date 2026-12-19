@@ -188,7 +188,12 @@ async def entries(
         asyncio.gather(*(listing(slot) for slot in slots)),
         asyncio.gather(*(cpu_health(workvms.deps.shell_for(row)) for row in probed)),
         asyncio.gather(
-            *(guestdisk.read(workvms.deps.shell_for(row), running=True, timeout=vm.GUEST_TIMEOUT_S) for row in probed)
+            *(
+                guestdisk.read(
+                    workvms.deps.shell_for(row), running=True, timeout=vm.GUEST_TIMEOUT_S, task_expected=True
+                )
+                for row in probed
+            )
         ),
     )
     for listed in listings:

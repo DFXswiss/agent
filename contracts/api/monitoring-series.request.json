@@ -54,6 +54,15 @@
         "mem_psi_some_avg60",
         "mem_psi_full_avg60",
         "oom_kills",
+        "guest_root_used_bytes",
+        "guest_task_used_bytes",
+        "guest_root_avail_bytes",
+        "guest_task_avail_bytes",
+        "guest_root_inodes_free",
+        "guest_task_inodes_free",
+        "disk_avail_bytes",
+        "host_work_avail_bytes",
+        "disk_coverage",
         "net_rx_rate",
         "net_tx_rate"
       ]
