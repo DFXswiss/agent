@@ -171,8 +171,8 @@ const hubReads = (t: { client: { calls: readonly { target: string }[] } }): read
 
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
+    // the landing page `/o/:org/pulls` is the organization's overview of the one entry (`../open-pulls/routes.tsx`)
     expect(routes.map((route) => route.path)).toEqual([
-      '/o/:org/pulls',
       '/o/:org/w/:wg/pulls',
       '/o/:org/pulls/all',
       '/o/:org/w/:wg/pulls/all',
@@ -189,6 +189,10 @@ describe('registration', () => {
         labelKey: 'pullnav.nav',
         category: 'work',
         also: [
+          '/o/:org/pulls/repos',
+          '/o/:org/pulls/repos/:owner/:name',
+          '/o/:org/open-pulls',
+          '/o/:org/open-pulls/all',
           '/o/:org/w/:wg/pulls',
           '/o/:org/pulls/all',
           '/o/:org/w/:wg/pulls/all',

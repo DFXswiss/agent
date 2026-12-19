@@ -35,7 +35,7 @@ function pageAfter(search: string): number | null {
   return value !== null && /^[1-9][0-9]{0,9}$/.test(value) ? Number(value) : null;
 }
 
-function PullLine({ repo, pull }: { readonly repo: string; readonly pull: OpenPull }) {
+function OpenPullRow({ repo, pull }: { readonly repo: string; readonly pull: OpenPull }) {
   const { t } = useI18n();
   return (
     <li
@@ -55,7 +55,7 @@ function PullLine({ repo, pull }: { readonly repo: string; readonly pull: OpenPu
       </a>
       <span
         className="min-w-0 flex-1 text-sm text-gray-900 [overflow-wrap:anywhere]"
-        data-testid="open-pulls.repo.title"
+        data-testid="open-pulls.repo.pull-title"
       >
         {pull.title}
       </span>
@@ -113,7 +113,7 @@ function Body({ org, repo, after }: { readonly org: string; readonly repo: strin
               data-testid="open-pulls.repo.rows"
             >
               {answer.pulls.map((pull) => (
-                <PullLine key={pull.number} repo={answer.repo} pull={pull} />
+                <OpenPullRow key={pull.number} repo={answer.repo} pull={pull} />
               ))}
             </ul>
           )}

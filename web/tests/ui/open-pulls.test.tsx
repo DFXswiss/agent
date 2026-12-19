@@ -1,9 +1,10 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
-// request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/open-pulls` opens
+// request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/pulls` (the one
+// entry "Pull Requests", owner decision of 2026-12-19, whose former addresses lead there) opens
 // with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
 // setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
 // where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
-// the sub-page `/o/:org/open-pulls/all` holds every row in the shared shell with its search (C4); the page
+// the sub-page `/o/:org/pulls/repos` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
 // member; the core reads refuse an answer outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -12,6 +13,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import {
   loadOpenCounts,
+  loadOpenList,
   loadOverviewSetting,
   parseLines,
   parseRepos,
@@ -24,9 +26,12 @@ import { screenRoutes } from '../../src/ui/router';
 import {
   AllOpenPullsScreen,
   FALLBACK_MS,
+  FormerAllOpenPulls,
+  FormerOpenPulls,
   OpenPullsScreen,
   splitRepo,
 } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import { RepoPullsScreen } from '../../src/ui/screens/open-pulls/RepoPullsScreen';
 import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -49,8 +54,12 @@ function long(count: number) {
 }
 
 const PAGES = [
-  { path: '/o/:org/open-pulls', element: <OpenPullsScreen /> },
-  { path: '/o/:org/open-pulls/all', element: <AllOpenPullsScreen /> },
+  { path: '/o/:org/pulls', element: <OpenPullsScreen /> },
+  { path: '/o/:org/pulls/repos', element: <AllOpenPullsScreen /> },
+  { path: '/o/:org/pulls/repos/:owner/:name', element: <RepoPullsScreen /> },
+  { path: '/o/:org/open-pulls', element: <FormerOpenPulls /> },
+  { path: '/o/:org/open-pulls/all', element: <FormerAllOpenPulls /> },
+  { path: '/o/:org/w/:wg/pulls', element: <p data-testid="wg-pulls">workgroup</p> },
 ];
 
 function serveCounts(t: TaskWorld, answer: () => unknown = () => COUNTS) {
@@ -64,21 +73,44 @@ function serveCounts(t: TaskWorld, answer: () => unknown = () => COUNTS) {
 }
 
 describe('the page "Open pull requests"', () => {
-  it('is a page of the category "Tasks" with its sub-page, and the setting one of "Organization"', () => {
-    const page = navEntries().find((entry) => entry.id === 'open-pulls')!;
-    expect([page.to, page.category, page.nested]).toEqual(['/o/:org/open-pulls', 'work', true]);
+  it('is the landing page of the one entry "Pull Requests", and the setting a page of "Organization"', () => {
+    // one entry: no second navigation entry of pull requests
+    expect(navEntries().filter((entry) => entry.id === 'open-pulls')).toEqual([]);
+    const page = navEntries().find((entry) => entry.id === 'pulls')!;
+    expect([page.to, page.category]).toEqual(['/o/:org/pulls', 'work']);
+    expect(page.also).toEqual(
+      expect.arrayContaining([
+        '/o/:org/pulls/repos',
+        '/o/:org/pulls/repos/:owner/:name',
+        '/o/:org/open-pulls',
+        '/o/:org/open-pulls/all',
+        '/o/:org/w/:wg/pulls',
+        '/o/:org/pulls/all',
+        '/o/:org/pulls/people',
+        '/o/:org/pulls/obligations',
+      ]),
+    );
     const setting = navEntries().find((entry) => entry.id === 'pull-overview')!;
     expect([setting.to, setting.category]).toEqual(['/o/:org/settings/pull-overview', 'org']);
     const paths = screenRoutes().map((route) => route.path);
-    expect(paths).toContain('/o/:org/open-pulls');
-    expect(paths).toContain('/o/:org/open-pulls/all');
+    for (const path of [
+      '/o/:org/pulls',
+      '/o/:org/pulls/repos',
+      '/o/:org/pulls/repos/:owner/:name',
+      '/o/:org/open-pulls',
+      '/o/:org/open-pulls/all',
+      '/o/:org/w/:wg/pulls',
+      '/o/:org/pulls/all',
+    ]) {
+      expect(paths.filter((found) => found === path)).toHaveLength(1);
+    }
     expect(paths).toContain('/o/:org/settings/pull-overview');
   });
 
   it('opens with its heading and the hub summary, then the table, a dash for a missing count, live', async () => {
     const t = await taskWorld();
     const state = serveCounts(t);
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     const table = await screen.findByTestId('open-pulls.table');
     await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     // C14: the heading, then the summary of the hub's two figures as they are (the page sums nothing)
@@ -146,7 +178,7 @@ describe('the page "Open pull requests"', () => {
           release = () => resolve({ repos: [{ repo: 'example-org/unread', open: null }], total: null, uncounted: 1 });
         }),
     );
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.loading')).toHaveAttribute('role', 'status');
     await act(async () => {
       release!();
@@ -160,7 +192,7 @@ describe('the page "Open pull requests"', () => {
   it('names a setting without a repository instead of an empty table', async () => {
     const t = await taskWorld();
     serveCounts(t, () => ({ repos: [], total: null, uncounted: 0 }));
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.empty')).toHaveTextContent('No repository is set');
     expect(screen.queryByTestId('open-pulls.table')).toBeNull();
   });
@@ -187,7 +219,7 @@ describe('the page "Open pull requests"', () => {
         }
         return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
       });
-      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      mount(t, PAGES, `/o/${t.org}/pulls`);
       await waitFor(() => expect(release).not.toBeNull());
       // frames faster than the answer start no second read beside the running one
       act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -210,7 +242,7 @@ describe('the page "Open pull requests"', () => {
   it('names the org in the heading from the verified directory, and only "Open PRs" without a name', async () => {
     const t = await taskWorld();
     serveCounts(t);
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Open PRs$/);
     // the name the store already holds; the page itself fetches no profile
@@ -249,12 +281,12 @@ describe('the page "Open pull requests"', () => {
       newCalls += 1;
       return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
     });
-    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
     // a frame of the old org asks for a follow-up while its read runs
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await act(async () => {
-      await router.navigate(`/o/${other}/open-pulls`);
+      await router.navigate(`/o/${other}/pulls`);
     });
     await waitFor(() => expect(newCalls).toBe(1));
     await waitFor(() =>
@@ -281,7 +313,7 @@ describe('the page "Open pull requests"', () => {
         release = () => (succeeds ? resolve(COUNTS) : reject(new HubError('unavailable', 503)));
       });
     });
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
     act(() => frames.pulls(t.store, { org_id: t.org }));
     cleanup();
@@ -295,7 +327,7 @@ describe('the page "Open pull requests"', () => {
   it('shows the first ten of a long setting and every repository on its sub-page (C3, C4)', async () => {
     const t = await taskWorld();
     serveCounts(t, () => long(50));
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(10));
     expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(
       Array.from({ length: 10 }, (_, index) => `example-org/r${index}`),
@@ -303,11 +335,11 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,225');
     const all = screen.getByTestId('open-pulls.overview.show-all');
     expect(all).toHaveTextContent('Show all 50');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/open-pulls/all`);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
     fireEvent.click(all);
     // the sub-page: the way back, its heading, the number of rows, the search and every repository in its order
     const back = await screen.findByTestId('open-pulls.all.back');
-    expect(back).toHaveAttribute('href', `/o/${t.org}/open-pulls`);
+    expect(back).toHaveAttribute('href', `/o/${t.org}/pulls`);
     expect(screen.getByTestId('open-pulls.all')).toHaveAttribute('data-calm-page', 'full-list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'All repositories with their open pull requests',
@@ -335,7 +367,7 @@ describe('the page "Open pull requests"', () => {
       uncounted: 1,
     };
     serveCounts(t, () => mixed);
-    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     const table = await screen.findByTestId('open-pulls.table');
     await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     const rows = within(table).getAllByTestId('open-pulls.table.row');
@@ -366,11 +398,20 @@ describe('the page "Open pull requests"', () => {
     expect(within(count(rows[2]!)).getByTestId('open-pulls.absent')).toHaveTextContent('–');
     // the phone's labels name each cell for a screen reader where the head row is hidden
     expect(within(count(rows[0]!)).getByText('Open PRs:', { exact: false })).toHaveClass('sr-only', 'md:hidden');
-    // a row is no link, as before
-    expect(within(table).queryAllByRole('link')).toHaveLength(0);
+    // each repository is the link to its open pull requests inside the Agent, named by its full identifier
+    expect(
+      within(table)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([
+      `/o/${t.org}/pulls/repos/DFXswiss/Agent`,
+      `/o/${t.org}/pulls/repos/example-org/app`,
+      `/o/${t.org}/pulls/repos/Other-Org/web.site`,
+    ]);
+    expect(within(table).getByRole('link', { name: 'Open pull requests of DFXswiss/Agent' })).toBeInTheDocument();
     // the sub-page: the same three parts, and the search over the full identifier, across the slash
     await act(async () => {
-      await router.navigate(`/o/${t.org}/open-pulls/all`);
+      await router.navigate(`/o/${t.org}/pulls/repos`);
     });
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(3));
     const line = screen.getAllByTestId('open-pulls.all.row')[0]!;
@@ -384,9 +425,7 @@ describe('the page "Open pull requests"', () => {
       // the row's identity is the full `owner/name` on the shared list's item around the row
       expect(
         screen.getAllByTestId('open-pulls.all.row').map((row) => row.closest('[data-repo]')?.getAttribute('data-repo')),
-      ).toEqual([
-        'Other-Org/web.site',
-      ]),
+      ).toEqual(['Other-Org/web.site']),
     );
   });
 
@@ -401,7 +440,7 @@ describe('the page "Open pull requests"', () => {
   it('shows a dash on the sub-page where the hub holds no count, and the failure of its read', async () => {
     const t = await taskWorld();
     const state = serveCounts(t);
-    mount(t, PAGES, `/o/${t.org}/open-pulls/all`);
+    mount(t, PAGES, `/o/${t.org}/pulls/repos`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(3));
     const unread = screen.getAllByTestId('open-pulls.all.row')[2]!;
     expect(unread.closest('[data-repo]')).toHaveAttribute('data-repo', 'example-org/unread');
@@ -445,7 +484,7 @@ describe('the fallback read of "Open pull requests"', () => {
     const intervals = vi.spyOn(window, 'setInterval');
     const t = await taskWorld();
     const state = serveCounts(t);
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     expect(state.reads).toBe(1);
     const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
@@ -486,7 +525,7 @@ describe('the fallback read of "Open pull requests"', () => {
         release = () => resolve(COUNTS);
       });
     });
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
     const tick = intervals.mock.calls.find(([, ms]) => ms === FALLBACK_MS)?.[0] as (() => void) | undefined;
     act(() => tick!());
@@ -525,7 +564,7 @@ describe('the page "Open pull request overview"', () => {
     expect(await screen.findByTestId('pull-overview.form')).toHaveAttribute('data-admin', 'true');
     expect(screen.getByTestId('pull-overview.title')).toHaveTextContent('Open pull request overview');
     expect(screen.getByTestId('pull-overview.stored')).toHaveTextContent('No repository is set yet.');
-    expect(screen.getByTestId('pull-overview.page')).toHaveAttribute('href', `/o/${t.org}/open-pulls`);
+    expect(screen.getByTestId('pull-overview.page')).toHaveAttribute('href', `/o/${t.org}/pulls`);
     fireEvent.change(screen.getByTestId('pull-overview.repos'), {
       target: { value: 'example-org/app\n\n  example-org/backend \nexample-org/agent' },
     });
@@ -645,5 +684,148 @@ describe('the core reads of the overview', () => {
     expect(parseLines('\n a/b \n\n c/d\n')).toEqual({ repos: ['a/b', 'c/d'], lines: [2, 4] });
     const refused = new HubError('params_invalid', 400, { pointers: ['/repos/1', '/repos/9'] });
     expect(refusedLines(refused, [2, 4])).toEqual([4]);
+  });
+});
+
+/** One pull request of `GET /v1/orgs/{org}/pulls/open-list` as the hub answers it. */
+function openPull(number: number, extra: Record<string, unknown> = {}) {
+  return {
+    number,
+    title: `Change ${number}`,
+    author: 'someone',
+    draft: false,
+    base: 'develop',
+    release: false,
+    created_at: '2026-12-19T10:00:00.000Z',
+    updated_at: '2026-12-19T11:00:00.000Z',
+    ignored: false,
+    ...extra,
+  };
+}
+
+/** The hub's pages of `repo`: 50 rows, then the rest after the number `next`. */
+function serveList(t: TaskWorld, repo: string, open: number | null = 55) {
+  const state = { reads: [] as string[] };
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+    const query = new URL(target, 'https://hub.example').searchParams;
+    state.reads.push(query.toString());
+    if (query.get('repo') !== repo) throw new HubError('not_found', 404);
+    if (open === null) return { repo, open: null, pulls: [], more: false, next: null };
+    const after = query.get('after');
+    if (after === null) {
+      const pulls = Array.from({ length: 50 }, (_, index) => openPull(open - index));
+      pulls[0] = openPull(open, { draft: true, release: true, ignored: true });
+      return { repo, open, pulls, more: true, next: open - 49 };
+    }
+    const pulls = Array.from({ length: Number(after) - 1 }, (_, index) => openPull(Number(after) - 1 - index));
+    return { repo, open, pulls, more: false, next: null };
+  });
+  return state;
+}
+
+describe('one entry "Pull Requests"', () => {
+  it('replaces the former addresses of the overview, query and fragment kept', async () => {
+    const t = await taskWorld();
+    serveCounts(t, () => long(12));
+    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls?x=1#top`);
+    await screen.findByTestId('open-pulls.table');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
+    expect(router.state.location.search).toBe('?x=1');
+    expect(router.state.location.hash).toBe('#top');
+    // a replace: the former address is no entry of the history
+    expect(router.state.historyAction).toBe('REPLACE');
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/open-pulls/all?q=r1#list`);
+    });
+    await screen.findByTestId('open-pulls.all');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/repos`);
+    expect(router.state.location.search).toBe('?q=r1');
+    expect(router.state.location.hash).toBe('#list');
+  });
+
+  it("leads the former workgroup landing's people link to the default workgroup's page", async () => {
+    const t = await taskWorld();
+    serveCounts(t);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls?people=1#p`);
+    await screen.findByTestId('wg-pulls');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+    expect(router.state.location.search).toBe('?people=1');
+    expect(router.state.location.hash).toBe('#p');
+    // without the query the address is the overview, which shows no single pull request and links the workgroups
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/pulls`);
+    });
+    await screen.findByTestId('open-pulls.table');
+    expect(screen.queryByTestId('open-pulls.repo.row')).toBeNull();
+    expect(screen.getByTestId('open-pulls.workgroup.link')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+  });
+
+  it("opens a repository's open pull requests inside the Agent, in pages with the way back", async () => {
+    const t = await taskWorld();
+    serveCounts(t, () => ({ repos: [{ repo: 'Example-Org/App', open: 55 }], total: 55, uncounted: 0 }));
+    const list = serveList(t, 'Example-Org/App');
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
+    const link = await screen.findByRole('link', { name: 'Open pull requests of Example-Org/App' });
+    // keyboard: the link is reached and followed like every link
+    link.focus();
+    expect(link).toHaveFocus();
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/repos/Example-Org/App`);
+    expect(screen.getByTestId('open-pulls.repo.title')).toHaveTextContent('Example-Org/App · open pull requests');
+    expect(screen.getByTestId('open-pulls.repo.count')).toHaveTextContent('55');
+    expect(list.reads).toEqual(['repo=Example-Org%2FApp']);
+    const first = screen.getAllByTestId('open-pulls.repo.row')[0]!;
+    expect(first).toHaveAttribute('data-number', '55');
+    for (const badge of ['draft', 'release', 'ignored']) {
+      expect(within(first).getByTestId(`open-pulls.repo.${badge}`)).toBeInTheDocument();
+    }
+    expect(within(first).getByTestId('open-pulls.repo.number')).toHaveAttribute(
+      'href',
+      'https://github.com/Example-Org/App/pull/55',
+    );
+    expect(screen.queryByTestId('open-pulls.repo.first')).toBeNull();
+    // the next page is an address of its own
+    fireEvent.click(screen.getByTestId('open-pulls.repo.next'));
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(5));
+    expect(router.state.location.search).toBe('?after=6');
+    expect(screen.queryByTestId('open-pulls.repo.next')).toBeNull();
+    // a live frame reads the same page again, the selection kept
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(list.reads.at(-1)).toBe('repo=Example-Org%2FApp&after=6'));
+    expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(5);
+    expect(router.state.location.search).toBe('?after=6');
+    // back in the history returns to the first page, and the way back to the landing page
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
+    expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls`);
+  });
+
+  it('shows no row while the hub holds no current read, and the refusal of a repository outside the setting', async () => {
+    const t = await taskWorld();
+    serveList(t, 'example-org/never', null);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/never`);
+    expect(await screen.findByTestId('open-pulls.repo.none')).toHaveTextContent('no current read');
+    expect(screen.getByTestId('open-pulls.repo.count')).toHaveTextContent('–');
+    expect(screen.queryAllByTestId('open-pulls.repo.row')).toHaveLength(0);
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/pulls/repos/example-org/elsewhere`);
+    });
+    expect(await screen.findByTestId('open-pulls.repo.failed')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('open-pulls.repo.row')).toHaveLength(0);
+  });
+
+  it('refuses an answer of the repository read outside the contract', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, () => ({
+      repo: 'example-org/app',
+      open: 1,
+      pulls: [{ ...openPull(1), number: '1' }],
+      more: false,
+      next: null,
+    }));
+    await expect(loadOpenList(t.context, t.org, 'example-org/app', null)).rejects.toThrow();
   });
 });
