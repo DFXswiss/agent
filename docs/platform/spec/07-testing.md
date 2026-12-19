@@ -964,7 +964,7 @@ They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
 The newest head of `staging` is no exception: a person starts each heavy suite there, and the release gate starts none ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
-Since [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` (`.github/workflows/platform-release-suites.yml`) by hand on the staging head, its jobs show in the Checks of the release pull request, and the release gate stays pending until every heavy suite passed on exactly that head.
+Since [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.

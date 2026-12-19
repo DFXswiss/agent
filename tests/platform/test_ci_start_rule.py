@@ -1375,9 +1375,8 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         "github.event_name == 'workflow_dispatch'",
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
-    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; the release gate starts the heavy suites of the
-    # newest staging head (owner's words of 2026-12-16, `RELEASE_GATE_STARTS`), its step pinned by `CONTROL_PINS`;
-    # every other automatic job starts no run
+    # the gate's dispatch is its purpose, pinned by `_gate_breaches`; `RELEASE_GATE_STARTS` is empty since ADR-1065
+    # section 11 (the release gate starts no suite); every other automatic job starts no run
     if STARTS.search(run) and not manual_only and kind != "gate" and where not in RELEASE_GATE_STARTS:
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
@@ -5558,9 +5557,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except on the newest staging
-head: the push run of the release suites, `RELEASE_SUITES_FILE`, and the release gate's start as its fallback,
-`RELEASE_GATE_STARTS`), a newer commit cancels the older
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (also on the newest staging
+head, where a person starts the release suites, `RELEASE_SUITES_FILE`; `RELEASE_GATE_STARTS` is empty), a newer
+commit cancels the older
 one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
 Review 1 hold."""
 EXCEPTION_WRONG = (
