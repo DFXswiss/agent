@@ -17,7 +17,9 @@ import re
 from agent_hub.operations.releases import RELEASE_BASES
 
 REPO_NAME = re.compile(r"[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}")
-"""The form of a repository's full name in lower case (`owner/name`). It is no authorization, and the merge path holds
+"""The form of a repository's full name in lower case (`owner/name`), checked where no route's model does
+(`requests.enqueue_automatic`, the hub's own paths; the routes' `Repo` is GitHub's narrower owner form). It is no
+authorization, and the merge path holds
 no list of repositories or tenants: the hub admits a repository for a merge or a hand-over only when it is in the
 organization's scope - a repository the hub keeps for that organization, listed and coordinated (`requests.PULL`,
 `automerge.hubfacts.Kept.in_scope`, and the executor's revalidation before every write) - and the workgroup's

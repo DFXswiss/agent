@@ -120,6 +120,7 @@ def test_a_repository_outside_the_organizations_scope_is_refused(checkpoints: Ch
     the form `owner/name`; a request for a repository the organization does not keep is not found."""
     writer = checkpoints.scene.writer
     manage(checkpoints)
+    # a malformed name is refused by the route's model (`Repo`) before the hub reads anything
     malformed = {"person_id": writer.id, "repo": "not a name", "base": "develop"}
     status, body = error(
         checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=malformed, extensions=NOT_CONTRACT)

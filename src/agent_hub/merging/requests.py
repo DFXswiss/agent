@@ -279,9 +279,7 @@ def create(
     if session:
         raise HubError("mode_needs_instruction")
     org = cast(UUID, rights.wg_org(connection, wg))
-    name = repo.lower()
-    if not REPO_NAME.fullmatch(name):
-        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"
