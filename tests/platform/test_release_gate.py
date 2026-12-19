@@ -976,14 +976,15 @@ def test_no_suite_is_started_without_any_counted_run(tmp_path: Path, event: str)
     for workflow in HEAVY:
         runs[workflow] = []
     runs.pop(SUITES, None)
-    for pulls in (None, []):
+    choices: tuple[list[dict[str, Any]] | None, ...] = (None, [])
+    for pulls in choices:
         run = run_release_gate(
             tmp_path / str(pulls),
             runs=runs,
             jobs=jobs,
             event=event,
             ref="refs/heads/main",
-            **({} if pulls is None else {"pulls": pulls}),
+            pulls=pulls,
         )
         assert run.dispatches == []
         assert not [call for call in run.calls if any("/dispatches" in arg for arg in call)]
