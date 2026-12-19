@@ -1360,21 +1360,35 @@ def test_a_request_paused_before_its_type_is_reported_waits_for_the_report(
             _reported("V1", "Other"),
             _request("V2", "XHR"),  # a `fetch`, paused first as well
             _reported("V2"),
+            _request("V6", "XHR"),  # paused as `XMLHttpRequest`, reported as what it is: a prefetch
+            _reported("V6", "Other"),
             _request("V3", network=7),
         ],
         "Page.stopLoading": [{"method": "Network.loadingFinished", "params": {"requestId": "V2"}}],
     }
     operate(home, user_home, "host.browser.snapshot", {})
-    assert _sent(chrome, "Fetch.failRequest") == [{"requestId": "V1", "errorReason": "BlockedByClient"}]
+    blocked = [{"requestId": name, "errorReason": "BlockedByClient"} for name in ("V1", "V6")]
+    assert _sent(chrome, "Fetch.failRequest") == blocked
     assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V2"}, {"requestId": "V3"}]
     assert "Target.closeTarget" not in chrome.methods()
-    # never reported: failed once `REPORT_SECONDS` passed, also before the end of the operation
+    # one reported as `Fetch` after its pause is waited for at the end: neither answered nor ended, the tab is closed
+    chrome.after = {"Page.getFrameTree": [_request("V7"), _reported("V7")]}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V7"}]
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
+    operate(home, user_home, "host.browser.snapshot", {})  # a new tab
+    # never reported: failed once `REPORT_SECONDS` passed, before the end of the operation begins (`_settle`, whose
+    # first step closes the page's peer connections and would fail every request set aside as well)
     monkeypatch.setattr(hostchrome, "REPORT_SECONDS", -1.0)
     chrome.after = {"Page.getFrameTree": [_request("V4"), _answered("V5", 200, [])]}
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
     assert _sent(chrome, "Fetch.failRequest") == [{"requestId": "V4", "errorReason": "BlockedByClient"}]
     assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "V5"}]  # a response goes on as it is
+    steps = [(call["method"], call["params"]) for call in chrome.calls]
+    failed = steps.index(("Fetch.failRequest", {"requestId": "V4", "errorReason": "BlockedByClient"}))
+    assert failed < steps.index(("Runtime.evaluate", {"expression": hostchrome.CLOSE_PEERS_JS}))
 
 
 def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_through_is_waited_for(
