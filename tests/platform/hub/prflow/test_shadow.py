@@ -413,7 +413,7 @@ def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
     jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
     jobs.sweep(_context(hub_pool, clock, live_on))
     assert {mode for _, mode in _modes(owner)} == {"shadow"}
-    monkeypatch.setattr(live, "WRITER", [Available()])
+    monkeypatch.setattr(live, "WRITER", [live.OrgWriters({ORG: Available()})])
     _pull(owner, _repo(owner, OTHER), 8)
     jobs.sweep(_context(hub_pool, clock, live_on))
     rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
@@ -808,7 +808,10 @@ def test_a_live_ready_that_never_ran_lets_the_next_attempt_be_recorded(
         jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
     assert [detail for kind, _, detail in _intents(owner, 7) if kind == "ready"] == [{}]
     writer = Kept()
-    assert live.run_pass(hub_pool, FIXED, writer, Fixed(ready_allowed=False)) == {"done": 1, "stale": 1}
+    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed(ready_allowed=False)) == {
+        "done": 1,
+        "stale": 1,
+    }
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
     done = store.read_done(owner, pull, FIXED)
@@ -819,7 +822,7 @@ def test_a_live_ready_that_never_ran_lets_the_next_attempt_be_recorded(
     ready = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at").fetchall()
     assert len(ready) == 2
     assert ready[1][0] == plan.intent_key(REPO, 7, HEAD, "ready", "1")
-    assert live.run_pass(hub_pool, later, writer, Fixed()) == {"done": 1}
+    assert live.run_pass(hub_pool, later, live.OrgWriters({ORG: writer}), Fixed()) == {"done": 1}
     assert [write.kind for write in writer.writes] == ["status", "ready"]
     held = store.read_done(owner, pull, later)
     assert (held.transitions, held.last_transition) == (2, "ready")
@@ -844,7 +847,10 @@ def test_a_live_ready_github_refused_is_not_planned_again(
     with hub_pool.connection() as connection:
         jobs.decide(connection, repo, 7, now=FIXED, known=CHAINS, budget=10, assessor=Fixed(), mode=store.LIVE)
     writer = RefusingReady()
-    assert live.run_pass(hub_pool, FIXED, writer, Fixed()) == {"done": 1, "refused:github_403": 1}
+    assert live.run_pass(hub_pool, FIXED, live.OrgWriters({ORG: writer}), Fixed()) == {
+        "done": 1,
+        "refused:github_403": 1,
+    }
     outcomes = owner.execute("SELECT outcome FROM hub.core_pull_intent_run ORDER BY outcome").fetchall()
     assert [row[0] for row in outcomes] == ["claimed", "claimed", "done", "refused:github_403"]
     for minutes in (1, 2):
@@ -865,7 +871,7 @@ def test_a_live_ready_github_refused_is_not_planned_again(
     assert pull is not None
     done = store.read_done(owner, pull, FIXED + timedelta(minutes=2))
     assert (done.transitions, done.last_transition) == (1, "ready")
-    assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), writer, Fixed()) == {}
+    assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), live.OrgWriters({ORG: writer}), Fixed()) == {}
 
 
 def test_a_head_with_more_intents_than_the_limit_keeps_its_newest(

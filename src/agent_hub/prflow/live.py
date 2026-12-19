@@ -7,15 +7,18 @@ within `LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest f
 the last one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an
 outcome, at most `PAGES` pages, so intents deferred for want of an assessment (step 1) never starve newer ones. An
 intent recorded in the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is
-on and the pull request's own organization has a writer (`jobs.sweep`, `writes_for`), so a head planned before keeps
-its shadow record and is written from its next change. Each one at most once:
+on and the pull request's own organization has a writer (`jobs.sweep`, `OrgWriters.writer_of`), so a head planned
+before keeps its shadow record and is written from its next change.
 
 Which repositories the hub may write to is the decision of each organization, never of this module (the owner's
 clarification of 2026-12-19): the hub writes only through the writer its start registered for the intent's own
 organization (`OrgWriters`), over that organization's existing connection or installation and its authorized
-repository scope, in every environment alike. No organization has a writer until the start registers one, so a hub
-whose configuration names none - DEV and STG, which never receive a real DFX credential - writes nothing, and a writer
-never writes for another organization than its own.
+repository scope, in every environment alike. `WRITER` and `run_pass` take only an `OrgWriters`, so no single writer
+can write for every organization. No organization has a writer until the start registers one, so a hub whose
+configuration names none - DEV and STG, which never receive a real DFX credential - writes nothing, and a writer never
+writes for another organization than its own.
+
+Each intent is carried out at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
    holds it carries it out) and, holding it, skips the intent when another process claimed or recorded it since the
@@ -203,15 +206,7 @@ class OrgWriters:
         writer.write(write)
 
 
-def writes_for(writer: Writer, org: UUID) -> bool:
-    """Whether `writer` writes for `org`: the organization's own registered writer of an `OrgWriters`; any other
-    writer (one handed in directly, as a test does) for every organization while it is available."""
-    if isinstance(writer, OrgWriters):
-        return writer.writer_of(org) is not None
-    return writer.available()
-
-
-WRITER: list[Writer] = [OrgWriters()]
+WRITER: list[OrgWriters] = [OrgWriters()]
 """The writer of the passes: an `OrgWriters` without any organization until the hub's start registers an
 organization's writer, a `GitHubWriter` over the call of that organization's existing installation (module docstring);
 no other credential is ever set here."""
@@ -384,7 +379,8 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
 
 
 def _claim(connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor) -> tuple[str | None, Write | None]:
-    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`DEFERRED`, None) for one left
+    """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
+    refused because its repository belongs to another organization, (`DEFERRED`, None) for one left
     for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first."""
     org, key = cast(UUID, row[0]), str(row[5])
@@ -430,10 +426,11 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, writer: Writer, assessor:
     return "locked" if outcome is None else outcome
 
 
-def run_pass(pool: Any, now: datetime, writer: Writer, assessor: Assessor | None = None) -> dict[str, int]:
+def run_pass(pool: Any, now: datetime, writer: OrgWriters, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
-    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed)."""
-    if not writer.available():
+    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed). Only an `OrgWriters`
+    carries writes out, so every write goes through its own organization's writer; any other writer passes nothing."""
+    if not isinstance(writer, OrgWriters) or not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor
     counted: dict[str, int] = {}

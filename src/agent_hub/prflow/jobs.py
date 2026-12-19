@@ -27,7 +27,7 @@ While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the 
 recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
 `handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
 
-While the switch `hub_pr_live` is on and the pull request's own organization has a writer (`live.writes_for` of
+While the switch `hub_pr_live` is on and the pull request's own organization has a writer (`writer_of` of
 `live.WRITER`, step 5 of ADR-1661), its intents are recorded in the mode `live`, and the job `prflow.live` carries out
 their GitHub writes through that organization's writer; otherwise in the mode `shadow`, which nothing carries out.
 """
@@ -99,7 +99,7 @@ def decide(
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
     to the merge queue (`handoff.hand_over`) and their outcomes are appended to it. With `writable`, a pull request
     whose organization it refuses is recorded in the mode `shadow` instead of `live`: only an organization's own
-    writer carries its intents out (`live.writes_for`)."""
+    writer carries its intents out (`live.OrgWriters.writer_of`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -146,7 +146,7 @@ def sweep(context: Any) -> dict[str, int]:
     mode = store.LIVE if writing else store.SHADOW
 
     def writable(org: UUID) -> bool:
-        return live.writes_for(writer, org)
+        return writer.writer_of(org) is not None
 
     for repo_id, number in [*opened, *ended]:
         handed: list[str] | None = [] if handing else None
