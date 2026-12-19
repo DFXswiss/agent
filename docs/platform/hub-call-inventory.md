@@ -166,6 +166,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and #1496 at ed23203 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
 - On a second, slower work VM, base and a head of #1496 before 251fc4c (without the row locks): the `429` 35.3 and 42.9 ms (medians about 13.5 and 14.5 ms); the refused reading 31.0 and 36.5 ms (medians about 28 and 31 ms).
 - #1496 at 7e3a246, with the share lock of the owner's principal in the grace read and the streak counted after a mark's end by a version: the `429` 36.0 ms, the refused reading 17.7 ms (2026-12-18, one 4-core work VM).
+- Since #1496 the naming of a `quota` item with an `account_ref` (`accounts.NAME`) leaves an upload's naming of the same account as it is.
+- That statement alone at the volume of `tests/platform/hub/credentials/test_own_login_store_timing.py` (a naming of every record, quieted), 20 runs each, slowest, base bdabf44 / #1496 at 9916bb9: the account the upload named 0.3 / 0.3 ms, another account 0.2 / 0.2 ms (2026-12-19, one 1-core work VM).
 - Measured: 2026-12-17 by #1496; 0 of 160 pushes over 100 ms.
 - Repair: none yet.
 - #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
@@ -989,6 +991,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - #1496 at cad1f50 (the upload's naming as its own statement, `accounts.UPLOADED`): another account 27.2 ms, the same login again 36.1 ms; after it, with the upload naming timed by the hub and `same` reading it alone: 20.4 and 22.7 ms on a 2-core work VM (2026-12-18).
 - #1496 at bc107c7, the seeded tables quieted before the timed calls (`tests/platform/hub/quiet.py`): another account 28.5 ms, the same login again 31.5 ms (2026-12-18, a 2-core work VM).
 - #1496 at fbfa3a8, `accounts.SAME` locking the naming row it reads, after `quiet`: another account 34.0 ms, the same login again 25.9 ms (2026-12-18, a 1-core work VM).
+- Base bdabf44 / #1496 at 9916bb9 (a repeat of the stored bytes names no account), after `quiet`: another account 32.7 / 22.6 ms, the same login again 13.7 / 22.9 ms (2026-12-19, one 1-core work VM).
 - The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
 - The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
 - The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
