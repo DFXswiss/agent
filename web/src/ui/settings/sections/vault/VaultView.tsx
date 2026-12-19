@@ -203,11 +203,12 @@ export function VaultSection() {
       data-state={state.kind}
     >
       <p className="text-sm text-gray-600">{t('vault-view.intro')}</p>
-      {/* the name of the choice beside it, which wraps above it where the width ends */}
+      {/* the name of the choice beside it, which wraps above it where the width ends: the select keeps its content
+          width (basis auto, at most the row) and only then grows, so it never shrinks below the chosen collection */}
       <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{t('vault-view.collection')}</span>
         <select
-          className="min-h-11 min-w-0 flex-1 rounded border border-gray-400 px-2"
+          className="min-h-11 min-w-0 max-w-full grow rounded border border-gray-400 px-2"
           value={key}
           onChange={(event) => {
             setChosen(event.target.value);

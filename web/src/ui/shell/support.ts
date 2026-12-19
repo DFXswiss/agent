@@ -23,11 +23,16 @@ async function generates(subtle: Pick<SubtleCrypto, 'generateKey'> | undefined, 
 /** What `scope` (default: the page) lacks of what the client needs; empty if it is supported. */
 export async function missingFeatures(scope: SupportScope = globalThis as SupportScope): Promise<Feature[]> {
   const subtle = scope.crypto?.subtle;
+  // both probes at once: each waits for the browser's crypto, not for the page (the first screen waits for them)
+  const [x25519, ed25519] = await Promise.all([
+    generates(subtle, 'X25519', ['deriveBits']),
+    generates(subtle, 'Ed25519', ['sign']),
+  ]);
   const checks: [Feature, boolean][] = [
     ['webauthn', typeof scope.PublicKeyCredential === 'function'],
     ['streams', typeof scope.ReadableStream === 'function'],
-    ['x25519', await generates(subtle, 'X25519', ['deriveBits'])],
-    ['ed25519', await generates(subtle, 'Ed25519', ['sign'])],
+    ['x25519', x25519],
+    ['ed25519', ed25519],
   ];
   return checks.filter(([, present]) => !present).map(([feature]) => feature);
 }
