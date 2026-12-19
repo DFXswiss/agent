@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
@@ -155,6 +156,52 @@ def test_a_prompt_to_a_session_whose_quota_wait_was_lifted_is_delivered_by_a_new
     assert reconciled(published) == [desk.session(quota)["device_id"]]
     with desk.hub.pool.connection() as connection:
         assert [p.event_id for p in prompts.routing(connection, [task])[found[1][0]].pending] == [follow]
+
+
+def order_waits(desk: Desk, session: str) -> None:
+    """The session's current access order is one without an access that still waits (`hub.session_access.wait`):
+    the hub keeps its wait in no `wait_until` (`agent_hub.models.access._written`)."""
+    until = format_time(desk.hub.clock() + timedelta(hours=1))
+    desk.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
+        " VALUES (%s, 1, NULL, NULL, NULL, jsonb_build_object('until', %s::text, 'dfx_choice', false), '{}', true, %s)"
+        " ON CONFLICT (session_id) DO UPDATE SET seq = hub.session_access.seq + 1, kind = NULL, source = NULL,"
+        " key = NULL, wait = EXCLUDED.wait",
+        session,
+        until,
+        desk.hub.clock(),
+    )
+
+
+def test_a_quota_paused_session_held_by_its_order_or_by_credit_is_left(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1859: a session suspended for model quota whose `wait_until` is clear still holds its prompts on
+    purpose while its current order without an access waits (the hub keeps that wait in no `wait_until`) and - credit
+    first - while its organization's credit is used up; the watchdog leaves both. Once neither holds, it is lost."""
+    exhausted = {"value": True}
+    monkeypatch.setattr(credit, "exhausted", lambda _connection, _org, _now: exhausted["value"])
+    lifted = []
+    for _ in range(2):
+        task, session, _follow = waiting_with_a_prompt(desk, "idle")
+        until = desk.hub.clock() + timedelta(hours=1)
+        desk.transition(
+            session, "suspended", "model_quota_exhausted", device=placed_on(desk, session), wait=(until, False)
+        )
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            assert moves.wait(connection, UUID(session), None, False, desk.hub.clock())
+        lifted.append((task, session))
+    (_order_task, by_order), (credit_task, by_credit) = lifted
+    order_waits(desk, by_order)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    assert {desk.session(item)["state"] for item in (by_order, by_credit)} == {"suspended"}
+    exhausted["value"] = False  # credit is back: the device resumes it with its prompt, else the next attempt takes it
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, credit_task)[0][1:3] == ("failed", "stalled")
+    assert desk.session(by_order)["state"] == "suspended"
 
 
 def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:

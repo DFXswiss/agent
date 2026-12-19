@@ -391,6 +391,16 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     assert derive.derive(_inputs("idle", main_dfx_choice=True, **lifted)) == Attention("done", "idle")
     assert not derive.waits("suspended", "model_quota_exhausted", None)
     assert derive.waits("suspended", "model_quota_exhausted", until)
+    # Review 1 of #1859: an order without an access that still waits keeps its wait in no `wait_until` - the session
+    # still waits; and credit first: while the org's credit is used up the device keeps it suspended
+    assert derive.derive(_inputs("idle", main_order_waits=True, **lifted)) == Attention(
+        "blocked", "quota_wait", "session", MAIN
+    )
+    assert derive.waits("suspended", "model_quota_exhausted", None, order_waits=True)
+    assert not derive.waits("idle", None, None, order_waits=True)  # an order that waits pauses no idle session here
+    assert derive.derive(_inputs("idle", credit_exhausted=True, **lifted)) == Attention(
+        "needs_decision", "credit_empty", "session", MAIN
+    )
     # a wait time holds any live main session (KOR-50: the item session_wait), an ended one never
     assert derive.derive(_inputs("working", main_state="working", main_wait_until=until)) == wait
     assert derive.derive(_inputs("starting", main_state="agent_starting", main_wait_until=until)) == wait
