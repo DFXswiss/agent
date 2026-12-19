@@ -109,10 +109,10 @@ a blank belongs to the word: `cargo/` names a directory, `/build`, `--out=build`
 a `cargo` after `=` or `-S`, which a program may run (`env --split-string=cargo build`, `env -Scargo build`: Review 1
 of #1798)."""
 OPTION_CARGO_RE = re.compile(r"cargo(?![\w./=:,+@%^~-])")
-CARGO_GLUED_RE = re.compile(r"(?<![\w.:,+@%^~-])cargo(?=[\\'\"$`])")
-"""`cargo` with a backslash, quote, `$` or backtick glued after it (`cargo_build`): a shell or a wrapper such as
-`env -S` may turn what follows into a blank and a subcommand (`env -S cargo\\_build`), so it counts as a cargo build,
-which such a command never proves literally (Review 1 of #1798 at 72ce9ee1, fail closed)."""
+NON_LITERAL_RE = re.compile(r"[^A-Za-z0-9_./=:,+@%^~ \t-]")
+"""A character `LITERAL_RE` excludes (`cargo_build`): after the word `cargo` in the same command, the shell or a
+wrapper may put a subcommand together from it (`cargo bu''ild`, `cargo ${X:-build}`, `env -S cargo\\_build`), so the
+command counts as a cargo build, which it never proves literally (Review 2 of #1798, fail closed)."""
 LOCKED_WORDS = frozenset({"--locked", "--frozen"})
 CARGO_SUBCOMMANDS = frozenset({"build", "install", "b"})
 COMMAND_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
@@ -528,11 +528,14 @@ def cargo_build(command: str) -> bool:
     took 56 s on a Dockerfile of `cargo ` words in the executor's event loop). A word that starts with `-` and holds
     `cargo` at the end of a word part (`OPTION_CARGO_RE`) names cargo as well, no build word needed (Review 1 of #1798
     at 8ffab58a: `env -vScargo build`, `su -ccargo\\ build`): a wrapper may run it, and such a command never proves its
-    lock literally (fail closed); `--output=/tmp/cargo.tgz` or `--target-dir=/x/cargo-target` name no cargo (pass 3)."""
+    lock literally (fail closed); `--output=/tmp/cargo.tgz` or `--target-dir=/x/cargo-target` name no cargo (pass 3).
+    So does the word `cargo` followed anywhere later by a character `LITERAL_RE` excludes (`NON_LITERAL_RE`, one more
+    scan after the first `cargo`): the shell may put the subcommand together from it."""
     found = CARGO_RE.search(command)
-    if found is not None and CARGO_BUILD_RE.search(command, found.end()) is not None:
-        return True
-    if CARGO_GLUED_RE.search(command) is not None:
+    if found is not None and (
+        CARGO_BUILD_RE.search(command, found.end()) is not None
+        or NON_LITERAL_RE.search(command, found.end()) is not None
+    ):
         return True
     return any(word.startswith("-") and OPTION_CARGO_RE.search(word) is not None for word in command.split())
 

@@ -20,13 +20,18 @@ the shared credential provider in place.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 ANSWER_SECONDS = 30
 """The longest an assessment or a write may take: an implementation bounds its own calls by it, so each fits well
 inside the executor's lease (`executor.LEASE_SECONDS`), which the executor renews right before the write."""
+HEAD_CRITERIA = frozenset({"branch_protected", "checks_not_green", "approvals_missing"})
+"""The refusals of the workgroup's own merge criteria (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7)
+that refuse exactly the pinned head on facts the hub read: the executor records the first reason of a failed
+assessment as the request's reason when it is one of them (`executor._cleared`), so auto-merge takes it as a refusal of
+the head and waits for new facts, as on the device's way (`agent_hub.automerge.store._executed`)."""
 
 
 @dataclass(frozen=True)
@@ -173,9 +178,11 @@ def writer() -> Writer:
 
 
 class _HandOver:
-    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`)."""
+    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`), and where the organizations
+    it may hand over for are read from (`hand_over_orgs`)."""
 
     on = False
+    writable: Callable[[], frozenset[str]] | None = None
 
 
 def hands_over() -> bool:
@@ -183,13 +190,32 @@ def hands_over() -> bool:
     (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
     shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
     (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
-    section 5), which every process of the hub knows alike, whether it runs the executor's job or not."""
+    section 5), which every process of the hub knows alike, whether it runs the executor's job or not. These are the
+    global conditions; per link, auto-merge hands over only for an organization the merge writer can write for now
+    (`hand_over_orgs`, read once per report from memory) and a judged workgroup (`automerge.store._writable`,
+    `_judged`)."""
     return _HandOver.on
 
 
-def set_hand_over(on: bool) -> None:
-    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests."""
+def set_hand_over(on: bool, *, writable: Callable[[], frozenset[str]] | None = None) -> None:
+    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests; `writable`: the
+    organizations the shared provider can give a writer's token for now (`TokenSource.organizations`, memory only),
+    the same source the executor's writer reads (`writable_orgs`)."""
     _HandOver.on = on
+    _HandOver.writable = writable if on else None
+
+
+def hand_over_orgs() -> frozenset[str] | None:
+    """The organizations auto-merge may hand an attempt over for now, from memory and with no statement: those the
+    shared provider of the hub's start can give a writer's token for (`set_hand_over`), else those of the writer in
+    use (`writable_orgs`, as the executor claims only their requests, `executor._BASES`); None only for a writer
+    without such a limit (a test double). Empty while the provider is not ready (no key yet, a failed delivery, a
+    refusal): a request of any other organization would never be claimed, so its link keeps the device's way
+    (ADR-1660 section 3)."""
+    if _HandOver.writable is not None:
+        return frozenset(str(org).lower() for org in _HandOver.writable())
+    found = writable_orgs(writer())
+    return None if found is None else frozenset(org.lower() for org in found)
 
 
 def configure(*, assessor: Assessor | None = None, writer_: Writer | None = None) -> None:
