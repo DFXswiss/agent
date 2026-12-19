@@ -20,8 +20,9 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   with the size and SHA-256 the device reported, the push of the blobs and the commit tag, and the channel tag only
   when it may move; then `published`, or `head_moved` when only the commit tag was written. A refused archive is
   `failed` with the check's reason.
-- **The optional fields of a rule** (ADR-865 amendment of 2026-12-18; a rule without them is published exactly as
-  above, and its **judge** reads only the labels of the commit tag's image in addition, see the build inputs):
+- **The optional fields of a rule** (ADR-865 amendment of 2026-12-18; a rule without them is published as above,
+  except that **publish** refuses an image with build-input labels, and its **judge** reads the labels of the commit
+  tag's image in addition, see the build inputs):
   - The build inputs: the device builds from the context directory and Dockerfile path of the hub's order, which
     nobody signs, and writes both into image labels (`agent_runner.ci.build.inputs`). **publish** refuses an image whose
     labels are not those of the signed rule (`failed` with `archive_inputs`), and **judge** builds again when the image

@@ -320,8 +320,13 @@ An owner of the GitHub organization adds every repository a build rule names to 
 ```sh
 agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --task <fixed task id> \
   --repo <owner>/<name> --branch <branch> --app <app slug> --registry registry-1.docker.io \
-  --image <namespace>/<image> --tag <channel tag> --cpus <cores> [--timeout-seconds <s>] [--max-bytes <bytes>]
+  --image <namespace>/<image> --tag <channel tag> --cpus <cores> [--timeout-seconds <s>] [--max-bytes <bytes>] \
+  [--context <dir>] [--dockerfile <path>] [--version-file <file> --version-key <KEY>] [--path <path> ...]
 ```
+
+- The optional fields of [ADR-865](../adr/865-container-images-of-branch-heads.md) section 7: `--context` and `--dockerfile` say where in the head the image is built, `--version-file` with `--version-key` name the version tag read at the head, and `--path` (repeated) leaves a head unbuilt that provably changed nothing under the paths; a rule without them builds as before.
+- Their paths are relative, without an empty, `.` or `..` segment and without a segment that starts with `-`; any other is `build_rule_invalid`.
+- What the hub then shows for a head: `unchanged` with `paths_unchanged` (the path filter left it unbuilt), `error` with `version_invalid` (the version file at the head names no tag the build may write) or `version_taken` (that tag is another rule's channel tag of the image), `failed` with `archive_inputs` (the image was not built from the rule's context and Dockerfile).
 
 - The command refuses before it signs, and the hub before it stores:
   - `build_branch_production`: `main`, `master`, `HEAD` or a name that may resolve to another branch, any case;
