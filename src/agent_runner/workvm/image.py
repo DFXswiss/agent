@@ -80,8 +80,17 @@ the log). No quotes and no `$` in this check itself; `SMOKE_SCRIPT` as a whole h
 NODE_RUNTIMES_CHECK = "/usr/local/bin/workvm-node selftest"
 """The Node.js runtimes (images/README.md, "Node.js runtimes"): the default stays the one on PATH, every side-by-side
 runtime answers with its exact version and npm, and an untrusted version spec is refused."""
+TOOLCHAINS_CHECK = (
+    "/usr/lib/postgresql/16/bin/initdb --version && /usr/lib/postgresql/16/bin/postgres --version"
+    ' && [ -z "$(pg_lsclusters -h)" ]'
+    " && ! systemctl is-active --quiet postgresql.service"
+    " && /opt/rust/toolchain/bin/rustc --version && /opt/rust/toolchain/bin/cargo --version"
+    " && ls /opt/workvm-python/wheels/*.whl"
+)
+"""The CI toolchains (images/README.md, "CI toolchains"): PostgreSQL 16 without any cluster and without a running
+server, the pinned Rust with cargo and the Python wheels."""
 SMOKE_SCRIPT = (
-    f"python3 --version && node --version && {NODE_RUNTIMES_CHECK} && {WRITE_THROUGH_CHECK}"
+    f"python3 --version && node --version && {NODE_RUNTIMES_CHECK} && {TOOLCHAINS_CHECK} && {WRITE_THROUGH_CHECK}"
     " && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
     ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
@@ -124,6 +133,10 @@ SOURCE_PINS = (
     "node24",
     "node24_tarball_url",
     "node24_tarball_sha256",
+    "postgresql",
+    "rust",
+    "rustup_init_url",
+    "rustup_init_sha256",
 )
 """The pins of `images/versions.json` that `images/workvm/provision.sh` reads (`$(version ...)`)."""
 _TAG_RE = re.compile(rf"wimg-[0-9]{{8}}-([0-9a-f]{{{TAG_LENGTH}}})$")

@@ -78,9 +78,15 @@ class Recorder:
             return 0, self.plan
         if argv == [f"{ci.IMAGE_RUST}/bin/rustc", "--version"]:
             return self.rustc
+        if argv == [f"{ci.IMAGE_RUST}/bin/cargo", "--version"]:
+            return self.cargo
+        if argv == [f"{ci.IMAGE_PG}/16/bin/postgres", "--version"]:
+            return self.postgres
         raise AssertionError(argv)
 
     rustc: tuple[int, str] = (0, "rustc 1.100.1 (20ddd0171 2026-11-25)\n")
+    cargo: tuple[int, str] = (0, "cargo 1.100.1 (840b83a10 2026-11-20)\n")
+    postgres: tuple[int, str] = (0, "postgres (PostgreSQL) 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)\n")
 
     @property
     def done(self) -> list[str]:
@@ -509,7 +515,9 @@ def test_the_work_images_toolchains_are_reused(root: Path, monkeypatch: pytest.M
     pip = commands["pip install .[platform,platform-test,login] (image wheels first)"][0]
     assert pip[-2:] == ["pip", ".[platform,platform-test,login]"]
     assert f"--no-index --find-links {ci.IMAGE_WHEELS}" in pip[2]
-    assert done.index("virtual environment") < done.index("pip install .[platform,platform-test,login] (image wheels first)")
+    assert done.index("virtual environment") < done.index(
+        "pip install .[platform,platform-test,login] (image wheels first)"
+    )
     # Browser support stays
     assert "Chromium (Playwright)" in done
 
@@ -532,6 +540,39 @@ def test_another_rust_falls_back_to_rustup(
     assert "Rust (rustup)" in recorder.done
     opaque = recorder.ran[recorder.done.index("OPAQUE binding")][1]
     assert not opaque["PATH"].startswith("/opt/rust")
+
+
+@pytest.mark.parametrize("broken", ["missing", "fails", "other version"])
+def test_a_toolchain_without_a_working_cargo_falls_back_to_rustup(
+    root: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    image(root, monkeypatch)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    if broken == "missing":
+        monkeypatch.setattr(ci, "image_owned", lambda path: path.name != "cargo")
+    elif broken == "fails":
+        recorder.cargo = (127, "")
+    else:
+        recorder.cargo = (0, "cargo 1.99.0 (x)\n")
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    assert "Rust (rustup)" in recorder.done
+
+
+@pytest.mark.parametrize("broken", ["pg_ctl", "postgres", "pg_createcluster", "pg_lsclusters", "fails", "15"])
+def test_an_incomplete_or_other_postgresql_takes_apt(root: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
+    """A half-installed PostgreSQL (a removed binary, the cluster tools of postgresql-common missing), one whose
+    server does not run, or another major installs from apt as before."""
+    image(root, monkeypatch)
+    recorder = Recorder(plan="targets=tests/platform\n")
+    if broken == "fails":
+        recorder.postgres = (1, "")
+    elif broken == "15":
+        recorder.postgres = (0, "postgres (PostgreSQL) 15.9\n")
+    else:
+        monkeypatch.setattr(ci, "image_owned", lambda path: path.name != broken)
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    assert "PostgreSQL of the work image" not in recorder.done
+    assert [s for s in recorder.done if s in ("apt-get update", "PostgreSQL")] == ["apt-get update", "PostgreSQL"]
 
 
 def test_the_legacy_suite_takes_the_images_postgresql_and_wheels(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -562,7 +603,9 @@ def test_only_what_root_owns_and_nobody_else_may_write_is_the_images(tmp_path: P
 
 
 @pytest.mark.parametrize(("clusters", "created"), [("16 main 5432 down postgres\n", False), ("", True)])
-def test_the_cluster_script_creates_main_only_when_the_vm_has_none(tmp_path: Path, clusters: str, created: bool) -> None:
+def test_the_cluster_script_creates_main_only_when_the_vm_has_none(
+    tmp_path: Path, clusters: str, created: bool
+) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "pg_lsclusters").write_text(f"#!/bin/sh\nprintf '{clusters}'\n", encoding="utf-8")

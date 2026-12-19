@@ -127,6 +127,64 @@ apt-get install -y -q --no-install-recommends \
   cryptsetup-bin
 systemctl enable docker.service containerd.service
 
+# The toolchains of the repositories' CI (images/README.md, "CI toolchains"): installed once here, reused by the jobs
+# (scripts/agent_ci_check.py), never shared between them - every job is its own VM from this image.
+# PostgreSQL with contrib, without any cluster and without a running service: a job creates its own fresh cluster.
+log "PostgreSQL $(version postgresql) (no cluster, no service)"
+pg_major=$(version postgresql)
+install -d -m 0755 /etc/postgresql-common/createcluster.d
+printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.d/90-workvm.conf
+apt-get install -y -q --no-install-recommends "postgresql-$pg_major" "postgresql-contrib" postgresql-common
+for cluster in $(pg_lsclusters -h | awk -v major="$pg_major" '$1 == major {print $2}'); do
+  pg_dropcluster --stop "$pg_major" "$cluster"
+done
+systemctl disable --now postgresql.service
+for tool in initdb postgres pg_ctl; do
+  [ -x "/usr/lib/postgresql/$pg_major/bin/$tool" ] || die "PostgreSQL $pg_major has no $tool"
+done
+[ -z "$(pg_lsclusters -h)" ] || die "the image must hold no PostgreSQL cluster"
+
+# Rust: the pinned toolchain from rustup-init after its SHA-256 check (rustup checks every component against the
+# signed release manifest). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
+# its own CARGO_HOME, so the build of the checked-out sources and its downloaded crates stay with the job.
+log "Rust $(version rust)"
+rust_version=$(version rust)
+fetch "$(version rustup_init_url)" "$(version rustup_init_sha256)" rustup-init
+chmod 0755 "$CACHE/rustup-init"
+rm -rf /opt/rust
+RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo "$CACHE/rustup-init" -y -q --no-modify-path \
+  --profile minimal --default-toolchain "$rust_version"
+toolchain=$(find /opt/rust/rustup/toolchains -maxdepth 1 -name "$rust_version-*" -type d | head -n 1)
+[ -n "$toolchain" ] || die "rustup installed no toolchain $rust_version"
+ln -sfn "$toolchain" /opt/rust/toolchain
+rm -rf /opt/rust/rustup/downloads /opt/rust/rustup/tmp /opt/rust/cargo/registry
+chmod -R go-w /opt/rust
+[ "$(/opt/rust/toolchain/bin/rustc --version | cut -d' ' -f2)" = "$rust_version" ] || die "rustc is not $rust_version"
+[ "$(/opt/rust/toolchain/bin/cargo --version | cut -d' ' -f2)" = "$rust_version" ] || die "cargo is not $rust_version"
+
+# Python: the wheels of the CI's extras and of the build backend, each checked against the SHA-256 of
+# images/workvm/python-ci.txt (a lock of pyproject.toml with hashes); a source distribution is built into a wheel here
+# once. A job installs from them into its own virtual environment without the network, and falls back to the index
+# when the head needs other versions.
+log "Python CI wheels"
+pyvenv=/tmp/workvm-python-venv
+pydl=/tmp/workvm-python-download
+rm -rf /opt/workvm-python "$pyvenv" "$pydl"
+python3 -m venv "$pyvenv"
+# Every pin, wheel or source distribution, checked against its hash.
+"$pyvenv/bin/pip" download -q --require-hashes --no-deps -r "$IMAGES/workvm/python-ci.txt" -d "$pydl"
+install -d -m 0755 /opt/workvm-python/wheels
+find "$pydl" -maxdepth 1 -name '*.whl' -exec mv -t /opt/workvm-python/wheels {} +
+# A source distribution (pyaes has no wheel) is built offline with the locked setuptools and wheel only: no build
+# dependency comes from the index without a hash.
+"$pyvenv/bin/pip" install -q --no-index --no-deps --find-links /opt/workvm-python/wheels setuptools wheel
+find "$pydl" -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
+  xargs -0 -r "$pyvenv/bin/pip" wheel -q --no-index --no-deps --no-build-isolation -w /opt/workvm-python/wheels
+[ -z "$(find "$pydl" -maxdepth 1 -type f ! -name '*.tar.gz' ! -name '*.zip')" ] || die "unexpected Python download"
+rm -rf "$pyvenv" "$pydl"
+cp "$IMAGES/workvm/python-ci.txt" /opt/workvm-python/python-ci.txt
+chmod -R go-w /opt/workvm-python
+
 log "Node"
 node_version=$(version node)
 fetch "$(version node_tarball_url)" "$(version node_tarball_sha256)" "node-$node_version.tar.xz"

@@ -48,6 +48,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -354,15 +355,34 @@ def image_rust(steps: Steps) -> bool:
         pin = json.loads((ROOT / "images/versions.json").read_text(encoding="utf-8")).get("rust")
     except (OSError, ValueError):
         return False
-    if not isinstance(pin, str) or not image_owned(IMAGE_RUST / "bin" / "rustc"):
+    if not isinstance(pin, str):
         return False
-    code, text = steps.read([str(IMAGE_RUST / "bin" / "rustc"), "--version"], {})
-    return code == 0 and text.split()[1:2] == [pin]
+    for tool in ("rustc", "cargo"):  # the OPAQUE build needs both; a toolchain without cargo is not the image's
+        if not image_owned(IMAGE_RUST / "bin" / tool):
+            return False
+        code, text = steps.read([str(IMAGE_RUST / "bin" / tool), "--version"], {})
+        if code != 0 or text.split()[1:2] != [pin]:
+            return False
+    return True
+
+
+def image_pg(steps: Steps) -> bool:
+    """Whether the work image's PostgreSQL is complete: the server binaries and the cluster tools of
+    postgresql-common, root's, and a `postgres` that answers with the major `PG_VERSION`. A half-installed or
+    removed one takes apt as before."""
+    bin_dir = IMAGE_PG / PG_VERSION / "bin"
+    tools = [bin_dir / name for name in ("initdb", "postgres", "pg_ctl")]
+    tools += [Path("/usr/bin/pg_createcluster"), Path("/usr/bin/pg_lsclusters")]
+    if not all(image_owned(tool) for tool in tools):
+        return False
+    code, text = steps.read([str(bin_dir / "postgres"), "--version"], {})
+    found = re.match(r"postgres \(PostgreSQL\) (\d+)\.", text)
+    return code == 0 and found is not None and found.group(1) == PG_VERSION
 
 
 def _install(steps: Steps, suite: str) -> None:
     if suite in ("platform", "legacy"):
-        if image_owned(IMAGE_PG / PG_VERSION / "bin" / "initdb"):
+        if image_pg(steps):
             steps(["bash", "-c", PG_CLUSTER_SCRIPT, "pg", PG_VERSION], what="PostgreSQL of the work image")
         else:
             steps(["apt-get", "-qq", "update"], what="apt-get update")
@@ -388,7 +408,8 @@ def _install(steps: Steps, suite: str) -> None:
                 "bash",
                 "-c",
                 f'{pip} install -q --no-index --find-links {IMAGE_WHEELS} -e "$@" || '
-                f'{{ echo "agent-ci: the image wheels do not fit this head; the index follows"; {pip} install -q -e "$@"; }}',
+                f'{{ echo "agent-ci: the image wheels do not fit this head; the index follows"; '
+                f'{pip} install -q -e "$@"; }}',
                 "pip",
                 *packages,
             ],
