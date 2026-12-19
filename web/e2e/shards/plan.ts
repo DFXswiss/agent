@@ -69,11 +69,57 @@ export const WITHOUT_COVERAGE: readonly string[] = SHARDS.filter((shard) =>
   projectsOf(shard).every((project) => WITHOUT_COVERAGE_PROJECTS.includes(project)),
 ).map((shard) => shard.name);
 
-/** The shards of `names` that should have left browser coverage but did not (`has`: whether a shard left it). */
-export function missingCoverage(names: readonly string[], has: (name: string) => boolean): string[] {
+/** What a shard left as browser coverage: nothing, raw data the merged gate can read, or an output it cannot. */
+export type CoverageState =
+  { readonly kind: 'absent' } | { readonly kind: 'valid' } | { readonly kind: 'invalid'; readonly reason: string };
+
+/** The JSON value of `text`, undefined when it is no JSON. */
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The raw browser coverage in `dir` as the merged gate (monocart) reads it: its `coverage-*.json` files, each
+ * `{ id, type, data: [...] }`, and the `source-*.json` files they name. Monocart skips a file it cannot parse and a
+ * directory without coverage files without a word, so such an output would add nothing to the merged gate unseen:
+ * it is valid only with at least one coverage file, every coverage file with coverage data and every source file
+ * readable.
+ */
+export function coverageState(dir: string): CoverageState {
+  if (!existsSync(dir)) return { kind: 'absent' };
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith('.json') && (name.startsWith('coverage-') || name.startsWith('source-')))
+    .sort();
+  if (!files.some((name) => name.startsWith('coverage-'))) return { kind: 'invalid', reason: 'no coverage file' };
+  for (const name of files) {
+    const json = parsed(readFileSync(join(dir, name), 'utf8'));
+    const readable = name.startsWith('coverage-')
+      ? isRecord(json) && typeof json.type === 'string' && Array.isArray(json.data) && json.data.length > 0
+      : isRecord(json) && typeof json.id === 'string';
+    if (!readable) return { kind: 'invalid', reason: `${name} holds no coverage data the gate can read` };
+  }
+  return { kind: 'valid' };
+}
+
+/**
+ * The browser coverage problems of the shards `names` (`state`: what a shard left): a required shard (not in
+ * `WITHOUT_COVERAGE`) must leave valid coverage; the merged gate gets only valid outputs (`merge.ts`).
+ */
+export function coverageProblems(names: readonly string[], state: (name: string) => CoverageState): string[] {
   return names
-    .filter((name) => !WITHOUT_COVERAGE.includes(name) && !has(name))
-    .map((name) => `shard ${name}: no browser coverage`);
+    .filter((name) => !WITHOUT_COVERAGE.includes(name))
+    .flatMap((name) => {
+      const found = state(name);
+      if (found.kind === 'absent') return [`shard ${name}: no browser coverage`];
+      return found.kind === 'invalid' ? [`shard ${name}: unreadable browser coverage (${found.reason})`] : [];
+    });
 }
 
 /** The shard of a matrix value; an unknown name throws (a matrix entry without a plan would test nothing). */
@@ -202,8 +248,10 @@ export const seedsData = (shard: Shard): boolean => shard.args.some((arg) => VOL
  * Merges the volume files of the shards (`<shard dir>/volume`, a copy of each shard's `test-results/.volume`) into
  * `target`, the run directory the gates read: the lines of every `*.jsonl` (measurements, calm records) one after
  * the other, and every seed file under a name of its own per shard (`seed-<project>-<shard>.json`), so the volume
- * gate sees every data set. Returns one line per volume shard without a seed file: without it the gate would not know
- * that its data set was seeded, and its missing measurements would pass unseen.
+ * gate sees every data set. Returns one line per volume shard without a valid seed file: without it the gate would not
+ * know that its data set was seeded, and its missing measurements would pass unseen. A seed is proven only by the files
+ * that are copied - a `seed-<project>.json` the gate can read (`validSeed`); another `seed-*` file proves nothing, and a
+ * `seed-*.json` that is no seed is a problem of its own.
  */
 export function mergeVolume(shardDirs: Readonly<Record<string, string>>, target: string): string[] {
   rmSync(target, { recursive: true, force: true });
@@ -212,17 +260,33 @@ export function mergeVolume(shardDirs: Readonly<Record<string, string>>, target:
   for (const [name, dir] of Object.entries(shardDirs)) {
     const volume = join(dir, VOLUME_OUT);
     const files = existsSync(volume) ? readdirSync(volume).sort() : [];
+    let seeded = false;
     for (const file of files) {
       const seed = /^seed-(.+)\.json$/.exec(file);
-      if (seed) copyFileSync(join(volume, file), join(target, `seed-${seed[1]}-${name}.json`));
-      else if (file.endsWith('.jsonl')) {
+      if (seed) {
+        if (validSeed(readFileSync(join(volume, file), 'utf8'))) {
+          copyFileSync(join(volume, file), join(target, `seed-${seed[1]}-${name}.json`));
+          seeded = true;
+        } else problems.push(`shard ${name}: ${file} is no seed of a volume data set`);
+      } else if (file.endsWith('.jsonl')) {
         const text = readFileSync(join(volume, file), 'utf8');
         appendFileSync(join(target, file), text.endsWith('\n') || !text ? text : `${text}\n`);
       }
     }
     const shard = SHARDS.find((entry) => entry.name === name);
-    if (shard && seedsData(shard) && !files.some((file) => file.startsWith('seed-')))
-      problems.push(`shard ${name}: no seed file of its volume data set`);
+    if (shard && seedsData(shard) && !seeded) problems.push(`shard ${name}: no seed file of its volume data set`);
   }
   return problems;
+}
+
+/**
+ * Whether `text` is a seed file of a volume data set as the volume fixtures write it (`volume/data.ts` `seed`): a JSON
+ * object with the data set's `counts`, a number per kind of record; the volume gate reads its `override` and
+ * `unseedable` (`volume/completeness.ts`).
+ */
+export function validSeed(text: string): boolean {
+  const json = parsed(text);
+  return (
+    isRecord(json) && isRecord(json.counts) && Object.values(json.counts).every((count) => typeof count === 'number')
+  );
 }

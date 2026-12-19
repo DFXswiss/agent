@@ -13,9 +13,11 @@ import globalTeardown, { finishRun, writeBrowserCoverage } from '../../e2e/fixtu
 import { mergeShards, wholeSuite } from '../../e2e/shards/merge.ts';
 import {
   COVERAGE_OUT,
+  type CoverageState,
+  coverageProblems,
+  coverageState,
   inventoryGaps,
   mergeVolume,
-  missingCoverage,
   missingShards,
   REPORT_FILE,
   type Report,
@@ -26,6 +28,7 @@ import {
   SHARDS,
   testsOf,
   VOLUME_OUT,
+  validSeed,
   WITHOUT_COVERAGE,
 } from '../../e2e/shards/plan.ts';
 import { runShard } from '../../e2e/shards/run.ts';
@@ -141,15 +144,22 @@ describe('the plan', () => {
         'volume-mobile-3',
       ].sort(),
     );
-    const without = (name: string) => !WITHOUT_COVERAGE.includes(name);
-    expect(missingCoverage(names, without)).toEqual([]);
-    expect(missingCoverage(names, (name) => name !== 'main-2' && without(name))).toEqual([
+    const valid: CoverageState = { kind: 'valid' };
+    const absent: CoverageState = { kind: 'absent' };
+    const left = (name: string): CoverageState => (WITHOUT_COVERAGE.includes(name) ? absent : valid);
+    expect(coverageProblems(names, left)).toEqual([]);
+    expect(coverageProblems(names, (name) => (name === 'main-2' ? absent : left(name)))).toEqual([
       'shard main-2: no browser coverage',
     ]);
     // a shard with one project of the coverage fixture still must leave it (attention-volume is a device lane)
-    expect(missingCoverage(names, (name) => name !== 'devices-1' && without(name))).toEqual([
+    expect(coverageProblems(names, (name) => (name === 'devices-1' ? absent : left(name)))).toEqual([
       'shard devices-1: no browser coverage',
     ]);
+    // a required shard's output the gate cannot read is a problem; an exempt shard's output is never required
+    const invalid: CoverageState = { kind: 'invalid', reason: 'no coverage file' };
+    expect(
+      coverageProblems(names, (name) => (name === 'main-1' || name === 'volume-1' ? invalid : left(name))),
+    ).toEqual(['shard main-1: unreadable browser coverage (no coverage file)']);
     // performance.spec.ts opens its pages with Playwright's own `test`, without the coverage fixture
     const spec = readFileSync(join(WEB_DIR, 'e2e', 'performance.spec.ts'), 'utf8');
     expect(spec).toMatch(/import \{[^}]*\btest\b[^}]*\} from '@playwright\/test'/);
@@ -290,6 +300,9 @@ describe('the merged volume files', () => {
     return dir;
   }
   const line = (project: string, id: string) => JSON.stringify({ project, id });
+  /** A seed file as `volume/data.ts` writes it: the data set with its counts (and `override`). */
+  const seedText = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ org: 'o', counts: { tasks: 3000, sessions: 12 }, override: {}, ...extra });
 
   it('joins the measurements and calm records and keeps every seed under a name of its own', () => {
     const root = scratch();
@@ -298,13 +311,13 @@ describe('the merged volume files', () => {
     writeFileSync(join(target, 'stale.jsonl'), 'old\n');
     const dirs = {
       'volume-1': shard(root, 'volume-1', {
-        'seed-volume.json': '{}',
+        'seed-volume.json': seedText(),
         'measured.jsonl': `${line('volume', 'route:/a')}`,
         'calm.jsonl': '',
         'lane-volume.error': 'x',
       }),
       'volume-mobile-1': shard(root, 'volume-mobile-1', {
-        'seed-volume-mobile.json': JSON.stringify({ unseedable: { 'route:/z': 'refused' } }),
+        'seed-volume-mobile.json': seedText({ unseedable: { 'route:/z': 'refused' } }),
         'measured.jsonl': `${line('volume-mobile', 'route:/a')}\n`,
         'calm.jsonl': `${JSON.stringify({ project: 'volume-mobile', id: 'route:/', desktop: {}, phone: {} })}\n`,
       }),
@@ -339,6 +352,88 @@ describe('the merged volume files', () => {
       'shard volume-2: no seed file of its volume data set',
       'shard volume-mobile-3: no seed file of its volume data set',
     ]);
+  });
+
+  it('proves a seed only by a seed file the gate reads, the files it copies (no fail-open on any seed-* file)', () => {
+    const root = scratch();
+    const target = join(root, 'out');
+    const dirs = {
+      // only a file whose name starts with seed-: no seed reaches the gate, so none is proven
+      'volume-1': shard(root, 'volume-1', { 'seed-note.txt': 'seeded', 'measured.jsonl': '' }),
+      // a seed file that is no JSON
+      'volume-2': shard(root, 'volume-2', { 'seed-volume.json': '{"counts": {' }),
+      // JSON, but not a seed of the expected form: no counts, counts that are no numbers, no object
+      'volume-3': shard(root, 'volume-3', { 'seed-volume.json': '{}' }),
+      'volume-mobile-1': shard(root, 'volume-mobile-1', {
+        'seed-volume-mobile.json': JSON.stringify({ counts: { tasks: '3000' } }),
+      }),
+      'volume-mobile-2': shard(root, 'volume-mobile-2', { 'seed-volume-mobile.json': '[]' }),
+      // a valid seed beside a broken one still proves the data set, and the broken one is named
+      'volume-mobile-3': shard(root, 'volume-mobile-3', {
+        'seed-volume-mobile.json': seedText(),
+        'seed-volume-mobile-extra.json': 'null',
+      }),
+    };
+    expect(mergeVolume(dirs, target)).toEqual([
+      'shard volume-1: no seed file of its volume data set',
+      'shard volume-2: seed-volume.json is no seed of a volume data set',
+      'shard volume-2: no seed file of its volume data set',
+      'shard volume-3: seed-volume.json is no seed of a volume data set',
+      'shard volume-3: no seed file of its volume data set',
+      'shard volume-mobile-1: seed-volume-mobile.json is no seed of a volume data set',
+      'shard volume-mobile-1: no seed file of its volume data set',
+      'shard volume-mobile-2: seed-volume-mobile.json is no seed of a volume data set',
+      'shard volume-mobile-2: no seed file of its volume data set',
+      'shard volume-mobile-3: seed-volume-mobile-extra.json is no seed of a volume data set',
+    ]);
+    // exactly the valid seed was copied for the gate
+    expect(readdirSync(target).filter((file) => file.startsWith('seed-'))).toEqual([
+      'seed-volume-mobile-volume-mobile-3.json',
+    ]);
+    expect(validSeed(seedText())).toBe(true);
+    expect(validSeed(JSON.stringify({ counts: {} }))).toBe(true);
+    expect(validSeed('not json')).toBe(false);
+  });
+});
+
+describe('the browser coverage of a shard', () => {
+  /** A raw coverage directory with `files` (name -> text). */
+  function raw(files: Record<string, string> | null): string {
+    const dir = join(scratch(), COVERAGE_OUT);
+    if (files === null) return dir;
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    return dir;
+  }
+  const coverage = JSON.stringify({ id: 'c1', type: 'v8', data: [{ url: 'http://x/a.js', functions: [] }] });
+  const source = JSON.stringify({ id: 's1', url: 'http://x/a.js', source: '' });
+
+  it('is valid only with coverage data the merged gate can read', () => {
+    expect(coverageState(raw({ 'coverage-c1.json': coverage, 'source-s1.json': source }))).toEqual({ kind: 'valid' });
+    // absent
+    expect(coverageState(raw(null))).toEqual({ kind: 'absent' });
+    // empty: a directory without a coverage file (also with only other files)
+    expect(coverageState(raw({}))).toEqual({ kind: 'invalid', reason: 'no coverage file' });
+    expect(coverageState(raw({ 'notes.txt': 'x', 'source-s1.json': source }))).toEqual({
+      kind: 'invalid',
+      reason: 'no coverage file',
+    });
+    // malformed: no JSON, no coverage data, an empty data list, an unreadable source beside valid coverage
+    for (const [name, text] of [
+      ['coverage-c1.json', '{"type": "v8", "data": ['],
+      ['coverage-c1.json', JSON.stringify({ id: 'c1', type: 'v8' })],
+      ['coverage-c1.json', JSON.stringify({ id: 'c1', type: 'v8', data: [] })],
+      ['coverage-c1.json', '[]'],
+    ] as const) {
+      expect(coverageState(raw({ [name]: text }))).toEqual({
+        kind: 'invalid',
+        reason: `${name} holds no coverage data the gate can read`,
+      });
+    }
+    expect(coverageState(raw({ 'coverage-c1.json': coverage, 'source-s1.json': '{' }))).toEqual({
+      kind: 'invalid',
+      reason: 'source-s1.json holds no coverage data the gate can read',
+    });
   });
 });
 
@@ -433,7 +528,17 @@ describe('the job merge (merge.ts)', () => {
     seed?: string;
     failed?: string;
     stray?: boolean;
+    /** A shard whose coverage directory holds these files instead of valid raw coverage. */
+    coverageFiles?: [string, Record<string, string>];
+    /** A volume shard whose volume directory holds these files instead of its valid seed. */
+    seedFiles?: [string, Record<string, string>];
   }
+  const RAW_COVERAGE = { 'coverage-c1.json': JSON.stringify({ id: 'c1', type: 'v8', data: [{ url: 'u' }] }) };
+  const SEED = { 'seed-volume.json': JSON.stringify({ counts: { tasks: 3000 } }) };
+  const write = (dir: string, files: Record<string, string>) => {
+    mkdirSync(dir, { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  };
 
   /** The shard outputs of a whole run below a scratch directory, without what `leave` names. */
   function outputs(leave: Leave = {}): { out: string; web: string } {
@@ -447,10 +552,12 @@ describe('the job merge (merge.ts)', () => {
         const status = shard.name === leave.failed ? 'unexpected' : 'expected';
         writeFileSync(join(dir, REPORT_FILE), JSON.stringify(shardReport(shard.name, 1, status)));
       }
-      if (!WITHOUT_COVERAGE.includes(shard.name) && shard.name !== leave.coverage) mkdirSync(join(dir, COVERAGE_OUT));
+      if (!WITHOUT_COVERAGE.includes(shard.name) && shard.name !== leave.coverage) {
+        const files = leave.coverageFiles?.[0] === shard.name ? leave.coverageFiles[1] : RAW_COVERAGE;
+        write(join(dir, COVERAGE_OUT), files);
+      }
       if (seedsData(shard) && shard.name !== leave.seed) {
-        mkdirSync(join(dir, VOLUME_OUT));
-        writeFileSync(join(dir, VOLUME_OUT, 'seed-volume.json'), '{}');
+        write(join(dir, VOLUME_OUT), leave.seedFiles?.[0] === shard.name ? leave.seedFiles[1] : SEED);
       }
     }
     if (leave.stray) mkdirSync(join(out, 'stray'));
@@ -495,6 +602,22 @@ describe('the job merge (merge.ts)', () => {
     const { run, calls } = merge({ coverage: 'main-2' });
     await expect(run).rejects.toThrow('browser coverage: 1 problems');
     expect(calls).toEqual([]);
+  });
+
+  it('fails for a volume shard whose seed is no seed: only a seed-* file that is no JSON, or a malformed seed', async () => {
+    const note = merge({ seedFiles: ['volume-2', { 'seed-note.txt': 'seeded' }] });
+    await expect(note.run).rejects.toThrow('volume files: 1 problems');
+    const malformed = merge({ seedFiles: ['volume-mobile-2', { 'seed-volume-mobile.json': '{"counts": ' }] });
+    await expect(malformed.run).rejects.toThrow('volume files: 2 problems');
+    expect([...note.calls, ...malformed.calls]).toEqual([]);
+  });
+
+  it('fails for required browser coverage that is empty or malformed, before any gate', async () => {
+    for (const files of [{}, { 'coverage-c1.json': '{"type": "v8", "data": [' }, { 'coverage-c1.json': '{}' }]) {
+      const { run, calls } = merge({ coverageFiles: ['devices-1', files] });
+      await expect(run).rejects.toThrow('browser coverage: 1 problems');
+      expect(calls).toEqual([]);
+    }
   });
 
   it('fails with the gates, and after them for a failed test', async () => {
