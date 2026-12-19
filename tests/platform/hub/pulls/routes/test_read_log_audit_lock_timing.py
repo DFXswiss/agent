@@ -1,6 +1,6 @@
 """U-HUB-read-log-audit-lock (timing, ADR-1191 sections 2, 3 and 6, rule E-87): the read log's background work - its
-regular sweep, a sweep over a backlog and the final flush of a stop - never waits for the global audit lock in a
-statement, and never holds it so long that an API call that writes to the chain waits beyond 100 ms.
+regular sweep and the final flush of a stop - never waits for the global audit lock, and never holds it so long that
+an API call that writes to the chain waits beyond 100 ms (ADR-063 section 3 amendment of 2026-12-19).
 
 The scene has the volume of `tests/platform/hub/audit/test_readwait_timing.py` (a chain of 2 million stand-in rows,
 2 million chained rows of `hub.audit_read_wait` and `readwait.BATCH` * 5 waiting ones). Two phases, each measured at
@@ -8,9 +8,10 @@ the hub (`agent_hub.http.timing`: every statement by its shape and owner, every 
 
 1. The lock held 250 ms at a time: another transaction holds the audit lock for `HOLD_SECONDS`, lets go for
    `GAP_SECONDS`, and takes it again, throughout. The read log has `WINDOWS` windows with repeats and the waiting
-   rows. Regular sweeps end at once; the final flush goes on until it appended every waiting row and every repeat
-   row. No statement of `task read_log` may take longer than 100 ms (before this fix its `pg_advisory_xact_lock`
-   waited out the hold, and its `audit.repeat` rows were appended one by one under one hold of the lock).
+   rows. Regular sweeps and the final flush end at once, each measured whole: what they cannot append they store to
+   wait for its place, and a pass after the holder stopped appends it. No statement of `task read_log` and no sweep
+   may take longer than 100 ms (before this fix its `pg_advisory_xact_lock` waited out the hold, and its
+   `audit.repeat` rows were appended one by one under one hold of the lock).
 2. Ordinary API writes competing with the sweep: `PUT /v1/orgs/{org}/pull-overview` takes the audit lock and appends
    its audit row (as the writes of the hub do) `CALLS` times, while the read log sweeps again and again over
    `WINDOWS` new windows with repeats and `WINDOWS` new waiting rows each round. Every single request must answer
@@ -171,13 +172,15 @@ def _phase_one(pool: Any, database: HubDatabase, monkeypatch: pytest.MonkeyPatch
     with holder.running_holds(), timing.attributed("read_log", "task"):
         for _ in range(5):
             started = time.perf_counter()
-            written += log.flush(all_windows=False)  # a regular sweep: never waits while the lock is held
+            written += log.flush(all_windows=False)  # a regular sweep: never waits for the lock
             sweeps.append(time.perf_counter() - started)
             time.sleep(GAP_SECONDS)
         started = time.perf_counter()
-        written += log.flush(final=True)  # the final flush of a stop: goes on until it got the lock for every row
+        written += log.flush(final=True)  # the final flush of a stop: never waits for the lock either
         final_seconds = time.perf_counter() - started
         holds = holder.holds
+    with timing.attributed("read_log", "task"):
+        readwait.chain_all(pool)  # the holder has stopped: a later sweep appends what waits
     statements = _read_log_statements(measured)
     lines = _report("phase 1 (lock held 250 ms)", statements)
     summary = (
@@ -189,7 +192,7 @@ def _phase_one(pool: Any, database: HubDatabase, monkeypatch: pytest.MonkeyPatch
     assert written == WINDOWS
     assert _repeats(pool, start) == WINDOWS
     _verified(pool, start)
-    return statements, max(sweeps), lines
+    return statements, max([*sweeps, final_seconds]), lines
 
 
 def _phase_two(
@@ -236,6 +239,7 @@ def _phase_two(
         thread.join(120)
     assert not failures, failures
     log.flush(final=True)
+    readwait.chain_all(pool)  # what a sweep stored to wait while a write held the lock
     route = [item for item in measured.snapshot().routes if item.route == ROUTE and item.method == "PUT"]
     assert len(route) == 1
     hub_figures = route[0]

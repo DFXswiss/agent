@@ -1,4 +1,5 @@
-"""The reads that wait for their place in the audit chain (ADR-063 section 3, amendment of 2026-12-18; ADR-1191).
+"""The read log's rows that wait for their place in the audit chain (ADR-063 section 3, amendments of 2026-12-18 and
+2026-12-19; ADR-1191).
 
 The first read of a read-log key is recorded before its answer leaves the hub (`agent_hub.http.readlog`). It is
 appended to the chain at once when the global audit lock is free (`agent_hub.audit.chain.try_append_audits`). While
@@ -7,33 +8,34 @@ on 2026-12-18 - the read does not wait for it: its prepared row (`chain.prepare`
 already filled in) is stored in `hub.audit_read_wait` in the read's own transaction, which commits before the answer
 leaves. So no read leaves without a committed record, and no read waits for a writer of the chain.
 
+The read log's `audit.repeat` rows take the same way (amendment of 2026-12-19, migration
+`20261219160000_audit_read_wait_repeat`): a repeat row the sweeper cannot append at once, because the lock is held, is
+stored here (`store_repeats`) instead of waiting for the lock or staying in the process's memory. Its detail names its
+first row's place: `first_seq` when the first row is in the chain, else `first_wait`, the `id` of the first row that
+waits here; a pass turns `first_wait` into `first_seq` when it appends the repeat row (`_placed`), after the first row,
+which has the smaller `id`.
+
 `chain` appends waiting rows to the chain under the audit lock, oldest `id` first, at most `BATCH` per pass, and sets
-each row's `chained_seq` once (the hub never deletes a row of the table, E-66). The read log's sweeper runs
-`chain_all` without `wait` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass after pass while the
-lock is free, each taking it only when a row waits (`_WAITING`, a read of the waiting rows by an index) and then with
-`pg_try_advisory_xact_lock`, so no request and no pass of a regular sweep waits for it, and the backlog does not grow
-while the lock is free (the sweep's `audit.repeat` rows are appended the same way, `agent_hub.http.readlog`). The
-read log's final flush at a stop and a sweep with more waiting windows than the read log's bound run `chain_all` with
-`wait=True` instead: passes that go on until every row that waited when they began is appended (`upto`), so they end
-also while new reads keep waiting - background work, never a request (`agent_hub.http.readlog`). Such a pass first
-tries the lock again after short pauses of its thread (`Attempts`), in a transaction of its own each time, so a writer
-of the chain that asks for the lock meanwhile gets it before the pass. A try alone can starve: PostgreSQL hands a
-released advisory lock straight to a transaction that waits for it, so while writers queue back to back no try ever
-finds it free. After `QUEUE_AFTER_MISSES` misses each attempt therefore takes its place in the queue for at most
-`QUEUE_LOCK_TIMEOUT_MS` (`lock`, a `lock_timeout` of the transaction; a statement far below 100 ms, ADR-1191 sections
-2 and 3) and tries again when that ends, so the pass gets its turn in the queue's order, and a writer that comes while
-it waits waits at most that long plus the pass's one bounded batch. Because the rows are read after the lock is held,
+each row's `chained_seq` once (the hub never deletes a row of the table, E-66). It takes the lock only with
+`pg_try_advisory_xact_lock`, which answers at once: no statement here waits for the lock, there is no timeout and no
+retry loop, and a pass holds the lock for one batch only, so it never holds up a writer of the chain beyond that
+batch. The read log's sweeper runs `chain_all` every `agent_hub.http.readlog.SWEEP_SECONDS` in every hub process: pass
+after pass while the lock is free; a pass that finds it held ends, and the rows wait, committed, for a later pass of
+any process. While writers keep the lock's queue from ever being empty (PostgreSQL hands a released advisory lock
+straight to a waiting transaction) no pass gets it: the rows then wait here, counted by `status`, until the queue
+empties once - they are never lost, and no request waits for them. Because the rows are read after the lock is held,
 two processes never append the same row. A row stored by a process that stopped is appended by any other or the next
 one.
 
-A pass reads only the rows whose action this release knows (`_READ_ACTIONS`), and checks each again before it appends
-it (`validate_row`, the check of every append). A row of an action this release does not know - stored by a newer
-release, before a rollback - stays waiting for a release that knows it; a row whose form this release does not accept
-is logged, stays waiting and is left out of this process's later passes (`_skipped`), so neither holds up the rows
-after it and nothing is marked for good.
+A pass reads only the rows whose action this release knows (`_ACTIONS`), and checks each again before it appends it
+(`validate_row`, the check of every append). A row of an action this release does not know - stored by a newer
+release, before a rollback - stays waiting for a release that knows it; a row whose form this release does not accept,
+or a repeat row whose first row will not be appended by this process, is logged, stays waiting and is left out of this
+process's later passes (`_skipped`), so neither holds up the rows after it and nothing is marked for good.
 
-A chained row is the very row the read would have appended at once (`at` the time of the read, the same IDs and
-detail); only its place in the chain is later, after rows of writers that committed meanwhile.
+A chained first row is the very row the read would have appended at once (`at` the time of the read, the same IDs
+and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
+`first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -43,8 +45,8 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, LiteralString
 
 import psycopg
@@ -52,7 +54,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_hub.audit.actions import AUDIT_ACTIONS
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, AuditRowInvalid, append_audits, validate_row
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, AuditRowInvalid, append_audits, prepare, validate_row
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 
@@ -62,23 +64,11 @@ BATCH = 200
 """Rows appended per pass at most, so the pass's statements stay short (ADR-1191); the rest follow in the next."""
 FOUND_BATCH = 1000
 """Ids `chained` asks for per statement (`_FOUND`, by the primary key)."""
-RETRY_FIRST_SECONDS = 0.002
-RETRY_MAX_SECONDS = 0.05
-"""The pauses of a pass that must go on while another transaction holds the audit lock (`delays`): the first one,
-doubled after each miss up to the last. Each try is a `pg_try_advisory_xact_lock` that answers at once."""
-QUEUE_AFTER_MISSES = 8
-"""Misses of the lock (about 0.2 s of tries) after which each attempt waits in the lock's queue (`Attempts.queue`)."""
-QUEUE_LOCK_TIMEOUT_MS = 20
-"""The longest an attempt waits in the lock's queue (`lock`); then it ends with `LockNotAvailable` and tries again."""
-_QUEUE_TIMEOUT: LiteralString = "SET LOCAL lock_timeout = '20ms'"
-"""`QUEUE_LOCK_TIMEOUT_MS` as the statement that sets it for the transaction."""
-_DEFAULT_TIMEOUT: LiteralString = "SET LOCAL lock_timeout TO DEFAULT"
-_TRY: LiteralString = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
-_WAIT: LiteralString = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
-LockNotAvailable = psycopg.errors.LockNotAvailable
-"""What an attempt in the queue raises when its time there ended (`lock`); its transaction is rolled back."""
-_READ_ACTIONS = sorted(action for action in AUDIT_ACTIONS if action.startswith("read."))
-"""The read actions this release knows: the only ones its passes read."""
+REPEAT_ACTION = "audit.repeat"
+FIRST_WAIT = "first_wait"
+"""The detail key of a waiting repeat row whose first row waits too: that first row's `id` here."""
+_ACTIONS = sorted(action for action in AUDIT_ACTIONS if action.startswith("read.") or action == REPEAT_ACTION)
+"""The actions this release knows of the rows that wait here: the only ones its passes read."""
 _skipped: set[int] = set()
 """The waiting rows of a known action whose form this process does not accept (module docstring)."""
 _skipped_lock = threading.Lock()
@@ -99,6 +89,7 @@ UNBOUNDED = 2**63 - 1
 """The `upto` of a single pass: every waiting row."""
 _WAITING: LiteralString = f"SELECT EXISTS (SELECT 1 FROM hub.audit_read_wait WHERE {_CHAINABLE})"
 _OPEN: LiteralString = f"SELECT id, {_COLUMNS} FROM hub.audit_read_wait WHERE {_CHAINABLE} ORDER BY id LIMIT %(batch)s"
+_TRY: LiteralString = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
 _CHAINED: LiteralString = (
     "UPDATE hub.audit_read_wait w SET chained_seq = c.seq FROM unnest(%s::bigint[], %s::bigint[]) AS c(id, seq)"
     " WHERE w.id = c.id AND w.chained_seq IS NULL"
@@ -115,31 +106,60 @@ _STATUS: LiteralString = (
 )
 
 
+def _values(row: AuditRow) -> tuple[Any, ...]:
+    """The values of `_STORE` for a prepared row."""
+    return (
+        row.at,
+        row.actor_id,
+        row.actor_kind,
+        row.action,
+        row.result,
+        row.org_id,
+        row.wg_id,
+        row.task_id,
+        row.session_id,
+        row.device_id,
+        row.target_kind,
+        row.target_id,
+        Jsonb(dict(row.detail)),
+        row.event_id,
+        row.agent_id,
+        row.on_behalf_of,
+    )
+
+
 def store(connection: Connection, row: AuditRow) -> int:
     """Store a prepared row (`agent_hub.audit.chain.prepare`) in the caller's transaction; its `id`."""
-    found = connection.execute(
-        _STORE,
-        (
-            row.at,
-            row.actor_id,
-            row.actor_kind,
-            row.action,
-            row.result,
-            row.org_id,
-            row.wg_id,
-            row.task_id,
-            row.session_id,
-            row.device_id,
-            row.target_kind,
-            row.target_id,
-            Jsonb(dict(row.detail)),
-            row.event_id,
-            row.agent_id,
-            row.on_behalf_of,
-        ),
-    ).fetchone()
+    found = connection.execute(_STORE, _values(row)).fetchone()
     assert found is not None
     return int(found[0])
+
+
+def _waiting_repeat(row: AuditRow, first_wait: int | None) -> AuditRow:
+    """An `audit.repeat` row of the read log as it waits here (module docstring), checked: with `first_wait` its first
+    row waits here under that `id`, so the row is checked with that `id` in the place of `first_seq` and kept with
+    `first_wait` instead, which a pass turns into the first row's `seq`."""
+    if row.action != REPEAT_ACTION:
+        raise ValueError(f"store_repeat stores {REPEAT_ACTION} rows, not {row.action}")
+    if first_wait is None:
+        return prepare(row)
+    checked = prepare(replace(row, detail={**row.detail, "first_seq": first_wait}))
+    detail = {key: value for key, value in checked.detail.items() if key != "first_seq"}
+    return replace(checked, detail={**detail, FIRST_WAIT: first_wait})
+
+
+def store_repeat(connection: Connection, row: AuditRow, *, first_wait: int | None = None) -> int:
+    """Store one `audit.repeat` row of the read log in the caller's transaction (`_waiting_repeat`); its `id`."""
+    return store(connection, _waiting_repeat(row, first_wait))
+
+
+def store_repeats(connection: Connection, rows: Sequence[tuple[AuditRow, int | None]]) -> None:
+    """Store `audit.repeat` rows of the read log, each with its `first_wait` or None, in the caller's transaction and
+    in their order, with one `executemany` (one round of the pipeline, ADR-1191), every row checked first."""
+    waiting = [_waiting_repeat(row, first_wait) for row, first_wait in rows]
+    if waiting:
+        with connection.cursor() as cursor:
+            cursor.executemany(_STORE, [_values(row) for row in waiting])
 
 
 def _row(record: Sequence[Any]) -> AuditRow:
@@ -163,104 +183,61 @@ def _row(record: Sequence[Any]) -> AuditRow:
     )
 
 
-def _accepted(record: Sequence[Any]) -> AuditRow | None:
-    """The row of a record, or None when this release does not accept its form (`validate_row`): it is logged and left
-    out of this process's later passes."""
-    row = _row(record)
+def _skip(ident: int, why: str) -> None:
+    """Leave a waiting row out of this process's later passes, logged (module docstring)."""
+    LOG.error("read log: the waiting row %d %s; it waits", ident, why)
+    with _skipped_lock:
+        _skipped.add(ident)
+
+
+def _accepted(ident: int, row: AuditRow) -> AuditRow | None:
+    """`row`, or None when this release does not accept its form (`validate_row`): it is logged and left out of this
+    process's later passes."""
     try:
         validate_row(row)
     except AuditRowInvalid as exc:
-        LOG.error(
-            "read log: the waiting first row %d does not pass this release's check (%s); it waits", record[0], exc
-        )
-        with _skipped_lock:
-            _skipped.add(int(record[0]))
+        _skip(ident, f"does not pass this release's check ({exc})")
         return None
     return row
+
+
+def _first_wait(row: AuditRow) -> int | None:
+    """The `id` of the waiting first row a waiting repeat row names (`FIRST_WAIT`), else None."""
+    if row.action != REPEAT_ACTION:
+        return None
+    found = row.detail.get(FIRST_WAIT)
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
+def _placed(row: AuditRow, first_seq: int) -> AuditRow:
+    """A waiting repeat row with its first row's place: `first_seq` instead of `first_wait`, in the detail's order."""
+    detail = {
+        ("first_seq" if key == FIRST_WAIT else key): (first_seq if key == FIRST_WAIT else value)
+        for key, value in row.detail.items()
+    }
+    return replace(row, detail=detail)
 
 
 def _params(batch: int, upto: int) -> dict[str, Any]:
     with _skipped_lock:
         skipped = sorted(_skipped)
-    return {"actions": _READ_ACTIONS, "skipped": skipped, "batch": batch, "upto": upto}
+    return {"actions": _ACTIONS, "skipped": skipped, "batch": batch, "upto": upto}
 
 
-def delays() -> Iterator[float]:
-    """The pauses between two tries of the audit lock (`RETRY_FIRST_SECONDS` doubled up to `RETRY_MAX_SECONDS`)."""
-    delay = RETRY_FIRST_SECONDS
-    while True:
-        yield delay
-        delay = min(delay * 2, RETRY_MAX_SECONDS)
-
-
-def pause(seconds: float) -> None:
-    """The pause of this thread before the next try of the audit lock (a module function, so a test can count it)."""
-    time.sleep(seconds)
-
-
-class Attempts:
-    """The attempts of work that must get the audit lock (module docstring): `queue` once `QUEUE_AFTER_MISSES` tries
-    missed it, `missed` counts a miss and pauses."""
-
-    def __init__(self) -> None:
-        self.misses = 0
-        self._pauses = delays()
-
-    @property
-    def queue(self) -> bool:
-        return self.misses >= QUEUE_AFTER_MISSES
-
-    def missed(self) -> None:
-        self.misses += 1
-        pause(next(self._pauses))
-
-
-def lock(connection: Connection, *, queue: bool) -> bool:
-    """Take the audit lock in the caller's transaction: without `queue` only when it is free at once (False
-    otherwise); with `queue` by waiting at most `QUEUE_LOCK_TIMEOUT_MS` in its queue (`LockNotAvailable` when that
-    ends, which ends the transaction), the transaction's `lock_timeout` set back to its default afterwards."""
-    if not queue:
-        taken = connection.execute(_TRY, (AUDIT_LOCK,)).fetchone()
-        return taken is not None and taken[0] is True
-    connection.execute(_QUEUE_TIMEOUT)
-    connection.execute(_WAIT, (AUDIT_LOCK,))
-    connection.execute(_DEFAULT_TIMEOUT)
-    return True
-
-
-def chain(
-    pool: ConnectionPool[Connection], *, wait: bool = False, batch: int = BATCH, upto: int = UNBOUNDED
-) -> dict[int, int]:
+def chain(pool: ConnectionPool[Connection], *, batch: int = BATCH, upto: int = UNBOUNDED) -> dict[int, int]:
     """One pass (module docstring) over the waiting rows up to the `id` `upto`: the `id` of every row it appended with
-    its chain `seq`; empty when no such row this release can append waits, or, without `wait`, while another
-    transaction holds the audit lock (the rows wait for the next pass). With `wait` an attempt that misses the lock is
-    followed by another in a new transaction (`Attempts`: tries after pauses, then bounded waits in the lock's queue)
-    until one gets it."""
-    attempts = Attempts()
-    while True:
-        try:
-            found = _pass(pool, batch=batch, upto=upto, queue=wait and attempts.queue)
-        except LockNotAvailable:
-            found = None
-        if found is not None:
-            return found
-        if not wait:
-            return {}
-        attempts.missed()
-
-
-def _pass(pool: ConnectionPool[Connection], *, batch: int, upto: int, queue: bool) -> dict[int, int] | None:
-    """One attempt of a pass (`chain`): None, with nothing appended, while another transaction holds the audit lock
-    (`lock` without `queue`); with `queue` it raises `LockNotAvailable` when its wait in the queue ended."""
+    its chain `seq`; empty when no such row this release can append waits, or while another transaction holds the
+    audit lock (`pg_try_advisory_xact_lock` answers at once; the rows wait, committed, for a later pass)."""
     with transaction(pool) as connection:
         waiting = connection.execute(_WAITING, _params(batch, upto)).fetchone()
         if waiting is None or not waiting[0]:
             return {}
-        if not lock(connection, queue=queue):
-            return None
+        taken = connection.execute(_TRY, (AUDIT_LOCK,)).fetchone()
+        if taken is None or taken[0] is not True:
+            return {}
         # read after the lock is held: a row another process appended meanwhile is no longer open
         records = connection.execute(_OPEN, _params(batch, upto)).fetchall()
-        appended = [(int(record[0]), row) for record in records if (row := _accepted(record)) is not None]
+        appended = _appendable(connection, records)
         if not appended:
             return {}
         stored = append_audits(connection, [row for _ident, row in appended])  # the lock is held: no wait
@@ -269,11 +246,38 @@ def _pass(pool: ConnectionPool[Connection], *, batch: int, upto: int, queue: boo
         return dict(zip(ids, seqs, strict=True))
 
 
-def chain_all(pool: ConnectionPool[Connection], *, wait: bool, batch: int = BATCH) -> dict[int, int]:
-    """Passes over the rows that waited when it began (`upto`, the newest of them) until one neither appends a row nor
-    leaves a new one out (`_skipped`; with `wait` each tries again until it gets the lock, `chain`): every such row
-    this release can append is appended, whatever the backlog and however many rows it cannot, and the passes end also
-    while new reads keep waiting."""
+def _appendable(connection: Connection, records: Sequence[Sequence[Any]]) -> list[tuple[int, AuditRow]]:
+    """The rows of `records` (in `id` order) this pass appends, each with its `id`: a repeat row whose first row waits
+    gets that row's `seq` (`_placed`); the pass ends before a repeat row whose first row it appends itself (the next
+    pass places it), and a repeat row whose first row it neither appends nor finds in the chain is left out
+    (`_skip`)."""
+    rows = [(int(record[0]), _row(record)) for record in records]
+    firsts = [first for _ident, row in rows if (first := _first_wait(row)) is not None]
+    places = {int(ident): int(seq) for ident, seq in connection.execute(_FOUND, (firsts,)).fetchall()} if firsts else {}
+    in_pass = {ident for ident, _row in rows}
+    found: list[tuple[int, AuditRow]] = []
+    for ident, waiting in rows:
+        row = waiting
+        first = _first_wait(waiting)
+        if first is not None:
+            if first in places:
+                row = _placed(waiting, places[first])
+            elif first in in_pass:
+                break  # its first row comes first in this pass: the repeat row follows in the next one
+            else:
+                _skip(ident, f"names a first row {first} this process does not append")
+                continue
+        accepted = _accepted(ident, row)
+        if accepted is not None:
+            found.append((ident, accepted))
+    return found
+
+
+def chain_all(pool: ConnectionPool[Connection], *, batch: int = BATCH) -> dict[int, int]:
+    """Passes over the rows that waited when it began (`upto`, the newest of them) while the lock is free, until one
+    neither appends a row nor leaves a new one out (`_skipped`): every such row this release can append is appended
+    while the lock stays free, and the passes end also while new rows keep coming. A pass that finds the lock held
+    ends them; nothing here waits for the lock."""
     with transaction(pool) as connection:
         newest = connection.execute(_NEWEST).fetchone()
     if newest is None or newest[0] is None:
@@ -282,7 +286,7 @@ def chain_all(pool: ConnectionPool[Connection], *, wait: bool, batch: int = BATC
     while True:
         with _skipped_lock:
             left_out = len(_skipped)
-        passed = chain(pool, wait=wait, batch=batch, upto=int(newest[0]))
+        passed = chain(pool, batch=batch, upto=int(newest[0]))
         found.update(passed)
         with _skipped_lock:
             more = len(_skipped) > left_out

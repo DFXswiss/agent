@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import Any
 
 import pytest
 
+from agent_hub.audit import readwait
 from agent_hub.http import limits, timing
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub import statement_budget
@@ -58,6 +60,12 @@ def seeded(studio: Studio, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyP
         _seed(studio.hub.pool)
     quiet(migrated_db, *SEEDED)
     return studio, record
+
+
+def _drained(log: ReadLog, pool: Any) -> None:
+    """The stop's final flush, then a pass for what a sweep stored to wait while a write held the lock."""
+    log.flush(final=True)
+    readwait.chain_all(pool)
 
 
 @pytest.mark.timing
@@ -101,7 +109,7 @@ def test_the_installation_write_answers_within_100_ms_beside_the_read_log_sweep(
         done.set()
         thread.join(120)
     assert not failures, failures
-    log.flush(final=True)
+    _drained(log, pool)
     snapshot = measured.snapshot()
     [route] = [item for item in snapshot.routes if item.route == ROUTE and item.method == "PUT"]
     own = [
