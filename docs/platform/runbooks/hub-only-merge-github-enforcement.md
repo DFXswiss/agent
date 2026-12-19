@@ -85,7 +85,7 @@ Until the preconditions hold, the merge executor's writer stays fail-closed and 
 ## Coordination
 
 The shared credential provider, the token scoping, the migration contract and the retirement of separate App requirements belong to the single-App work; the hub's merge writer belongs to #1682; this runbook owns only what GitHub keeps and the operator steps above.
-Statements that still assume a separate merge App or a separate reader App are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts:
+Statements that still assume a separate merge App, a separate reader App or a separate App of the image builds are superseded by the decision of 2026-12-19 and change in the pull requests of their own parts:
 
 - ADR-1660 section 7, the merge App writer and `hub-operation.md` section 2.2 of #1682;
 - ADR-1661 section on the write credential (the merge App of #1682 as the hub's one write credential) and the module docstring of `agent_hub.prflow.live`;
