@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +33,17 @@ NETSTAT_ARGV = (NETSTAT, "-ib")
 def lima_home(env: Mapping[str, str]) -> str:
     """`$LIMA_HOME` of the runner user, else `~/.lima` (Lima's default)."""
     return env.get("LIMA_HOME") or str(Path(env.get("HOME") or os.path.expanduser("~")) / ".lima")
+
+
+def volume_path(path: str, exists: Callable[[str], bool] = os.path.isdir) -> str:
+    """The path whose volume the device's disk is read of (`df -k`): the Lima home, else its nearest existing parent
+    (#1865): a device without VMs, or before its first one, has no `~/.lima` yet, and `df` of a missing path failed
+    every time (an org laptop of 2026-12-19 had CPU and memory in all 1,439 samples and its disk in none). The parent
+    lies on the volume the Lima home is created on; the root `/` at the latest."""
+    found = Path(path)
+    while not exists(str(found)) and found != found.parent:
+        found = found.parent
+    return str(found)
 
 
 @dataclass(frozen=True)
@@ -53,7 +64,7 @@ async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceVal
         probe(tools, SYSCTL_ARGV, parsers.parse_sysctl),
         probe(tools, TOP_ARGV, parsers.parse_top_idle),
         probe(tools, VM_STAT_ARGV, parsers.parse_vm_stat),
-        probe(tools, (DF, "-k", lima_home(env)), parsers.parse_df),
+        probe(tools, (DF, "-k", volume_path(lima_home(env))), parsers.parse_df),
         probe(tools, NETSTAT_ARGV, parsers.parse_netstat),
     )
     memsize = ncpu = uptime = None

@@ -84,7 +84,8 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
         ok=True,
     )
     assert sorted(fake_run.calls) == sorted(
-        [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), ["/bin/df", "-k", "/lima"],
+        # no /lima on this machine: the volume it would lie on, `/` (#1865, `device.volume_path`)
+        [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), ["/bin/df", "-k", "/"],
          list(device.NETSTAT_ARGV)]
     )  # fmt: skip
 

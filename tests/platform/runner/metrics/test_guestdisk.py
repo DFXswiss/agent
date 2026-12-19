@@ -225,3 +225,17 @@ def test_the_disk_of_every_work_vm_goes_through_its_shells_slot_command(monkeypa
     assert seen[-1][-2:] == [accounts.DISK_VERB, "wp-t-wvm-9"]
     assert asyncio.run(workvm.slot_disk(VmShell(SlotCommand(()), 0, "x"))) is None
     assert asyncio.run(workvm.slot_disk(object())) is None
+
+
+def test_a_device_without_a_lima_home_reads_the_volume_it_would_lie_on(tmp_path: Path) -> None:
+    """#1865: a device without VMs (no `~/.lima` yet, no `$LIMA_HOME`) reads its disk at the nearest existing parent,
+    never nothing: an org laptop of 2026-12-19 had no disk in any of its 1,439 samples."""
+    from agent_runner.metrics.device import lima_home, volume_path  # noqa: PLC0415
+
+    home = tmp_path / "runner-home"
+    home.mkdir()
+    assert volume_path(lima_home({"HOME": str(home)})) == str(home)  # ~/.lima missing: its parent
+    (home / ".lima").mkdir()
+    assert volume_path(lima_home({"HOME": str(home)})) == str(home / ".lima")
+    assert volume_path("/no/such/path/at/all") == "/"
+    assert volume_path(lima_home({"LIMA_HOME": str(tmp_path / "x" / "y"), "HOME": str(home)})) == str(tmp_path)
