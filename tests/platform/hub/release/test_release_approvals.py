@@ -279,7 +279,7 @@ def test_another_workgroup_sees_and_approves_nothing(checkpoints: Checkpoints) -
     body = {"person_id": writer.id, "repo": "DFXswiss/agent", "base": "main", "release": True}
     assert error(checkpoints.scene.admin.browser.post(f"/v1/workgroups/{other}/merge-grants", json=body))[0] == 200
     status, refused = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, wg=other)
-    assert (status, refused["detail"]) == (409, {"reason": "proposal_unknown"})
+    assert (status, refused["detail"]) == (409, {"reason": "target_untrusted"})  # not the bound target there
     listed = error(writer.browser.get(path(checkpoints, other), params={"repo": "DFXswiss/agent", "number": NUMBER}))
     assert listed == (200, {"requests": []})
     assert _merge_requests(checkpoints) == []
@@ -373,7 +373,7 @@ def test_without_the_mailbox_every_approval_is_refused(checkpoints: Checkpoints)
     writer, device, release = _ready(checkpoints)
     targets.configure(targets.Unbuilt())
     status, body = approve(checkpoints, writer, device, enroll(checkpoints, writer.id), release)
-    assert (status, body["detail"]) == (409, {"reason": "proposal_unknown"})
+    assert (status, body["detail"]) == (409, {"reason": "target_untrusted"})  # no live target, no device key
 
 
 def test_the_list_needs_wg_read_and_names_only_this_repository(checkpoints: Checkpoints) -> None:

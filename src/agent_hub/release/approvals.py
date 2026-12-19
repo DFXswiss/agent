@@ -11,9 +11,12 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
 2. the caller holds a live release grant of `dfxswiss/agent` into `main` in this workgroup (`403 forbidden`,
    `no_grant`; a grant of `develop` or `staging` covers nothing here);
 3. a request of this text in this workgroup is not void (`409 conflict`, `request_void`);
-4. the mailbox holds proposal entry `seq` of `target` in this workgroup (`proposal_unknown`) whose `meta.request` is
-   the text's SHA-256 and whose `meta.not_after` is the text's, and `proposal_sig` is the device's Ed25519 SSHSIG over
-   the text in the namespace `dfx-deploy-proposal` (`proposal_mismatch`) - read through `targets`;
+4. the trusted configuration of the hub's host holds (`409 conflict`, `trust_unavailable`) and `target` is exactly
+   its bound production target, live in this workgroup with exactly its configured device key (`target_untrusted`,
+   `gate.trusted_target`, `release.trust`); the mailbox holds proposal entry `seq` of `target` in this workgroup
+   (`proposal_unknown`) whose `meta.request` is the text's SHA-256 and whose `meta.not_after` is the text's, and
+   `proposal_sig` is the device's Ed25519 SSHSIG over the text in the namespace `dfx-deploy-proposal`
+   (`proposal_mismatch`) - read through `targets`;
 5. the text has not expired (`expired`) and the organization's merges are not frozen (`frozen`);
 6. the hub's own facts of the pull request (`facts.check`): open from `staging` into `main` (`not_open`), the text's
    head (`stale_head`), facts read within `facts.MAX_AGE` (`facts_missing`), `main` at the text's base (`stale_base`),
@@ -22,7 +25,8 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
 8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
    over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
    (`401 signature_invalid`, `gate.verify_approval`);
-9. no approval of the request has the key's fingerprint (`key_used`).
+9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
+   approval of the request has it yet (`key_used`).
 
 A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
 same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
@@ -174,6 +178,9 @@ def _void(connection: Connection, row: tuple[Any, ...], reason: str, *, user: UU
 
 def _proposal(connection: Connection, wg: UUID, body: Approval, release: Release) -> None:
     """Step 4 of the module docstring."""
+    untrusted = gate.trusted_target(connection, wg, body.target)
+    if untrusted is not None:  # the one production target an operator bound on the hub's host (`release.trust`)
+        raise HubError("conflict", detail={"reason": untrusted})
     meta = targets.proposal_meta(connection, wg, body.target, body.seq)
     key = targets.device_signing_key(connection, wg, body.target)
     if meta is None or key is None:
@@ -303,6 +310,8 @@ def approve(
         raise HubError("conflict", detail={"reason": "frozen"})
     point = _point(connection, user, body.credential_id)
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
+    if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
+        raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
     given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
     if any(item[1] == fingerprint for item in given):  # the same key with another signature (a repetition answered
         raise HubError("conflict", detail={"reason": "key_used"})  # above, before every other check)

@@ -23,7 +23,7 @@ from agent_core.signing import b64url_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import sshsig
-from agent_hub.release import targets, text
+from agent_hub.release import targets, text, trust
 from agent_hub.release.targets import ProposalMeta
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import repo_id
@@ -173,8 +173,16 @@ def _raw_wrap(
     return sshsig.armor(b"".join([*head, _string(b"sha512"), _string(b"".join(inner))]))
 
 
-def enroll(checkpoints: Checkpoints, user: str, rp: str | None = None, origin: str | None = None) -> Authenticator:
-    """A new active approval passkey of `user` (stored as `approval_passkeys.finish` stores one)."""
+def enroll(
+    checkpoints: Checkpoints,
+    user: str,
+    rp: str | None = None,
+    origin: str | None = None,
+    *,
+    allowlisted: bool = True,
+) -> Authenticator:
+    """A new active approval passkey of `user` (stored as `approval_passkeys.finish` stores one); `allowlisted`: an
+    operator also put its line into the device's allowlist (the trust in memory, `trusted`)."""
     config = checkpoints.outbox.hub.config.public
     found = Authenticator(rp or config.rp_id, origin or config.origin)
     checkpoints.outbox.desk.execute(
@@ -184,7 +192,39 @@ def enroll(checkpoints: Checkpoints, user: str, rp: str | None = None, origin: s
         user,
         found.point,
     )
+    if allowlisted:
+        allow(found)
     return found
+
+
+def fingerprint_of(key: Authenticator) -> str:
+    return sshsig.fingerprint(sshsig.sk_key_blob(key.point, key.rp))
+
+
+def trusted(device: Device) -> None:
+    """The trusted configuration of the hub's host in memory: `device`'s target and key, no key allowlisted yet."""
+    trust.install(trust.Trust(device.target, ed25519_public_raw(device.key), frozenset()))
+
+
+def allow(*keys: Authenticator) -> None:
+    """Add the keys' lines to the trusted allowlist in memory (no effect while no trust is installed)."""
+    found = trust.current()
+    if found is not None:
+        added = found.fingerprints | {fingerprint_of(key) for key in keys}
+        trust.install(trust.Trust(found.target, found.device_key, frozenset(added)))
+
+
+def withdraw(*keys: Authenticator) -> None:
+    """Take the keys' lines out of the trusted allowlist in memory (an operator's edit, read by the next reload)."""
+    found = trust.current()
+    assert found is not None
+    kept = found.fingerprints - {fingerprint_of(key) for key in keys}
+    trust.install(trust.Trust(found.target, found.device_key, frozenset(kept)))
+
+
+def allowed_signers_line(key: Authenticator, namespaces: str = "dfx-deploy-prd") -> str:
+    """The key's line of a gate's `allowed_signers`."""
+    return f'ops namespaces="{namespaces}" {sshsig.sk_key_line(key.point, key.rp)}'
 
 
 def release_pull(
@@ -274,7 +314,10 @@ def approve(
 
 
 def configure_mailbox(wg: Any) -> tuple[Mailbox, Device]:
-    """A fake mailbox in use with one device of the workgroup `wg`."""
+    """A fake mailbox in use with one device of the workgroup `wg`, which the trusted configuration binds (`trusted`;
+    keys enrolled after it are allowlisted unless `enroll` says otherwise)."""
     mailbox = Mailbox()
     targets.configure(mailbox)
-    return mailbox, Device(mailbox, UUID(str(wg)))
+    device = Device(mailbox, UUID(str(wg)))
+    trusted(device)
+    return mailbox, device

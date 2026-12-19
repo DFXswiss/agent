@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent_hub.release import gate, targets
+from agent_hub.release import gate, targets, trust
 from tests.platform.hub.merging.conftest import (
     checkpoints,
     desk,
@@ -29,9 +29,11 @@ def no_mailbox() -> Iterator[None]:
     source (`targets.built`, chosen again on first use)."""
     targets.configure(targets.Unbuilt())
     gate.forget()
+    trust.install(None)
     yield
     targets.configure()
     gate.forget()
+    trust.install(None)
 
 
 __all__ = [
