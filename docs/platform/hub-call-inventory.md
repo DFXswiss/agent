@@ -1687,11 +1687,14 @@ A call measured per request only on an older version of its code, only on a smal
 ### M61
 
 - Calls: the two routes of the release approvals (ADR-1821, behind `merge_requests`), 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 300 over 100 ms (`tests/platform/hub/release/test_release_timing.py`).
+- The figures are the runs at the head that checks the trusted configuration (`agent_hub.release.trust`, memory only) and reads the real mailbox of #1827 (`hub.deploy_target`, `hub.deploy_entry`, one primary-key statement each), two runs, the slower of each named.
 - Volume: 20,000 release requests (half of them of other workgroups, half of other pull requests of the scene's workgroup) with two approvals each, and 5,000 kept facts of other organizations.
-- `GET /v1/workgroups/{wg}/release-approvals`: 6.3 / 6.3 / 2.9.
-- `POST /v1/workgroups/{wg}/release-approvals`: an idempotent repetition 7.8 / 7.8 / 3.9; the second approval that verifies both signatures and creates the merge request 14.4 / 14.4 / 9.0.
-- The executor's release check (`agent_hub.release.gate.check_merge`, a job, held to the same bound), 100 executions: 1.3 / 1.3 / 0.6.
-- Measured: 2026-12-19 on a work VM with 2 cores, head of #1830; the p99 equals the slowest over 100 values.
+- `GET /v1/workgroups/{wg}/release-approvals`: 4.6 / 4.6 / 2.8.
+- `POST /v1/workgroups/{wg}/release-approvals`: an idempotent repetition 11.2 / 11.2 / 2.9; the second approval that checks the trust, the target and the allowlist, verifies both signatures and creates the merge request 11.7 / 11.7 / 7.6.
+- The executor's release check (`agent_hub.release.gate.check_merge`, a job, held to the same bound), 100 executions: 1.1 / 1.1 / 0.6.
+- Every statement lies within its request's figure, so none is over 100 ms; the test suite's statement guard reported none over the bound.
+- Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
+- Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
 
 ### P2
 

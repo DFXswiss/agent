@@ -1,6 +1,7 @@
 """U-HUB-release (timing, ADR-1821 section 9, ADR-1191): both routes of the release approvals answer every call within
 100 ms in the hub's process on a real PostgreSQL, and so does the executor's check (`gate.check_merge`), which reads
-the hub's own records only.
+the hub's own records only: the trusted configuration from memory (`release.trust`) and the mailbox of #1827 by its
+primary keys.
 
 Volume: `REQUESTS` release requests of other workgroups and of other pull requests of the scene's workgroup, each with
 two approvals, `FACTS` kept facts of other organizations, beside the scene's release pull request with its facts.
