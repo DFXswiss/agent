@@ -1,0 +1,335 @@
+// The watchers of a task in the detail column (ADR-906 sections 9 and 10; work package WM-17).
+//
+// - **Watch / Stop watching**: a toggle button whose pressed state is the hub's `watching` of the per-reader object,
+//   never the click. While the hub has not answered the button keeps its state with the pending mark; then the reader is
+//   read again and shows the hub's answer; a refusal is said in words and the button keeps the focus. Only a member who
+//   reads the task's workgroup watches (a support person reads without being a member: no button, invariant 16).
+// - **Who watches**: the hub's count (`total`) and the first `WATCHERS_SHOWN` people of its list, each named by the
+//   verified directory; "Show all {n} watchers" leads to the full list (`WatchersScreen.tsx`, calm pages C3/C4). A
+//   failed read is said as a failure with "Read again", never as "nobody".
+// - **Add a watcher** (a writer): a person who reads the task's workgroup (`nameable`), chosen in a list and added with
+//   its own button, so the arrow keys never write; the hub judges again.
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { staleReaders } from '../../../../core/store/slices/readers';
+import { sendErrorCode } from '../../../../core/tasks/send';
+import { pageRefusal } from '../../../../core/work/transitions';
+import {
+  addWatcher,
+  loadWatchers,
+  nameable,
+  setWatching,
+  type WatcherPage,
+  WATCHERS_SHOWN,
+} from '../../../../core/work/watchers';
+import { LiveRegion } from '../../../a11y/LiveRegion';
+import { useI18n } from '../../../i18n';
+import { personName } from '../../../names/names';
+import { useAppEnv } from '../../../shell/context';
+import { Avatar } from '../../../work/Avatar';
+import { PendingMark, RefusalBox } from '../../../work/DragDrop';
+import { useReader } from '../../../work/hooks';
+import { useOrgView } from '../../tasks/hooks';
+import type { DetailSectionProps } from './DetailColumn';
+import { DetailItem, refusedText, useSaid, useTaskWords } from './parts';
+import '../../../../core/i18n/lazy/watching';
+
+type Read = { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | WatcherPage;
+
+/** The first page of the watchers, read again when `round` changes (after an own change of the list). */
+export function useWatcherList(task: string, round: number, limit: number) {
+  const { app } = useAppEnv();
+  const [read, setRead] = useState<Read>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadWatchers(app.tasks, task, null, limit).then(
+      (page) => live && setRead(page),
+      (failure: unknown) => live && setRead({ status: 'error', code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, task, round, attempt, limit]);
+  const again = useCallback(() => {
+    setRead({ status: 'loading' });
+    setAttempt((was) => was + 1);
+  }, []);
+  return { read, again };
+}
+
+export function WatchersSection({ row, writer, directory }: DetailSectionProps) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reader = useReader(row.task_id);
+  const { state, userId } = useOrgView(row.org_id);
+  const task = useTaskWords(row);
+  // a member who reads the workgroup watches; a support person reads without being a member
+  const member = state !== null && userId !== null && state.member(userId) !== null;
+  const reads = member && state!.wgAccess(userId!, row.wg_id) !== null;
+  const [round, setRound] = useState(0);
+  const { read, again } = useWatcherList(row.task_id, round, WATCHERS_SHOWN);
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [said, say] = useSaid();
+  const button = useRef<HTMLButtonElement>(null);
+  // the hub's answer to the person's own last change: shown while the reader is read again after it, so the button
+  // keeps its place and the focus (a stale reader is loading, never the value read before)
+  const [answered, setAnswered] = useState<boolean | undefined>(undefined);
+  const fresh = reader.status === 'ready' ? reader.reader.watching : undefined;
+  const watching = fresh ?? answered;
+  const reading = fresh === undefined && answered !== undefined;
+  const busy = pending || reading;
+
+  const toggle = async () => {
+    if (busy || watching === undefined) return;
+    const on = !watching;
+    // the hub's state as it is known now: the button keeps it, and its place, while the reader is read again (a store
+    // update of the reader can commit before this part's own state)
+    setAnswered(watching);
+    setRefused(null);
+    setPending(true);
+    say(t('watching.pending'));
+    try {
+      await setWatching(app.tasks, row.task_id, on);
+      setAnswered(on);
+      // the button shows the hub's answer: the reader is read again
+      staleReaders(app.store, [row.task_id]);
+      setRound((was) => was + 1);
+      say(t(on ? 'watching.watched' : 'watching.unwatched', { task }));
+    } catch (failure) {
+      const text = refusedText(t, pageRefusal(failure), task, '', 'field');
+      setRefused({ reason: pageRefusal(failure).reason, text });
+      say(text);
+    } finally {
+      setPending(false);
+      button.current?.focus();
+    }
+  };
+
+  return (
+    <DetailItem label={t('watching.label')} testId="task.watchers" wide>
+      <div className="flex min-w-0 flex-col gap-2">
+        {reads && watching !== undefined && (
+          <span className="flex flex-wrap items-center gap-2">
+            <button
+              ref={button}
+              type="button"
+              aria-pressed={watching}
+              aria-disabled={busy || undefined}
+              className="inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-8"
+              onClick={() => void toggle()}
+              data-testid="task.watchers.toggle"
+              data-watching={String(watching)}
+            >
+              {t(watching ? 'watching.unwatch' : 'watching.watch')}
+            </button>
+            {busy && <PendingMark testId="task.watchers.pending" />}
+          </span>
+        )}
+        <WatcherSummary read={read} again={again} row={row} directory={directory} />
+        {writer && reads && (
+          <AddWatcher
+            row={row}
+            candidates={nameable(state, row.wg_id)}
+            directory={directory}
+            onAdded={() => setRound((was) => was + 1)}
+          />
+        )}
+        {refused !== null && (
+          <RefusalBox
+            text={refused.text}
+            reason={refused.reason}
+            onDismiss={() => {
+              setRefused(null);
+              button.current?.focus();
+            }}
+            testId="task.watchers.refused"
+          />
+        )}
+        <LiveRegion text={said.text} round={said.round} testId="task.watchers.live" />
+      </div>
+    </DetailItem>
+  );
+}
+
+/** The hub's count and the first people of its list (module comment). */
+function WatcherSummary({
+  read,
+  again,
+  row,
+  directory,
+}: {
+  readonly read: Read;
+  readonly again: () => void;
+  readonly row: DetailSectionProps['row'];
+  readonly directory: DetailSectionProps['directory'];
+}) {
+  const { t, error } = useI18n();
+  if ('status' in read && read.status === 'loading') {
+    // the place of the line is kept while the hub answers (calm pages: nothing jumps)
+    return (
+      <span className="min-h-6 text-sm text-theme-text-muted" data-testid="task.watchers.loading">
+        {t('watching.loading')}
+      </span>
+    );
+  }
+  if ('status' in read) {
+    return (
+      <span
+        className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
+        data-testid="task.watchers.failed"
+        data-code={read.code}
+      >
+        {t('watching.failed', { reason: error(read.code).title })}
+        <button
+          type="button"
+          className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
+          onClick={(event) => {
+            // the button goes while the list is read again: the focus stays in the section, never on the body
+            event.currentTarget
+              .closest<HTMLElement>('[data-testid="task.watchers"]')
+              ?.querySelector<HTMLElement>('button')
+              ?.focus();
+            again();
+          }}
+          data-testid="task.watchers.retry"
+        >
+          {t('watching.retry')}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-1" data-testid="task.watchers.list" data-total={read.total}>
+      <span className="text-sm text-theme-text" data-testid="task.watchers.count">
+        {read.total === 0 ? t('watching.none') : t('watching.count', { count: read.total })}
+      </span>
+      {read.watchers.length > 0 && (
+        <ul className="flex flex-wrap items-center gap-2" aria-label={t('watching.label')}>
+          {read.watchers.map((watcher) => {
+            const name = personName(t, directory, watcher.user_id);
+            return (
+              <li
+                key={watcher.user_id}
+                className="inline-flex items-center gap-1 text-sm"
+                data-testid="task.watchers.person"
+              >
+                <Avatar userId={watcher.user_id} name={name} testId="task.watchers.avatar" />
+                <span className="[overflow-wrap:anywhere]">{name}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {read.total > read.watchers.length && (
+        <Link
+          to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}/watchers`}
+          className="min-h-11 text-sm text-theme-accent-text underline md:min-h-0"
+          data-testid="task.watchers.all"
+        >
+          {t('watching.all', { count: read.total })}
+        </Link>
+      )}
+    </span>
+  );
+}
+
+/** A writer adds a person who reads the workgroup (module comment). */
+function AddWatcher({
+  row,
+  candidates,
+  directory,
+  onAdded,
+}: {
+  readonly row: DetailSectionProps['row'];
+  readonly candidates: readonly string[];
+  readonly directory: DetailSectionProps['directory'];
+  readonly onAdded: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const task = useTaskWords(row);
+  const id = useId();
+  const select = useRef<HTMLSelectElement>(null);
+  const named = useMemo(
+    () =>
+      candidates
+        .map((user) => ({ user, name: personName(t, directory, user) }))
+        .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user)),
+    [candidates, directory, t],
+  );
+  const [chosen, setChosen] = useState('');
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [said, say] = useSaid();
+  if (named.length === 0) return null;
+  const add = async () => {
+    if (pending || chosen === '') return;
+    const person = named.find((item) => item.user === chosen)?.name ?? '';
+    setRefused(null);
+    setPending(true);
+    say(t('watching.add.pending', { person }));
+    try {
+      await addWatcher(app.tasks, row.task_id, chosen);
+      say(t('watching.add.accepted', { person, task }));
+      setChosen('');
+      onAdded();
+    } catch (failure) {
+      const found = pageRefusal(failure);
+      const text = t('watching.add.refused', { person, reason: refusedText(t, found, task, person, 'field') });
+      setRefused({ reason: found.reason, text });
+      say(text);
+    } finally {
+      setPending(false);
+      select.current?.focus();
+    }
+  };
+  return (
+    <span className="flex flex-col gap-1" data-testid="task.watchers.add">
+      <label htmlFor={id} className="text-xs text-theme-text-subtle">
+        {t('watching.add.label')}
+      </label>
+      <span className="flex flex-wrap items-center gap-2">
+        <select
+          id={id}
+          ref={select}
+          className="min-h-11 min-w-0 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8"
+          value={chosen}
+          onChange={(event) => setChosen(event.target.value)}
+          data-testid="task.watchers.add.person"
+        >
+          <option value="">{t('watching.add.choose')}</option>
+          {named.map((item) => (
+            <option key={item.user} value={item.user}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="min-h-11 rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text disabled:opacity-50 md:min-h-8"
+          disabled={chosen === ''}
+          aria-disabled={pending || undefined}
+          onClick={() => void add()}
+          data-testid="task.watchers.add.submit"
+        >
+          {t('watching.add.submit')}
+        </button>
+        {pending && <PendingMark testId="task.watchers.add.pending" />}
+      </span>
+      {refused !== null && (
+        <RefusalBox
+          text={refused.text}
+          reason={refused.reason}
+          onDismiss={() => {
+            setRefused(null);
+            select.current?.focus();
+          }}
+          testId="task.watchers.add.refused"
+        />
+      )}
+      <LiveRegion text={said.text} round={said.round} testId="task.watchers.add.live" />
+    </span>
+  );
+}

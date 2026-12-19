@@ -41,6 +41,9 @@ export const LIST_IDS = [
   'task.charges',
   // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
   'task.children',
+  // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
+  'task.watchers',
+  'task.worklogs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',

@@ -25,11 +25,23 @@ describe('the route of the children while work management is off (WM-08)', () =>
     expect(screenRoutes(taskScreen, featureCheck(config)).map((route) => route.path)).toEqual(BEFORE);
   });
 
-  it('serves the full list of the children only while the feature is on', () => {
+  it('serves the full lists of the children, the watchers and the work logs only while the feature is on', () => {
     expect(screenRoutes(taskScreen, featureCheck(switchedOn)).map((route) => route.path)).toEqual([
       ...BEFORE,
       '/o/:org/t/:task/children',
+      // WM-17: the full lists of the watchers and of the work logs
+      '/o/:org/t/:task/watchers',
+      '/o/:org/t/:task/worklogs',
     ]);
+  });
+
+  it.each(['watchers', 'worklogs'])('shows the not-found page at the address of the %s while off', (page) => {
+    const routes = appRoutes({ ...taskScreen, ...notFound }, {}, featureCheck(switchedOff));
+    const router = createMemoryRouter(routes, { initialEntries: [`/o/o1/t/t1/${page}`], future: ROUTER_FUTURE });
+    render(<RouterProvider router={router} future={PROVIDER_FUTURE} />);
+    expect(router.state.matches.at(-1)?.route.path).toBe('*');
+    expect(screen.getByTestId('notfound.title')).toHaveTextContent('Page not found');
+    router.dispose();
   });
 
   it('shows the not-found page at the address of the children while the feature is off', () => {

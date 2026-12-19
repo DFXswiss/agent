@@ -18,7 +18,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { EventTime } from '../task-tabs/chat/EventTime';
-import { LinkedText } from '../task-tabs/chat/LinkedText';
+import { MentionText } from '../task-tabs/chat/MentionText';
 import { useClipped } from '../lists/Clipped';
 import { knownPersonName } from '../names/names';
 import { useAuthorOverride, useSupportLabel } from '../names/support';
@@ -79,7 +79,7 @@ export function Prompt({ item }: ChatItemProps) {
       attributes={{ 'data-withdrawal': withdrawal ?? undefined }}
     >
       <p className="whitespace-pre-wrap break-words" data-testid="chat.prompt.text">
-        <LinkedText text={shown} />
+        <MentionText text={shown} />
       </p>
       {more}
       <PromptAttachments seq={seq} body={body} />

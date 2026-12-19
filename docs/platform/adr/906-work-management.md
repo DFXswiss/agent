@@ -2520,9 +2520,40 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell.
 - *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
-- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
-  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17, built
+  below), the offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
   board's cards open this page (WM-20).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-17: watchers, notifications, mentions and time on the task page** (the web side of sections 9 and 10).
+
+- *What it is.*
+  Two sections of `DETAIL_SECTIONS`: `WatchersField.tsx` (watch and stop watching, the hub's count and the first five watchers, adding a watcher) and `TimeField.tsx` (the hub's estimates and time spent, the sums with the children, changing the estimates, "Log time", the newest five work logs with their sealed notes, "Correct" and "Void").
+  The reads and writes are `web/src/core/work/watchers.ts`, `worklogs.ts` and `preferences.ts`; the client calls the routes of WM-16a and WM-16b and adds no hub route, table or event kind.
+- *The extension point of the notification kinds.*
+  `web/src/core/notifications/work-kinds.ts` maps every kind of the hub's registry to its preference key and its sentence; `core/notifications/text.ts` asks it for every kind it does not render itself.
+  It covers `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`, `sprint.state` and `pr.conflict_unfixable`.
+  `web/tests/core/notifications/work-kinds.test.ts` reads the hub's `notification_kinds.py` modules and the contract's `notification_kind`, and fails for a kind without a sentence or a preference key without a switch.
+  WM-14 and WM-15 add their kinds there.
+- *The preferences.*
+  The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
+- *Mentions.*
+  The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
+  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says whom the hub told and whom it skipped.
+  A prompt and a Markdown text show a mention as `@<name>`.
+- *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
+- *Settled here because the design left it open.*
+  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said, and the log stands without it.
+  2. A log is sent with an ID chosen once per form, so a send after a failure is the same log.
+  3. A voided log and a replaced log stay in every list, struck through and named; the replaced one reads as voided where its correction is on another page.
+  4. "Correct" and "Void" are offered on a person's own live log to a writer and on every live log to an admin of the organization (D-906-2); the hub judges again.
+  5. The add-a-watcher picker is a list with its own "Add" button, so its arrow keys never write.
+  6. The sentence of a due day names the hub's UTC day as it came (invariant 15).
+  7. The changed fields of `task.changed` are said in words; a field the client cannot name gives the sentence without fields, never a code.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell.
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment

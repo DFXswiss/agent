@@ -1,0 +1,254 @@
+// Mentions in a prompt (ADR-906 section 9; work package WM-17), shown only while the hub has work management on.
+//
+// - **The picker** ("Mention a person"): a search field over a list of the people who read the task's workgroup
+//   (`core/work/watchers.ts` `nameable`, from the verified log - nobody else, invariant 2; a support person is no person
+//   of the log). The arrow keys move through the list, Enter inserts `@[<name>](user:<id>)` at the caret of the prompt
+//   and gives the prompt the focus after it; Escape closes the picker and gives the focus back to its button.
+// - **The notice** below the prompt: whom the hub told (`mentioned`) and whom it skipped (they do not read the task), or
+//   that telling failed - the prompt was sent - with "Tell them again" for the same prompt event.
+// - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
+//   renders exactly as before.
+import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { mentionText, nameable } from '../../../core/work/watchers';
+import { useFocusAfter } from '../../a11y/focusAfter';
+import { LiveRegion } from '../../a11y/LiveRegion';
+import { useI18n } from '../../i18n';
+import { personName } from '../../names/names';
+import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
+import '../../../core/i18n/lazy/watching';
+
+/** What the hub answered the mentions of a prompt. */
+export type MentionOutcome =
+  | { readonly status: 'telling'; readonly eventId: string; readonly users: readonly string[] }
+  | {
+      readonly status: 'told';
+      readonly eventId: string;
+      readonly users: readonly string[];
+      readonly mentioned: readonly string[];
+      readonly skipped: readonly string[];
+    }
+  | { readonly status: 'failed'; readonly eventId: string; readonly users: readonly string[]; readonly code: string };
+
+/** The most people the list shows at once (a search narrows it). */
+const SHOWN = 8;
+
+export function MentionPicker({
+  task,
+  text,
+  setText,
+  field,
+  disabled,
+}: {
+  readonly task: TaskRow;
+  readonly text: string;
+  readonly setText: (text: string) => void;
+  readonly field: RefObject<HTMLTextAreaElement>;
+  readonly disabled: boolean;
+}) {
+  const { t } = useI18n();
+  const { state } = useOrgView(task.org_id);
+  const directory = useDirectory(task.org_id, state !== null);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [active, setActive] = useState(0);
+  const [said, setSaid] = useState({ text: '', round: 0 });
+  const opener = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const caret = useRef<number | null>(null);
+  const id = useId();
+  const people = useMemo(
+    () =>
+      nameable(state, task.wg_id)
+        .map((user) => ({ user, name: personName(t, directory, user) }))
+        .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user)),
+    [state, task.wg_id, directory, t],
+  );
+  const found = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return people.filter((person) => person.name.toLowerCase().includes(needle)).slice(0, SHOWN);
+  }, [people, search]);
+  useEffect(() => {
+    if (open) input.current?.focus();
+  }, [open]);
+  const current = found[active];
+
+  const focusAfter = useFocusAfter();
+  const close = (focus: 'opener' | 'field') => {
+    setOpen(false);
+    setSearch('');
+    focusAfter(() => (focus === 'opener' ? opener.current : field.current));
+  };
+  const choose = (person: { user: string; name: string }) => {
+    const at = caret.current ?? text.length;
+    const mention = mentionText(person.name, person.user);
+    const before = text.slice(0, at);
+    const spaced = before === '' || /\s$/.test(before) ? mention : ` ${mention}`;
+    const next = `${before}${spaced} ${text.slice(at)}`;
+    setText(next);
+    const end = before.length + spaced.length + 1;
+    setSaid((was) => ({ text: t('watching.mention.inserted', { person: person.name }), round: was.round + 1 }));
+    setOpen(false);
+    setSearch('');
+    // once the prompt holds the mention: the prompt takes the focus with the caret after it
+    focusAfter(
+      () => field.current,
+      (element) => (element as HTMLTextAreaElement).setSelectionRange(end, end),
+    );
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close('opener');
+    } else if (event.key === 'ArrowDown' && found.length > 0) {
+      event.preventDefault();
+      setActive((was) => (was + 1) % found.length);
+    } else if (event.key === 'ArrowUp' && found.length > 0) {
+      event.preventDefault();
+      setActive((was) => (was - 1 + found.length) % found.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (current !== undefined) choose(current);
+    }
+  };
+  return (
+    <div className="relative" data-testid="chat.mention">
+      <button
+        ref={opener}
+        type="button"
+        className="inline-flex min-h-11 items-center rounded-lg border border-theme-border bg-theme-surface px-4 text-sm font-medium text-theme-text md:min-h-8"
+        aria-expanded={open}
+        aria-controls={open ? `${id}-panel` : undefined}
+        disabled={disabled}
+        onClick={() => {
+          caret.current = field.current?.selectionStart ?? null;
+          setOpen((was) => !was);
+        }}
+        data-testid="chat.mention.open"
+      >
+        {t('watching.mention.open')}
+      </button>
+      {open && (
+        <div
+          id={`${id}-panel`}
+          className="absolute bottom-12 right-0 z-10 flex w-72 max-w-[80vw] flex-col gap-2 rounded-lg border border-theme-border bg-theme-surface p-2"
+          data-testid="chat.mention.panel"
+        >
+          <label htmlFor={`${id}-search`} className="sr-only">
+            {t('watching.mention.search')}
+          </label>
+          <input
+            id={`${id}-search`}
+            ref={input}
+            type="search"
+            role="combobox"
+            aria-expanded
+            aria-controls={`${id}-list`}
+            aria-activedescendant={current === undefined ? undefined : `${id}-${current.user}`}
+            aria-autocomplete="list"
+            className="min-h-11 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8"
+            placeholder={t('watching.mention.search')}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+            onBlur={(event) => {
+              // a click into the list keeps it open; leaving the panel closes it without taking the focus away
+              if (
+                !event.currentTarget
+                  .closest('[data-testid="chat.mention.panel"]')
+                  ?.contains(event.relatedTarget as Node | null)
+              ) {
+                setOpen(false);
+                setSearch('');
+              }
+            }}
+            data-testid="chat.mention.search"
+          />
+          {found.length === 0 ? (
+            <p className="text-sm text-theme-text-muted" data-testid="chat.mention.none">
+              {t('watching.mention.none')}
+            </p>
+          ) : (
+            <ul id={`${id}-list`} role="listbox" aria-label={t('watching.mention.list')} className="flex flex-col">
+              {found.map((person, index) => (
+                <li
+                  key={person.user}
+                  id={`${id}-${person.user}`}
+                  role="option"
+                  aria-selected={index === active}
+                  tabIndex={-1}
+                  className={`min-h-11 cursor-pointer rounded px-2 py-2 text-sm md:min-h-8 ${index === active ? 'bg-theme-accent-surface text-theme-accent-text' : 'text-theme-text'}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(person)}
+                  data-testid="chat.mention.person"
+                  data-user={person.user}
+                >
+                  {person.name}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <LiveRegion text={said.text} round={said.round} testId="chat.mention.live" />
+    </div>
+  );
+}
+
+/** Whom the hub told and skipped, or that telling failed (module comment). */
+export function MentionNotice({
+  task,
+  outcome,
+  retry,
+}: {
+  readonly task: TaskRow;
+  readonly outcome: MentionOutcome;
+  readonly retry: () => void;
+}) {
+  const { t, error, locale } = useI18n();
+  const { state } = useOrgView(task.org_id);
+  const directory = useDirectory(task.org_id, state !== null);
+  const list = (users: readonly string[]) =>
+    new Intl.ListFormat(locale, { type: 'conjunction' }).format(users.map((user) => personName(t, directory, user)));
+  const button = useRef<HTMLButtonElement>(null);
+  if (outcome.status === 'telling') return null;
+  if (outcome.status === 'failed') {
+    return (
+      <p
+        className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
+        role="alert"
+        data-testid="chat.mention.failed"
+        data-code={outcome.code}
+      >
+        {t('watching.mention.failed', { reason: error(outcome.code).title })}
+        <button
+          ref={button}
+          type="button"
+          className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
+          onClick={retry}
+          data-testid="chat.mention.retry"
+        >
+          {t('watching.mention.retry')}
+        </button>
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm text-theme-text-muted" role="status" data-testid="chat.mention.told">
+      {outcome.mentioned.length > 0 && (
+        <span data-testid="chat.mention.told.people">
+          {t('watching.mention.told', { people: list(outcome.mentioned) })}{' '}
+        </span>
+      )}
+      {outcome.skipped.length > 0 && (
+        <span data-testid="chat.mention.skipped">
+          {t('watching.mention.skipped', { people: list(outcome.skipped) })}
+        </span>
+      )}
+    </p>
+  );
+}

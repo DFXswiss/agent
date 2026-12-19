@@ -24,6 +24,8 @@ export const NOTIFICATION_KINDS = [
   'operator.request',
   'device.needed',
   'model.switched',
+  // a prompt waits for the device of its session (ADR-083 section 3)
+  'prompt.waiting_for_device',
   // DFX support (ADR-096 section 5): a release, a person's first access, a person joining or leaving support
   'support.release',
   'support.access',
@@ -48,6 +50,14 @@ export const NOTIFICATION_KINDS = [
   'milestone.reached',
   // the hub could not order the fix of a merge conflict, to the task's assignee or owner (ADR-1088 section 8)
   'pr.conflict_unfixable',
+  // the kinds of work management (ADR-906 section 9): an assignment, a status, another change and a mention (WM-16a),
+  // a due day (WM-09) and a sprint's start and end (WM-07); their sentences are `core/notifications/work-kinds.ts`
+  'task.assigned',
+  'task.status',
+  'task.changed',
+  'task.mentioned',
+  'task.due',
+  'sprint.state',
 ] as const;
 
 /** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */

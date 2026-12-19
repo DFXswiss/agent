@@ -1,0 +1,841 @@
+// Time tracking and estimates in the detail column (ADR-906 sections 9 and 10; work package WM-17).
+//
+// - **The figures** are the hub's (invariant 7): the original and the remaining estimate and the time spent of the task's
+//   row (`task_row.time`), and with children the sums of the per-reader object (`time_total`). Units are presentation:
+//   `2w 3d 4h 30m`, a day of 8 hours and a week of 5 days, as the agent tool writes them.
+// - **The estimates** change through `PUT /v1/tasks/{task}/fields` (a writer): pending until the hub answers, the
+//   refusal in words, the button the form came from keeps the focus.
+// - **Log time** opens a form in place (a writer): how long, when, the sealed note, and what happens to the remaining
+//   estimate (`auto` lowers it, `set`, `leave`). The log is sent with an ID chosen once, so a send after a failure is
+//   the same log; the note is sealed after the hub accepted the log (ADR-046). Escape and "Cancel" close the form and
+//   give the focus back to its opener.
+// - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
+//   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
+//   "Correct" opens the form for a new log that replaces it, "Void" voids it (own logs; another person's for an admin).
+//   "Show all work logs" leads to the full list (`WorkLogsScreen.tsx`).
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { formatClock, localTimeZone } from '../../../../core/i18n';
+import { putFields } from '../../../../core/tasks/tickets';
+import { sendErrorCode } from '../../../../core/tasks/send';
+import { pageRefusal } from '../../../../core/work/transitions';
+import {
+  type Adjust,
+  ESTIMATE_MAX,
+  formatDuration,
+  type LogInput,
+  logProblem,
+  logState,
+  loadNotes,
+  loadWorkLogs,
+  logWork,
+  mayCorrect,
+  newLogId,
+  NOTE_MAX,
+  notesOf,
+  parseDuration,
+  rowTime,
+  startedAt,
+  type TaskTime,
+  voidWorkLog,
+  type WorkLog,
+  type WorkLogPage,
+  WORKLOGS_SHOWN,
+} from '../../../../core/work/worklogs';
+import { useFocusAfter } from '../../../a11y/focusAfter';
+import { LiveRegion } from '../../../a11y/LiveRegion';
+import { useStore } from '../../../hooks/useStore';
+import { useI18n } from '../../../i18n';
+import { personName } from '../../../names/names';
+import { useAppEnv } from '../../../shell/context';
+import { PendingMark, RefusalBox } from '../../../work/DragDrop';
+import { useReader } from '../../../work/hooks';
+import { useOrgView } from '../../tasks/hooks';
+import type { DetailSectionProps } from './DetailColumn';
+import { DetailItem, focusBack, refusedText, useSaid, useTaskWords } from './parts';
+import '../../../../core/i18n/lazy/watching';
+
+type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+const BUTTON =
+  'inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 md:min-h-8';
+const FIELD =
+  'min-h-11 w-full min-w-0 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8';
+
+/** An estimate in words: its duration, or "none". */
+const estimateText = (t: Translate, seconds: number | null): string =>
+  seconds === null ? t('watching.time.none') : formatDuration(seconds);
+
+/** The first page of the logs, read again when `round` changes. */
+export function useWorkLogs(task: string, round: number, limit: number) {
+  const { app } = useAppEnv();
+  type Read = { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | WorkLogPage;
+  const [read, setRead] = useState<Read>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    loadWorkLogs(app.tasks, task, null, limit).then(
+      (page) => live && setRead(page),
+      (failure: unknown) => live && setRead({ status: 'error', code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, task, round, attempt, limit]);
+  const again = useCallback(() => {
+    setRead({ status: 'loading' });
+    setAttempt((was) => was + 1);
+  }, []);
+  return { read, again };
+}
+
+/** The notes of `logs` from the store, and whether they were read (`loadNotes`). */
+export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[]) {
+  const { app } = useAppEnv();
+  const ids = useMemo(() => logs.map((log) => log.worklog_id), [logs]);
+  const key = ids.join(',');
+  // the answer of the read of one list of IDs: a new list reads the notes again and is loading until it answers
+  const [answered, setAnswered] = useState<{ readonly key: string; readonly status: 'ready' | 'error' } | null>(null);
+  useEffect(() => {
+    if (key === '') return;
+    let live = true;
+    loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id).then(
+      () => live && setAnswered({ key, status: 'ready' }),
+      () => live && setAnswered({ key, status: 'error' }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, row.org_id, row.wg_id, row.task_id, key]);
+  const status: 'loading' | 'ready' | 'error' = answered !== null && answered.key === key ? answered.status : 'loading';
+  const select = useMemo(() => notesOf(row.wg_id, ids), [row.wg_id, ids]);
+  const notes = useStore(select, app.store);
+  return { notes, status };
+}
+
+export function TimeSection({ row, writer, directory }: DetailSectionProps) {
+  const { t } = useI18n();
+  const time = rowTime(row);
+  const reader = useReader(row.task_id);
+  const { state, userId } = useOrgView(row.org_id);
+  const [round, setRound] = useState(0);
+  // the hub sends no time while work management is off, and an older hub none at all: the section is not shown
+  if (time === null) return null;
+  const total = reader.status === 'ready' ? reader.reader.time_total : undefined;
+  const children = reader.status === 'ready' ? (reader.reader.children?.total ?? 0) : 0;
+  const admin = state !== null && userId !== null && state.isAdmin(userId);
+  return (
+    <DetailItem label={t('watching.time.label')} testId="task.time" wide>
+      <div className="flex min-w-0 flex-col gap-2">
+        <Figures time={time} />
+        {total !== undefined && children > 0 && (
+          <p className="text-xs text-theme-text-muted" data-testid="task.time.total">
+            {t('watching.time.total', {
+              spent: formatDuration(total.spent),
+              remaining: estimateText(t, total.remaining),
+              original: estimateText(t, total.original),
+            })}
+          </p>
+        )}
+        {writer && <EstimateEditor row={row} time={time} />}
+        {writer && <LogTime row={row} onLogged={() => setRound((was) => was + 1)} />}
+        <RecentLogs
+          row={row}
+          round={round}
+          directory={directory}
+          me={userId}
+          writer={writer}
+          admin={admin}
+          onChanged={() => setRound((was) => was + 1)}
+        />
+      </div>
+    </DetailItem>
+  );
+}
+
+/** The three figures of the hub (module comment). */
+function Figures({ time }: { readonly time: TaskTime }) {
+  const { t } = useI18n();
+  const items: readonly [string, string][] = [
+    ['original', estimateText(t, time.original)],
+    ['remaining', estimateText(t, time.remaining)],
+    ['spent', formatDuration(time.spent)],
+  ];
+  return (
+    <dl className="grid grid-cols-3 gap-2" data-testid="task.time.figures">
+      {items.map(([name, value]) => (
+        <div key={name} className="flex min-w-0 flex-col" data-testid={`task.time.${name}`}>
+          <dt className="text-xs text-theme-text-subtle">{t(`watching.time.${name}`)}</dt>
+          <dd className="text-sm font-semibold tabular-nums text-theme-text">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** A duration field's text for `seconds` (empty for none). */
+const durationText = (seconds: number | null): string => (seconds === null ? '' : formatDuration(seconds));
+
+/** The estimates in a small form (a writer). */
+function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']; readonly time: TaskTime }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const task = useTaskWords(row);
+  const opener = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [original, setOriginal] = useState('');
+  const [remaining, setRemaining] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [said, say] = useSaid();
+  const ids = { original: useId(), remaining: useId() };
+  useEffect(() => {
+    if (open) first.current?.focus();
+  }, [open]);
+  const focusAfter = useFocusAfter();
+  const close = () => {
+    setOpen(false);
+    setProblem(null);
+    // after the form is gone its opener takes the focus, never the body
+    focusAfter(() => opener.current);
+  };
+  const parse = (text: string): number | null | 'bad' => {
+    if (text.trim() === '') return null;
+    const seconds = parseDuration(text);
+    return seconds === null || seconds > ESTIMATE_MAX ? 'bad' : seconds;
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pending) return;
+    const o = parse(original);
+    const r = parse(remaining);
+    if (o === 'bad' || r === 'bad') {
+      setProblem(t('watching.estimate.problem'));
+      return;
+    }
+    const fields = {
+      ...(o !== time.original && { estimate_seconds: o }),
+      ...(r !== time.remaining && { remaining_seconds: r }),
+    };
+    if (Object.keys(fields).length === 0) {
+      close();
+      return;
+    }
+    setProblem(null);
+    setRefused(null);
+    setPending(true);
+    say(t('watching.estimate.pending', { task }));
+    try {
+      await putFields(app.tasks, row, fields);
+      say(t('watching.estimate.accepted', { task }));
+      close();
+    } catch (failure) {
+      const found = pageRefusal(failure);
+      const text = refusedText(t, found, task, '', 'field');
+      setRefused({ reason: found.reason, text });
+      say(text);
+      focusBack(first.current);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="task.time.estimate">
+      {!open ? (
+        <span>
+          <button
+            ref={opener}
+            type="button"
+            className={BUTTON}
+            aria-expanded={false}
+            onClick={() => {
+              setOriginal(durationText(time.original));
+              setRemaining(durationText(time.remaining));
+              setRefused(null);
+              setOpen(true);
+            }}
+            data-testid="task.time.estimate.open"
+          >
+            {t('watching.estimate.open')}
+          </button>
+        </span>
+      ) : (
+        <form
+          className="flex flex-col gap-2 rounded border border-theme-border p-2"
+          onSubmit={(event) => void submit(event)}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !pending) {
+              event.stopPropagation();
+              close();
+            }
+          }}
+          aria-label={t('watching.estimate.open')}
+          data-testid="task.time.estimate.form"
+        >
+          <label htmlFor={ids.original} className="text-xs text-theme-text-subtle">
+            {t('watching.time.original')}
+          </label>
+          <input
+            id={ids.original}
+            ref={first}
+            className={FIELD}
+            value={original}
+            onChange={(event) => setOriginal(event.target.value)}
+            placeholder={t('watching.duration.placeholder')}
+            aria-describedby={`${ids.original}-hint`}
+            data-testid="task.time.estimate.original"
+          />
+          <label htmlFor={ids.remaining} className="text-xs text-theme-text-subtle">
+            {t('watching.time.remaining')}
+          </label>
+          <input
+            id={ids.remaining}
+            className={FIELD}
+            value={remaining}
+            onChange={(event) => setRemaining(event.target.value)}
+            placeholder={t('watching.duration.placeholder')}
+            aria-describedby={`${ids.original}-hint`}
+            data-testid="task.time.estimate.remaining"
+          />
+          <p id={`${ids.original}-hint`} className="text-xs text-theme-text-muted">
+            {t('watching.duration.hint')}
+          </p>
+          {problem !== null && (
+            <p className="text-sm text-theme-danger-text" data-testid="task.time.estimate.problem">
+              {problem}
+            </p>
+          )}
+          <span className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              className={BUTTON}
+              aria-disabled={pending || undefined}
+              data-testid="task.time.estimate.save"
+            >
+              {t('watching.estimate.save')}
+            </button>
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={close}
+              disabled={pending}
+              data-testid="task.time.estimate.cancel"
+            >
+              {t('watching.cancel')}
+            </button>
+            {pending && <PendingMark testId="task.time.estimate.pending" />}
+          </span>
+        </form>
+      )}
+      {refused !== null && (
+        <RefusalBox
+          text={refused.text}
+          reason={refused.reason}
+          onDismiss={() => {
+            setRefused(null);
+            (first.current ?? opener.current)?.focus();
+          }}
+          testId="task.time.estimate.refused"
+        />
+      )}
+      <LiveRegion text={said.text} round={said.round} testId="task.time.estimate.live" />
+    </div>
+  );
+}
+
+/** `datetime-local` text of `ms` in the reader's zone. */
+function localInput(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** The form of a log: a new one, or the correction of `replaces` (prefilled with it). */
+export function LogForm({
+  row,
+  replaces,
+  onDone,
+  onCancel,
+  testId,
+}: {
+  readonly row: DetailSectionProps['row'];
+  readonly replaces: WorkLog | null;
+  readonly onDone: (text: string) => void;
+  readonly onCancel: () => void;
+  readonly testId: string;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const task = useTaskWords(row);
+  const first = useRef<HTMLInputElement>(null);
+  const [duration, setDuration] = useState(replaces === null ? '' : formatDuration(replaces.seconds));
+  const [started, setStarted] = useState(localInput(replaces === null ? app.tasks.now() : startedAt(replaces)));
+  const [note, setNote] = useState('');
+  const [adjust, setAdjust] = useState<Adjust>('auto');
+  const [remaining, setRemaining] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [said, say] = useSaid();
+  // the log's ID is chosen once: a send after a failure is the same log, which the hub takes once
+  const id = useRef<string | null>(null);
+  const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
+  useEffect(() => first.current?.focus(), []);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pending) return;
+    const seconds = parseDuration(duration);
+    const input: LogInput = {
+      startedAt: new Date(started).getTime(),
+      seconds: seconds ?? 0,
+      note,
+      adjust,
+      ...(adjust === 'set' && { remaining: parseDuration(remaining) ?? -1 }),
+      ...(replaces !== null && { replaces: replaces.worklog_id }),
+    };
+    const found = logProblem(input);
+    if (found !== null) {
+      setProblem(t(`watching.log.problem.${found}`));
+      say(t(`watching.log.problem.${found}`));
+      return;
+    }
+    setProblem(null);
+    setRefused(null);
+    setPending(true);
+    say(t('watching.log.pending', { task }));
+    id.current ??= newLogId(app.tasks);
+    try {
+      const answer = await logWork(app.tasks, row, input, id.current);
+      const words = t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
+        task,
+        duration: formatDuration(answer.log!.seconds),
+      });
+      onDone(answer.noted ? words : `${words} ${t('watching.log.note-failed')}`);
+    } catch (failure) {
+      const reason = pageRefusal(failure);
+      const text = refusedText(t, reason, task, '', 'field', { conflict: 'watching.log.refused.voided' });
+      setRefused({ reason: reason.reason, text });
+      say(text);
+      setPending(false);
+      focusBack(first.current);
+    }
+  };
+  return (
+    <form
+      className="flex flex-col gap-2 rounded border border-theme-border p-2"
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key === 'Escape' && !pending) {
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+      aria-label={t(replaces === null ? 'watching.log.open' : 'watching.log.correct')}
+      data-testid={testId}
+    >
+      <label htmlFor={ids.duration} className="text-xs text-theme-text-subtle">
+        {t('watching.log.duration')}
+      </label>
+      <input
+        id={ids.duration}
+        ref={first}
+        className={FIELD}
+        value={duration}
+        onChange={(event) => setDuration(event.target.value)}
+        placeholder={t('watching.duration.placeholder')}
+        aria-describedby={`${ids.duration}-hint`}
+        data-testid={`${testId}.duration`}
+      />
+      <p id={`${ids.duration}-hint`} className="text-xs text-theme-text-muted">
+        {t('watching.duration.hint')}
+      </p>
+      <label htmlFor={ids.started} className="text-xs text-theme-text-subtle">
+        {t('watching.log.started')}
+      </label>
+      <input
+        id={ids.started}
+        type="datetime-local"
+        className={FIELD}
+        value={started}
+        onChange={(event) => setStarted(event.target.value)}
+        data-testid={`${testId}.started`}
+      />
+      <label htmlFor={ids.note} className="text-xs text-theme-text-subtle">
+        {t('watching.log.note')}
+      </label>
+      <textarea
+        id={ids.note}
+        className={`${FIELD} min-h-16`}
+        value={note}
+        maxLength={NOTE_MAX}
+        onChange={(event) => setNote(event.target.value)}
+        aria-describedby={`${ids.note}-hint`}
+        data-testid={`${testId}.note`}
+      />
+      <p id={`${ids.note}-hint`} className="text-xs text-theme-text-muted">
+        {t('watching.log.note.hint')}
+      </p>
+      <fieldset className="flex flex-col gap-1" data-testid={`${testId}.adjust`}>
+        <legend className="text-xs text-theme-text-subtle">{t('watching.log.adjust')}</legend>
+        {(['auto', 'set', 'leave'] as const).map((value) => (
+          <label key={value} className="inline-flex min-h-11 items-center gap-2 text-sm md:min-h-8">
+            <input
+              type="radio"
+              name={ids.adjust}
+              value={value}
+              checked={adjust === value}
+              onChange={() => setAdjust(value)}
+              data-testid={`${testId}.adjust.${value}`}
+            />
+            {t(`watching.log.adjust.${value}`)}
+          </label>
+        ))}
+      </fieldset>
+      {adjust === 'set' && (
+        <>
+          <label htmlFor={ids.remaining} className="text-xs text-theme-text-subtle">
+            {t('watching.time.remaining')}
+          </label>
+          <input
+            id={ids.remaining}
+            className={FIELD}
+            value={remaining}
+            onChange={(event) => setRemaining(event.target.value)}
+            placeholder={t('watching.duration.placeholder')}
+            data-testid={`${testId}.remaining`}
+          />
+        </>
+      )}
+      {problem !== null && (
+        <p className="text-sm text-theme-danger-text" data-testid={`${testId}.problem`}>
+          {problem}
+        </p>
+      )}
+      {refused !== null && (
+        <RefusalBox
+          text={refused.text}
+          reason={refused.reason}
+          onDismiss={() => {
+            setRefused(null);
+            first.current?.focus();
+          }}
+          testId={`${testId}.refused`}
+        />
+      )}
+      <span className="flex flex-wrap items-center gap-2">
+        <button type="submit" className={BUTTON} aria-disabled={pending || undefined} data-testid={`${testId}.save`}>
+          {t(replaces === null ? 'watching.log.save' : 'watching.log.save-correction')}
+        </button>
+        <button type="button" className={BUTTON} onClick={onCancel} disabled={pending} data-testid={`${testId}.cancel`}>
+          {t('watching.cancel')}
+        </button>
+        {pending && <PendingMark testId={`${testId}.pending`} />}
+      </span>
+      <LiveRegion text={said.text} round={said.round} testId={`${testId}.live`} />
+    </form>
+  );
+}
+
+/** "Log time" and its form (a writer). */
+function LogTime({ row, onLogged }: { readonly row: DetailSectionProps['row']; readonly onLogged: () => void }) {
+  const { t } = useI18n();
+  const opener = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [said, say] = useSaid();
+  const focusAfter = useFocusAfter();
+  const close = () => {
+    setOpen(false);
+    focusAfter(() => opener.current);
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid="task.time.log">
+      {open ? (
+        <LogForm
+          row={row}
+          replaces={null}
+          onDone={(text) => {
+            say(text);
+            onLogged();
+            close();
+          }}
+          onCancel={close}
+          testId="task.time.log.form"
+        />
+      ) : (
+        <span>
+          <button
+            ref={opener}
+            type="button"
+            className={BUTTON}
+            aria-expanded={false}
+            onClick={() => setOpen(true)}
+            data-testid="task.time.log.open"
+          >
+            {t('watching.log.open')}
+          </button>
+        </span>
+      )}
+      <LiveRegion text={said.text} round={said.round} testId="task.time.log.live" />
+    </div>
+  );
+}
+
+/** The newest logs of the hub (module comment). */
+function RecentLogs({
+  row,
+  round,
+  directory,
+  me,
+  writer,
+  admin,
+  onChanged,
+}: {
+  readonly row: DetailSectionProps['row'];
+  readonly round: number;
+  readonly directory: DetailSectionProps['directory'];
+  readonly me: string | null;
+  readonly writer: boolean;
+  readonly admin: boolean;
+  readonly onChanged: () => void;
+}) {
+  const { t, error } = useI18n();
+  const { read, again } = useWorkLogs(row.task_id, round, WORKLOGS_SHOWN);
+  const logs = 'logs' in read ? read.logs : [];
+  const { notes, status } = useNotes(row, logs);
+  if (!('logs' in read)) {
+    if (read.status === 'loading') {
+      return (
+        <p className="min-h-6 text-sm text-theme-text-muted" data-testid="task.time.logs.loading">
+          {t('watching.logs.loading')}
+        </p>
+      );
+    }
+    return (
+      <p
+        className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
+        data-testid="task.time.logs.failed"
+        data-code={read.code}
+      >
+        {t('watching.logs.failed', { reason: error(read.code).title })}
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={(event) => {
+            event.currentTarget
+              .closest<HTMLElement>('[data-testid="task.time"]')
+              ?.querySelector<HTMLElement>('button')
+              ?.focus();
+            again();
+          }}
+          data-testid="task.time.logs.retry"
+        >
+          {t('watching.retry')}
+        </button>
+      </p>
+    );
+  }
+  if (read.logs.length === 0) {
+    return (
+      <p className="text-sm text-theme-text-muted" data-testid="task.time.logs.empty">
+        {t(writer ? 'watching.logs.empty.writer' : 'watching.logs.empty')}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="text-xs font-semibold text-theme-text-subtle">{t('watching.logs.title')}</h3>
+      <ul className="flex flex-col gap-2" data-testid="task.time.logs" data-shown={read.logs.length}>
+        {read.logs.map((log) => (
+          <LogRow
+            key={log.worklog_id}
+            row={row}
+            log={log}
+            logs={read.logs}
+            note={notes.get(log.worklog_id) ?? null}
+            notesStatus={status}
+            directory={directory}
+            correctable={mayCorrect(log, me, writer, admin)}
+            onChanged={onChanged}
+          />
+        ))}
+      </ul>
+      {read.next !== null && (
+        <Link
+          to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}/worklogs`}
+          className="min-h-11 text-sm text-theme-accent-text underline md:min-h-0"
+          data-testid="task.time.logs.all"
+        >
+          {t('watching.logs.all')}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/** One log as the hub holds it, with its sealed note, and "Correct" and "Void" where allowed (module comment). */
+export function LogRow({
+  row,
+  log,
+  logs,
+  note,
+  notesStatus,
+  directory,
+  correctable,
+  onChanged,
+}: {
+  readonly row: DetailSectionProps['row'];
+  readonly log: WorkLog;
+  readonly logs: readonly WorkLog[];
+  readonly note: string | null | 'locked';
+  readonly notesStatus: 'loading' | 'ready' | 'error';
+  readonly directory: DetailSectionProps['directory'];
+  readonly correctable: boolean;
+  readonly onChanged: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const task = useTaskWords(row);
+  const state = logState(log, logs);
+  const person = personName(t, directory, log.user_id);
+  const when = formatClock(startedAt(log), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  const duration = formatDuration(log.seconds);
+  const correct = useRef<HTMLButtonElement>(null);
+  const voidButton = useRef<HTMLButtonElement>(null);
+  const item = useRef<HTMLLIElement>(null);
+  const focusAfter = useFocusAfter();
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [said, say] = useSaid();
+  const replacement = log.replaces_id === null ? null : logs.find((other) => other.worklog_id === log.replaces_id);
+  const voidIt = async () => {
+    if (pending) return;
+    setRefused(null);
+    setPending(true);
+    say(t('watching.void.pending', { duration, task }));
+    let accepted = false;
+    try {
+      await voidWorkLog(app.tasks, row, log.worklog_id);
+      accepted = true;
+      say(t('watching.void.accepted', { duration, task }));
+      onChanged();
+    } catch (failure) {
+      const found = pageRefusal(failure);
+      const text = refusedText(t, found, task, '', 'field', { conflict: 'watching.log.refused.voided' });
+      setRefused({ reason: found.reason, text });
+      say(text);
+    } finally {
+      setPending(false);
+      // the row stays (a voided log is never removed) but loses its controls: the row itself takes the focus; after a
+      // refusal the "Void" button keeps it
+      if (accepted) item.current?.focus();
+      else focusBack(voidButton.current, item.current);
+    }
+  };
+  const noteText =
+    note === 'locked'
+      ? t('watching.note.locked')
+      : note === null
+        ? notesStatus === 'loading'
+          ? t('watching.note.loading')
+          : notesStatus === 'error'
+            ? t('watching.note.failed')
+            : null
+        : note;
+  return (
+    <li
+      ref={item}
+      className="flex min-w-0 flex-col gap-1 rounded border border-theme-border px-2 py-1"
+      tabIndex={-1}
+      data-testid="task.time.log.item"
+      data-worklog={log.worklog_id}
+      data-state={state}
+    >
+      <span
+        className={`flex flex-wrap items-baseline gap-x-2 text-sm ${state === 'live' ? 'text-theme-text' : 'text-theme-text-muted line-through'}`}
+      >
+        <span className="font-semibold tabular-nums" data-testid="task.time.log.duration">
+          {duration}
+        </span>
+        <span data-testid="task.time.log.person">{person}</span>
+        <span data-testid="task.time.log.when">{when}</span>
+      </span>
+      {state !== 'live' && (
+        <span className="text-xs text-theme-text-muted" data-testid="task.time.log.state">
+          {t(`watching.log.state.${state}`)}
+        </span>
+      )}
+      {replacement !== undefined && replacement !== null && (
+        <span className="text-xs text-theme-text-muted" data-testid="task.time.log.replaces">
+          {t('watching.log.replaces', { duration: formatDuration(replacement.seconds) })}
+        </span>
+      )}
+      {noteText !== null && (
+        <span
+          className="whitespace-pre-wrap text-sm text-theme-text [overflow-wrap:anywhere]"
+          data-testid="task.time.log.note"
+        >
+          {noteText}
+        </span>
+      )}
+      {correctable && !editing && (
+        <span className="flex flex-wrap items-center gap-2">
+          <button
+            ref={correct}
+            type="button"
+            className={BUTTON}
+            aria-label={t('watching.log.correct.label', { duration, when })}
+            onClick={() => setEditing(true)}
+            data-testid="task.time.log.correct"
+          >
+            {t('watching.log.correct')}
+          </button>
+          <button
+            ref={voidButton}
+            type="button"
+            className={BUTTON}
+            aria-label={t('watching.void.label', { duration, when })}
+            aria-disabled={pending || undefined}
+            onClick={() => void voidIt()}
+            data-testid="task.time.log.void"
+          >
+            {t('watching.void')}
+          </button>
+          {pending && <PendingMark testId="task.time.log.void.pending" />}
+        </span>
+      )}
+      {editing && (
+        <LogForm
+          row={row}
+          replaces={log}
+          onDone={(text) => {
+            say(text);
+            setEditing(false);
+            onChanged();
+            // the corrected log stays, replaced and without controls: its row takes the focus, never the body
+            focusAfter(() => item.current);
+          }}
+          onCancel={() => {
+            setEditing(false);
+            focusAfter(() => correct.current);
+          }}
+          testId="task.time.correct.form"
+        />
+      )}
+      {refused !== null && (
+        <RefusalBox
+          text={refused.text}
+          reason={refused.reason}
+          onDismiss={() => {
+            setRefused(null);
+            (voidButton.current ?? item.current)?.focus();
+          }}
+          testId="task.time.log.refused"
+        />
+      )}
+      <LiveRegion text={said.text} round={said.round} testId="task.time.log.item.live" />
+    </li>
+  );
+}

@@ -1,0 +1,180 @@
+// The notification kinds of the hub's registry in the web client (ADR-906 section 9; work packages WM-16a and WM-17):
+// the extension point of the client's side. The hub registers a kind as `agent_hub/<area>/notification_kinds.py:KINDS`
+// with its preference key (`agent_hub.notifications.kinds`); the client registers the same kind here, once, with
+//
+// - `preference`: the hub's preference key of the kind (`settings.work_notifications` of `GET /v1/me`), which names the
+//   switch of the kind on the page "Preferences" (`notifications.preference.<key>`); several kinds may share a key;
+// - `feature`: the feature beside `work_management` the preference needs (the hub takes `conflict_fixes` only while
+//   `auto_fix_conflicts` is on as well), null for none;
+// - `message`: the sentence of a row from the hub's `detail` and the names the client opened (`core/notifications/text.ts`
+//   `Names`): a message key of the `notifications` catalog and its parameters. A detail the hub could not split (null)
+//   or that names something this client does not know gives the kind's plain sentence, never the unknown kind's.
+//
+// A later package adds its kind here (WM-14 an offer and a rule's notice, with WM-15) and its texts to the catalogs;
+// `tests/core/notifications/work-kinds.test.ts` fails while the hub's registry or the contract's `notification_kind`
+// names a kind this client cannot render, and while a preference key of the contract has no switch here.
+//
+// | kind | sentence | `detail` | preference |
+// |---|---|---|---|
+// | `task.assigned` | "Z assigned task Y to you" | `{by}` | `assigned` |
+// | `task.status` | "Z changed the status of task Y" | `{by, fields}` | `status` |
+// | `task.changed` | "Z changed the urgency and the topic of task Y" | `{by, fields}` | `changed` |
+// | `task.mentioned` | "Z mentioned you in task Y" | `{by, event}` | `mentioned` |
+// | `task.due` | "Task Y is due on 2026-12-19 (UTC)" | `{day}` | `due` |
+// | `sprint.state` | "Sprint S started – your task Y is in it" | `{by, state, sprint_id}` | `sprint` |
+// | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> …" | `{order_id, pull_id, reason}` | `conflict_fixes` |
+//
+// `by` null is no person (the hub, an agent's session, a rule): the sentence names nobody. The due day is the hub's UTC
+// day (invariant 15), said as the hub sent it.
+import type { NotificationRow } from '../store/slices/notifications';
+import { detailText } from '../store/slices/notifications';
+import { AUTO_FIX_REASONS } from '../store/slices/pulls';
+import { AUTO_FIX_CONFLICTS } from '../work/features';
+import type { Message, Names } from './text';
+
+/** One kind of the hub's registry as this client renders it (module comment). */
+export interface WorkKind {
+  readonly preference: string;
+  readonly feature: string | null;
+  readonly message: (row: NotificationRow, names: Names, fallback: Names) => Message;
+}
+
+/** The task fields the hub names in `detail.fields` that this client says in words (`notifications.field.<name>`):
+ *  the fields of the hub's registry that tell the watchers (`TaskField.notifies`) and the work logs of WM-16b. */
+export const FIELD_NAMES: readonly string[] = [
+  'status',
+  'status_id',
+  'resolution_id',
+  'urgency',
+  'assignee_id',
+  'topic_id',
+  'issue_type',
+  'type_id',
+  'parent_id',
+  'color',
+  'estimate_seconds',
+  'remaining_seconds',
+  'worklogs',
+  'sprint_id',
+  'points',
+  'start_date',
+  'due_date',
+];
+
+/** The fields of a `task.status` or `task.changed` row, null when the hub sent none or one this client cannot name. */
+export function fieldsOf(row: Pick<NotificationRow, 'detail'>): string[] | null {
+  const fields = row.detail?.fields;
+  if (!Array.isArray(fields) || fields.length === 0) return null;
+  const names = fields.filter((field): field is string => typeof field === 'string' && FIELD_NAMES.includes(field));
+  return names.length === fields.length ? [...new Set(names)] : null;
+}
+
+/** Whether a person made the change (`detail.by` a user ID); the hub, a session or a rule is nobody. */
+const byPerson = (row: Pick<NotificationRow, 'detail'>): boolean => detailText(row, 'by') !== '';
+
+/** The sentence with the acting person (`<key>.by`) or without one (`<key>`). */
+function withBy(row: NotificationRow, names: Names, fallback: Names, key: string, params: Record<string, string>) {
+  if (!byPerson(row)) return { key, params };
+  return { key: `${key}.by`, params: { ...params, by: names.by ?? fallback.subject! } };
+}
+
+function task(names: Names, fallback: Names): string {
+  return names.task ?? fallback.task!;
+}
+
+/** The states of a `sprint.state` row (`agent_hub.workplan.notification_kinds.STATES`). */
+export const SPRINT_STATES: readonly string[] = ['started', 'completed'];
+
+export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
+  'task.assigned': {
+    preference: 'assigned',
+    feature: null,
+    message: (row, names, fallback) =>
+      withBy(row, names, fallback, 'notifications.text.work.assigned', { task: task(names, fallback) }),
+  },
+  'task.status': {
+    preference: 'status',
+    feature: null,
+    message: (row, names, fallback) =>
+      withBy(row, names, fallback, 'notifications.text.work.status', { task: task(names, fallback) }),
+  },
+  'task.changed': {
+    preference: 'changed',
+    feature: null,
+    message: (row, names, fallback) => {
+      const fields = fieldsOf(row);
+      const params = { task: task(names, fallback) };
+      if (fields === null) return withBy(row, names, fallback, 'notifications.text.work.changed', params);
+      const said = withBy(row, names, fallback, 'notifications.text.work.changed.fields', params);
+      return { ...said, fields: fields.map((field) => `notifications.field.${field}`) };
+    },
+  },
+  'task.mentioned': {
+    preference: 'mentioned',
+    feature: null,
+    message: (row, names, fallback) =>
+      withBy(row, names, fallback, 'notifications.text.work.mentioned', { task: task(names, fallback) }),
+  },
+  'task.due': {
+    preference: 'due',
+    feature: null,
+    message: (row, names, fallback) => {
+      const day = detailText(row, 'day');
+      const params = { task: task(names, fallback) };
+      return /^\d{4}-\d{2}-\d{2}$/.test(day)
+        ? { key: 'notifications.text.work.due.day', params: { ...params, day } }
+        : { key: 'notifications.text.work.due', params };
+    },
+  },
+  'sprint.state': {
+    preference: 'sprint',
+    feature: null,
+    message: (row, names, fallback) => {
+      const state = detailText(row, 'state');
+      const params = { task: task(names, fallback) };
+      if (!SPRINT_STATES.includes(state)) return { key: 'notifications.text.work.sprint', params };
+      const sprint = names.sprint ?? null;
+      return sprint === null
+        ? { key: `notifications.text.work.sprint.${state}.unnamed`, params }
+        : { key: `notifications.text.work.sprint.${state}`, params: { ...params, sprint } };
+    },
+  },
+  'pr.conflict_unfixable': {
+    preference: 'conflict_fixes',
+    feature: AUTO_FIX_CONFLICTS,
+    message: (row, names, fallback) => {
+      // the reason the hub could not order the fix (ADR-1088 section 8); the step stands on the pull request's row
+      const params = { task: task(names, fallback), org: names.org ?? fallback.org! };
+      const reason = detailText(row, 'reason');
+      if (!(AUTO_FIX_REASONS as readonly string[]).includes(reason)) {
+        return { key: 'notifications.text.pr.conflict_unfixable', params };
+      }
+      return {
+        key: 'notifications.text.pr.conflict_unfixable.reason',
+        params,
+        reason: `notifications.conflict-fix.${reason}`,
+      };
+    },
+  },
+};
+
+/** One switch of the page "Preferences": a preference key, the kinds it covers, the feature it needs beside work
+ *  management, and its label (`notifications.preference.<key>`). */
+export interface Preference {
+  readonly key: string;
+  readonly kinds: readonly string[];
+  readonly feature: string | null;
+}
+
+/** The switches in the order of the registry, one per preference key. */
+export const PREFERENCES: readonly Preference[] = Object.entries(WORK_KINDS).reduce<Preference[]>(
+  (found, [kind, entry]) => {
+    const known = found.find((item) => item.key === entry.preference);
+    if (known === undefined) return [...found, { key: entry.preference, kinds: [kind], feature: entry.feature }];
+    return found.map((item) => (item === known ? { ...item, kinds: [...item.kinds, kind] } : item));
+  },
+  [],
+);
+
+/** Whether `kind` is one of the registry (its sentence and its switch are here). */
+export const isWorkKind = (kind: string): boolean => Object.hasOwn(WORK_KINDS, kind);

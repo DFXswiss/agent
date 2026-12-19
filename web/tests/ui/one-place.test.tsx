@@ -36,6 +36,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
+  '/o/:org/t/:task/watchers':
+    'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
+  '/o/:org/t/:task/worklogs':
+    'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -75,6 +79,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskChildren: 'src/ui/screens/task/work/WorkDetails.tsx',
   DetailColumn: 'src/ui/screens/task/work/WorkDetails.tsx',
   ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
+  // WM-17 (ADR-906 section 9): the full lists of the watchers and of the work logs of a task, each its own sub-page;
+  // the detail column shows the first of each and links there
+  WatchersPage: 'src/ui/screens/task/work/WatchersScreen.tsx',
+  WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
@@ -727,6 +735,16 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/children': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/ChildrenScreen.tsx',
+  },
+  // every watcher of a task (WM-17): the detail column shows the hub's count and the first five
+  '/o/:org/t/:task/watchers': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/WatchersScreen.tsx',
+  },
+  // every work log of a task, live, voided and replaced (WM-17): the detail column shows the newest five
+  '/o/:org/t/:task/worklogs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {

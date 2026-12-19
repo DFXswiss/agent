@@ -7,9 +7,12 @@
 // `useComposer` holds text, sending, controls and the failure; the input of the task tab "Claude Code"
 // (`task-tabs/terminal/ClaudeInput.tsx`, KONZEPT E-43) uses it as well, so both send the same signed prompt.
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
-import { controlSession, type ControlAction, sendPrompt } from '../../../core/chat/actions';
+import { controlSession, type ControlAction, sendPromptEvent } from '../../../core/chat/actions';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
 import { sendable, sendErrorCode } from '../../../core/tasks/send';
+import { workManagementOn } from '../../../core/work/features';
+import { mentionedIn, postMentions } from '../../../core/work/watchers';
+import { MentionNotice, type MentionOutcome, MentionPicker } from './Mentions';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAboveKeyboard } from '../../responsive/keyboard';
@@ -40,6 +43,12 @@ export interface Composer {
   readonly alive: boolean;
   readonly send: () => Promise<void>;
   readonly control: (action: ControlAction) => Promise<void>;
+  /** The hub has work management on: the composer offers the mention picker (WM-17). */
+  readonly work: boolean;
+  /** What the hub answered the mentions of the last prompt, null for none. */
+  readonly mentions: MentionOutcome | null;
+  /** Tells the people of a failed mention again (the same prompt event). */
+  readonly tellAgain: () => void;
 }
 
 /** The state and actions of a prompt input of `task` (its main session `main`). */
@@ -53,16 +62,33 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   const attachments = useAttachments();
   const handlers = attachHandlers(attachments, sending);
 
+  // the people a prompt mentions, told through the hub once it stored the prompt (ADR-906 section 9; WM-17): only while
+  // the hub has work management on - off, a prompt is sent exactly as before and nothing more is sent
+  const work = useStore(workManagementOn, app.store);
+  const [mentions, setMentions] = useState<MentionOutcome | null>(null);
+  const tell = async (eventId: string, users: readonly string[]) => {
+    setMentions({ status: 'telling', eventId, users });
+    try {
+      const answer = await postMentions(app.tasks, task.task_id, eventId, users);
+      setMentions({ status: 'told', eventId, users, ...answer });
+    } catch (thrown) {
+      setMentions({ status: 'failed', eventId, users, code: sendErrorCode(thrown) });
+    }
+  };
+
   const send = async () => {
     if (disabled) return;
     setSending(true);
     setFailure(null);
+    setMentions(null);
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, task.org_id, task.wg_id);
-      await sendPrompt(app.tasks, task, text, refs);
+      const users = work ? mentionedIn(text) : [];
+      const sent = await sendPromptEvent(app.tasks, task, text, refs);
       attachments.clear();
       setText('');
+      if (users.length > 0 && sent.eventId !== null) void tell(sent.eventId, users);
     } catch (thrown) {
       setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
     }
@@ -92,6 +118,11 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     alive: main?.row.controls?.includes('stop') === true,
     send,
     control,
+    work,
+    mentions,
+    tellAgain: () => {
+      if (mentions !== null && mentions.status === 'failed') void tell(mentions.eventId, mentions.users);
+    },
   };
 }
 
@@ -101,6 +132,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
   const { text, setText, online, sending, attachments, handlers, disabled, failure, working, alive, send, control } =
     composer;
   const label = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -131,6 +163,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
           the right, "Send" the last, primary one */}
       <div className="flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white" data-testid="chat.composer.box">
         <textarea
+          ref={field}
           id={label}
           className="min-h-24 w-full resize-y rounded-t-xl border-0 bg-transparent p-4 text-sm text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
           placeholder={t('task.chat.prompt.placeholder')}
@@ -144,6 +177,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         <div className="flex flex-wrap items-center gap-2 border-t border-gray-200 px-4 py-2">
           <span className="hidden text-xs text-gray-500 md:inline">{t('task.chat.send.shortcut')}</span>
           <span className="flex-1" aria-hidden="true" />
+          {composer.work && (
+            <MentionPicker task={task} text={text} setText={setText} field={field} disabled={sending} />
+          )}
           <AttachButton attachments={attachments} disabled={sending} testId="chat.composer.attach" />
           {alive && (
             <details className="relative" data-testid="chat.control.menu">
@@ -186,6 +222,9 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         <p className="text-sm text-red-800" role="alert" data-testid="chat.composer.error" data-code={failure.code}>
           {t(failure.key, { reason: error(failure.code).title })}
         </p>
+      )}
+      {composer.mentions !== null && (
+        <MentionNotice task={task} outcome={composer.mentions} retry={composer.tellAgain} />
       )}
     </form>
   );
