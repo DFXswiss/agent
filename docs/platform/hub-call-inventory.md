@@ -159,6 +159,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With 20 rules and a running build of each (four times production's rules): executor 39.8 ms and runner 34.5 ms, one statement more each; `tests/platform/hub/centralbuilds/test_device_state_timing.py`.
 - Warm at the volume of `tests/platform/hub/monitorops/test_notices_timing.py` (200,000 ended main sessions, 100 monitor tasks), 100 requests on a shared 4-core work VM, slowest, p99 and median: base 5f61542 180.5, 136.9 and 97.0 ms.
 - The same with #1417 (head 30c5a39): 188.7, 137.2 and 107.1 ms, no measurable change by #1417; measured 2026-12-16 by its Review 1.
+- P1, recorded by #1845 (rule E-92, ADR-1774 V5): the parent's device of a task that holds 200,000 ended main sessions of its own (a first scene of `tests/platform/hub/operations/test_child_placement_timing.py`, 300 devices, 1-core work VM, PostgreSQL 16) answered every one of 20 requests over 100 ms.
+  762.6 to 816.2 ms (median 774.3) on `develop` 6be6841, 762.9 to 809.5 ms on the head of #1845, with 20 hub statements over 100 ms on each side; the statements were not traced.
+  It follows the task's own session count, not #1845; no production task is known to hold that many sessions, which is not proven.
+- With the same 200,000 ended sessions spread over 20,000 other tasks (the scene the test keeps), three alternating rounds: slowest 23.3, 24.4 and 22.4 ms on `develop` 6be6841 against 18.5, 18.6 and 22.8 ms with #1845, no statement over 100 ms.
 
 ### V2
 
