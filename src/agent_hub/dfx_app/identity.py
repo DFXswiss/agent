@@ -1,12 +1,13 @@
 """The versioned identity of the one GitHub App of DFX Agent and its operations (ADR-1759 sections 1 and 3).
 
-`dfx_app.json` next to this module is the only place that names the App the hub acts as for DFX: its ID (6080269),
-slug (`dfx-agent`) and owner, the account its installation must belong to, the names of the approval check that only
-the approval role may write (`approval_names`, ADR-871), the one public origin of the production hub that alone may
-hold real DFX access (`production_origin`, ADR-1759 section 0: DEV, STG and every local hub never do), and every
-operation the hub may mint a token for with its role and its exact permissions. No setting of the environment names or
-widens any of it; the environment holds only the installation's ID and where the hub's own key comes from
-(`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
+`dfx_app.json` next to this module names the App the hub acts as: its ID (6080269) and slug (`dfx-agent`), the names
+of the approval check that only the approval role may write (`approval_names`, ADR-871), and every operation the hub
+may mint a token for with its role and its exact permissions (the least-privilege catalogue). It names no
+organization, account, repository or host: which organization the App acts for and which repositories it reaches are
+decisions of the organization (ADR-1759 section 1, the owner's rule of 2026-12-19) - its company record that holds the
+App (`binding`), its installation of the App and the repositories it selected there - never of this file. No setting of
+the environment widens an operation; the environment holds only the organization's ID, the installation's ID and where
+the hub's own key comes from (`agent_hub.config`, `AGENT_HUB_DFX_APP_*`).
 
 `load` refuses every form error and every breach of the least-privilege rules (`IdentityInvalid`):
 
@@ -20,7 +21,7 @@ widens any of it; the environment holds only the installation's ID and where the
   update of the hub is a merge of the merge executor, which pins the head itself; a client of the provider carries its
   own authorization (`provider.Authorization`), and the executor's writer, which takes a token of exactly its scope
   instead (`tokens.HubTokens`, ADR-1759 section 4), sends the pinned head as GitHub's expected head SHA;
-- a `production_origin` that is not one `https://` origin without path.
+- any key beyond these: an owner, an account, a repository list or an origin is never part of the file.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from types import MappingProxyType
 from typing import Any
 
 PATH = Path(__file__).with_name("dfx_app.json")
-SCHEMA = "dfx-app/v1"
+SCHEMA = "dfx-app/v2"
 MAX_FILE_BYTES = 64 * 1024
 ROLES = ("reader", "writer", "coordinator", "approval")
 LEVELS = {"read": 1, "write": 2}
@@ -48,9 +49,7 @@ APPROVAL_ONLY = "checks"
 """The permission whose `write` only the role `approval` holds (approval forgery, module docstring)."""
 _NAME_RE = re.compile(r"[a-z][a-z0-9]*(?:[._][a-z0-9]+)*")
 _SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,33}")
-_LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 _CHECK_RE = re.compile(r"[ -~]{1,100}")
-_ORIGIN_RE = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 
 
 class IdentityInvalid(ValueError):
@@ -71,15 +70,12 @@ class Operation:
 
 @dataclass(frozen=True)
 class Identity:
-    """The App, the installation's account, the approval names and the operations of `dfx_app.json`."""
+    """The App, the approval names and the operations of `dfx_app.json`."""
 
     app_id: int
     slug: str
-    owner: str
-    account: str
     approval_names: frozenset[str]
     operations: Mapping[str, Operation]
-    production_origin: str = ""
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -148,11 +144,11 @@ def parse(document: object) -> Identity:
     top = _keys(
         document,
         "the file",
-        frozenset({"schema", "app", "installation_account", "production_origin", "approval_names", "operations"}),
+        frozenset({"schema", "app", "approval_names", "operations"}),
     )
     if top["schema"] != SCHEMA:
         raise IdentityInvalid(f"schema must be {SCHEMA}")
-    app = _keys(top["app"], "app", frozenset({"id", "slug", "owner"}))
+    app = _keys(top["app"], "app", frozenset({"id", "slug"}))
     if type(app["id"]) is not int or app["id"] <= 0:
         raise IdentityInvalid("app.id must be a positive integer")
     names = top["approval_names"]
@@ -164,11 +160,8 @@ def parse(document: object) -> Identity:
     return Identity(
         app_id=app["id"],
         slug=_text(app["slug"], "app.slug", _SLUG_RE),
-        owner=_text(app["owner"], "app.owner", _LOGIN_RE),
-        account=_text(top["installation_account"], "installation_account", _LOGIN_RE),
         approval_names=frozenset(_text(name, "approval_names", _CHECK_RE) for name in names),
         operations=MappingProxyType({name: _operation(name, value) for name, value in sorted(operations.items())}),
-        production_origin=_text(top["production_origin"], "production_origin", _ORIGIN_RE),
     )
 
 

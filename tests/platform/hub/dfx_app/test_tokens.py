@@ -1,7 +1,8 @@
 """U-HUB-dfx-app (ADR-1759 section 7): `context.github_tokens`, the merge writer's tokens of the one GitHub App of DFX
 Agent - the integration contract of `merging.policy.TokenSource` (`token`, `drop`, `TokenUnavailable`).
 
-Only the writer role's exact permission sets on a core repository give a token; a reader's, a coordination write's,
+Only the writer role's exact permission sets on a repository the organization selected for its installation give a
+token, and only while the organization holds the App; a reader's, a coordination write's,
 the approval check's, a wider and a narrower set are refused before any request, so there is no installation-wide
 token, no reader bypass and no token that writes checks or statuses.
 """
@@ -16,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.dfx_app import shared, tokens
 from agent_hub.dfx_app.identity import load
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
-from tests.platform.hub.dfx_app.support import FULL, GitHub, provider
+from tests.platform.hub.dfx_app.support import FULL, Bindings, GitHub, provider
 
 READ = {"metadata": "read", "pull_requests": "read"}
 WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
@@ -79,10 +80,24 @@ def test_a_wider_or_narrower_scope_is_refused_never_adjusted(
     assert not github.calls
 
 
-def test_a_repository_outside_the_core_repositories_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
+def test_a_repository_of_another_account_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
     with pytest.raises(TokenUnavailable) as raised:
-        hub_tokens.token("DFXswiss/not-a-core-repository", WRITE)
-    assert raised.value.code == "repo_outside_scope"
+        hub_tokens.token("someone-else/agent", WRITE)
+    assert raised.value.code == "repo_outside_account"
+    assert not github.mints()
+
+
+def test_a_repository_the_organization_did_not_select_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/not-selected", WRITE)
+    assert raised.value.code == "not_granted"
+
+
+def test_an_organization_without_the_app_gets_no_writer_token(github: GitHub, key: rsa.RSAPrivateKey) -> None:
+    hub_tokens = HubTokens(provider(github, key, binding=Bindings(bound=set())))
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "org_not_bound"
     assert not github.calls
 
 
@@ -116,11 +131,11 @@ def test_install_answers_none_without_the_settings_and_the_processs_provider_wit
     github: GitHub, key: rsa.RSAPrivateKey
 ) -> None:
     shared.configure(None)
-    assert tokens.install(SimpleNamespace(dfx_app=None, core_repos_org=None)) is None
+    assert tokens.install(SimpleNamespace(dfx_app=None, core_repos_org=None), None) is None
     made = provider(github, key)
     shared.configure(made)
     try:
-        installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org=made.tenant))
+        installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org=made.tenant), None)
         assert isinstance(installed, HubTokens)
         assert installed._provider is made
     finally:

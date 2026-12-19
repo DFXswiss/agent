@@ -70,7 +70,7 @@ def credentials(environ: Mapping[str, str]) -> DfxAppCredentials | None:
     if not installation.isdigit() or installation.startswith("0") or len(installation) > 20:
         raise ConfigError(f"{DFX_APP_INSTALLATION_ID} must be a positive decimal number of at most 20 digits")
     if _value(environ, CORE_REPOS_ORG) is None:
-        raise ConfigError(f"{DFX_APP_KEY} needs {CORE_REPOS_ORG}, the DFX organization the App acts for")
+        raise ConfigError(f"{DFX_APP_KEY} needs {CORE_REPOS_ORG}, the organization the App acts for")
     parsed = _key(DFX_APP_KEY, key)
     if _same_key(parsed, _value(environ, GITHUB_APP_KEY)):
         raise ConfigError(f"{DFX_APP_KEY} must be a key of its own, never the key of {GITHUB_APP_KEY}")

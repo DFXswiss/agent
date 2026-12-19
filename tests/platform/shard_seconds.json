@@ -553,6 +553,7 @@
   "hub/github/test_company.py": 13.8,
   "hub/github/test_defaults.py": 16.7,
   "hub/github/test_device.py": 20.4,
+  "hub/github/test_dfx_app_binding.py": 4.0,
   "hub/github/test_enablement.py": 16.0,
   "hub/github/test_migration.py": 1.5,
   "hub/github/test_personal.py": 26.3,

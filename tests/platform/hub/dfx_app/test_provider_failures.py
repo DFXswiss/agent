@@ -25,7 +25,7 @@ from agent_hub.dfx_app.identity import IdentityInvalid, parse
 from agent_hub.dfx_app.provider import Authorization, DfxAppCredentials, DfxAppError, DfxAppProvider
 from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
 from agent_hub.pulls.github_app import MAX_BODY_BYTES
-from tests.platform.hub.dfx_app.support import HEAD, INSTALLATION, PRD, REPOS, TENANT, GitHub, provider
+from tests.platform.hub.dfx_app.support import HEAD, INSTALLATION, PRD, TENANT, Bindings, GitHub, provider
 
 WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
 
@@ -49,9 +49,9 @@ def _with(key: rsa.RSAPrivateKey, handler: Any) -> DfxAppProvider:
     return DfxAppProvider(
         DfxAppCredentials(INSTALLATION, key),
         identity_file.load(),
-        repos=REPOS,
         tenant=TENANT,
         origin=PRD,
+        binding=Bindings(),
         transport=httpx.MockTransport(handler),
         clock=lambda: 1_800_000_000.0,
     )
@@ -119,13 +119,20 @@ def test_a_malformed_authorization_is_refused(fields: tuple[str, str, int, str],
     assert raised.value.code == "authorization_mismatch"
 
 
-@pytest.mark.parametrize("repo", ["no-slash", "DFXswiss/", "/agent", "DFX swiss/agent"])
-def test_a_repository_name_out_of_form_never_enters_the_scope(key: rsa.RSAPrivateKey, repo: str) -> None:
+@pytest.mark.parametrize("repo", ["no-slash", "DFXswiss/", "/agent", "DFX swiss/agent", "DFXswiss/.", "./agent"])
+def test_a_repository_name_out_of_form_never_enters_the_scope(made: DfxAppProvider, github: GitHub, repo: str) -> None:
     with pytest.raises(DfxAppError) as raised:
-        DfxAppProvider(
-            DfxAppCredentials(INSTALLATION, key), identity_file.load(), repos=[repo], tenant=TENANT, origin=PRD
-        )
+        made.role("coordinator").client("status.hub", repo, tenant=TENANT)
     assert raised.value.code == "repo_outside_scope"
+    assert not github.mints()
+
+
+def test_a_scope_before_any_verification_is_refused(made: DfxAppProvider, github: GitHub) -> None:
+    """`drop` reads the scope without verifying; before the first verification there is no account to compare."""
+    with pytest.raises(DfxAppError) as raised:
+        made._scope("writer", "merge", "DFXswiss/agent", TENANT)
+    assert raised.value.code == "unverified"
+    assert not github.calls
 
 
 def test_an_unknown_method_is_refused_before_a_request(made: DfxAppProvider, github: GitHub) -> None:
@@ -199,7 +206,7 @@ def test_each_failed_identity_read_is_named(
         (httpx.Response(401, json={"message": "bad JWT"}), "unauthorized"),
         (httpx.Response(403, json={"message": "Forbidden"}), "forbidden"),
         (httpx.Response(404, json={"message": "Not Found"}), "forbidden"),
-        (httpx.Response(422, json={"message": "not granted to this installation"}), "permission_missing"),
+        (httpx.Response(422, json={"message": "not granted to this installation"}), "not_granted"),
         (httpx.Response(500, json={}), "unavailable"),
         (httpx.Response(302, headers={"location": "https://example.test"}), "refused"),
         (httpx.Response(201, json=["token"]), "invalid_answer"),
@@ -229,9 +236,12 @@ def _shipped() -> dict[str, Any]:
     ("change", "message"),
     [
         (lambda d: d["app"].update(slug="Not A Slug"), "app.slug has the wrong form"),
-        (lambda d: d.update(production_origin="http://agent.dfx.swiss"), "production_origin"),
-        (lambda d: d.update(production_origin="https://agent.dfx.swiss/path"), "production_origin"),
-        (lambda d: d.update(production_origin="https://localhost"), "production_origin"),
+        # no organization, account, repository list or host is ever part of the file (ADR-1759 section 1)
+        (lambda d: d["app"].update(owner="DFXswiss"), "app must be an object"),
+        (lambda d: d.update(installation_account="DFXswiss"), "the file must be an object"),
+        (lambda d: d.update(repositories=["DFXswiss/agent"]), "the file must be an object"),
+        (lambda d: d.update(production_origin="https://agent.dfx.swiss"), "the file must be an object"),
+        (lambda d: d.update(schema="dfx-app/v1"), "schema must be dfx-app/v2"),
         (lambda d: d["operations"]["merge"].update(permissions={}), "non-empty object"),
         (lambda d: d["operations"].update({"Bad Name": d["operations"]["merge"]}), "the name has the wrong form"),
     ],
@@ -256,7 +266,7 @@ def test_an_identity_file_over_64_kib_is_refused(tmp_path: Path) -> None:
 def test_drop_ignores_a_refused_scope_and_a_token_that_is_no_longer_kept(made: DfxAppProvider, github: GitHub) -> None:
     hub_tokens = HubTokens(made)
     first = hub_tokens.token("DFXswiss/agent", WRITE)
-    hub_tokens.drop("DFXswiss/not-a-core-repository", WRITE, first)
+    hub_tokens.drop("someone-else/agent", WRITE, first)
     with pytest.raises(TokenUnavailable):
         hub_tokens.drop("DFXswiss/agent", {"metadata": "read"}, first)
     hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "q" * 40)
@@ -302,7 +312,7 @@ def test_install_builds_the_provider_of_a_production_configuration(key: rsa.RSAP
         public=SimpleNamespace(origin=PRD),
     )
     try:
-        installed = tokens.install(config)
+        installed = tokens.install(config, pool=None)  # the binding reads the pool only at the first verification
         assert isinstance(installed, HubTokens)
         assert shared.current() is not None
     finally:

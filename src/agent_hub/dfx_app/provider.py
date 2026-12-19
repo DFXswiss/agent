@@ -4,16 +4,25 @@ Only the hub holds and uses the App's signing key for this path (`AGENT_HUB_DFX_
 alone, never a copy of the reader's, a device's or the company record's key). Every DFX GitHub operation of the hub -
 the merge writer, the coordination writes and the approval check - takes its token from here.
 
-- **Identity binding** (`verify`): with the App JWT, `GET /app` must name exactly the App of `dfx_app.json` (ID, slug,
-  owner) and `GET /app/installations/{id}` the configured installation of that App on the DFX account, of type
-  Organization and not suspended. Its granted permissions are kept. A verification older than `VERIFY_SECONDS` is
-  stale and is renewed before the next token; any mismatch drops every kept token and refuses every operation until a
+- **Organization and identity binding** (`verify`): access is the organization's decision, never this code's (ADR-1759
+  section 1). The provider acts for one organization (`tenant`, its ID from `AGENT_HUB_CORE_REPOS_ORG`) and only while
+  that organization holds the App in a company record (`binding`, `org_not_bound` otherwise). With the App JWT,
+  `GET /app` must name exactly the App of `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` the configured
+  installation of that App, on an account of type Organization, not suspended. The installation's account (its ID and
+  login) is pinned at the first verification; another account later is a stale or swapped binding
+  (`installation_mismatch`). Its granted permissions are kept. A verification older than `VERIFY_SECONDS` is stale and
+  is renewed before the next token; any mismatch drops every kept token and refuses every operation until a
   verification passes again (`refusal`).
-- **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the DFX
-  tenant (`AGENT_HUB_CORE_REPOS_ORG`); only for one of the core repositories (ADR-1137 section 1), although the
-  installation covers more; only when the installation grants every permission of the operation at its level (a missing
-  one is refused, never silently narrowed). A protected operation (a merge) needs an `Authorization` of exactly that
-  repository, pull request and head.
+- **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
+  provider's organization (`cross_tenant` for any other); only for a repository of the installation's account
+  (`repo_outside_account`), and only for one the organization selected for its installation - GitHub refuses the token
+  of any other (`forbidden`, `permission_missing`) and the echo check refuses a token of another repository; no list
+  in this code narrows or widens it (the core repository list is an inventory, never a grant). Only when the
+  installation grants every permission of the operation at its level (a missing one is refused, never silently
+  narrowed). A protected operation (a merge) needs an `Authorization` of exactly that repository, pull request and
+  head. The rights of a workgroup and of a person (who may order a merge, which task acts on which pull request) are
+  checked by the calling component before it asks (the merge orders of ADR-1433, the pull request orchestration); the
+  provider is the last gate, for the organization, the installation, the repository and the operation.
 - **Short-lived, least-privilege tokens**: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]`
   and exactly the operation's `permissions`; GitHub's answer must echo exactly those permissions, the selection
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
@@ -44,7 +53,7 @@ import hashlib
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -81,6 +90,8 @@ _SHA_RE = re.compile(r"[0-9a-f]{40}")
 _NODE_RE = re.compile(r"[A-Za-z0-9_=-]{1,100}")
 """A GraphQL node ID of a pull request (`PR_kwDO...`)."""
 _SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
+_LOGIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+"""A GitHub account's login."""
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "merge": (("PUT", re.compile(r"pulls/([0-9]{1,10})/merge")),),
@@ -192,6 +203,14 @@ class _Token:
 
 
 @dataclass(frozen=True)
+class Account:
+    """The account of the installation as GitHub names it, pinned at the first verification (module docstring)."""
+
+    id: int
+    login: str
+
+
+@dataclass(frozen=True)
 class Verified:
     """A passed verification: when, and the permissions the installation grants."""
 
@@ -213,9 +232,27 @@ class Answer:
     link: str = ""
 
 
+def _account(value: object) -> Account | None:
+    """The installation's account of GitHub's answer: an Organization with an ID and a login; None otherwise."""
+    if not isinstance(value, dict) or value.get("type") != "Organization":
+        return None
+    account_id, login = value.get("id"), value.get("login")
+    if type(account_id) is not int or account_id <= 0 or not isinstance(login, str):
+        return None
+    if _LOGIN_RE.fullmatch(login) is None:
+        return None
+    return Account(account_id, login)
+
+
 def _repo_parts(repo: str) -> tuple[str, str]:
     owner, separator, name = repo.partition("/")
-    if not separator or _SEGMENT_RE.fullmatch(owner) is None or _SEGMENT_RE.fullmatch(name) is None:
+    if (
+        not separator
+        or _SEGMENT_RE.fullmatch(owner) is None
+        or _SEGMENT_RE.fullmatch(name) is None
+        or owner in (".", "..")
+        or name in (".", "..")
+    ):
         raise DfxAppError("repo_outside_scope")
     return owner, name
 
@@ -228,28 +265,23 @@ class DfxAppProvider:
         credentials: DfxAppCredentials,
         identity: Identity,
         *,
-        repos: Iterable[str],
         tenant: str,
         origin: str,
+        binding: Callable[[str, int], bool],
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
     ) -> None:
-        if not boundary.production(origin, identity):
-            # real DFX access only on the production hub (ADR-1759 section 0): refused before any request
+        if not boundary.production(origin):
+            # the containment of real credentials (ADR-1759 section 0): refused before any request
             raise DfxAppError("environment_refused")
         self._credentials = credentials
         self._app = AppCredentials(identity.app_id, credentials.installation_id, credentials.key)
         self.identity = identity
         self.approval_names = frozenset(name.lower() for name in identity.approval_names)
         self.tenant = tenant
-        scope: dict[str, str] = {}
-        for repo in repos:
-            owner, _name = _repo_parts(repo)
-            if owner.lower() != identity.account.lower():
-                raise DfxAppError("repo_outside_account")
-            scope[repo.lower()] = repo
-        self.repos: Mapping[str, str] = scope
+        self._binding = binding
+        self._account: Account | None = None
         self._clock = clock
         self._http = httpx.Client(
             base_url=api_url,
@@ -286,6 +318,8 @@ class DfxAppProvider:
             "key_fingerprint": self.key_fingerprint,
             "quota": self.guard.state(now),
         }
+        if self._account is not None:
+            found["account_id"] = self._account.id
         if self._verified is not None:
             found["verified_at"] = iso(self._verified.at)
         if self._refusal is not None:
@@ -365,44 +399,43 @@ class DfxAppProvider:
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
-        """Bind the key to the App and the installation of `dfx_app.json` (module docstring); on any mismatch every
-        kept token is dropped and every operation refused until a verification passes again."""
+        """Bind the key to the organization, the App of `dfx_app.json` and its installation (module docstring); on any
+        mismatch every kept token is dropped and every operation refused until a verification passes again."""
         identity = self.identity
         with self._lock:
+            try:
+                bound = self._binding(self.tenant, identity.app_id)
+            except Exception:  # a failed read of the binding is no binding; nothing of it is named
+                raise DfxAppError("binding_unavailable") from None
+            if not bound:
+                raise self._refuse("org_not_bound")
             status, app = self._app_get("/app")
             if status == 401:
                 raise self._refuse("unauthorized", status)
             if status != 200 or not isinstance(app, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            owner = app.get("owner")
-            if (
-                app.get("id") != identity.app_id
-                or app.get("slug") != identity.slug
-                or not isinstance(owner, dict)
-                or str(owner.get("login", "")).lower() != identity.owner.lower()
-            ):
+            if app.get("id") != identity.app_id or app.get("slug") != identity.slug:
                 raise self._refuse("identity_mismatch", status)
             status, found = self._app_get(f"/app/installations/{self._app.installation_id}")
             if status == 404:
                 raise self._refuse("installation_missing", status)
             if status != 200 or not isinstance(found, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            account = found.get("account")
+            account = _account(found.get("account"))
             permissions = found.get("permissions")
             if (
                 found.get("id") != self._app.installation_id
                 or found.get("app_id") != identity.app_id
-                or not isinstance(account, dict)
-                or str(account.get("login", "")).lower() != identity.account.lower()
-                or account.get("type") != "Organization"
+                or account is None
                 or found.get("target_type") != "Organization"
                 or not isinstance(permissions, dict)
+                or (self._account is not None and account != self._account)
             ):
                 raise self._refuse("installation_mismatch", status)
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(self._clock(), {str(k): str(v) for k, v in permissions.items()})
-            self._verified, self._refusal = verified, None
+            self._account, self._verified, self._refusal = account, verified, None
             return verified
 
     def _fresh(self) -> Verified:
@@ -424,20 +457,24 @@ class DfxAppProvider:
     def _client(
         self, role: str, name: str, repo: str, *, tenant: str, authorization: Authorization | None
     ) -> ScopedClient:
-        operation, canonical = self._scope(role, name, repo, tenant)
-        if operation.protected:
+        found = self.identity.operations.get(name)
+        if found is not None and found.protected:  # refused before any request
             if authorization is None:
                 raise DfxAppError("authorization_missing")
-            if authorization.repo.lower() != canonical.lower():
+            if authorization.repo.lower() != repo.lower():
                 raise DfxAppError("authorization_mismatch")
+        self._fresh()
+        operation, canonical = self._scope(role, name, repo, tenant)
         key = self._grant(operation, canonical, tenant)
         return ScopedClient(self, operation, canonical, key, authorization)
 
     def writer_token(self, name: str, repo: str) -> tuple[str, TokenKey]:
-        """A token of the writer's operation `name` for one core repository, for the hub's own merge writer
-        (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7): only the role `writer`, only the DFX tenant, with
-        every check of `RoleView.client` but the client's own path rules, which the merge executor's writer keeps
-        itself (the pinned head as GitHub's expected head SHA, ADR-1660). Never offered to another role."""
+        """A token of the writer's operation `name` for one repository of the organization's installation, for the
+        hub's own merge writer (`agent_hub.dfx_app.tokens.HubTokens`, ADR-1759 section 7): only the role `writer`, only
+        the provider's organization, with every check of `RoleView.client` but the client's own path rules, which the
+        merge executor's writer keeps itself (the pinned head as GitHub's expected head SHA, ADR-1660). Never offered
+        to another role."""
+        self._fresh()
         operation, canonical = self._scope("writer", name, repo, self.tenant)
         key = self._grant(operation, canonical, self.tenant)
         return self._token(key, canonical, operation.permissions), key
@@ -450,10 +487,13 @@ class DfxAppProvider:
             raise DfxAppError("role_refused")
         if tenant != self.tenant:
             raise DfxAppError("cross_tenant")
-        canonical = self.repos.get(repo.lower())
-        if canonical is None:
-            raise DfxAppError("repo_outside_scope")
-        return operation, canonical
+        owner, repo_name = _repo_parts(repo)
+        account = self._account
+        if account is None:
+            raise DfxAppError("unverified")
+        if owner.lower() != account.login.lower():
+            raise DfxAppError("repo_outside_account")
+        return operation, f"{account.login}/{repo_name.lower()}"  # GitHub's names ignore case
 
     def _grant(self, operation: Operation, canonical: str, tenant: str) -> TokenKey:
         verified = self._fresh()
@@ -492,9 +532,9 @@ class DfxAppProvider:
             if status == 401:
                 raise DfxAppError("unauthorized", status)
             if status in (403, 404, 422):
-                raise DfxAppError(
-                    "permission_missing" if status == 422 else "forbidden", status, message=_rest_message(body)
-                )
+                # 422: the installation grants not this scope - a repository the organization did not select for it,
+                # or a permission it does not hold; the organization's decision, never widened or narrowed here
+                raise DfxAppError("not_granted" if status == 422 else "forbidden", status, message=_rest_message(body))
             if status != 201:
                 raise DfxAppError("unavailable" if status >= 500 else "refused", status)
             found = _json(body)

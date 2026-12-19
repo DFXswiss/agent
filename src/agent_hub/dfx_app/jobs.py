@@ -22,7 +22,7 @@ def verify(context: Any) -> int:
     """One verification; 1 when it passed, 0 without settings or on a refusal."""
     provider = shared.current()
     if provider is None:
-        provider = shared.build(context.config)
+        provider = shared.build(context.config, context.pool)
         if provider is None:
             return 0
         shared.configure(provider)

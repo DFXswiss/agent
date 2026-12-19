@@ -19,10 +19,14 @@ def _shipped() -> dict[str, Any]:
     return dict(json.loads(identity.PATH.read_text()))
 
 
-def test_the_shipped_file_names_the_one_app_dfx_agent() -> None:
+def test_the_shipped_file_names_the_one_app_dfx_agent_and_no_organization() -> None:
     found = identity.load()
-    assert (found.app_id, found.slug, found.owner, found.account) == (6080269, "dfx-agent", "DFXswiss", "DFXswiss")
+    assert (found.app_id, found.slug) == (6080269, "dfx-agent")
     assert found.approval_names == frozenset({"agent/approval"})
+    # access is the organization's decision (ADR-1759 section 1): no owner, account, repository or host in the file
+    text = identity.PATH.read_text().lower()
+    for word in ("dfxswiss", "owner", "account", "repositor", "origin", "https://"):
+        assert word not in text, word
 
 
 def test_only_the_approval_role_writes_checks_and_no_writer_writes_statuses() -> None:
@@ -82,7 +86,7 @@ def _with(change: dict[str, Any]) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"schema": "dfx-app/v2"}, "schema"),
+        ({"schema": "dfx-app/v3"}, "schema"),
         ({"app.id": "6080269"}, "app.id"),
         ({"app.id": 0}, "app.id"),
         ({"approval_names": []}, "approval_names"),

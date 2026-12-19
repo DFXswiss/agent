@@ -83,8 +83,9 @@ def test_a_partial_or_malformed_set_refuses_the_start(overrides: dict[str, str],
         "https://hub.example.com",
     ],
 )
-def test_the_reader_app_is_refused_on_every_hub_but_production(key_b64: str, url: str | None) -> None:
-    """No legacy reader App outside production (ADR-1759 section 0): the start refuses before parsing the key."""
+def test_the_reader_app_is_left_unread_on_every_hub_but_production(key_b64: str, url: str | None) -> None:
+    """No real reader credential outside production (the containment of ADR-1759 section 0): the start leaves the
+    settings unread, never parses the key and starts with every feature; the reader stays `not_configured`."""
     overrides = {
         "AGENT_HUB_GITHUB_APP_ID": "42",
         "AGENT_HUB_GITHUB_APP_INSTALLATION_ID": "77",
@@ -92,6 +93,13 @@ def test_the_reader_app_is_refused_on_every_hub_but_production(key_b64: str, url
     }
     if url is not None:
         overrides["AGENT_HUB_PUBLIC_URL"] = url
-    with pytest.raises(ConfigError, match="only the production hub") as raised:
-        load_config(hub_environ(None, **overrides))
-    assert key_b64[:40] not in str(raised.value)
+    loaded = load_config(hub_environ(None, **overrides))
+    assert loaded.github_app is None
+    assert loaded.real_access_ignored == (
+        "AGENT_HUB_GITHUB_APP_ID",
+        "AGENT_HUB_GITHUB_APP_INSTALLATION_ID",
+        "AGENT_HUB_GITHUB_APP_KEY",
+    )
+    assert key_b64[:40] not in repr(loaded)
+    without = {name: value for name, value in overrides.items() if "GITHUB_APP" not in name}
+    assert loaded.features == load_config(hub_environ(None, **without)).features
