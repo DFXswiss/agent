@@ -129,7 +129,7 @@ from agent_runner.prompts.attachments import AttachmentFetcher
 from agent_runner.prompts.resume import RESUMED, Resumer, listed, vm_running
 from agent_runner.prompts.verify import STALE, Opened, PromptRefused, check_route, open_prompt
 from agent_runner.reconcile import wire
-from agent_runner.sessions import records
+from agent_runner.sessions import lifetime, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.failover import failover_of
@@ -235,12 +235,6 @@ def parse_delivered(desired: Mapping[str, Any]) -> dict[str, list[str]]:
         ]
         for session_id, event_ids in data.items()
     }
-
-
-def _orchestrator_kept(entry: Mapping[str, Any] | None) -> bool:
-    """The hub marks the session's entry `orchestrator_kept` (a suspend keeps its orchestrator, ADR-320 section 4); an
-    entry without it, of another value or no entry at all is not marked."""
-    return entry is not None and entry.get("orchestrator_kept") is True
 
 
 class Deliverer:
@@ -909,11 +903,16 @@ class Deliverer:
     async def suspend_idle(self) -> None:
         env = self.env
         now = env.clock()
+        # the hub's marks read once per pass, outside the transaction (`lifetime.marked_ids`)
+        hosted = lifetime.marked_ids(env.desired)
         async with env.transaction() as conn:
             local = [session for session in await records.listed(conn) if session.depth == 0]
             busy = set(await queue.sessions_with_open_rows(conn))
             # the main orchestrator's session stays: a suspend would end its keys in the VM (05-runner.md section 17.6)
             busy |= await orchestrator_store.session_ids(conn)
+            # the hosted orchestrator's main session the hub marks stays as well, also before its pairing: elapsed idle
+            # time never pauses it (`sessions.lifetime`, ADR-320 section 4, owner decision of 2026-12-19)
+            busy |= {session.id for session in local if session.id in hosted}
             # a session waiting in its terminal is suspended only by a guest that takes it (an older one refuses)
             busy |= {
                 session.id
@@ -1008,7 +1007,7 @@ class Deliverer:
         env = self.env
         async with env.transaction() as conn:
             orchestrators = await orchestrator_store.session_ids(conn)
-            kept = {sid for sid in orchestrators & set(session_ids) if _orchestrator_kept(listed(env, sid))}
+            kept = {sid for sid in orchestrators & set(session_ids) if lifetime.kept(listed(env, sid))}
             movable = await moves.vouches(conn, sorted(kept))
             busy = set(await queue.sessions_with_open_rows(conn)) | (orchestrators - movable)
         busy |= attached.sessions()
