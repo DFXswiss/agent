@@ -12,18 +12,21 @@ the activation on and never rebuilt from the past:
   organization with a setting: at most one row per organization and slot of `SLOT_SECONDS`. One transaction of
   REPEATABLE READ reads the counts with `overview.counts` - the same function and statement as the endpoint, so a
   complete row equals the page's total at the same database state - and, for a complete row only, the open pull
-  requests per responsible person and workgroup, page by page of `PAGE` open pull requests per repository (`PERSONS`). The person
-  is the one of the pull request's responsible task (ADR-1137 section 6, `agent_hub.pulls.tasks.responsible_join`): the
-  task's `assignee_id`, else its owner, in the task's workgroup - at the time of the row, so a later change never
-  rewrites a point; never GitHub's author. The pull requests without a responsible task are `unattributed`. A row is
-  `complete` when the setting names a repository and the hub held a current count of every one; else it is partial.
+  requests per responsible person and workgroup, page by page of `PAGE` open pull requests per repository
+  (`PERSONS`). The person is the one of the pull request's responsible task (ADR-1137 section 6,
+  `agent_hub.pulls.tasks.responsible_join`): the task's `assignee_id`, else its owner, in the task's workgroup - at
+  the time of the row, so a later change never rewrites a point; never GitHub's author. The pull requests without a
+  responsible task are `unattributed`. A row is `complete` when the setting names a repository and the hub held a
+  current count of every one; else it is partial.
 - `history(connection, org, user, days, person, now)`: `GET /v1/orgs/{org}/pulls/open-history` (a member). One point
   per slot from the first slot the window and the organization's history share up to the newest slot: `complete` with
   its count, `partial` (some count was missing) or `missing` (no row: the hub did not take one) - both with a null
   count, so the chart breaks its line there and never draws a zero or a line across the gap. Without `person` the count
   is the row's `total`; with it, the sum of that person's rows in the workgroups the reader reads (`READABLE`), 0 on a
-  complete row without one. Bounded indexed reads only: the rows of the window by the unique key `(org_id, slot)`, the
-  person's by `core_pull_open_person_read`, at most `days * 86400 / SLOT_SECONDS` of each.
+  complete row without one. The person's own agent accounts (`hub.agent.user_id`) count as the person, as the
+  responsible-person filter of the page's table reads them (`agent_hub.pulls.overview.candidates` of the unified
+  page). Bounded indexed reads only: the rows of the window by the unique key `(org_id, slot)`, the person's by
+  `core_pull_open_person_read`, at most `days * 86400 / SLOT_SECONDS` of each.
 
 `first_at` is the first slot of the organization's history (its coverage), `latest_at` the hub's time of its newest row
 (its freshness); both null without a row.
@@ -210,9 +213,11 @@ def history(
             mine = {
                 row[0]: int(row[1])
                 for row in connection.execute(
-                    "SELECT slot, sum(open) FROM hub.core_pull_open_person WHERE org_id = %s AND person_id = %s"
+                    "SELECT slot, sum(open) FROM hub.core_pull_open_person WHERE org_id = %s"
+                    " AND person_id = ANY(ARRAY(SELECT %s::uuid UNION"
+                    " SELECT g.id FROM hub.agent g WHERE g.user_id = %s))"
                     " AND slot >= %s AND slot <= %s AND wg_id = ANY(%s) GROUP BY slot",
-                    (org_id, person, begin, newest, wgs),
+                    (org_id, person, person, begin, newest, wgs),
                 ).fetchall()
             }
     answer["points"] = points(begin, newest, found, mine, person is not None)

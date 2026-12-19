@@ -7,12 +7,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import {
-  historyChartData,
-  historyTarget,
-  loadOpenHistory,
-  type OpenHistory,
-} from '../../src/core/repos/openHistory';
+import { historyChartData, historyTarget, loadOpenHistory, type OpenHistory } from '../../src/core/repos/openHistory';
 import { personOf } from '../../src/ui/screens/open-pulls/OpenPullHistory';
 import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -27,7 +22,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
   ),
 }));
 
-const PERSON ='0193002d-0000-7000-8000-000000000043';
+const PERSON = '0193002d-0000-7000-8000-000000000043';
 const PAGES = [{ path: '/o/:org/open-pulls', element: <OpenPullsScreen /> }];
 const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0 };
 
@@ -107,7 +102,10 @@ describe('the chart of the open pull requests over time', () => {
     expect(queries.at(-1)!.get('days')).toBe('7');
     expect(queries.at(-1)!.get('person')).toBe(PERSON);
     expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-person', PERSON);
-    expect(screen.getByTestId('open-pulls.history.person-note')).toBeInTheDocument();
+    // the (i) says what the line of a person counts
+    fireEvent.click(screen.getByTestId('open-pulls.history.info'));
+    expect(await screen.findByTestId('open-pulls.history.person-note')).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     // another window reads again, the person stays
     fireEvent.click(screen.getByTestId('open-pulls.history.range.24h'));
     await waitFor(() => expect(queries.at(-1)!.get('days')).toBe('1'));
@@ -171,7 +169,13 @@ describe('the core read of the history', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, () => SERIES);
     const history: OpenHistory = await loadOpenHistory(t.context, t.org, 30, null);
     expect(historyChartData(history).series[0]!.values).toEqual([5, 4, null, null, 6]);
-    expect(history.points.map((item) => item.state)).toEqual(['complete', 'complete', 'partial', 'missing', 'complete']);
+    expect(history.points.map((item) => item.state)).toEqual([
+      'complete',
+      'complete',
+      'partial',
+      'missing',
+      'complete',
+    ]);
     for (const wrong of [
       { ...SERIES, points: [[slot(0), -1, 'complete']] },
       { ...SERIES, points: [[slot(0), 0, 'missing']] },

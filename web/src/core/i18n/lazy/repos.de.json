@@ -100,7 +100,7 @@
   "open.history.stale": "Der neueste Stand ist älter als eine Stunde: Der Hub hat seither keinen aufgenommen.",
   "open.history.gaps": "{count} von {total} Zeitfenstern ohne vollständige Zählung sind als Lücken gezeigt.",
   "open.history.person-note": "Für die gewählte Person: die Pull Requests, deren verantwortlicher Task zu der Zeit ihr gehörte, in den Arbeitsgruppen, die du liest.",
-  "open.all.search":"Repository suchen",
+  "open.all.search": "Repository suchen",
   "setting.title": "Übersicht offener Pull Requests",
   "setting.intro": "Die Repositories der Seite «Offene Pull Requests», in ihrer Reihenfolge. Der Hub liest sie bei GitHub und hält ihre Zahlen aktuell.",
   "setting.field": "Repositories (ein owner/name pro Zeile)",

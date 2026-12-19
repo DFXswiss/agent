@@ -220,6 +220,36 @@ def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_i
 
 def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_reader_reads(desk: Desk) -> None:
     scene = scene_of(desk)
+    # a task whose owner is an agent account of the reader: it is the reader's, as the page's table reads it
+    agent = scene.seed.id()
+    desk.fleet.rows(
+        "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, label_ct, claim_hash, created_at, expires_at,"
+        " confirmed_at, revoked_at) VALUES (%s, %s, %s, %s, 'revoked', %s, %s, %s, %s, %s, %s) RETURNING id",
+        agent,
+        scene.reader,
+        b"k" * 32,
+        b"s" * 32,
+        b"l" * 48,
+        b"h" * 32,
+        now(desk),
+        now(desk) + timedelta(days=1),
+        now(desk),
+        now(desk),
+    )
+    by_agent = scene.seed.task(desk.scene.wg, agent)
+    scene.seed.pull(scene.app, 7)
+    scene.seed.insert(
+        "core_pull_task",
+        {
+            "id": scene.seed.id(),
+            "org_id": scene.seed.org,
+            "repo_id": scene.app,
+            "number": 7,
+            "task_id": by_agent,
+            "source": "title",
+            "at": now(desk),
+        },
+    )
     assert run(desk) == 1
     # the person of app#2 changes afterwards: the point already taken stays the reader's
     next_slot(desk)
@@ -232,12 +262,13 @@ def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_re
 
     # the writer's app#1 (and app#2 from the second slot) count; docs#1 lies in a workgroup the reader does not read
     assert line(scene.writer) == [1, 2]
-    assert line(scene.reader) == [1, 0]
+    # the reader's app#2 (first slot only) and the agent's app#7
+    assert line(scene.reader) == [2, 1]
     assert line(scene.writer, actor=desk.scene.writer) == [1, 2]
     # a person without any pull request: a real zero on a complete slot, never a missing one
     assert line(str(uuid4())) == [0, 0]
     # everyone: the total, also the pull requests of a workgroup the reader does not read and those without a task
-    assert [value for value, _ in values(get(desk, "?days=1"))] == [4, 4]
+    assert [value for value, _ in values(get(desk, "?days=1"))] == [5, 5]
     # the answer names the person it is for
     assert get(desk, f"?person={scene.reader}")["person"] == scene.reader
 

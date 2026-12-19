@@ -31,6 +31,7 @@ import {
   type OpenHistory,
 } from '../../../core/repos/openHistory';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { Info } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { useQueryParam } from '../../calm/useQuery';
 import { Chart } from '../../charts/Chart';
@@ -128,8 +129,7 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
   const title = t(person === null ? 'repos.open.history.title' : 'repos.open.history.title.person');
   const complete = answer === null ? [] : completePoints(answer);
   const gaps = answer === null ? 0 : answer.points.length - complete.length;
-  const stale =
-    answer?.latestAt != null && readAt - answer.latestAt > 2 * answer.slotSeconds * 1000;
+  const stale = answer?.latestAt != null && readAt - answer.latestAt > 2 * answer.slotSeconds * 1000;
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -137,21 +137,22 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
       data-days={days}
       data-person={person ?? ''}
     >
-      <p className="text-sm text-gray-700" data-testid="open-pulls.history.intro">
-        {t('repos.open.history.intro')}
-      </p>
-      {person !== null && (
-        <p className="text-sm text-gray-700" data-testid="open-pulls.history.person-note">
-          {t('repos.open.history.person-note')}
-        </p>
-      )}
-      <RangeSwitch
-        ranges={RANGES}
-        value={RANGES.find((item) => item.id === RANGE_OF[days]) ?? null}
-        onChange={(id) => setRange(daysOf(id) === DEFAULT_HISTORY_DAYS ? null : id)}
-        label={t('repos.open.history.range')}
-        testId="open-pulls.history.range"
-      />
+      {/* the range and, behind the (i), what the chart counts (calm page: the explanation on request, C6) */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <RangeSwitch
+          ranges={RANGES}
+          value={RANGES.find((item) => item.id === RANGE_OF[days]) ?? null}
+          onChange={(id) => setRange(daysOf(id) === DEFAULT_HISTORY_DAYS ? null : id)}
+          label={t('repos.open.history.range')}
+          testId="open-pulls.history.range"
+        />
+        <Info topic={title} testId="open-pulls.history.info">
+          <span data-testid="open-pulls.history.intro">{t('repos.open.history.intro')}</span>
+          {person !== null && (
+            <span data-testid="open-pulls.history.person-note"> {t('repos.open.history.person-note')}</span>
+          )}
+        </Info>
+      </div>
       <ReadState
         read={read}
         failed="repos.open.history.failed"
@@ -164,8 +165,18 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
         </p>
       )}
       {answer !== null && answer.firstAt !== null && answer.latestAt !== null && (
-        <p className="text-xs text-gray-600" data-testid="open-pulls.history.freshness">
-          {t('repos.open.history.freshness', { at: time(answer.latestAt), since: time(answer.firstAt) })}
+        <p className="text-xs text-gray-600">
+          <span data-testid="open-pulls.history.freshness">
+            {t('repos.open.history.freshness', { at: time(answer.latestAt), since: time(answer.firstAt) })}
+          </span>
+          {gaps > 0 && complete.length > 0 && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span data-testid="open-pulls.history.gaps">
+                {t('repos.open.history.gaps', { count: count(gaps), total: count(answer.points.length) })}
+              </span>
+            </>
+          )}
         </p>
       )}
       {stale && (
@@ -195,11 +206,6 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
           formatTime={(seconds) => units.time(seconds * 1000)}
           formatTick={units.tick}
         />
-      )}
-      {answer !== null && gaps > 0 && complete.length > 0 && (
-        <p className="text-xs text-gray-600" data-testid="open-pulls.history.gaps">
-          {t('repos.open.history.gaps', { count: count(gaps), total: count(answer.points.length) })}
-        </p>
       )}
     </section>
   );
