@@ -14,7 +14,7 @@ report adds to the rows of the first slot whose transaction-scoped advisory lock
 without waiting, so up to `SLOTS` reports at once never touch the same row and none of them waits for another's
 commit. When one row of the day held them all, each report waited for the row locks of every report before it until
 that one's commit had flushed: eight clients at once took up to 215 ms per report on CI (run 50420114762, ADR-1191,
-M50). With every slot taken - more than `SLOTS` reports at once - a report adds to the slot of its backend's process
+V35). With every slot taken - more than `SLOTS` reports at once - a report adds to the slot of its backend's process
 ID and waits for the reports that hold that slot's rows until their commits, as every report did before. No report
 waits for a lock of the whole day either (the advisory lock of a day held every report behind the slowest one: 502.8
 ms in #1656).

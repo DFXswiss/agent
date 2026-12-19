@@ -23,7 +23,7 @@ import { readError, useFieldDefs, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
 
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 
 function OptionRow({

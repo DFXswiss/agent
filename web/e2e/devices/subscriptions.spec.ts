@@ -201,8 +201,7 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   await page.getByTestId('login.submit').click();
   const hours = page.getByTestId('subscriptions.hours');
   await expect(hours).toBeVisible();
-  await expect(page.getByTestId('subscriptions.rows')).toHaveAttribute('data-open', 'false');
-  await expect(page.getByTestId('subscriptions.list')).toHaveCount(0);
+  await expect(page.getByTestId('subscriptions.list.card')).toBeVisible();
   expect(await layoutProblems(page)).toEqual([]);
   await expect(hours.getByTestId('monitoring.chart')).toContainText('Token use per hour');
   // below the course of "net free", whose range it follows
@@ -311,7 +310,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
   const order = await history.evaluate((chart) => [
     chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.overview.figures"]')!) &
       Node.DOCUMENT_POSITION_PRECEDING,
-    chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.rows"]')!) &
+    chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.list.card"]')!) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ]);
   expect(order.every(Boolean)).toBe(true);
@@ -428,7 +427,6 @@ test('"net free" over time stands at the top: a line per category and provider, 
   expect(await layoutProblems(page)).toEqual([]);
   // the preview follows "Fable" as the list does: its value at now is the figure the list shows
   await toggle.check();
-  await page.getByTestId('subscriptions.rows.toggle').click();
   const listed = /net (.+%) free/.exec((await page.getByTestId('subscriptions.row.free').textContent())!)![1]!;
   await expect(history.locator('[data-testid="monitoring.chart.table.row"][data-kind="now"]')).toContainText(listed);
   // switched off and on, the preview comes back with its milestones folded
@@ -568,18 +566,19 @@ test('the readings show once, in their category on three levels, sorted, with an
   ]);
   await page.goto(`/o/${user.org}`);
   await page.getByTestId('login.submit').click();
-  // the home page links the one place of the subscriptions (ADR-642)
-  await page.getByTestId('home.subscriptions').click();
+  // the home page links the one place of the subscriptions (ADR-642): "AI subscriptions" of "Model availability"
+  await page.getByTestId('home.availability.subscriptions').click();
   // the landing page (ADR-796): the figures, the charts open, the subscription as one row of the list behind its line
   await expect(page.getByTestId('subscriptions.overview.figure.usable')).toContainText('1 of 1');
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('10.6%');
   await expect(page.getByTestId('subscriptions.history')).toBeVisible();
-  await page.getByTestId('subscriptions.rows.toggle').click();
-  await expect(page).toHaveURL(/\/subscriptions\?list=1$/);
-  const row = page.getByTestId('subscriptions.row');
+  await expect(page).toHaveURL(/\/subscriptions$/);
+  // the card table "Subscriptions" of the landing page (the DFX Work design): one row per subscription
+  const row = page.getByTestId('subscriptions.list.row');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('subscriptions.row.state')).toHaveText('usable');
-  await expect(row.getByTestId('subscriptions.row.free')).toHaveText('net 10.6% free');
+  // the share with its bar, whose image names the rounded share
+  await expect(row.getByTestId('subscriptions.row.free')).toContainText('net 10.6% free');
   await expect(row.getByTestId('subscriptions.row.when')).toContainText('Reset in');
   await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);

@@ -15,6 +15,7 @@ from uuid import UUID
 from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 SPANS = "SELECT org_id, principal_id, kind, joined_seq, removed_seq FROM hub.org_member_span ORDER BY 1, 2, 4"
@@ -155,8 +156,8 @@ def test_a_join_during_the_fill_of_its_org_waits_for_it_and_is_kept(world: World
         newcomer = world.user()
         joining = threading.Thread(target=world.join, args=(draft, newcomer))
         joining.start()
-        joining.join(0.5)
-        # the join waits for the fill's lock of the org row
+        # the join waits for the fill's lock of the org row (`lock_waits`, not a fixed sleep)
+        until_waiting(world.hub.pool, what="the join")
         assert joining.is_alive()
     joining.join(30)
     assert not joining.is_alive()

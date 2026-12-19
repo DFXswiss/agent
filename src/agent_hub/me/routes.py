@@ -17,13 +17,12 @@
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
   settings of `GET /v1/me` and the answer of the PUT always carry `fallback` (defaults false/true). A changed
-  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. While the feature
-  `work_management` is on (ADR-906 sections 10 and 11, work package WM-04) the body optionally takes `theme`
-  (`system`, `light` or `dark`: the theme the person chose for the web client; `system` follows the device and is the
-  value of a person who chose nothing), without it the stored theme stays, and the settings of `GET /v1/me`, the
-  answer of the PUT and the audit row carry `theme`. While the feature is off, `theme` in a request is
-  `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, and the stored value stays
-  as it is (the column and its check are there in every environment). `subagent_model_id` (ADR-1032) is the model
+  fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. The body optionally
+  takes `theme` (ADR-906 section 10, work package WM-04: `system`, `light` or `dark`, the theme the person chose for
+  the web client; `system` follows the device and is the value of a person who chose nothing), without it the stored
+  theme stays, and the settings of `GET /v1/me`, the answer of the PUT and the audit row always carry `theme` - also
+  while the feature `work_management` is off (owner decision of 2026-12-18: the theme is the one setting of work
+  management that no switch holds back). `subagent_model_id` (ADR-1032) is the model
   of the person's subagents - the child sessions of `subagent.request` of the tasks the person owns that name no
   model themselves; null: like the main agent, the default. The body takes it optionally: a model sets it (checked
   exactly like `model_id` of the same request, else `400 params_invalid` at `/subagent_model_id`), `null` clears it,
@@ -61,7 +60,6 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
@@ -160,20 +158,19 @@ def _user(principal: Principal) -> uuid.UUID:
     return cast(uuid.UUID, principal.principal_id)
 
 
-def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
+def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
     """The settings of a person from `(model_access, model_id, locale, fallback_own_to_dfx,
-    fallback_operator_to_platform, theme, subagent_model_id)`; `theme` only while work management is on in this
-    hub's environment (ADR-906 section 12, invariant 11: with the switch off the answer is the one of before).
-    `subagent_model_id` only while the person set a model for their subagents (ADR-1032): without the field they run
-    like the main agent, and the answer of a person who never set it is the one of before."""
+    fallback_operator_to_platform, theme, subagent_model_id)`; `theme` always, whether work management is on or off
+    (owner decision of 2026-12-18, module docstring). `subagent_model_id` only while the person set a model for their
+    subagents (ADR-1032): without the field they run like the main agent, and the answer of a person who never set it
+    is the one of before."""
     body = {
         "model_access": row[0],
         "model_id": row[1],
         "locale": row[2],
         "fallback": {"own_to_dfx": row[3], "operator_to_platform": row[4]},
+        "theme": row[5],
     }
-    if switches.enabled(WORK_MANAGEMENT):
-        body["theme"] = row[5]
     if row[6] is not None:
         body["subagent_model_id"] = row[6]
     return body
@@ -216,7 +213,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:], context.config.features) | notified,
+        "settings": settings_body(identity[2:]) | notified,
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -367,9 +364,6 @@ def check_model(config: HubConfig, settings: Settings) -> None:
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
     switches = context.config.features
-    if settings.theme is not None and not switches.enabled(WORK_MANAGEMENT):
-        # a field of a feature that is off here is refused like a field the hub does not take (ADR-906 section 11)
-        raise HubError("request_invalid", detail={"pointers": ["/theme"]})
     check_model(context.config, settings)
     if settings.work_notifications is not None:
         preferences.check(settings.work_notifications, switches)
@@ -416,7 +410,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                 subagents,
             ),
         ).fetchone()
-        body = settings_body(cast(tuple[Any, ...], row), switches)
+        body = settings_body(cast(tuple[Any, ...], row))
         if subagents:
             # the answer echoes the field the request named, also `null` for a cleared one
             body["subagent_model_id"] = cast(tuple[Any, ...], row)[6]
@@ -453,8 +447,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     "model_id": body["model_id"],
                     "locale": body["locale"],
                     **body["fallback"],
-                    # the theme only while work management is on (`settings_body`)
-                    **({"theme": body["theme"]} if "theme" in body else {}),
+                    "theme": body["theme"],
                     # the subagents' model while one is set, and whenever the request named the field (ADR-1032)
                     **({"subagent_model_id": body["subagent_model_id"]} if "subagent_model_id" in body else {}),
                     **notified.audit,

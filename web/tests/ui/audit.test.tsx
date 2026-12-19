@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { fromLocalInput, localInput, MAX_ROWS, PAGE, WINDOW } from '../../src/ui/screens/audit/AuditView';
+import { fromLocalInput, localInput, MAX_ROWS } from '../../src/ui/screens/audit/AuditView';
 import { AuditScreen } from '../../src/ui/screens/audit/AuditScreen';
 import { AuditTab } from '../../src/ui/task-tabs/audit/AuditTab';
 import { tab } from '../../src/ui/task-tabs/audit';
@@ -124,33 +124,44 @@ describe('audit view', () => {
     mountScreen(w);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(5);
     const first = within(row(9));
-    expect(first.getByTestId('audit.row.time')).toHaveTextContent(
-      /^\d{2}:\d{2}:\d{2}\.\d{3}$|\d{2}:\d{2}:\d{2}\.\d{3}$/,
-    );
+    // a log's time: the kit's absolute local HH:MM:SS (the date in front when not today), never milliseconds
+    expect(first.getByTestId('audit.row.time')).toHaveAttribute('data-variant', 'log');
+    expect(first.getByTestId('audit.row.time')).toHaveTextContent(/\d{2}:\d{2}:\d{2}$/);
     expect(first.getByTestId('audit.row.actor')).toHaveTextContent('Ada');
-    expect(first.getByTestId('audit.row.result')).toHaveTextContent('OK');
-    expect(first.getByTestId('audit.row.target')).toHaveTextContent('Target: event e1');
-    expect(first.getByTestId('audit.row.wg')).toHaveTextContent('Workgroup: Default');
+    expect(first.getByTestId('audit.row.result')).toHaveTextContent('Passed');
+    expect(first.getByTestId('audit.row.target')).toHaveTextContent('event e1');
+    // in a narrow cell the kind gives way, and the ID's copy control is a 24 px target inside its row from md
+    expect(first.getByTestId('audit.row.target').firstElementChild).toHaveClass('min-w-0', 'truncate');
+    expect(first.getByTestId('audit.row.id')).toHaveClass('md:my-0', 'md:min-h-6');
+    expect(first.getByTestId('audit.row.task')).toHaveClass('inline-block', 'py-0.5');
+    expect(first.getByTestId('audit.row.wg')).toHaveTextContent(/^Default$/);
     expect(first.getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
+    // the details and the referenced event in the row's dialog (the design: no column of code)
+    expect(first.queryByTestId('audit.row.detail')).toBeNull();
+    fireEvent.click(first.getByTestId('audit.row.detail.open'));
     expect(first.getByTestId('audit.row.event')).toHaveAttribute('href', `/o/${w.org}/s/${SESSION}`);
-    expect(first.getByTestId('audit.row.detail')).toHaveTextContent('kind=session.output · scope_seq=4');
+    expect(first.getByTestId('audit.row.detail')).toHaveTextContent('kind=session.output scope_seq=4');
+    fireEvent.click(first.getByTestId('audit.row.dialog.dismiss'));
+    expect(first.queryByTestId('audit.row.dialog')).toBeNull();
+    // the action on one line, its whole code on hover
+    expect(first.getByTestId('audit.row.action')).toHaveClass('truncate');
+    expect(first.getByTestId('audit.row.action')).toHaveAttribute('title');
     const second = within(row(8));
     expect(second.getByTestId('audit.row.actor')).toHaveTextContent('Mac Studio');
     expect(second.getByTestId('audit.row.result')).toHaveAttribute('data-result', 'failed');
     expect(second.getByTestId('audit.row.device')).toHaveTextContent('Device: Mac Studio');
-    expect(second.getByTestId('audit.row.wg')).toHaveTextContent('Workgroup: Workgroup without a name');
+    expect(second.getByTestId('audit.row.wg')).toHaveTextContent('Workgroup without a name');
     expect(second.getByTestId('audit.row.task')).toHaveTextContent('Task without a readable title');
-    expect(second.queryByTestId('audit.row.event')).toBeNull();
-    expect(second.queryByTestId('audit.row.detail')).toBeNull();
+    expect(second.queryByTestId('audit.row.detail.open')).toBeNull();
     expect(second.queryByTestId('audit.row.target')).toBeNull();
     expect(within(row(7)).getByTestId('audit.row.actor')).toHaveTextContent('Hub');
-    expect(within(row(7)).getByTestId('audit.row.target')).toHaveTextContent('Target: invite inv-1');
+    expect(within(row(7)).getByTestId('audit.row.target')).toHaveTextContent('invite inv-1');
     expect(within(row(6)).getByTestId('audit.row.actor')).toHaveTextContent('Name not known yet');
-    expect(within(row(6)).getByTestId('audit.row.target')).toHaveTextContent('Target: Ada');
+    expect(within(row(6)).getByTestId('audit.row.target')).toHaveTextContent(/^Ada$/);
     const fifth = within(row(5));
     expect(fifth.getByTestId('audit.row.actor')).toHaveTextContent('Device without a name');
     expect(fifth.getByTestId('audit.row.device')).toHaveTextContent('Device: Device without a name');
-    expect(fifth.getByTestId('audit.row.target')).toHaveTextContent('Target: device');
+    expect(fifth.getByTestId('audit.row.target')).toHaveTextContent(/^device$/);
     // the filter options: actors (users and devices of the log) and workgroups by name
     const actors = within(screen.getByTestId('audit.filter.actor'))
       .getAllByRole('option')
@@ -160,6 +171,34 @@ describe('audit view', () => {
       .getAllByRole('option')
       .map((o) => o.textContent);
     expect(wgs).toContain('Default');
+  });
+
+  it('shortens an ID it has no name for to eight monospace characters, the whole ID on hover and to copy', async () => {
+    const { w, wg } = await world();
+    const id = '01a1ee56-5e00-7242-9e24-f87629ad2977';
+    const other = '01a1ee56-5e00-79bc-ad68-1fafbfc5d917';
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({
+      rows: [
+        auditRow(3, T0, {
+          action: 'event.append',
+          wg_id: wg,
+          target_kind: 'session',
+          target_id: id,
+          detail: { session: other },
+        }),
+      ],
+      next_before: null,
+    }));
+    mountScreen(w);
+    const target = within(await screen.findByTestId('audit.row.target'));
+    const short = target.getByTestId('audit.row.id');
+    expect(short).toHaveTextContent(/^01a1ee56$/);
+    expect(short).toHaveAttribute('title', id);
+    expect(short).toHaveClass('font-mono');
+    fireEvent.click(screen.getByTestId('audit.row.detail.open'));
+    expect(screen.getByTestId('audit.row.detail')).toHaveTextContent(/^session=01a1ee56$/);
+    expect(screen.getByTestId('audit.rows')).not.toHaveTextContent(id);
+    expect(screen.getByTestId('audit.rows')).not.toHaveTextContent(other);
   });
 
   it('validates, applies and resets the filters through the URL', async () => {
@@ -172,12 +211,12 @@ describe('audit view', () => {
     expect(sent.get('from')).toBe(iso(T0 + 6500));
     expect((screen.getByTestId('audit.filter.from') as HTMLInputElement).value).toBe(localInput(T0 + 6000));
     const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
-    fireEvent.change(field('action'), { target: { value: 'Not Valid' } });
+    // the action is a select of the known actions and groups; the further filters stand under "More filters"
+    expect(screen.getByTestId('audit.filter.more')).toHaveAttribute('open');
     fireEvent.change(field('task'), { target: { value: 'nope' } });
     fireEvent.change(field('session'), { target: { value: 'nope' } });
     expect(screen.getByTestId('audit.filter.invalid')).toBeInTheDocument();
-    expect(field('action')).toHaveAttribute('aria-invalid', 'true');
-    expect(field('apply')).toBeDisabled();
+    expect(field('task')).toHaveAttribute('aria-invalid', 'true');
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
     fireEvent.change(field('action'), { target: { value: 'operation' } });
@@ -187,7 +226,6 @@ describe('audit view', () => {
     fireEvent.change(field('wg'), { target: { value: wg } });
     fireEvent.change(field('from'), { target: { value: '' } });
     fireEvent.change(field('to'), { target: { value: localInput(T0 + 9000) } });
-    fireEvent.click(field('apply'));
     const query = new URLSearchParams(router.state.location.search);
     expect(Object.fromEntries(query)).toEqual({
       action: 'operation',
@@ -210,7 +248,6 @@ describe('audit view', () => {
     expect((field('task') as HTMLInputElement).value).toBe('');
     // applying empty fields filters by nothing
     fireEvent.change(field('action'), { target: { value: '' } });
-    fireEvent.click(field('apply'));
     expect(router.state.location.search).toBe('');
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
@@ -265,22 +302,26 @@ describe('audit view', () => {
         : { rows: page(300, 150), next_before: 'c1' },
     );
     mountScreen(w);
-    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(WINDOW));
+    // the first hub page whole: at most `MAX_ROWS` rows stand in the card table at a time
+    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(150));
     const list = screen.getByTestId('audit.rows');
-    expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'audit');
-    expect(list.tagName).toBe('OL');
+    expect(list).toHaveAttribute('data-layout', 'card');
     expect(row(300)).toBeInTheDocument();
     expect(within(row(300)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
-    // the window reaches the loaded end before "Load more" is offered
-    expect(screen.queryByTestId('audit.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('audit.rows.older'));
-    expect(screen.getAllByTestId('audit.row')).toHaveLength(150);
     fireEvent.click(screen.getByTestId('audit.more'));
-    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(150 + PAGE));
+    await waitFor(() => expect(screen.getByTestId('audit.rows.below')).toHaveTextContent('100 more entries – show'));
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('before=c1');
-    fireEvent.click(screen.getByTestId('audit.rows.older'));
     expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
-    expect(screen.getByTestId('audit.rows.newer')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('audit.rows.below'));
+    fireEvent.click(screen.getByTestId('audit.rows.below'));
+    expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS);
+    expect(row(1)).toBeInTheDocument();
+    expect(screen.getByTestId('audit.rows.above')).toHaveTextContent('100 newer entries – show');
+    // the time column orders the rows; a second click turns the order round
+    const time = screen.getAllByTestId('audit.rows.sort').find((button) => button.dataset.column === 'time')!;
+    fireEvent.click(time);
+    fireEvent.click(time);
+    expect(screen.getAllByTestId('audit.row')[0]).toHaveAttribute('data-seq', '101');
     // the titles are read per list and workgroup (`task.meta` pages, core/tasks/list.ts `titles`), never per row
     const pulls = w.client
       .of(`GET /v1/scopes/${wg}/events`)
@@ -394,7 +435,7 @@ describe('audit view', () => {
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent(
       'No broken row found so far; the hub has not verified every row yet.',
     );
-    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-gray-800');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveAttribute('data-tone', 'neutral');
     expect(screen.getByTestId('audit.verify.verified')).toHaveTextContent('The hub has not verified any row yet.');
     expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('1,200 rows not verified yet.');
     expect(screen.getByTestId('audit.verify.swept')).toHaveTextContent('No full re-check from row 1 yet.');
@@ -409,7 +450,7 @@ describe('audit view', () => {
     answer = () => ({ ok: true, state: 'intact', head, checkpoint: null, ...none, verified, unverified: 0, swept });
     await run('intact');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is intact.');
-    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-green-800');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveAttribute('data-tone', 'good');
     expect(screen.getByTestId('audit.verify.unverified')).toHaveTextContent('Every row is verified.');
     expect(screen.getByTestId('audit.verify.swept')).toHaveTextContent(
       /^Last full re-check from row 1 up to row 11, started .+\.$/,
@@ -429,16 +470,16 @@ describe('audit view', () => {
     await run('broken_row');
     expect(screen.getByTestId('audit.verify.result')).toHaveAttribute('data-ok', 'false');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is broken at row 12');
-    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-red-800');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveAttribute('data-tone', 'bad');
     // the checkpoint does not hold: broken without a row
     answer = () => ({ ok: false, state: 'broken', head, checkpoint: null, ...none, verified, unverified: 0, swept });
     await run('broken');
     expect(screen.getByTestId('audit.verify.verdict')).toHaveTextContent('The audit chain is broken: the hub');
-    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-red-800');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveAttribute('data-tone', 'bad');
     // the page computes nothing of its own: it shows the hub's state as it comes, whatever the other fields hold
     answer = () => ({ ok: true, state: 'pending', head, checkpoint: null, ...none, verified, unverified: 0, swept });
     await run('pending');
-    expect(screen.getByTestId('audit.verify.verdict')).toHaveClass('text-gray-800');
+    expect(screen.getByTestId('audit.verify.verdict')).toHaveAttribute('data-tone', 'neutral');
     // a broken row without its row: the answer is unavailable, never an empty row number
     answer = () => ({
       ok: false,
@@ -665,6 +706,22 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(pulls.some((target) => target.includes('kinds=task.agent_name'))).toBe(true);
   });
 
+  it("applies the period of the prototype's filter card as the time window up to now", async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const { router } = mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    expect(screen.getByTestId('audit.filter.more')).not.toHaveAttribute('open');
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: 'week' } });
+    const from = new URLSearchParams(router.state.location.search).get('from');
+    expect(from).not.toBeNull();
+    expect(Date.now() - Date.parse(from!)).toBeGreaterThan(6 * 86_400_000);
+    expect(Date.now() - Date.parse(from!)).toBeLessThan(8 * 86_400_000);
+    fireEvent.click(screen.getByTestId('audit.filter.reset'));
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
+  });
+
   it('filters by the person an agent acted for', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
@@ -677,7 +734,6 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(people).toContain('Ada');
     expect(people).not.toContain('Mac Studio');
     fireEvent.change(screen.getByTestId('audit.filter.on_behalf_of'), { target: { value: w.others.ada.id } });
-    fireEvent.click(screen.getByTestId('audit.filter.apply'));
     expect(new URLSearchParams(router.state.location.search).get('on_behalf_of')).toBe(w.others.ada.id);
     await waitFor(() =>
       expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain(`on_behalf_of=${w.others.ada.id}`),
@@ -697,7 +753,6 @@ describe('audit task tab', () => {
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain(`task=${TASK}`);
     fireEvent.change(screen.getByTestId('audit.filter.action'), { target: { value: 'event' } });
-    fireEvent.click(screen.getByTestId('audit.filter.apply'));
     expect(router.state.location.search).toBe('?action=event&tab=audit');
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('?tab=audit');

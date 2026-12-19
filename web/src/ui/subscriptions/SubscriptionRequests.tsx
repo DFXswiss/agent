@@ -26,7 +26,7 @@ export function SubscriptionRequests({
       {asking.map((row) => (
         <li
           key={row.key}
-          className="flex flex-col gap-1 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm"
+          className="flex flex-col gap-1 rounded border border-red-200 bg-red-50 px-4 py-2 text-sm"
           data-testid="attention.subscription"
           data-key={row.key}
         >

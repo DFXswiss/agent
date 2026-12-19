@@ -96,6 +96,38 @@ describe('the repository overview', () => {
     expect(screen.queryByTestId('repos.reader.note')).toBeNull();
     expect(screen.queryByTestId('repos.manage')).toBeNull();
     expect(screen.queryByTestId('repos.ignored')).toBeNull();
+    // the design's card table: the CI of each branch as a ring in its own column, the totals in the footer row
+    const table = screen.getByTestId('repos.table');
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.dataset.column),
+    ).toEqual(['repo', 'develop', 'staging', 'main', 'open', 'ready', 'red', 'conflict', 'draft', 'issues', 'read']);
+    expect(within(table).getByTestId('repos.table.footer')).toHaveAttribute('data-repo', 'total');
+    const develop = within(table)
+      .getAllByTestId('repos.ci')
+      .find((cell) => cell.dataset.branch === 'develop')!;
+    expect(within(develop).getByTestId('calm.state')).toHaveAttribute('data-tone', 'bad');
+    // the tile of the blocked repositories filters the table, the search card too
+    const repos = () =>
+      within(table)
+        .queryAllByTestId('repos.table.row')
+        .map((row) => row.dataset.repo);
+    const every = repos();
+    expect(every).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
+    expect(screen.getByTestId('repos.filter.blocked')).toHaveAttribute('aria-pressed', 'true');
+    expect(repos()).toEqual(every);
+    // no repository has a superseded pull request
+    fireEvent.click(screen.getByTestId('repos.filter.superseded'));
+    expect(screen.getByTestId('repos.filter.blocked')).toHaveAttribute('aria-pressed', 'false');
+    expect(repos()).toEqual([]);
+    fireEvent.click(screen.getByTestId('repos.filter.clear'));
+    expect(repos()).toEqual(every);
+    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: 'nothing-matches' } });
+    expect(repos()).toEqual([]);
+    expect(screen.getByTestId('repos.table.empty')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: '' } });
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));

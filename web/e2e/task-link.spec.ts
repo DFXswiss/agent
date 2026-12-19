@@ -41,6 +41,7 @@ test('a task link opens the task, leads through the sign-in to it and says plain
 
   // signed out: the same way through the sign-in back to the task
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
   await page.goto(`${origin}${link}`);

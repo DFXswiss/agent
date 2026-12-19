@@ -730,13 +730,11 @@ class HubFake:
 
     def r_settings(self, request: Request, body: Json) -> tuple[int, Any]:
         """The settings; `fallback` (ADR-081 section 1) is optional and kept when a later body omits it, and so is
-        `theme` (ADR-906 section 10, WM-04), which the hub refuses while work management is off. `subagent_model_id`
-        (ADR-1032) is optional and kept as well; `null` clears it: the answer of that request echoes the null, and the
-        settings carry the field only while a model is set."""
+        `theme` (ADR-906 section 10, WM-04), which the hub takes whether work management is on or off (owner decision
+        of 2026-12-18). `subagent_model_id` (ADR-1032) is optional and kept as well; `null` clears it: the answer of
+        that request echoes the null, and the settings carry the field only while a model is set."""
         if set(body) - {"fallback", "theme", "subagent_model_id"} != {"model_access", "model_id", "locale"}:
             return 400, {"error": "request_invalid"}
-        if "theme" in body and (self.features or {}).get("work_management") is not True:
-            return 400, {"error": "request_invalid", "detail": {"pointers": ["/theme"]}}
         user = self.users[cast(str, request.user)]
         stored = user.settings if isinstance(user.settings, dict) else {}
         optional = ("fallback", "theme", "subagent_model_id")

@@ -1,7 +1,7 @@
 // Workgroup settings screen in jsdom (06-web.md section 8.1): defaults, editing with line errors, saving as a
 // `settings.workgroup` event, following newer settings while unchanged, the concurrent-edit warning (show newer /
 // save anyway), readers without controls, unknown workgroups and failed loads or saves.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -54,7 +54,10 @@ describe('workgroup settings', () => {
     expect(await screen.findByTestId('wg-settings.defaults')).toBeVisible();
     expect(screen.getByTestId('wg-settings.protected')).toHaveValue('');
     expect(screen.getByTestId('wg-settings.draft')).toBeChecked();
-    expect(screen.getByTestId('wg-settings.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
+    // the workgroup's tab bar is the way to its other pages (the prototype's page has no tool of its own)
+    expect(screen.getByTestId('workgroup.tabs.tasks')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
+    expect(screen.getByTestId('workgroup.tabs.settings')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('wg-settings.back')).toBeNull();
     fireEvent.change(screen.getByTestId('wg-settings.repositories'), { target: { value: 'DFX/Agent\nnot a repo' } });
     fireEvent.change(screen.getByTestId('wg-settings.protected'), { target: { value: 'main\nbad pattern' } });
     fireEvent.click(screen.getByTestId('wg-settings.save'));
@@ -209,7 +212,16 @@ describe('workgroup settings', () => {
       'No branch is protected here; the branch protection of the repository at GitHub applies.',
     );
     expect(screen.getByTestId('wg-settings.view.draft')).toHaveTextContent('drafts by default');
-    expect(screen.getByTestId('wg-settings.title')).toHaveTextContent('Research');
+    // the workgroup's name is the heading; the page stands under the workgroup's own tabs, Settings current
+    expect(screen.getByTestId('wg-settings.title')).toHaveTextContent(/^Research$/);
+    const tabs = screen.getByTestId('workgroup.tabs');
+    expect(
+      within(tabs)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Tasks', 'All tasks', 'Pull requests', 'Whiteboard', 'Settings']);
+    expect(within(tabs).getByTestId('workgroup.tabs.settings')).toHaveAttribute('aria-current', 'page');
+    expect(within(tabs).getByTestId('workgroup.tabs.pulls').getAttribute('href')).toMatch(/\/w\/[^/]+\/pulls$/);
   });
 
   it('says so for unknown workgroups, unverified logs and failed loads', async () => {

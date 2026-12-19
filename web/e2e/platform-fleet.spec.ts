@@ -9,7 +9,6 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 import { appendPlatform } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
-import { openSection } from './helpers/collapse.ts';
 
 /** Opens `path` with a reload (the identity is locked again and unlocks with the passkey). */
 async function visit(page: Page, path: string): Promise<void> {
@@ -39,14 +38,8 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   await expect(page.getByTestId('platform-fleet.screen')).toBeVisible();
   await expect(platformEntry(page)).toHaveCount(1);
   await expect(platformEntry(page)).toHaveAttribute('href', '/platform/fleet');
-  await expect(page.getByTestId('platform-fleet.live')).toBeVisible();
-  // the landing page (ADR-796): the figures and one row per device, or the note that there is none
-  await expect(
-    page
-      .getByTestId('platform-fleet.overview')
-      .or(page.getByTestId('platform-fleet.empty'))
-      .or(page.getByTestId('platform-fleet.error')),
-  ).toBeVisible();
+  // the landing page: the tiles and the card table of the devices (or its one sentence that there is none)
+  await expect(page.getByTestId('platform-fleet.tiles').or(page.getByTestId('platform-fleet.error'))).toBeVisible();
   await expect(page.getByTestId('platform-fleet.error')).toHaveCount(0);
   const fleet = (await user.request('GET', '/v1/platform/fleet')) as {
     devices: { device_id: string; org_ids: string[] }[];
@@ -56,17 +49,14 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   // the hub sends IDs and values only, never a name
   expect(JSON.stringify(fleet)).not.toMatch(/"(name|label|title)"/);
   // other specs enroll and remove devices in parallel: the list or the empty note, whichever the read found
-  // the devices are a collapsible section, closed while every device is calm (06-web.md section 12.3c)
-  if ((await page.getByTestId('platform-fleet.empty').count()) === 0)
-    await openSection(page, 'platform-fleet.devices.section');
-  await expect(page.getByTestId('platform-fleet.devices').or(page.getByTestId('platform-fleet.empty'))).toBeVisible();
+  await expect(page.getByTestId('platform-fleet.devices')).toBeVisible();
   const shown = page.getByTestId('platform-fleet.device');
   if ((await shown.count()) > 0) {
     // no ID on the landing page: a device is named or said in words, its ID behind the copy control
     await expect(page.getByTestId('platform-fleet.screen')).not.toContainText(
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
     );
-    await expect(shown.first().getByTestId('platform-fleet.device.online')).toHaveText(/^(Online|Offline)$/);
+    await expect(shown.first().getByTestId('platform-fleet.device.online')).toHaveText(/^(Online|Limited|Offline)$/);
     // the VMs of a device are on its page: the six groups, each closed unless it needs attention
     await shown.first().getByTestId('platform-fleet.device.link').click();
     await expect(page).toHaveURL(/\/platform\/fleet\/[0-9a-f-]{36}$/);

@@ -15,6 +15,14 @@ const COSTS = `/o/${ORG}/costs`;
 const task = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
 /** The users of the rows in the order the page shows them. */
 const users = () => screen.getAllByTestId('costs.person.row').map((row) => row.parentElement!.dataset.user);
+/** The sortable head of a full list (the design's card table): a click on a column orders by it, the largest first, a
+ *  second click the smallest first; the order is the hub's `?sort=`. */
+const head = (column: string) =>
+  screen.getAllByTestId('costs.list.sort').find((button) => button.dataset.column === column)!;
+const orderBy = async (column: string, clicks = 1) => {
+  // the list is read again in the new order: its head stands again once the hub answered
+  for (let index = 0; index < clicks; index += 1) fireEvent.click(await waitFor(() => head(column)));
+};
 const numbers = () => screen.getAllByTestId('costs.task.row').map((row) => row.textContent!.match(/Task #(\d+)/)![1]);
 
 afterEach(() => {
@@ -35,18 +43,22 @@ describe('every person', () => {
     await waitFor(() => expect(users()).toEqual([ADA, BOB]));
     // the default order is not sent
     expect(paramsOf(targets()[0]!).people_sort).toBeUndefined();
-    const select = screen.getByTestId('costs.people.page.sort');
-    expect([...(select as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
-      'Computed costs, highest first',
-      'Computed costs, lowest first',
-      'Real costs, highest first',
-      'Real costs, lowest first',
-      'Most tasks first',
-      'Fewest tasks first',
+    // the heads of the hub's orders: computed costs order by default (highest first), named as the order it is
+    expect(screen.getAllByTestId('costs.list.sort').map((button) => button.dataset.column)).toEqual([
+      'tasks',
+      'real',
+      'computed',
     ]);
-    fireEvent.change(select, { target: { value: 'tasks_asc' } });
-    await waitFor(() => expect(targets()).toHaveLength(2));
-    expect(paramsOf(targets()[1]!)).toMatchObject({ people: 'all', people_sort: 'tasks_asc', period: '7d' });
+    expect(head('computed')).toHaveAttribute('aria-pressed', 'true');
+    expect(head('computed')).toHaveAccessibleName('Computed costs, highest first');
+    expect(head('tasks')).toHaveAccessibleName('Order by Tasks');
+    await orderBy('tasks');
+    await waitFor(() => expect(paramsOf(targets().at(-1)!).people_sort).toBe('tasks_desc'));
+    await waitFor(() => expect(head('tasks')).toHaveAccessibleName('Most tasks first'));
+    await orderBy('tasks');
+    await waitFor(() => expect(paramsOf(targets().at(-1)!).people_sort).toBe('tasks_asc'));
+    expect(paramsOf(targets().at(-1)!)).toMatchObject({ people: 'all', people_sort: 'tasks_asc', period: '7d' });
+    await waitFor(() => expect(head('tasks')).toHaveAttribute('data-sorted', 'asc'));
     expect(address()).toBe(`${COSTS}/people?period=7d&sort=tasks_asc`);
     await waitFor(() => expect(users()).toEqual([BOB, ADA]));
     // the period of the overview is kept on the way back, the order is the list's own
@@ -67,7 +79,7 @@ describe('every task', () => {
       overview({ topTasks: paramsOf(target).tasks_sort === 'number_asc' ? [tops[0], tops[2], tops[1]] : tops }),
     );
     await waitFor(() => expect(numbers()).toEqual(['7', '42', '9']));
-    fireEvent.change(screen.getByTestId('costs.tasks.page.sort'), { target: { value: 'number_asc' } });
+    await orderBy('number', 2);
     await waitFor(() => expect(numbers()).toEqual(['7', '9', '42']));
     expect(paramsOf(targets().at(-1)!)).toMatchObject({ tasks: 'all', tasks_sort: 'number_asc' });
     const search = screen.getByRole('searchbox', { name: 'Search by task number or person' });
@@ -100,16 +112,12 @@ describe('every model', () => {
     const names = () => screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
     await waitFor(() => expect(names()).toEqual(['large', 'small']));
     expect(paramsOf(targets()[0]!).models_sort).toBeUndefined();
-    const select = screen.getByTestId('costs.models.page.sort');
-    expect([...(select as HTMLSelectElement).options].map((option) => option.value)).toEqual([
-      'computed_desc',
-      'computed_asc',
-      'real_desc',
-      'real_asc',
-      'tokens_desc',
-      'tokens_asc',
+    expect(screen.getAllByTestId('costs.list.sort').map((button) => button.dataset.column)).toEqual([
+      'computed',
+      'real',
+      'tokens',
     ]);
-    fireEvent.change(select, { target: { value: 'tokens_asc' } });
+    await orderBy('tokens', 2);
     await waitFor(() => expect(names()).toEqual(['small', 'large']));
     expect(paramsOf(targets().at(-1)!)).toMatchObject({ models_sort: 'tokens_asc', period: '7d' });
     // the models are read with the overview's first rows, never with every person or task
@@ -130,7 +138,7 @@ describe("one person's tasks, in another order", () => {
     await waitFor(() => expect(numbers()).toEqual(['1']));
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     await waitFor(() => expect(numbers()).toEqual(['1', '2']));
-    fireEvent.change(screen.getByTestId('costs.person.page.sort'), { target: { value: 'number_desc' } });
+    await orderBy('number');
     await waitFor(() => expect(numbers()).toEqual(['9']));
     const last = paramsOf(targets().at(-1)!);
     expect(last.sort).toBe('number_desc');
@@ -149,7 +157,7 @@ describe("one person's tasks", () => {
     );
     await waitFor(() => expect(numbers()).toEqual(['4']));
     expect(paramsOf(targets()[0]!).sort).toBe('real_asc');
-    expect(screen.getByTestId('costs.person.page.sort')).toHaveValue('real_asc');
+    expect(head('real')).toHaveAttribute('data-sorted', 'asc');
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     await waitFor(() => expect(numbers()).toEqual(['4', '5']));
     expect(paramsOf(targets()[1]!)).toMatchObject({ sort: 'real_asc', before: 'c2' });

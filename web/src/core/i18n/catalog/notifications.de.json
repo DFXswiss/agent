@@ -82,5 +82,7 @@
   "text.monitor.wake_cap": "Der Monitor von Task „{task}“ wurde pausiert: zu viele Weckrufe in einer Stunde",
   "text.monitor.cost_cap": "Der Monitor von Task „{task}“ wurde pausiert: die Kostengrenze des Tages ist erreicht",
   "text.monitor.recovered": "Der Monitor von Task „{task}“ läuft wieder",
-  "text.monitor.unknown": "Der Monitor von Task „{task}“ meldet sich"
+  "text.monitor.unknown": "Der Monitor von Task „{task}“ meldet sich",
+  "col.text": "Benachrichtigung",
+  "col.when": "Wann"
 }

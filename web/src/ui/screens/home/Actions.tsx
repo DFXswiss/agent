@@ -41,7 +41,7 @@ const LINK = 'flex min-h-11 items-center rounded border border-gray-300 px-4';
 type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
 /** The agent's question of a `question` / `approval` record, opened in the browser (also for readers of the task
- *  page's head, who get no answer field: `ui/screens/task/glance/TaskGlance.tsx`). */
+ *  page, who get no answer field below its head: `ui/screens/task/glance/TaskGlance.tsx`). */
 export function Question({ task, row }: { readonly task: TaskRow; readonly row: AttentionRow }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -52,7 +52,7 @@ export function Question({ task, row }: { readonly task: TaskRow; readonly row: 
   }, [app, task, row.ref_id]);
   return (
     <blockquote
-      className="whitespace-pre-wrap rounded border-l-4 border-blue-300 bg-blue-50 px-3 py-2 text-sm"
+      className="whitespace-pre-wrap rounded border-l-4 border-blue-300 bg-blue-50 px-4 py-2 text-sm"
       data-testid="attention.question"
       data-status={question.status}
     >

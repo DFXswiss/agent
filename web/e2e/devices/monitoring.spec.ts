@@ -16,9 +16,9 @@ import { openSection } from '../helpers/collapse.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
+import { openDevice } from '../helpers/device-detail.ts';
 
 const GIB = 1024 ** 3;
-const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 const vm = (page: Page, id: string) => page.locator(`[data-testid="monitoring.vm"][data-vm="${id}"]`);
 const session = (page: Page, id: string) => page.locator(`[data-testid="monitoring.session"][data-session="${id}"]`);
 
@@ -86,7 +86,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(page.getByTestId('devices.item')).toHaveCount(0);
   await page.getByTestId('monitoring.devices.link').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/devices$`));
-  const item = device(page, user.device);
+  const item = await openDevice(page, user.device);
   await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
   // a calm card: its measured values are a closed section until asked for (06-web.md section 12.3c)
   await expect(item.getByTestId('devices.item.values')).toHaveAttribute('data-open', 'false');
@@ -116,7 +116,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(vmItem.getByTestId('monitoring.vm.age')).toContainText(/Stale – last value 2 min/);
   await vmItem.getByTestId('monitoring.vm.sessions-toggle').click();
   const sessionItem = session(page, user.session);
-  await expect(sessionItem.getByTestId('monitoring.session.state')).toHaveText('Working');
+  await expect(sessionItem.getByTestId('monitoring.session.state')).toHaveText('Running');
   await expect(sessionItem.getByTestId('monitoring.session.cpu')).toContainText('0.25 cores');
   await expect(sessionItem.getByTestId('monitoring.session.disk')).toContainText('3.0 GiB');
   await expect(sessionItem.getByTestId('monitoring.session.tokens')).toContainText('1,000 in / 200 out');
@@ -199,7 +199,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
 
   // the device card has no VM and so no session below it
   await openPage(page, 'devices');
-  await device(page, user.device).getByTestId('devices.item.vms-toggle').click();
+  await (await openDevice(page, user.device)).getByTestId('devices.item.vms-toggle').click();
   await expect(page.getByTestId('monitoring.device.no-vms')).toBeVisible();
   await expect(page.getByTestId('monitoring.session')).toHaveCount(0);
   // the monitoring page has one link with the number of unassigned entries
@@ -217,7 +217,7 @@ test('shows a session without a VM only on the subpage of the unassigned entries
   await expect(page.getByTestId('devices.item')).toHaveCount(0);
   await expect(page.getByTestId('monitoring.session')).toHaveCount(1);
   const item = session(page, main.session_id);
-  await expect(item.getByTestId('monitoring.session.state')).toHaveText('Working');
+  await expect(item.getByTestId('monitoring.session.state')).toHaveText('Running');
   await expect(item.getByTestId('monitoring.session.cpu')).toContainText('0.25 cores');
   await expect(item.getByTestId('monitoring.session.task')).toHaveAttribute('href', `/o/${user.org}/t/${task}`);
   await expect.poll(() => urls.at(-1) ?? '').toContain('monitoring=1');
@@ -258,7 +258,7 @@ test('a member of another org sees the shared device but none of its VMs and ses
 
   await openPage(other, 'devices');
   await expect(other).toHaveURL(new RegExp(`/o/${bob.org}/devices$`));
-  const shared = device(other, ada.device);
+  const shared = await openDevice(other, ada.device);
   await expect(shared.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
   await shared.getByTestId('devices.item.vms-toggle').click();
   await expect(other.getByTestId('monitoring.vm')).toHaveCount(1);
@@ -293,7 +293,7 @@ test.describe('on a phone', () => {
     ]);
     await page.goto(`/o/${user.org}/devices`);
     await page.getByTestId('login.submit').click();
-    const item = device(page, user.device);
+    const item = await openDevice(page, user.device);
     await expect(item.getByTestId('devices.item.age')).toContainText(/Updated \d+ s ago/);
     await item.getByTestId('monitoring.device.charts-toggle').click();
     const cpu = item.locator('[data-testid="monitoring.chart"][data-chart="cpu"]');

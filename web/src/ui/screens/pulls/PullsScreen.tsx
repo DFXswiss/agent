@@ -1,55 +1,70 @@
 // The landing page "Pull requests" of a workgroup (KOR-48, ADR-084 sections 1-3, 06-web.md section 5.6), a calm page
-// (rule E-70, ADR-796, calm pages WP-6): `/o/:org/pulls` (the default workgroup) and `/o/:org/w/:wg/pulls`. What a
-// person sees who opens "Pull requests":
+// (rule E-70, ADR-796, calm pages WP-6) in the DFX Work design (the prototype's `pullsPage`): `/o/:org/pulls` (the
+// default workgroup) and `/o/:org/w/:wg/pulls`. What a person sees who opens "Pull requests":
 //
-// - the heading with the workgroup's name, one sentence what the page lists, and for users who may write in the
-//   workgroup the one control "Link a pull request", which opens the form (`LinkForm`: the address and the task, chosen
-//   with a search over the titles) in a dialog;
-// - the level bar with every workgroup the user reads (decrypted names, the default workgroup first), when there are
+// - the head "Pull requests" with, for users who may write in the workgroup, the primary control "Link a pull
+//   request", which opens the form (`LinkForm`: the address and the task, chosen with a search over the titles) in a
+//   dialog, and "All pull requests", the full list;
+// - the workgroups the user reads as the design's tabs (decrypted names, the default workgroup first), when there are
 //   several;
-// - the summary (C14): the open pull requests of the workgroup, those with a conflict the platform keeps, those whose
-//   conflict was not told or whose state was not read past the bound (ADR-608), those whose auto-merge waits (ADR-695)
-//   and those older than 24 hours (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures
-//   over every open link (`counts` of the first page, read anew after a link or an unlink on the page), each a link to
-//   the full list with that filter set. The client counts nothing itself: from a hub before `counts` the figures are
-//   '–';
-// - directly below the figures, while the hub sends them (`stale_people`, feature `pulls_stale_by_person`,
-//   PR-STALE-BY-PERSON) and any pull request is older than 24 hours: "By responsible person", closed until asked for
-//   (C6, `?people=1` opens it), a compact table "person - number" of the first ten in the hub's order whose numbers add
-//   up to the figure, each person a link to the full list filtered to their old pull requests, and "Show all {n}" to the
-//   sub-page of every person when there are more (`StalePeople`, `PullsPeopleScreen`);
-// - the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a stopped auto-merge, a
-//   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
-//   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
-//   of the full list in its default order (ADR-796: the overview is the beginning of the list);
-// - "Merged, reviews or fixes pending" (ADR-1153): the way to the sub-page of the merged pull requests whose merge
-//   left reviews or fixes owed (`PullsObligationsScreen`), which the open list never holds;
-// - "Who worked on a pull request?" (ADR-650, `InvolvedLookup`) closed until asked for (C6): for any pasted address,
-//   also of a pull request without a link, one read answers who is responsible – the task and the person across every
-//   workgroup the user reads (PR-LIST-OPEN) – and who worked on it.
+// - the card "Pull requests" with the summary as the design's ring tiles (C14): the open pull requests of the
+//   workgroup, those with a conflict the platform keeps, those whose conflict was not told or whose state was not read
+//   past the bound (ADR-608), those whose auto-merge waits (ADR-695) and those older than 24 hours
+//   (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures over every open link (`counts` of
+//   the first page, read anew after a link or an unlink on the page), each a link to the full list with that filter
+//   set. The client counts nothing itself: from a hub before `counts` the figures are '–'. Below them, while the hub
+//   sends them (`stale_people`, feature `pulls_stale_by_person`, PR-STALE-BY-PERSON) and any pull request is older
+//   than 24 hours: "By responsible person", closed until asked for (C6, `?people=1` opens it) (`StalePeople`,
+//   `PullsPeopleScreen`);
+// - the design's filter card: the search, the state and the order of the full list; each applies on change and leads
+//   to the full list with it (the landing page shows its first rows only, ADR-796);
+// - the card table of the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a
+//   stopped auto-merge, a state not known yet, then the clean ones; the hub's order, newest first, within each), one
+//   row each (`PullRow` under `PullHead`), then "Show all {n}" to the full list (`PullsAllScreen`) and "Merged, reviews
+//   or fixes pending" (ADR-1153) to the sub-page of the merged pull requests whose merge left reviews or fixes owed
+//   (`PullsObligationsScreen`), which the open list never holds;
+// - the card "Who worked on a pull request?" (ADR-650, `InvolvedLookup`): for any pasted address, also of a pull
+//   request without a link, one read answers who is responsible – the task and the person across every workgroup the
+//   user reads (PR-LIST-OPEN) – and who worked on it.
 //
 // Only the ten rows on the screen read their state through a device (one request for them, `core/pulls/status.ts`).
-import { useMemo, useState } from 'react';
+import { type FormEvent, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import { byNeed } from '../../../core/pulls/order';
+import { byNeed, STATE_FILTERS } from '../../../core/pulls/order';
 import type { PullCounts } from '../../../core/pulls/state';
-import { Disclosure } from '../../calm/Disclosure';
+import { Card } from '../../calm/Card';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Info } from '../../calm/Info';
+import { Page, PageHead } from '../../calm/Page';
+import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import { LinkForm } from '../../pulls/LinkForm';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { type LinkEntry, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { PullHead } from '../../pulls/PullRow';
 import { Sheet } from '../../responsive/Sheet';
 import { Unlocking } from '../../unlock/Unlocking';
-import { BUTTON } from '../members/ActionDialog';
+import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 import { StalePeople } from './StalePeople';
 
 const FIGURE_LINK =
-  '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+  'after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
+const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-3 text-sm md:min-h-10';
+const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
+
+/** The ring of a tile: what needs a person in the bad tone, what waits in the warn tone. */
+const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
+  open: 'busy',
+  conflict: 'bad',
+  untold: 'warn',
+  waiting: 'warn',
+  stale: 'bad',
+};
 
 export function PullsScreen() {
   return <ScopeGate>{(scope) => <Landing key={scope.wg} scope={scope} />}</ScopeGate>;
@@ -63,7 +78,7 @@ function LinkControl({ scope }: { readonly scope: PullsScope }) {
     <>
       <button
         type="button"
-        className="flex min-h-11 shrink-0 items-center self-start rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        className={PRIMARY}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         data-testid="pulls.link.open"
@@ -86,6 +101,72 @@ function LinkControl({ scope }: { readonly scope: PullsScope }) {
           document.body,
         )}
     </>
+  );
+}
+
+/** The design's filter card of the landing page: the search, the state and the order of the full list `all`; a
+ *  choice applies on change (the search on Enter) and opens the full list with it. */
+function Filters({ all }: { readonly all: string }) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  const search = (event: FormEvent) => {
+    event.preventDefault();
+    const query = text.trim();
+    navigate(query === '' ? all : `${all}#${new URLSearchParams({ [SEARCH_KEY]: query }).toString()}`);
+  };
+  const open = (key: string, value: string) => {
+    if (value !== '') navigate(`${all}?${new URLSearchParams({ [key]: value }).toString()}`);
+  };
+  return (
+    <Card testId="pulls.filters">
+      <form
+        role="search"
+        aria-label={t('pulls.filters')}
+        className="flex min-w-0 flex-wrap items-end gap-4 p-4"
+        onSubmit={search}
+      >
+        <label className={`${FIELD_LABEL} basis-80 grow-[2]`}>
+          {t('pulls.all.search')}
+          <input
+            type="search"
+            className={FIELD}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            data-testid="pulls.filter.search"
+          />
+        </label>
+        <label className={`${FIELD_LABEL} basis-40 grow`}>
+          {t('pulls.filter.state')}
+          <select
+            className={FIELD}
+            value=""
+            onChange={(event) => open('state', event.target.value)}
+            data-testid="pulls.filter.state"
+          >
+            <option value="">{t('pulls.filter.all')}</option>
+            <option value={STATE_FILTERS[0]}>{t(`pulls.filter.state.${STATE_FILTERS[0]}`)}</option>
+            <option value={STATE_FILTERS[1]}>{t(`pulls.filter.state.${STATE_FILTERS[1]}`)}</option>
+            <option value={STATE_FILTERS[2]}>{t(`pulls.filter.state.${STATE_FILTERS[2]}`)}</option>
+            <option value={STATE_FILTERS[3]}>{t(`pulls.filter.state.${STATE_FILTERS[3]}`)}</option>
+            <option value={STATE_FILTERS[4]}>{t(`pulls.filter.state.${STATE_FILTERS[4]}`)}</option>
+          </select>
+        </label>
+        <label className={`${FIELD_LABEL} basis-40 grow`}>
+          {t('pulls.filter.sort')}
+          <select
+            className={FIELD}
+            value=""
+            onChange={(event) => open(SORT_KEY, event.target.value)}
+            data-testid="pulls.filter.sort"
+          >
+            <option value="">{t('pulls.sort.need')}</option>
+            <option value="newest">{t('pulls.sort.newest')}</option>
+            <option value="oldest">{t('pulls.sort.oldest')}</option>
+          </select>
+        </label>
+      </form>
+    </Card>
   );
 }
 
@@ -113,10 +194,12 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
   const figure = (id: keyof PullCounts, query: string): Figure => ({
     id,
     label: t(`pulls.summary.${id}`),
+    ring: FIGURE_RING[id],
     value:
       counts === undefined ? (
         '–'
       ) : (
+        // the whole tile is the link to the full list with its filter
         <Link className={FIGURE_LINK} to={`${all}${query}`} data-testid={`pulls.summary.link.${id}`}>
           {formatNumber(counts[id], locale)}
         </Link>
@@ -125,59 +208,99 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
     ...((id === 'conflict' || id === 'stale') && counts !== undefined && counts[id] > 0 && { tone: 'bad' as const }),
     ...(id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
   });
+  const more = partial || entries.length > OVERVIEW_LIMIT;
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="pulls.screen" data-wg={wg}>
-      <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" data-testid="pulls.title">
-            {t('pulls.title', { wg: scope.wgName(wg) })}
-          </h1>
-          <p className="text-sm text-gray-700">{t('pulls.intro')}</p>
-        </div>
-        {/* no link while the workgroup is being unlocked: a link is sealed with the key of its current epoch */}
-        {writer && !locked && <LinkControl scope={scope} />}
-      </div>
+    <Page
+      head={
+        <PageHead
+          info={
+            <Info topic={t('pulls.heading')} testId="pulls.info">
+              {t('pulls.intro')}
+            </Info>
+          }
+          title={t('pulls.heading')}
+          testId="pulls"
+          tools={
+            <>
+              {/* no link while the workgroup is being unlocked: a link is sealed with the key of its current epoch */}
+              {writer && !locked && <LinkControl scope={scope} />}
+              <Link className={BUTTON} to={all} data-testid="pulls.all.open">
+                {t('pulls.all.open')}
+              </Link>
+            </>
+          }
+        />
+      }
+      testId="pulls.screen"
+      data={{ 'data-wg': wg }}
+    >
       <Levels scope={scope} />
       <Unlocking org={org} wg={wg}>
-        <Overview
-          figures={[
-            figure('open', ''),
-            figure('conflict', '?state=conflict'),
-            figure('untold', '?state=untold'),
-            figure('waiting', '?auto=waiting'),
-            figure('stale', '?age=stale'),
-          ]}
-          testId="pulls.summary"
-          total={entries.length}
-          limit={OVERVIEW_LIMIT}
-          {...(partial ? { remainder: { label: t('pulls.show-all.more'), to: all } } : { allTo: all })}
-        >
-          {list.stalePeople !== undefined && list.stalePeople.length > 0 && (
-            <StalePeople org={org} people={list.stalePeople} all={all} every={scope.path(wg, 'people')} />
-          )}
-          <LinkState links={links} empty={t('pulls.empty')} />
-          {entries.length > 0 && (
-            <OverviewList
-              items={entries}
-              getKey={linkKey}
-              Row={LinkRow}
-              label={t('pulls.list.label')}
-              testId="pulls.list"
+        <Card title={t('pulls.heading')} testId="pulls.tiles">
+          <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+            <Overview
+              figures={[
+                figure('open', ''),
+                figure('conflict', '?state=conflict'),
+                figure('untold', '?state=untold'),
+                figure('waiting', '?auto=waiting'),
+                figure('stale', '?age=stale'),
+              ]}
+              testId="pulls.summary"
             />
-          )}
-        </Overview>
-        {/* a merged pull request is no open one: those whose merge left reviews or fixes owed have their own list */}
-        <Link
-          className={`${FIGURE_LINK} self-start text-sm text-blue-800`}
-          to={scope.path(wg, 'obligations')}
-          data-testid="pulls.obligations.link"
-        >
-          {t('pulls.obligations.link')}
-        </Link>
-        <Disclosure summary={t('pulls.involved.lookup')} testId="pulls.lookup">
-          <InvolvedLookup org={org} wg={wg} />
-        </Disclosure>
+            {list.stalePeople !== undefined && list.stalePeople.length > 0 && (
+              <StalePeople org={org} people={list.stalePeople} all={all} every={scope.path(wg, 'people')} />
+            )}
+          </div>
+        </Card>
+        <Filters all={all} />
+        <Card title={t('pulls.heading')} {...(!partial && { count: entries.length })} testId="pulls.table">
+          <div className="flex min-w-0 flex-col gap-2">
+            {(list.status !== 'ready' || entries.length === 0) && (
+              <div className="px-4 pb-4">
+                <LinkState links={links} empty={t('pulls.empty')} />
+              </div>
+            )}
+            {entries.length > 0 && (
+              <div className="min-w-0 border-t border-gray-200">
+                <PullHead />
+                <OverviewList
+                  items={entries}
+                  getKey={linkKey}
+                  Row={LinkRow}
+                  label={t('pulls.list.label')}
+                  framed={false}
+                  testId="pulls.list"
+                />
+              </div>
+            )}
+          </div>
+          <div
+            className="flex min-w-0 flex-wrap gap-x-6 border-t border-gray-200 px-4 py-2"
+            data-testid="pulls.summary.more"
+          >
+            {more &&
+              (partial ? (
+                <Link className={MORE_LINK} to={all} data-testid="pulls.summary.remainder">
+                  {t('pulls.show-all.more')}
+                </Link>
+              ) : (
+                <Link className={MORE_LINK} to={all} data-testid="pulls.summary.show-all" data-total={entries.length}>
+                  {t('calm.overview.show-all', { count: formatNumber(entries.length, locale) })}
+                </Link>
+              ))}
+            {/* a merged pull request is no open one: those whose merge left reviews or fixes owed have their own list */}
+            <Link className={MORE_LINK} to={scope.path(wg, 'obligations')} data-testid="pulls.obligations.link">
+              {t('pulls.obligations.link')}
+            </Link>
+          </div>
+        </Card>
+        <Card title={t('pulls.involved.lookup')} testId="pulls.lookup">
+          <div className="px-4 pb-4">
+            <InvolvedLookup org={org} wg={wg} />
+          </div>
+        </Card>
       </Unlocking>
-    </main>
+    </Page>
   );
 }

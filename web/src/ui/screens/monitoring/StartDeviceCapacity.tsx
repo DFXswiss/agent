@@ -27,7 +27,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
   if (state === null) return null;
   const title = t('monitoring.start.heading');
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="home.devices" aria-label={title}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid="home.devices" aria-label={title}>
       <Disclosure
         summary={<span data-testid="home.devices.heading">{title}</span>}
         name={title}
@@ -36,7 +36,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
         defaultOpen
         aside={
           <Link
-            className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
+            className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
             to={`/o/${encodeURIComponent(org)}/monitoring`}
             data-testid="home.devices.link"
           >
@@ -45,7 +45,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
         }
         testId="home.devices.section"
       >
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-4">
           <CapacityChart org={org} />
           <RunnerHoursChart org={org} />
         </div>

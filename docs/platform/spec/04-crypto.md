@@ -297,7 +297,8 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
 §4.15e)**;
-`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, step P4; §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, step P4; §4.15g)**; `build-rule-sig\0` **(new, ADR-538 §4c, step P4; §4.15i)**;
+`central-result\0`, `central-check\0`, `central-gitstate\0`, `central-answer-sig\0`, `archive-channel\0`, `handover-boot\0`, `transfer-key\0` and `transfer-part\0` **(new, ADR-538 §4b, step P4; §4.15f)**; `central-item\0` and `central-item-key\0` **(new, ADR-538 §4b, step P4; §4.15g)**; `build-rule-sig\0` **(new, ADR-538 §4c, step P4; §4.15i)**.
+`archive-request\0` **(new, D-538-6, pull request #1632; 03-api.md §4.16a)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
@@ -1310,6 +1311,7 @@ until P6.
   `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
   `device` the recipient; `created_at` a time of §1.
   The image builds of the CI controller's loop (ADR-538 §4c point 1, step P4) add `registry_token` (name the registry host, also a host name such as `registry-1.docker.io`) and `github_app` (name the App's slug), each name `[A-Za-z0-9._-]{1,64}`; the build rules are no central secret (§4.15i).
+  The external image rules (amendment of #1632) add no kind: their credentials are never central secrets, the executor reads them from its own device's secrets socket (§4.15i).
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
@@ -1342,7 +1344,7 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
 - **Body.**
   Body JSON (§1) `{"result", "type"}`: the operation's type and its whole result as the guest answers the session (03-api.md §9), with every field the stored form leaves out (03-api.md §10).
   A result with a large archive names it as `{"archive": {"bytes", "parts", "sha256"}}` in place of the content and sends the archive in the chunked form below.
-  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `github.get_pull_request` with `brief: false`, `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
+  A sealed result above 256 KiB, the bound of the transfer relay, that carries no archive (for example `web.request`, `dfx.debug`, `mail.find` with bodies) is sent whole in the chunked form below with `kind` `result`; a result is at most 64 MiB.
   The relay's bound of 256 KiB is measured on the value as it travels, the b64u text of its seal, never on the raw content: a result or git metadata answer whose encoded seal would exceed it takes the chunked form, while a pre-check answer and a `params` item of §4.15g have no chunked path yet (the pre-check pull request decides).
   The sender refuses such a value above the bound with `size_exceeded`, and the relay refuses an oversized value with `400 params_invalid` (03-api.md §4.16a).
   Its descriptor travels inside this seal to the boot key, as an archive is named: the body is `{"result": {"large": {"bytes", "parts", "sha256"}}, "type"}`, and next to the seal the relay holds only the key item of `K` (ciphertext as well).
@@ -1386,6 +1388,8 @@ The guest's part is built with the guest change `ADR-538-P4-transfer` (`agent_gu
   The image builds of ADR-538 §4c point 4 add `ci_head` (`down`): the tarball of a branch head, at most 512 MiB, the key item of `K` sealed to the device key of the device the hub placed the build on, each part signed by the executor with `archive-channel`.
   They add `ci_image` (`up`): the OCI image archive, at most 64 GiB (the largest `max_bytes` of a build rule), the key item sealed to the executor's device key, each request signed by the device.
   In the headers of both the build ID takes the place of `operation_id` and the device of the build's placement that of `session_id` (`agent_runner.central.builds.build_header`).
+  The archive channel of the image builds (built, pull request #1632, `agent_runner.central.archive`) seals and opens these two kinds one part at a time (`handover.seal_part`, `handover.open_part`, the same parts as `seal_parts`), checks the whole against `bytes` and `sha256` after the last part.
+  And carries the descriptor of `ci_head` in the executor's signed opening answer next to the key item, which opens only for that descriptor; every request of the device is signed with its device key under `P‖"archive-request\0"` (03-api.md §4.16a).
   `commit_snapshot` is the plain tar of the one snapshot of a `github.commit` with its modes, `workspace_listing` the export of a `github.merge_base` as canonical lines `path\0blob\0mode` without content, `keeper_export` the plain tar of the keeper's export (ADR-538 §4b points 5 and 7; the keeper's kinds are used only if ADR-1316 D-4 gives its merge commit to the central executor).
   `K` is sealed once to each recipient: the single-shot HPKE seal of §1 to the boot key (`down`), to the device `kem` of the session's runner (`down`, kind `gitstate`), or to the device `kem` of the central executor the hub named for the operation or the keeper's round (`up`, §4.15g), `info = P‖"transfer-key\0"‖canonical(header + {"recipient"})`, empty AAD, body `K`.
   `recipient` is `"boot"` for the guest, the device ID of the session's runner for a downward `gitstate`, and the device ID of the central executor for `up` and for the executor's own copy of a key.
@@ -1463,6 +1467,11 @@ A build rule of the image builds of branch heads, signed by the platform root an
   `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, which belongs to one ID for good (a removed rule comes back under its own ID); `version` from 1; `created_at` a time of §1.
   `removed` is a boolean: true for the version that ends the rule (`--remove`, ADR-538 §4c point 1), whose `rule` is then null.
   For every other version `removed` is false and `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
+  An external image rule (amendment of #1632) has `rule` `{kind: "external", task, repo, branch, path, sources, app, registry, image, fail_on, credentials, cpus, timeout_seconds, max_bytes}`.
+  It has no `tag` (its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its `build.conf`); `path` is the recipe directory, `sources` one to 16 `https` git URLs without credential, port or query, `fail_on` one of `low`, `medium`, `high`, `critical`.
+  `credentials` is `{source: "socket", app_id, token_host, registry_token, registry_username, signing_key, app_key}`: the secrets socket of the executor's own device (`agent_runner.central.credsocket`), the build App's numeric ID, the registry's token host and four different names `[A-Z_][A-Z0-9_]{0,63}` of the values on that socket.
+  The rule names no value, and its `app` and `registry` name no central secret.
+  The content check refuses anything else with `build_rule_invalid`.
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.

@@ -178,9 +178,8 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await expect(value('task.detail.topic')).toHaveText('Billing');
   await expect(value('task.detail.github-org')).toHaveText('DFXswiss');
   await expect(value('task.detail.github-repo')).toHaveText('DFXswiss/agent');
-  // the charges total stands once: in the summary, or as "Cost so far" in the head while it is the task at a glance
-  // (06-web.md section 12.3b)
-  await expect(page.getByTestId('task.details.charges.link').or(page.getByTestId('glance.cost.link'))).toBeVisible();
+  // the charges total stands once, in the card "Activity" (06-web.md section 12.3b)
+  await expect(page.getByTestId('task.details.charges.link')).toBeVisible();
   await expect(page.getByTestId('task.fields')).toHaveCount(1);
   expect(await layoutProblems(page)).toEqual([]);
   await fitsAt375(page);

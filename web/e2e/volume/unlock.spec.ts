@@ -9,14 +9,13 @@ export const COVERS = ['flow:unlock'];
 
 test('flow:unlock', async ({ volume }, info) => {
   knownGap(info, 'flow:unlock');
-  // the list of the tile "No agent started" (HOT-53), which holds the idle volume tasks: they never had a main session
-  // (`done/unstarted`); the first tile holds none
-  const since = await volume.open(orgPath(volume.data, '?show=todo'));
+  // Home: the organization card with the hub's numbers of its task states, which count the idle volume tasks
+  const since = await volume.open(orgPath(volume.data));
   const page = volume.page;
   await measure(page, info, 'flow:unlock', {
     since,
-    ready: page.getByTestId('attention.item').first(),
-    // "New task": the one control of the start page that opens the composer (closed while the org has tasks)
+    ready: page.getByTestId('home.org-card.tiles').locator('button:not([data-count=""])').first(),
+    // "New task with agent": the one control of the start page that opens the composer (closed while the org has tasks)
     primary: page.getByTestId('home.new.toggle'),
   });
 });

@@ -13,6 +13,10 @@
   urgency, person, topic, overview or situation, "My tasks" and the query) and whose status is `todo` or
   `inProgress` - the open tasks, as `by_status` counts them; `active`: those of them whose agent works now (state
   `starting` or `working`). The counts are the hub's over the whole table, never over a page of a list.
+- `by_work_state` (contracts/changes/DFX-WORK-STATES.md): those open tasks per task state of the design DFX Work, read
+  from their attention record with the mapping of `by_work_state` of the counters (`work_state_clause`, the records
+  `agent_hub.attention.derive.work_state_of` gives each state); a task without a record yet counts in none, so the five
+  add up to `open` at most.
 - Order: the most open tasks first, then the person's ID; at most `PEOPLE_MAX` people, `complete` false when there
   are more.
 """
@@ -24,6 +28,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import WORK_STATES
+from agent_hub.attention.read import work_state_clause
 from agent_hub.sessions.derive import STARTING, WORKING
 from agent_hub.tasks.fields import COMPLETED, STATUSES
 
@@ -39,6 +45,21 @@ PEOPLE_MAX = 200
 _SUBJECT = "coalesce(t.assignee_id, t.owner_id)"
 PERSON_SQL = f"coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = {_SUBJECT}), {_SUBJECT})"
 """The responsible person of the task `t` (module docstring): its person, else its owner, an agent read as its user."""
+_STATES = [work_state_clause(state, "w") for state in WORK_STATES]
+_PER_STATE = "".join(f", count(*) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(_STATES))
+_SUMS = "".join(f", sum(s.c{i})::bigint" for i in range(len(_STATES)))
+PEOPLE_SQL = (
+    "SELECT coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = s.subject), s.subject) AS person,"
+    f" sum(s.n)::bigint AS n, sum(s.active)::bigint{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
+    f" count(*) FILTER (WHERE t.state = ANY(%s)) AS active{_PER_STATE}"
+    " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id WHERE {conditions} GROUP BY subject) s"
+    " GROUP BY person ORDER BY n DESC, person ASC LIMIT %s"
+)
+"""The statement of `count_people` (`{conditions}`: its conditions over `hub.task t`): the open tasks counted per
+subject - the task's person, else its owner - with their attention record (alias `w`) per task state, then the
+subjects summed per responsible person (`PERSON_SQL`'s rule: an agent read as its user). The agent is looked up once
+per subject, not once per task: a lookup per task made the planner's estimate pass `jit_above_cost`, and the JIT
+compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M53, ADR-1191)."""
 
 
 def count_people(
@@ -58,14 +79,18 @@ def count_people(
         conditions.append("t.state = %s")
         params.append(state)
     found = connection.execute(
-        f"SELECT {PERSON_SQL} AS person, count(*) AS n, count(*) FILTER (WHERE t.state = ANY(%s))"
-        f" FROM hub.task t WHERE {' AND '.join(conditions)} GROUP BY person ORDER BY n DESC, person ASC LIMIT %s",
-        [list(ACTIVE_STATES), *params, PEOPLE_MAX + 1],
+        PEOPLE_SQL.replace("{conditions}", " AND ".join(conditions)),
+        [list(ACTIVE_STATES), *(value for _, values in _STATES for value in values), *params, PEOPLE_MAX + 1],
     ).fetchall()
     return {
         "items": [
-            {"person_id": str(person), "open": int(count), "active": int(active)}
-            for person, count, active in found[:PEOPLE_MAX]
+            {
+                "person_id": str(row[0]),
+                "open": int(row[1]),
+                "active": int(row[2]),
+                "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3:], strict=True)},
+            }
+            for row in found[:PEOPLE_MAX]
         ],
         "complete": len(found) <= PEOPLE_MAX,
     }

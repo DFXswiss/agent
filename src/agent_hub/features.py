@@ -181,6 +181,16 @@ HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
 `prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
 `hub.core_pull_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and
 writes nothing. No route is behind it."""
+HUB_PR_MERGE_HANDOFF = "hub_pr_merge_handoff"
+"""Step 4 of ADR-1661 (`agent_hub.prflow.handoff`): while `hub_pr_orchestration` is on too, the job `prflow.shadow`
+hands each merge request it has just recorded for a linked feature pull request to the hub's merge queue of ADR-1660
+with the origin `coordinator`; the executor revalidates it and merges nothing while `merge_executor` is off. Off, the
+job enqueues nothing. No route is behind it."""
+HUB_PR_LIVE = "hub_pr_live"
+"""Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
+out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
+the hub's writer, which does nothing until it is built from the merge App installation of #1682 (the hub's only GitHub
+write credential). Off, the job reads and writes nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -213,6 +223,8 @@ FEATURES = (
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,
+    HUB_PR_MERGE_HANDOFF,
+    HUB_PR_LIVE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

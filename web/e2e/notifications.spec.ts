@@ -43,7 +43,8 @@ test('a notified entry reaches the member live: badge, toast, center, read @R-12
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute('data-unread', 'true');
   await expect(row.getByTestId('notifications.text')).toHaveText(ORG_TEXT);
-  await expect(row.getByTestId('notifications.item.time')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  // the time relative to now, as the design's lists show it (the exact time is its title)
+  await expect(row.getByTestId('notifications.item.time')).not.toBeEmpty();
   // the toast closes by itself after 6 s
   await expect(bob.page.getByTestId('bell.toast')).toHaveCount(0, { timeout: 9_000 });
   // the author is not notified of her own entry: Ada's only notification is Bob's accepted invitation
@@ -142,7 +143,9 @@ test.describe('on a phone', () => {
     expect(shown.noticeTop).toBeLessThanOrEqual(shown.barBottom + 1);
     expect(shown.toast!.top).toBeGreaterThanOrEqual(shown.barBottom);
     expect(shown.toast!.bottom).toBeLessThanOrEqual(640 / 2);
-    for (const id of ['shell.brand', 'bell.link', 'shell.settings', 'shell.bottom']) {
+    // below md the design's header holds the organization switch and the account entry (the bottom bar's
+    // Notifications replaces the bell there, the brand heads the sidebar from md)
+    for (const id of ['org-switcher.current', 'shell.settings', 'shell.bottom']) {
       const other = (await bob.page.getByTestId(id).boundingBox())!;
       const apart =
         shown.toast!.right <= other.x ||
@@ -155,9 +158,14 @@ test.describe('on a phone', () => {
     await expect(toast).toHaveCount(0);
     // without a toast the separate notice row has no height again
     expect((await layout()).noticeHeight).toBe(0);
-    await bob.page.getByTestId('bell.link').click();
+    await bob.page.getByTestId('shell.bottom.notifications').click();
     await expect(bob.page.getByTestId('notifications.item')).toHaveCount(1);
     expect(bob.page.viewportSize()!.width).toBeLessThan(500);
-    await expect(bob.page.getByTestId('bell.link')).toBeInViewport();
+    // below md the bell's place is the bottom bar's Notifications (the design's shell): in view, current on the center,
+    // and the header's bell is not shown
+    const bottom = bob.page.getByTestId('shell.bottom.notifications');
+    await expect(bottom).toBeInViewport();
+    await expect(bottom).toHaveAttribute('aria-current', 'page');
+    await expect(bob.page.getByTestId('bell.link')).toBeHidden();
   });
 });

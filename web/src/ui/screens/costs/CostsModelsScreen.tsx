@@ -8,8 +8,8 @@ import { useParams } from 'react-router-dom';
 import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { modelAttributes, ModelLine, useHubSort } from './lists';
-import { costsPath, modelKey, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
+import { modelAttributes, ModelLine, useHubSort, ModelHead } from './lists';
+import { CostBar, costsPath, modelKey, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 export function CostsModelsScreen() {
@@ -31,12 +31,19 @@ export function CostsModelsScreen() {
       rowAttributes={modelAttributes}
       text={(row) => row.modelId ?? unknown}
       searchLabel={t('costs.models.search')}
-      sorts={order.sorts}
       ready={answer !== null}
+      tableHead={<ModelHead />}
       page={50}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          <CostBar
+            org={org}
+            current="models"
+            state={state}
+            bucket={answer?.bucket ?? null}
+            refused={read.refused}
+            reload={read.reload}
+          />
           <StaleFailure read={read} />
           {answer?.modelsTruncated === true && <Truncated cap={answer.limits.models} testId="costs.models.truncated" />}
         </>

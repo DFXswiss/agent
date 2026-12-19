@@ -137,7 +137,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI
-from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH
+from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
@@ -750,7 +750,16 @@ class Area:
         return {"check_id": found.check_id, "cpus": spec.cpus}
 
     async def build_head(
-        self, owner: Owner, sha: str, *, cpus: int, timeout_seconds: int, max_bytes: int, head: Path, image: Path
+        self,
+        owner: Owner,
+        sha: str,
+        *,
+        cpus: int,
+        timeout_seconds: int,
+        max_bytes: int,
+        head: Path,
+        image: Path,
+        external: bool = False,
     ) -> Check:
         """A central image build without a repository (module docstring, **central build**; ADR-538 section 4c point
         3): the head archive `head` (a file of the device's spool) unpacked into a fresh CI VM of scope `ci` billed to
@@ -758,13 +767,14 @@ class Area:
         `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check. The VM is deleted on every
         path: at the build's end, and when the caller is cancelled (the hub no longer orders the build, the daemon
         stops) the build's task is cancelled and awaited, so its `_finish` deletes the VM before the cancel goes on; a
-        build without its archive leaves no file at `image`."""
+        build without its archive leaves no file at `image`. `external` (the hub's order of an external image rule) runs
+        the fixed command of such a rule (`build.external_command`) instead of the root `Dockerfile`'s."""
         await bulkio.run(image.unlink, missing_ok=True)  # a former attempt's archive: the copy creates it anew
         found = Check(
             "ck-" + secrets.token_hex(6),
             "central-" + secrets.token_hex(6),
             owner,
-            Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout_seconds),
+            Spec(BUILD_NAME, (external_command if external else build_command)(sha), ".", cpus, timeout_seconds),
             head,
             hub_placed=True,
             image_max=max_bytes,

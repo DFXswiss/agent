@@ -14,6 +14,7 @@ test('without PRF the code unlocks and remembers the browser; forgetting it brin
   const first = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await withoutPrf(page, first);
   await page.getByTestId('login.submit').click();
@@ -26,6 +27,7 @@ test('without PRF the code unlocks and remembers the browser; forgetting it brin
   await page.getByTestId('prf-missing.recovery.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${done.org}$`));
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.browser.remembered')).toBeVisible();
   // the remembered browser stays signed in (rule E-40): a reload opens without passkey and code
   await page.reload();
@@ -50,6 +52,7 @@ test('remembering the browser from the settings', async ({ page, baseURL }) => {
   await addAuthenticator(page);
   await onboard(page, { origin: baseURL!, code: false });
   await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.browser.none')).toBeVisible();
   await page.getByTestId('passkeys.browser.remember').click();
   await expect(page.getByTestId('passkeys.browser.remembered')).toBeVisible();

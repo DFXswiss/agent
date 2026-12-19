@@ -762,8 +762,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
     "github.get_pull_request": (
-        "repo number brief github_identity",
-        "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks",
+        "repo number brief body_offset github_identity",
+        "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
+        " body_offset body_next_offset",
         "",
         None,
     ),
@@ -795,9 +796,10 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     "github.get_issue": (
-        "repo number comments_page comments_per_page github_identity",
+        "repo number comments_page comments_per_page body_offset comment_offset github_identity",
         "number title body state state_reason author labels assignees created_at updated_at closed_at url"
-        " pull_request comments_total comments comments_next_page truncated",
+        " pull_request comments_total comments comments_next_page truncated body_offset body_next_offset"
+        " comment_offset comment_next_offset note",
         "",
         None,
     ),

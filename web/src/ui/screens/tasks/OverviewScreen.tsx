@@ -5,15 +5,17 @@
 // waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
 // hub's nine situations (HOT-53), status, urgency (the priority), person and topic and "My tasks" (hub side), the title
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
-// latest activity, newest, or most urgent first. Every filter is in the one filter bar of the sub-page shell
-// (`ui/calm/FilterBar.tsx`, ADR-796 C5): the title search and the situation are visible, "More filters" holds the
-// others with their own controls and the counters per situation, status and urgency (`TaskCounters.tsx`; a click on
-// one filters), each set filter is a chip of the bar, and its one "Reset" clears them all. "My tasks" (`?mine=1`, the
-// first filter behind "More filters"; beside the situation while the table's title column is the search) narrows the
-// dashboard to the tasks the reader created or is assigned to: the hub lists and counts them for the reader of the
-// request (`core/tasks/filters.ts`), in every mode, so the counters behind "More filters" count the same set and a
-// shared link shows each reader their own tasks. "Capture task"
-// records a task without an agent in a writable workgroup of the route's organization (E-41).
+// latest activity, newest, or most urgent first. The page is the Tasks page of the DFX Work design (the prototype's
+// `pages/tasks.js`; `/o/:org/tasks` and `/o/:org/tasks/all` show it alike): the head "Tasks" with "Capture task" and
+// the view switch, the filter card (`TasksFilterCard`: the title search, the workgroup, the task state in the five
+// words of the design, "Only my tasks" and "Reset" while a filter is set; every field applies on change), and below
+// it "More filters and counts" with every other filter, the order and the counters per situation, status and urgency
+// (`TaskCounters.tsx`; a click on one filters). No filter is a chip. "My tasks" (`?mine=1`) narrows the dashboard to
+// the tasks the reader created or is assigned to: the hub lists and counts them for the reader of the request
+// (`core/tasks/filters.ts`), in every mode, so the counters count the same set and a shared link shows each reader
+// their own tasks. The list is the design's card table with the preview of the chosen task from 1100 px
+// (`TaskPreview`). "Capture task" records a task without an agent in a writable workgroup of the route's organization
+// (E-41).
 // While the hub has the feature `task_handling` on, "More filters" also filters by how a task is handled
 // (`HandlingFilter.tsx`, ADR-1012).
 // While the hub has work management on, the list and the table group also by responsible person (06-web.md section
@@ -32,20 +34,21 @@
 // typing, the mode, the columns and the grouping stay in the page's state (`columnParam`, `listAddress.ts`).
 // The situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows
 // exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
-// workgroups, paged by the hub), and the other filters give way to it.
+// workgroups, paged by the hub), searched by the title of the filter card; the other filters give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
-import { stripped } from '../../../core/tasks/fields';
-import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
+import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
+import { NONE, ORDERS, type Order, parseFilter, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
 import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
 import { PERSON } from '../../../core/tasks/people';
-import { workManagementOn } from '../../../core/work/features';
+import { startNetFreeOn, workManagementOn } from '../../../core/work/features';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { stripped } from '../../../core/tasks/fields';
 import {
   type ColumnFilter,
   DEFAULT_CONFIG,
@@ -63,9 +66,10 @@ import {
   VIEW_MODES,
   type ViewMode,
 } from '../../../core/tasks/views';
-import type { FilterChip, FilterDef } from '../../calm/FilterBar';
-import { FullListPage } from '../../calm/FullListPage';
-import { useUrlFilters } from '../../calm/useQuery';
+import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Disclosure } from '../../calm/Disclosure';
+import { Page, PageHead } from '../../calm/Page';
+import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -77,9 +81,10 @@ import { FirstTask } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
-import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered, useTicketChips } from './TicketFilters';
+import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered } from './TicketFilters';
 import { useTopicsOf, useUserOrgs } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
+import { FIELD_CONTROL, FIELD_LABEL, MoreFilters, SELECT_FIELD, TasksFilterCard } from './TasksFilterCard';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, PeopleStatus, useGroupName } from './Grouping';
 import { HandlingFilter } from './HandlingFilter';
 import { usePeopleCounts } from './usePeopleCounts';
@@ -110,14 +115,15 @@ import {
   YES,
 } from './listAddress';
 import { useViews, ViewsBar } from './ViewsBar';
+import '../../../core/i18n/lazy/analysis';
+import '../../../core/i18n/lazy/calm';
+import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 /** The choice shown while a saved view picked several organizations or workgroups. */
 const SEVERAL = '*several';
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
 const NO_COLUMNS: ReadonlySet<string> = new Set();
 
 interface Place {
@@ -158,11 +164,15 @@ const VIEW_KEYS = [
   SORT_KEY,
   SEARCH_KEY,
 ] as const;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT];
-/** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
-const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
+/** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
+const WORK_STATE = 'work_state';
+const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE];
+/** A button among the tools of the page's head (the design's quiet button). */
+const HEAD_BUTTON =
+  'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
+  'hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
 
-/** The value of a browser filter of the table in words (the chip of an active filter in the filter bar). */
+/** The value of a browser filter of the table in words (a filter of a column the table does not show). */
 function columnFilterText(t: (key: string, params?: Record<string, string | number>) => string, filter: ColumnFilter) {
   switch (filter.kind) {
     case 'text':
@@ -177,6 +187,15 @@ function columnFilterText(t: (key: string, params?: Record<string, string | numb
     default:
       return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
   }
+}
+
+/** A filter without a field of its own on the page (a filter of a column the table does not show): its name, its
+ *  value in words and what clears it. */
+interface ActiveFilter {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+  readonly onRemove: () => void;
 }
 
 /** The filters of a saved view as changes of the address that holds `address` (module comment): the value of each of
@@ -230,7 +249,7 @@ export function OverviewScreen() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const orgId = useId();
-  const wgId = useId();
+  const situationId = useId();
   const captureId = useId();
   const { state, userId } = useOrgView(org);
   const handlingOn = useStore(taskHandlingOn, app.store);
@@ -277,6 +296,7 @@ export function OverviewScreen() {
   // management on; the dashboard's link opens the page with both (`?group=person`: "only open tasks" is set until it
   // is switched off, `open=0`)
   const personOn = useStore(workManagementOn, app.store);
+  const netFree = useStore(startNetFreeOn, app.store);
   const personAsked = address[GROUP] === PERSON;
   const open = address[OPEN] === YES || (personAsked && address[OPEN] !== NO);
   const setOpen = (next: boolean) => write({ [OPEN]: next === personAsked ? null : next ? YES : NO });
@@ -322,10 +342,10 @@ export function OverviewScreen() {
       ? null
       : ([...topicsBy].find(([, topics]) => topics.some((topic) => topic.id === tickets.topic))?.[0] ?? null);
   const fields = useFieldDefs(topicOrg ?? org, topicOrg === null ? null : tickets.topic);
-  // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
-  // field outside the topic filter, or set without one (a view's field filter)
+  // the name of any field of the user's organizations (field IDs are unique): a filter of a column the table does not
+  // show may be of a field outside the topic filter, or set without one (a view's field filter)
   const fieldNames = useFieldNamesOf(all);
-  // the capture form: open while the address says so (`?capture=1`, the link "Capture task" of the landing page)
+  // the capture form: open while the address says so (`?capture=1`, the link "Capture task" of Home)
   const captureOpen = address[CAPTURE] === YES;
   const setCaptureOpen = (next: boolean) => write({ [CAPTURE]: next ? YES : null });
   const [captureOpenCount, setCaptureOpenCount] = useState(0);
@@ -347,7 +367,10 @@ export function OverviewScreen() {
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
   const openOnly = open && personOn;
-  const key = withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly);
+  // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
+  // hold exactly the tasks of that state (`withWorkState`)
+  const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
+  const key = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
@@ -394,6 +417,16 @@ export function OverviewScreen() {
       githubRepo: tickets.githubRepo,
       columns: listFilters,
     }) || table.notUnique;
+  // the board's number per column is the hub's `by_work_state` of the counters above, only where they count exactly
+  // the board's list: the same organizations, no filter of the browser, and none the counters leave out (the situation,
+  // "Finished today", the chosen task state: `by_work_state` counts every state while the board then holds the cards of
+  // one); else the columns name no number - never the length of the loaded window (rule E-58)
+  const keyFilter = parseFilter(key);
+  const sameOrgs = countOrgs.length === listOrgs.length && countOrgs.every((id) => listOrgs.includes(id));
+  const boardCounts =
+    mode === 'board' && sameOrgs && !narrowed && !keyFilter.overview && !keyFilter.done_today && !keyFilter.work_state
+      ? loaded.counts?.workStates?.byWorkState
+      : undefined;
   const group: GroupProps | null =
     groupBy === null
       ? null
@@ -444,23 +477,6 @@ export function OverviewScreen() {
     // "Reset"; any other address is the view as stored, changed by what the address names (`adoption`)
     if (stored[KEPT] !== YES) setAdopting(adoption(pending, stored));
   }
-  // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
-  const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
-  const filterDefs = useMemo(
-    (): FilterDef[] => [
-      {
-        key: SITUATION,
-        label: t('tasks.filter.situation'),
-        options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
-      },
-      // "My tasks" (the tasks the reader created or is assigned to, the hub's filter `mine=1`): a filter of the bar,
-      // the first one behind "More filters", visible beside the situation while the table's title column is the search
-      { key: MINE, label: t('tasks.whose.label'), options: [{ value: YES, label: t('tasks.whose.mine') }] },
-    ],
-    [t],
-  );
-  // the other filters give way to a situation: the bar then holds the title search of its list and the situation
-  const situationDefs = useMemo(() => filterDefs.slice(0, 1), [filterDefs]);
   // the orders of the list (C4, `?sort=`; the first one, the latest activity, is the default)
   const sorts = useMemo(() => ORDERS.map((id) => ({ id, label: t(`tasks.order.${id}`) })), [t]);
   const loading = (
@@ -492,9 +508,9 @@ export function OverviewScreen() {
     table.filters.length > 0 ||
     table.notUnique ||
     ticketFiltered(activeTickets);
-  const filtered = others || mine || search.trim() !== '';
-  // "Reset" of the shell's filter bar clears every filter: the search, the situation and "My tasks" are the shell's;
-  // these are the other ones of the address, written in the same change, and the ones of the page's state
+  const filtered = others || mine || workState !== null || situation !== null || search.trim() !== '';
+  // "Reset" of the filter card clears every filter in one change of the address - the search, the situation, the task
+  // state, "My tasks", the order and every other filter - and the ones of the page's state
   const resetChanges = {
     [ORG]: null,
     [STATE]: null,
@@ -502,15 +518,23 @@ export function OverviewScreen() {
     [OPEN]: personAsked ? NO : null,
     [SEARCH_KEY]: null,
     [LABELS]: null,
+    [MINE]: null,
+    [SITUATION]: null,
+    [WORK_STATE]: null,
+    [SORT_KEY]: null,
     ...ticketChanges(NO_FILTERS),
     ...tableChanges(address, [], false),
   };
-  const resetState = () => {
+  const reset = () => {
+    write(resetChanges);
     setGithub(NO_GITHUB);
     setLayout({ ...layout, filters: [] });
   };
-  // the view's `workgroups`: the chosen ones (the select above, or the workgroup column's header in the table)
+  // the view's `workgroups`: the chosen ones (the select of the filter card, or the workgroup column's header)
   const viewWgs = picked.map((item) => item.wg);
+  // the table's order as a view keeps it: an order by a column of the contract, else none (the task state's column is
+  // the page's alone, `STATE_COLUMN`)
+  const tableSortKept = table.sort !== null && isColumn(table.sort.column) ? table.sort : null;
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
@@ -530,7 +554,7 @@ export function OverviewScreen() {
       fields: table.filters.filter((item) => fieldOf(item.column) !== null),
       ranges: table.filters.filter((item) => RANGE_COLUMNS.has(item.column)),
       mine,
-      // the one search (above the list, or in the title column's header); `title` is only read, never written
+      // the one search (the filter card, or the title column's header); `title` is only read, never written
       search,
       title: '',
       notUnique: table.notUnique,
@@ -539,7 +563,8 @@ export function OverviewScreen() {
     ...viewColumns(table),
     // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
     // takes the default order, and the views bar says so (`orderKept`)
-    sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
+    // (the table's order by a column of the page alone, the task state, is not kept either)
+    sort: mode === 'table' ? tableSortKept : isColumn(order) ? { column: order, direction: 'desc' } : null,
     // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`;
     // the grouping by responsible person is no `view_group_by` and is not kept (06-web.md section 5.1a)
     groupBy: grouping.by === PERSON ? null : grouping.by,
@@ -565,25 +590,44 @@ export function OverviewScreen() {
       : NO_COLUMNS;
   // the columns whose filter the table shows in its header (none in the list)
   const headerColumns: ReadonlySet<string> = mode === 'table' ? new Set(shownColumns(table, fields)) : NO_COLUMNS;
-  // a shown unique text column carries the box "Only not unique" in its header (`TableView`); else it is named above
+  // a shown unique text column carries the box "Only not unique" in its header (`TableView`); else it is named below
   const uniqueShown = [...headerColumns].some((column) => {
     const field = fieldOf(column);
     return field !== null && fields.some((def) => def.id === field && def.unique === true);
   });
-  const writable = writableWorkgroups(state, userId);
-  // the sub-page shell (ADR-796 C4): the way back to the landing page of the tasks and the heading
-  const shell = {
-    title: t('tasks.filter.situation.all'),
-    back: { to: `/o/${encodeURIComponent(org)}/tasks`, label: t('tasks.overview.title') },
-    testId: 'tasks.overview',
-    searchLabel: t('tasks.search.label'),
-    searchPlaceholder: t('tasks.search.placeholder'),
+  const columnName = (column: string) => {
+    const field = fieldOf(column);
+    if (field === null) return t(`ticketing.column.${column}`);
+    return fieldNames.get(field) ?? t('ticketing.field.unknown');
   };
-  const heading = <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>;
+  // the filters without a field of their own on the page - of a column the table does not show (a saved view's, or of
+  // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
+  // it, below "More filters and counts" (no chips: the design has none)
+  const active: readonly ActiveFilter[] = [
+    ...table.filters
+      .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
+      .map((item) => ({
+        key: item.column,
+        label: columnName(item.column),
+        value: columnFilterText(t, item),
+        onRemove: () => setTable({ ...table, filters: table.filters.filter((other) => other !== item) }),
+      })),
+    ...(table.notUnique && !uniqueShown
+      ? [
+          {
+            key: 'notUnique',
+            label: t('ticketing.table.duplicates'),
+            value: t('ticketing.bool.yes'),
+            onRemove: () => setTable({ ...table, notUnique: false }),
+          },
+        ]
+      : []),
+  ];
+  const writable = writableWorkgroups(state, userId);
   const captureButton = writable.length > 0 && (
     <button
       type="button"
-      className="min-h-11 rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+      className={HEAD_BUTTON}
       aria-expanded={captureOpen}
       aria-controls={captureId}
       onClick={() => {
@@ -606,140 +650,20 @@ export function OverviewScreen() {
       id={captureId}
     />
   );
-  if (situation !== null) {
-    const list = situationList(situation, userId, now);
-    return (
-      // the other filters give way to a situation: the shell's bar holds the title search of its list and the
-      // situation, whose chip and "Reset" return to all tasks
-      <FullListPage
-        {...shell}
-        search
-        filters={situationDefs}
-        intro={
-          <>
-            <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-              {heading}
-              {captureButton}
-            </div>
-            {capture}
-          </>
-        }
-        body={(view) => (
-          <AttentionGroup
-            org={org}
-            category={list.category}
-            filter={list.filter}
-            title={t(`attention.counter.${situation}`)}
-            empty={t(`tasks.situation.empty.${situation}`)}
-            state={state}
-            userId={userId}
-            directory={directory}
-            now={now}
-            query={view.query}
-          />
-        )}
-      />
-    );
-  }
-  // no task yet: the empty state of the landing page of the tasks (`FirstTask`), also while the start page of net free
-  // is on (ADR-1189)
-  const empty = filtered ? (
-    <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
-  ) : (
-    <FirstTask org={org} state={state} userId={userId} directory={directory} />
-  );
-  // the filters with controls of their own behind "More filters" that are set (C5): each a chip of the shell's filter
-  // bar that removes it. A filter the table shows in the header of a column is named there only, as before; the bar
-  // names its own (search, situation, "My tasks")
-  const tableFilters = table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column));
-  const columnName = (column: string) => {
-    const field = fieldOf(column);
-    if (field === null) return t(`ticketing.column.${column}`);
-    return fieldNames.get(field) ?? t('ticketing.field.unknown');
-  };
-  const hiddenChips: FilterChip[] = [
-    ...(picks.length > 0
-      ? [
-          {
-            key: 'org',
-            label: t('tasks.filter.org'),
-            value: picks.length > 1 ? t('ticketing.table.chosen', { count: picks.length }) : orgName(picks[0]!),
-            onRemove: () => setChosenOrgs([]),
-          },
-        ]
-      : []),
-    ...(picked.length > 0 && !inHeader.has('workgroup')
-      ? [
-          {
-            key: 'workgroup',
-            label: t('tasks.filter.wg'),
-            value: picked.length > 1 ? t('ticketing.table.chosen', { count: picked.length }) : placeName(picked[0]!),
-            onRemove: () => setChosen([]),
-          },
-        ]
-      : []),
-    ...(openOnly
-      ? [
-          {
-            key: 'open',
-            label: t('tasks.filter.open'),
-            value: t('ticketing.bool.yes'),
-            onRemove: () => setOpen(false),
-          },
-        ]
-      : []),
-    ...(filter !== null
-      ? [
-          {
-            key: 'state',
-            label: t('tasks.filter.label'),
-            value: t(`tasks.state.${filter}`),
-            onRemove: () => setFilter(null),
-          },
-        ]
-      : []),
-    ...ticketChips.filter((chip) => !inHeader.has(chip.key)),
-    ...(labels.length > 0 && !inHeader.has('labels')
-      ? [
-          {
-            key: 'labels',
-            label: t('ticketing.labels.filter'),
-            value: t('ticketing.table.chosen', { count: labels.length }),
-            onRemove: () => setLabels([]),
-          },
-        ]
-      : []),
-    ...tableFilters.map((item) => ({
-      key: item.column,
-      label: columnName(item.column),
-      value: columnFilterText(t, item),
-      onRemove: () => setTable({ ...table, filters: table.filters.filter((other) => other !== item) }),
-    })),
-    ...(table.notUnique && !uniqueShown
-      ? [
-          {
-            key: 'notUnique',
-            label: t('ticketing.table.duplicates'),
-            value: t('ticketing.bool.yes'),
-            onRemove: () => setTable({ ...table, notUnique: false }),
-          },
-        ]
-      : []),
-  ];
-  // the search the bar holds: none while the title column's header is the search (named there only)
+  // the search of the filter card: none while the title column's header is the search (named there only)
   const titleHeader = inHeader.has('title');
-  // every other filter and the counters, behind "More filters" of the shell's filter bar
+  // every other filter, the order and the counters, behind "More filters and counts" below the filter card
   const moreControls = (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3" data-testid="tasks.filters">
+    <>
+      <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="tasks.filters">
         {several && (
-          <div className={FIELD}>
-            <label htmlFor={orgId} className="text-sm">
+          <span className={SELECT_FIELD}>
+            <label htmlFor={orgId} className={FIELD_LABEL}>
               {t('tasks.filter.org')}
             </label>
             <select
               id={orgId}
-              className={SELECT}
+              className={`${FIELD_CONTROL} truncate pr-10`}
               value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
               onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
               data-testid="tasks.filter.org"
@@ -756,41 +680,36 @@ export function OverviewScreen() {
                 </option>
               ))}
             </select>
-          </div>
+          </span>
         )}
-        {/* the chosen workgroups: here, or in the workgroup column's header while the table shows it (one control) */}
-        {!inHeader.has('workgroup') && (
-          <div className={FIELD}>
-            <label htmlFor={wgId} className="text-sm">
-              {t('tasks.filter.wg')}
-            </label>
-            <select
-              id={wgId}
-              className={SELECT}
-              value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
-              onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
-              data-testid="tasks.filter.wg"
-            >
-              <option value="">{t('tasks.filter.wg.all')}</option>
-              {picked.length > 1 && (
-                <option value={SEVERAL} disabled>
-                  {t('ticketing.table.chosen', { count: picked.length })}
-                </option>
-              )}
-              {places.map((item) => (
-                <option key={item.wg} value={item.wg}>
-                  {placeName(item)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+        {/* the situation of the start page (`?situation=`): chosen, the list is the hub's list of that situation */}
+        <span className={SELECT_FIELD}>
+          <label htmlFor={situationId} className={FIELD_LABEL}>
+            {t('tasks.filter.situation')}
+          </label>
+          <select
+            id={situationId}
+            className={`${FIELD_CONTROL} truncate pr-10`}
+            value={situation ?? ''}
+            onChange={(event) => write({ [SITUATION]: event.target.value === '' ? null : event.target.value })}
+            data-testid="tasks.filter.situation"
+          >
+            <option value="">{t('tasks.filter.all')}</option>
+            {SITUATIONS.map((name) => (
+              <option key={name} value={name}>
+                {t(`attention.counter.${name}`)}
+              </option>
+            ))}
+          </select>
+        </span>
+        {/* the table orders by its columns instead */}
+        {mode !== 'table' && <OrderSelect sorts={sorts} />}
         {/* "Only open tasks" of the grouping by responsible person (06-web.md section 5.1a) */}
         {personOn && (
-          <label className="flex min-h-11 items-center gap-2 text-sm">
+          <label className="inline-flex h-11 flex-none items-center gap-2 self-end whitespace-nowrap text-sm md:h-10">
             <input
               type="checkbox"
-              className="h-5 w-5"
+              className="h-4 w-4"
               checked={open}
               onChange={(event) => setOpen(event.target.checked)}
               data-testid="tasks.filter.open"
@@ -812,7 +731,7 @@ export function OverviewScreen() {
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <StateFilter value={filter} onChange={setFilter} />
         {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
-          <div className={FIELD}>
+          <div className="flex min-w-0 items-center gap-2">
             <span className="text-sm">{t('ticketing.labels.filter')}</span>
             <LabelFilter
               label={t('ticketing.labels.filter')}
@@ -840,65 +759,147 @@ export function OverviewScreen() {
           onFilters={(filters) => setTable({ ...table, filters: [...filters] })}
         />
       )}
+      {/* the grouping, the saved views and "Manage labels" (ADR-455), behind "More filters and counts" as well: the
+          prototype has no row of their own above the list (at 390 px they stacked above it); not for a situation of
+          the start page, whose list is the hub's attention list */}
+      {situation === null && (
+        <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
+          {mode !== 'board' && (
+            <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
+          )}
+          <ViewsBar
+            org={org}
+            userId={userId}
+            current={current}
+            active={activeView}
+            onApply={apply}
+            onActive={setActiveView}
+            orderKept={mode === 'table' ? tableSortKept === table.sort : isColumn(order)}
+          />
+          {!dialog && (
+            <button
+              type="button"
+              className="min-h-11 rounded border border-gray-300 px-4 text-sm md:min-h-10"
+              onClick={() => setDialog(true)}
+              data-testid="tasks.labels.manage"
+            >
+              {t('ticketing.labels.manage')}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+  // while the hub has the start page of net free on (ADR-1189), whose page shows no person and no analysis: what only
+  // that start page offered - its list by person and "Process analysis" of the organization for a user who may write
+  // a workgroup, the start page's read-only note for one who may write none (the landing page of before kept them)
+  const startViews = netFree && (
+    <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1" data-testid="tasks.start-views">
+      <Link
+        className="flex min-h-11 items-center text-sm text-blue-800 hover:underline"
+        to={`/o/${encodeURIComponent(org)}/people`}
+        data-testid="tasks.people"
+      >
+        {t('mainagent.switch.person')}
+      </Link>
+      {writable.length > 0 ? (
+        <Disclosure summary={t('tasks.analysis')} inline testId="tasks.org-analysis">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
+            <AnalysisButton
+              org={org}
+              scope="org"
+              workgroups={writable}
+              initial={writable[0]!}
+              name={(wg) => wgName(org, wg)}
+            />
+          </div>
+        </Disclosure>
+      ) : (
+        <p className="flex min-h-11 items-center text-sm text-gray-700" data-testid="home.read-only">
+          {t('home.read-only')}
+        </p>
+      )}
     </div>
   );
+  // no task yet: the empty state of the tasks (`FirstTask`), also while the start page of net free is on (ADR-1189)
+  const empty = filtered ? (
+    <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
+  ) : (
+    <FirstTask org={org} state={state} userId={userId} directory={directory} />
+  );
+  const list = situation === null ? null : situationList(situation, userId, now);
   return (
-    // every filter is in the shell's one filter bar (C5): visible are the title search (a view's `search`; while the
-    // table shows the title column, its header is this search), the situation and "More filters", which holds "My
-    // tasks", the filters with controls of their own and the counters, and names how many of them are set; each set
-    // filter is a chip of the bar, and its one "Reset" clears them all. The order of the list is the shell's as well
-    // (the table orders by its columns)
-    <FullListPage
-      {...shell}
-      search={!titleHeader}
-      filters={filterDefs}
-      custom={{
-        controls: moreControls,
-        chips: hiddenChips,
-        // a filter the table names in the header of a column has no chip: "Reset" is offered for it as well
-        active: others || (titleHeader && search.trim() !== ''),
-        reset: resetChanges,
-        onReset: resetState,
-      }}
-      // `?filters=1` names the opened filters in the address (C6)
-      moreKey="filters"
-      {...(mode !== 'table' && { sorts })}
-      intro={
-        <>
-          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-            {heading}
+    // the Tasks page of the DFX Work design (the prototype's `pages/tasks.js`; `/o/:org/tasks` and `/o/:org/tasks/all`
+    // are this one page): the head with "Capture task" and the view switch, the capture form, the filter card, "More
+    // filters and counts", then the list with its preview from 1100 px, the table or the board. The page may be long:
+    // it is the full list of the tasks.
+    <Page fullList testId="tasks.overview">
+      <PageHead
+        title={t('tasks.overview.title')}
+        tools={
+          <>
             {captureButton}
-          </div>
-          {capture}
-        </>
-      }
-      body={() => (
-        <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
             <ViewSwitch value={mode} onChange={setMode} />
-            {mode !== 'board' && (
-              <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
-            )}
-            <ViewsBar
-              org={org}
-              userId={userId}
-              current={current}
-              active={activeView}
-              onApply={apply}
-              onActive={setActiveView}
-              orderKept={mode === 'table' || isColumn(order)}
-            />
-            {!dialog && (
-              <button
-                type="button"
-                className="min-h-11 rounded border border-gray-300 px-3 text-sm"
-                onClick={() => setDialog(true)}
-                data-testid="tasks.labels.manage"
-              >
-                {t('ticketing.labels.manage')}
-              </button>
-            )}
-          </div>
+          </>
+        }
+        testId="tasks.overview.head"
+      />
+      {capture}
+      <TasksFilterCard
+        search={search}
+        onSearch={setSearch}
+        showSearch={!titleHeader}
+        workgroup={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
+        workgroups={places.map((item) => ({ value: item.wg, label: placeName(item) }))}
+        several={
+          picked.length > 1 ? { value: SEVERAL, label: t('ticketing.table.chosen', { count: picked.length }) } : null
+        }
+        onWorkgroup={(wg) => setChosen(wg === '' ? [] : [wg])}
+        showWorkgroup={!inHeader.has('workgroup')}
+        state={workState}
+        onState={(next) => write({ [WORK_STATE]: next })}
+        mine={mine}
+        onMine={(next) => write({ [MINE]: next ? YES : null })}
+        active={filtered || order !== ORDERS[0]}
+        onReset={reset}
+      />
+      {active.length > 0 && (
+        // the filters without a field of their own: in words, each a quiet button that clears it
+        <p className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="tasks.filter.actives">
+          {active.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className="inline-flex min-h-11 min-w-0 items-center text-left text-gray-700 [overflow-wrap:anywhere] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+              aria-label={t('calm.filter.chip.remove', { label: item.label, value: item.value })}
+              onClick={item.onRemove}
+              data-testid="tasks.filter.active"
+              data-key={item.key}
+            >
+              {t('calm.filter.chip', { label: item.label, value: item.value })}
+            </button>
+          ))}
+        </p>
+      )}
+      <MoreFilters>{moreControls}</MoreFilters>
+      {list !== null && situation !== null ? (
+        // a situation of the start page: its tasks as the hub's attention list of the route's organization, searched
+        // by the title of the filter card
+        <AttentionGroup
+          org={org}
+          category={list.category}
+          filter={list.filter}
+          title={t(`attention.counter.${situation}`)}
+          empty={t(`tasks.situation.empty.${situation}`)}
+          state={state}
+          userId={userId}
+          directory={directory}
+          now={now}
+          query={search}
+        />
+      ) : (
+        <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
           {mode !== 'board' && groupBy === PERSON && (
             <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
@@ -918,6 +919,8 @@ export function OverviewScreen() {
               showWorkgroup
               group={mode === 'board' ? null : group}
               layout={mode === 'board' ? 'board' : 'list'}
+              {...(boardCounts !== undefined && { boardCounts })}
+              preview
               empty={empty}
             />
           ) : (
@@ -947,7 +950,37 @@ export function OverviewScreen() {
           )}
         </div>
       )}
-    />
+      {startViews}
+    </Page>
+  );
+}
+
+/** The order of the list (`?sort=`; the first one, the latest activity, is the default and leaves the address as it
+ *  is), among the further filters (the prototype's "Sort"); the table orders by its columns instead. */
+function OrderSelect({ sorts }: { readonly sorts: readonly { readonly id: string; readonly label: string }[] }) {
+  const { t } = useI18n();
+  const id = useId();
+  const [value, setSort] = useQueryParam(SORT_KEY);
+  const chosen = sorts.find((item) => item.id === value) ?? sorts[0]!;
+  return (
+    <span className={SELECT_FIELD}>
+      <label htmlFor={id} className={FIELD_LABEL}>
+        {t('calm.list.sort')}
+      </label>
+      <select
+        id={id}
+        className={`${FIELD_CONTROL} truncate pr-10`}
+        value={chosen.id}
+        onChange={(event) => setSort(event.target.value === sorts[0]!.id ? null : event.target.value)}
+        data-testid="tasks.overview.sort"
+      >
+        {sorts.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }
 

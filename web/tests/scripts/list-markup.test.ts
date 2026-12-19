@@ -44,7 +44,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
-  'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/SettingsScreen.tsx': {
+    count: 2,
+    reason: 'settings sections of the registry (a handful), and the sections that share one card (two)',
+  },
   'src/ui/settings/sections/org-skills/index.tsx': {
     count: 3,
     reason:
@@ -52,10 +55,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       ' fields of a source (ADR-433)',
   },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
-  'src/ui/task-tabs/ci/CiTab.tsx': {
-    count: 1,
-    reason: 'the checks of one pull request head (at most 20, the limit of .agent/ci.json, ADR-691)',
-  },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,
     reason:
@@ -83,6 +82,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'attachments of one prompt (at most 10, ADR-109)',
   },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
+  'src/ui/screens/session/SessionGraph.tsx': {
+    count: 1,
+    reason: 'the path from the main session to the page session (its depth: at most five steps)',
+  },
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
     count: 5,
@@ -100,18 +103,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/invite/org/OrgInvite.tsx': { count: 1, reason: 'workgroups granted by one invitation' },
   'src/ui/screens/wg-settings/ProfilesSection.tsx': {
-    count: 3,
-    reason:
-      'rights profiles of one org and workgroup (built-in roles and administrative set), the three read reaches, the operation types of the platform (closed list)',
+    count: 2,
+    reason: 'the three read reaches and the operation types of the platform (closed list) of the profile form',
   },
   'src/ui/screens/task/TaskProfile.tsx': {
     count: 1,
     reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
-  },
-  'src/ui/settings/sections/passkeys/PasskeyList.tsx': { count: 1, reason: 'passkeys of one account (a handful)' },
-  'src/ui/settings/sections/push/PushView.tsx': {
-    count: 1,
-    reason: 'push devices of one account (a handful: one per browser that switched push on)',
   },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
@@ -204,8 +201,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
-    count: 1,
-    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+    count: 2,
+    reason:
+      'the three ways a task is handled (to-do, one session, orchestrator session: a closed list), as options or ' +
+      'as the options of the select',
   },
   'src/ui/screens/tasks/HandlingFilter.tsx': {
     count: 1,
@@ -218,11 +217,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '(the hub lists at most 256, ADR-641)',
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'company GitHub accounts of one org, each connected by an admin: the GitHub App of the org registered with the' +
-      " agent tool (ADR-681) or the operator's account (administrative set)," +
-      ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
+      'the checkboxes of the workgroups a company GitHub account is enabled for (ADR-113; the active workgroups of the' +
+      ' org); the accounts themselves are the card table',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,
@@ -344,13 +342,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
-  'src/ui/settings/sections/billing/index.tsx': {
-    count: 5,
-    reason:
-      'consumption per day (at most 30) and per workgroup of the org, the price list in force, the newest 100 credit ' +
-      'entries (credits_truncated says when older ones exist, hub billing/routes.py) and the market price list of ' +
-      'the USD equivalent (the operator adds each entry by hand, ADR-477 section 7)',
-  },
   'src/ui/chat-items/operation/Card.tsx': {
     count: 4,
     reason:
@@ -401,9 +392,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
+      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },
@@ -458,10 +450,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
-  'src/ui/screens/members/Chips.tsx': {
-    count: 1,
-    reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
-  },
+
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,
@@ -482,12 +471,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the org workgroups with their access (the invited accounts are a Picker)',
   },
   'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
-  'src/ui/screens/devices/DevicesScreen.tsx': {
-    count: 1,
-    reason:
-      'the retired org devices an admin must still remove (ADR-1006): at most RETIRED_SHOWN (5) at a time, the rest ' +
-      'counted; each removal shows the next',
-  },
   'src/ui/screens/devices/dialogs.tsx': {
     count: 1,
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',
@@ -504,11 +487,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the writable workgroups',
   },
+  'src/ui/screens/home/OrgCard.tsx': {
+    count: 1,
+    reason: 'the five task states of the DFX Work design as the tiles of the organization card (closed list)',
+  },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
     reason:
-      'the five counters of one person row (closed list); the first ten rows of the start page are the calm ' +
-      'overview list (`OverviewList`), the full list of the sub-page the shared WindowedList',
+      'the five counters of one person row (closed list); the rows themselves are the shared WindowedList of the ' +
+      'sub-page `/o/:org/people`',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,
@@ -525,11 +512,22 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
+    count: 4,
+    reason:
+      'native <option>s of the filters behind "More filters and counts": the organizations of the user, the ' +
+      'situations (closed list) and the orders (closed list) - the workgroups and the task states are the filter ' +
+      'card (TasksFilterCard), the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup; ' +
+      'and the filters of columns the list does not show, each named in words with what clears it (a handful)',
+  },
+  'src/ui/screens/milestones/MilestonesScreen.tsx': {
     count: 2,
     reason:
-      'native <option>s of the dashboard filters: the organizations of the user and the readable workgroups – the ' +
-      'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
-      'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
+      'native <option>s of the filter card of the milestones (the readable workgroups of the organization) and the ' +
+      'three tiles of the open states (a closed list)',
+  },
+  'src/ui/screens/tasks/TasksFilterCard.tsx': {
+    count: 2,
+    reason: 'native <option>s of the filter card: the readable workgroups and the five task states (closed list)',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
@@ -557,8 +555,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
   'src/ui/screens/costs/parts.tsx': {
-    count: 1,
-    reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
+    count: 2,
+    reason:
+      'the cost types of one kind (a closed list: at most six computed, two real) and the four tabs of the cost ' +
+      'monitoring (a closed list)',
   },
   // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
   'src/ui/screens/costs/value/parts.tsx': {
@@ -576,12 +576,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
-  },
-  'src/ui/settings/sections/agents/index.tsx': {
-    count: 2,
-    reason:
-      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
-      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
@@ -719,6 +713,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/calm/FullListPage.tsx': {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+  },
+  'src/ui/calm/LineChart.tsx': {
+    count: 2,
+    reason:
+      'the lines of one chart and the dot and end label of each (the closed list of series of its caller: the cost ' +
+      "types of the hub's course, at most six), no list of records",
   },
   'src/ui/composer/AgentChoice.tsx': {
     count: 2,
