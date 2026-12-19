@@ -1,9 +1,10 @@
-"""U-HUB-automerge (ADR-1660 section 3, ADR-695 section 10): while the hub's merge executor runs with its merge App
-(`merging.policy.hands_over`), an attempt auto-merge orders for a pull request of the executor's mandate goes into the
-executor's queue instead of to the device: the answer and the assignment name no attempt, and the executor's outcome
-settles the link at its next report. A freeze, another side's live request and a busy pull request order nothing that
-round; another refusal of the hub's own queue is counted as unclear; nothing is ever handed to the device, and a
-repository outside the mandate keeps the device's way."""
+"""U-HUB-automerge (ADR-1660 section 3, ADR-695 section 10): while the hub's merge executor runs with the shared
+provider of DFX Agent's one GitHub App and the workgroups' kept constraints (`merging.policy.hands_over`), an
+attempt auto-merge orders for a pull request of the executor's mandate goes into the executor's queue instead of to
+the device: the answer and the assignment name no attempt, and the executor's outcome settles the link at its next
+report. A freeze, another side's live request and a busy pull request order nothing that round; another refusal of
+the hub's own queue is counted as unclear; nothing is ever handed to the device, and a repository outside the
+mandate keeps the device's way."""
 
 from __future__ import annotations
 
@@ -140,7 +141,7 @@ def test_a_freeze_orders_nothing_and_never_reaches_the_device(
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == 1
 
 
-def test_a_repository_outside_the_mandate_and_a_hub_without_its_app_keep_the_devices_way(
+def test_a_repository_outside_the_mandate_keeps_the_devices_way(
     checkpoints: Checkpoints,
 ) -> None:
     ready(checkpoints)
@@ -161,7 +162,8 @@ def test_without_the_hand_over_the_device_carries_the_order_out(checkpoints: Che
 
 
 def test_a_handed_attempt_is_stopped_when_the_hand_over_ends(checkpoints: Checkpoints) -> None:
-    """The executor stopped (or its App or D-7 went): the queued request ends, and the device gets the order again."""
+    """The executor stopped (or the shared provider or D-7 went): the queued request ends, and the device gets the
+    order again."""
     ready(checkpoints)
     core_repo(checkpoints)
     decided(checkpoints, merge_item(facts()))

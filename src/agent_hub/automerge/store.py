@@ -1311,13 +1311,14 @@ def _stopped(
     connection: Connection, link: Link, state: State, gone: bool, now: datetime, *, known: Executed | None
 ) -> Outcome | None:
     """Stop a handed attempt whose ground went (module docstring, "Executed by the hub"): the hand-over is off (the
-    executor stopped, its App is gone, D-7 is off), the link is no candidate any more (a person's `off`, a closed task,
-    the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are other ones than
-    those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not over). The outcome
-    `outdated` when the request ended now; None while the executor still has to let it go, and `decide` then keeps the
-    attempt for its outcome only (`State.restarted`), so the executor's end of it never counts against the head. Only
-    the executor lets a written request go (one counted or in a merge queue): while it does not run (switched off,
-    without its App) such a link stays `merging`, which is why the runbook `auto-merge.md` drains them first.
+    executor stopped, the shared provider is gone, D-7 is off), the link is no candidate any more (a person's `off`, a
+    closed task, the workgroup's switch), a person's setting restarted it, or the hub's fresh facts of the link are
+    other ones than those the attempt was ordered on (an approval dismissed, a named check red, the quiet time not
+    over). The outcome `outdated` when the request ended now; None while the executor still has to let it go, and
+    `decide` then keeps the attempt for its outcome only (`State.restarted`), so the executor's end of it never counts
+    against the head. Only the executor lets a written request go (one counted or in a merge queue): while it does not
+    run (switched off, without the shared provider) such a link stays `merging`, which is why the runbook
+    `auto-merge.md` drains them first.
     `known`: the report's read of the request (`Prefetched.executed_of`); a request it read as marked already costs no
     statement, and one it read as running is only marked (ADR-1191: a drain adds no statements per report)."""
     if not gone:
