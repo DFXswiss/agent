@@ -34,10 +34,10 @@ SIGNED_AT = "2026-12-15T09:00:10Z"
 TARGET = fixed_id("deploy/target")
 REQUEST_TEXT = (
     "dfx-deploy-approval-v1\n"
-    "repository DFXswiss/backend\n"
+    "repository example-org/service\n"
     "environment prd\n"
     "branch main\n"
-    "target prd-host/api/dfx-api\n"
+    "target host-a/api/service\n"
     "commit 0123456789abcdef0123456789abcdef01234567\n"
     "base fedcba9876543210fedcba9876543210fedcba98\n"
     "rollback no\n"
@@ -48,7 +48,7 @@ REQUEST_TEXT = (
 )
 STATUS_TEXT = (
     "dfx-deploy-status-v1\n"
-    "target prd-host/api/dfx-api\n"
+    "target host-a/api/service\n"
     "time 2026-12-15T09:02:00Z\n"
     "deployed fedcba9876543210fedcba9876543210fedcba98\n"
     "request none\n"
@@ -294,7 +294,7 @@ def _wrong_request_entry(keys: Json, signed: Json) -> Json:
 
 def _non_ascii_entry(keys: Json, signed: Json) -> Json:
     """A proposal whose text is not printable ASCII, sealed by hand (`seal_entry` refuses to seal it)."""
-    text = REQUEST_TEXT.replace("DFXswiss", "DFXschweizä")
+    text = REQUEST_TEXT.replace("example-org", "exämple-org")
     header = _header("proposal", "non-ascii", {"not_after": "2026-12-16T09:00:00Z", "request": "0" * 64})
     body = body_json({"sig": signed["proposal"], "text": text, "v": 1})
     ephemeral = x25519_private(fixed("deploy/eph/non-ascii/reader"))

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -21,8 +21,6 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import ed25519_public_raw
 from agent_hub.deploy import record
-
-pytestmark = pytest.mark.no_pg
 
 WK = bytes(range(32))
 AUTHOR = Ed25519PrivateKey.generate()
@@ -91,9 +89,10 @@ def test_another_key_signature_or_header_is_refused() -> None:
     _refused(lambda: record.open_target(bytes(32), sealed, public), "decrypt_failed")
     other = ed25519_public_raw(Ed25519PrivateKey.generate())
     _refused(lambda: record.open_target(WK, sealed, other), "signature_invalid")
-    moved = {**sealed, "header": {**dict(sealed["header"]), "epoch": 2}}  # type: ignore[arg-type]
+    header = cast(dict[str, object], sealed["header"])
+    moved = {**sealed, "header": {**header, "epoch": 2}}
     _refused(lambda: record.open_target(WK, moved, public), "signature_invalid")
-    extra = {**sealed, "header": {**dict(sealed["header"]), "kind": "x"}}  # type: ignore[arg-type]
+    extra = {**sealed, "header": {**header, "kind": "x"}}
     _refused(lambda: record.open_target(WK, extra, public), "header_invalid")
     _refused(lambda: record.open_target(WK, {**sealed, "extra": 1}, public), "header_invalid")
     _refused(lambda: record.new_header(id=uuid7(), wg=uuid7(), epoch=0, author=uuid7(), ts=TS), "header_invalid")
