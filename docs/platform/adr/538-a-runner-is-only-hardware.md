@@ -850,6 +850,9 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 ### 4c. Image builds of the CI controller's loop (P4, Q3)
 
 Added 2026-12-16 (pull request #1396, question Q3 of step P4, section 7 step 5: "an amendment of its own within P4").
+Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): no new App of the image builds is created.
+The builds' own App named in this section is retired by the single-App work; under "DFX Agent", the App "agent CI" below, the central executor holds a key of its own, never the CI controller's copy, and narrows each installation token to Contents read and Metadata read on the rule's repository, so the builds' tokens read only the code.
+The statements below that the builds' key is never that App's and can read nothing else describe the builds' own App until then.
 Rule E-78 stopped the image builds of [ADR-865](865-container-images-of-branch-heads.md) on the pool device: no build rule and no registry token may be set up on a device.
 This section moves them, the part of the CI controller's loop that holds a credential and stands still, off the devices.
 Q3 placed the loop with its GitHub and registry calls on the central executor, and placed on the hub what [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) moves there (section 2, the row of the CI controller's loop).
@@ -1594,6 +1597,9 @@ path is removed only after every running session moved over by itself.
   - The executor's spool holds at most one head archive and one image archive per rule and removes them with the head's outcome (section 4c point 4); these files are code and images, no credential.
   - The key of the `github_app` record belongs to the builds' own App, whose only permissions are Contents read and Metadata read on the repositories of the build rules: whoever controls the executor or its host can read the code of those repositories with it, and nothing else - no branch, workflow, status or check run, so no forged `agent/approval`.
   - The App "agent CI" of the CI controller (ADR-871 §10, write on contents, workflows, actions, checks and pull requests) is not used by the builds, and its key never reaches the central executor through section 4c.
+  - Amended on 2026-12-19 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the two points above hold for the builds' own App until the single-App work retires it.
+    After that the central executor holds a key of its own of "DFX Agent", the App "agent CI", and whoever controls the executor or its host can request tokens with every permission of that App, a forged `agent/approval` included.
+    The narrowing to Contents read and Metadata read is then the executor's own choice per token, and the remedy for a suspected host is revoking only its key on the App's page.
   - Whoever can push to a branch of a rule decides the image of DEV or STG, as today.
 - *Compromised central executor*: every credential of the platform and the session content of every organization with
   platform access (it holds their keys, section 4a) – what a compromised platform device can open today under ADR-470

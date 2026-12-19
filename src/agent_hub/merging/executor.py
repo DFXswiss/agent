@@ -20,6 +20,18 @@
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
   A refusal of GitHub is recorded `refused` only after the same read, since a late earlier write is refused again.
+- **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
+  enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
+  attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
+  `RECHECK_SECONDS` (`looked_at`; at once after a cancel), never ahead of a request of its base that does not wait
+  there, and a look claims nothing: it moves only `looked_at`, a bump column of the row history. A look reads first
+  whether GitHub merged it (`merged`); else it runs every check but the assessment: while they hold and it still waits
+  in the merge queue nothing changes, and when GitHub dropped it unmerged it counts an attempt (so `MAX_ATTEMPTS` bounds
+  the enqueues) and takes the normal way again (assessed, written). When a check fails - a cancel, a
+  freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
+  authority, a moved head, a
+  new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
+  there and has not merged it; while that is not known it stays enqueued.
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
@@ -40,6 +52,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
+from agent_hub.merging.github_writer import WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
 
@@ -53,25 +66,50 @@ BASES_PER_PASS = 20
 REQUEUED = "frozen"
 C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
-ACTOR, ORIGIN, GRANT, ORDER, VERSION, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 16, 17, 18, 23
+ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
+ENQUEUED_AT = 24
+ENQUEUED = "enqueued"
+"""The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
+without an attempt (module docstring, "In the merge queue")."""
+RECHECK_SECONDS = 60
+"""How long an enqueued request waits between two looks at GitHub's merge queue, unless a cancel was asked."""
+READ_FAILED = "read_failed"
+"""The reason of a retried request whose read of GitHub keeps failing (`_unread`)."""
+UNWRITTEN = "writer_unavailable"
+"""The reason of a request the writer could not even begin (its token did not come): back without an attempt."""
 _EXPIRED = (
     "UPDATE hub.merge_request SET attempts = least(attempts + 1, 10), lease_until = NULL, claim_id = NULL,"
-    " updated_at = %(now)s, state = 'queued', reason = 'lease_expired'"
+    " updated_at = %(now)s, state = 'queued',"
+    " reason = CASE WHEN enqueued_at IS NULL THEN 'lease_expired' ELSE reason END"
     f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
 )
+_DUE = (
+    "q.state = 'queued' AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
+    " OR (q.cancel_requested AND q.looked_at < q.updated_at))"
+    " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id"
+    " AND f.frozen))"
+)
+"""A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
+one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look, and none of a frozen
+organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue")."""
+_SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
+_RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
+"""The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at
+longest ago (index `merge_request_next`), so a request in the merge queue never holds the others back."""
 _BASES = (
-    "SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE q.state = 'queued'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id AND f.frozen)"
+    f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_DUE}"
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request r WHERE r.org_id = q.org_id AND r.repo = q.repo"
     " AND r.base = q.base AND r.state = 'running')"
-    " GROUP BY q.org_id, q.repo, q.base ORDER BY min(q.created_at), q.org_id, q.repo, q.base LIMIT %s"
+    f" GROUP BY q.org_id, q.repo, q.base ORDER BY min({_SINCE}), q.org_id, q.repo, q.base"
+    " LIMIT %(limit)s"
 )
-"""The bases a pass may claim, oldest queued request first: a frozen organization's bases and a base with a running
-request take no place, so neither starves the others of the pass."""
+"""The bases a pass may claim, the most due request first (`_DUE`, `_RANK`): a base with a running request takes no
+place, so it starves no other of the pass."""
 _OLDEST = (
-    f"SELECT {C} FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'queued'"
-    " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
+    f"SELECT {C} FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
+    f" AND {_DUE} ORDER BY {_RANK}, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
 )
+"""The next request of one base (`_DUE`, `_RANK`)."""
 _RUNNING = "SELECT 1 FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'running'"
 _ORDER_OPEN = "SELECT 1 FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s AND ended_at IS NULL"
 _SWITCH_OFF = "SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s AND NOT enabled"
@@ -81,7 +119,16 @@ without a row has it on (owner decision of 2026-12-14, ADR-695 "merge by default
 
 def pinned(row: tuple[Any, ...]) -> Pinned:
     return Pinned(
-        str(row[ID]), str(row[REPO]), int(row[NUMBER]), str(row[BASE]), str(row[HEAD]), row[VERSION], int(row[ATTEMPTS])
+        id=str(row[ID]),
+        org=str(row[ORG]),
+        repo=str(row[REPO]),
+        number=int(row[NUMBER]),
+        base=str(row[BASE]),
+        head_sha=str(row[HEAD]),
+        policy_version=row[VERSION],
+        attempts=int(row[ATTEMPTS]),
+        origin=str(row[ORIGIN]),
+        person=row[ACTOR] is not None,
     )
 
 
@@ -182,27 +229,56 @@ def _settle(connection: Connection, row: tuple[Any, ...], reason: str, now: date
         _end(connection, row, "refused", reason, now)
 
 
+def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
+    """Take the base's advisory lock of this transaction; whether the base has no running request."""
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"base:{org}:{repo}:{base}",)
+    )
+    return connection.execute(_RUNNING, (org, repo, base)).fetchone() is None
+
+
+def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tuple[Any, ...]:
+    claimed = connection.execute(
+        "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s"
+        f" WHERE id = %s RETURNING {C}",
+        (now + timedelta(seconds=LEASE_SECONDS), UUID(uuid7()), now, row[ID]),
+    ).fetchone()
+    claimed = cast(tuple[Any, ...], claimed)
+    requests.audit(connection, claimed, "claimed", now=now, actor=None)
+    return claimed
+
+
 def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[Any, ...] | None:
-    """Claim the oldest queued request of one base of an organization (module docstring), None when none may run."""
+    """Claim the oldest queued request of one base of an organization (module docstring), None when none may run. A
+    request that waits in the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump
+    column of its row history, so waiting adds no version (migration `20261219035921_merge_request_enqueued`)."""
     with pool.connection() as connection, connection.transaction():
-        connection.execute(
-            "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1660))", (f"base:{org}:{repo}:{base}",)
-        )
-        if connection.execute(_RUNNING, (org, repo, base)).fetchone() is not None:
+        if not _lock_base(connection, org, repo, base):
             return None
-        if freeze.frozen(connection, org):
-            return None
-        row = connection.execute(_OLDEST, (org, repo, base)).fetchone()
+        params = {"org": org, "repo": repo, "base": base, "recheck": now - timedelta(seconds=RECHECK_SECONDS)}
+        row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one (`_DUE`)
         if row is None:
             return None
-        claimed = connection.execute(
-            "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s,"
-            f" reason = NULL WHERE id = %s RETURNING {C}",
-            (now + timedelta(seconds=LEASE_SECONDS), UUID(uuid7()), now, row[ID]),
+        if row[ENQUEUED_AT] is not None:
+            looked = connection.execute(
+                f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
+            ).fetchone()
+            return cast(tuple[Any, ...], looked)
+        return _running(connection, row, now)
+
+
+def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    """Claim a request that waits in the merge queue and was looked at (`_look`), for a write of its own; None when it
+    no longer waits so or its base runs another request."""
+    with pool.connection() as connection, connection.transaction():
+        if not _lock_base(connection, row[ORG], row[REPO], row[BASE]):
+            return None
+        found = connection.execute(
+            f"SELECT {C} FROM hub.merge_request WHERE id = %s AND state = 'queued' AND enqueued_at IS NOT NULL"
+            " FOR UPDATE",
+            (row[ID],),
         ).fetchone()
-        claimed = cast(tuple[Any, ...], claimed)
-        requests.audit(connection, claimed, "claimed", now=now, actor=None)
-        return claimed
+        return None if found is None else _running(connection, found, clock())
 
 
 def _fresh(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
@@ -275,15 +351,138 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     return "attempts_exhausted" if ended else "lost"
 
 
-def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
-    """Carry out one claimed request; the state it ends in, or why it waits or was left."""
+def _wait_in_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """Back to `queued`, still in the merge queue, without an attempt: GitHub did not say it left the queue, so the
+    request is looked at again after `RECHECK_SECONDS` (`looked_at`), and the return is audited after its claim."""
+    with pool.connection() as connection, connection.transaction():
+        now = clock()
+        done = _update(
+            connection,
+            row,
+            "state = 'queued', lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            (now, now),
+        )
+        if done is not None:
+            requests.audit(connection, done, "requeued", now=now, actor=None)
+    return "lost" if done is None else ENQUEUED
+
+
+def _left_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    """The claimed request no longer waits in the merge queue, and GitHub dropped it unmerged (its queue check failed):
+    one more attempt, so `MAX_ATTEMPTS` bounds the enqueues; None when the claim no longer runs it."""
+    with pool.connection() as connection, connection.transaction():
+        return _update(
+            connection,
+            row,
+            "enqueued_at = NULL, reason = NULL, updated_at = %s, attempts = least(attempts + 1, 10)",
+            (clock(),),
+        )
+
+
+def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
+    """A look at a request that waits in its base's merge queue (module docstring, "In the merge queue"), without a
+    claim: `merged` when GitHub merged it; while every check but the assessment holds and it still waits there,
+    nothing changes; when a check fails (a cancel, a freeze, lost authority, a moved head, a new policy), it is claimed
+    and taken out of the merge queue first (`_out_of_queue`); when GitHub dropped it unmerged, it is claimed, counts an
+    attempt and takes the normal way again."""
     request = pinned(row)
-    if request.attempts > 0:  # after an unclear answer or a lost lease: never a second write of a done merge
-        sha = writer.merged_at(request)
-        if sha is not None:
-            return _merged(pool, clock, row, sha)
-        if request.attempts >= MAX_ATTEMPTS:
-            return _exhausted(pool, clock, row)
+    sha = writer.merged_at(request)
+    reason = None
+    if sha is None:
+        with pool.connection() as connection, connection.transaction():
+            found = connection.execute(
+                f"SELECT {C} FROM hub.merge_request WHERE id = %s AND state = 'queued' FOR UPDATE", (row[ID],)
+            ).fetchone()
+            if found is None:
+                return "lost"
+            reason = revalidate(connection, found, clock(), assessor)
+        if reason is None and writer.queued(request):
+            return ENQUEUED
+    taken = _take(pool, clock, row)
+    return "lost" if taken is None else _taken(pool, clock, taken, assessor, writer, sha=sha, reason=reason)
+
+
+def _taken(
+    pool: Pool,
+    clock: Callable[[], datetime],
+    taken: tuple[Any, ...],
+    assessor: Assessor,
+    writer: Writer,
+    *,
+    sha: str | None,
+    reason: str | None,
+) -> str:
+    """The rest of a look (`_look`) under the claim it took: merged, out of the queue, or the normal way again."""
+    if sha is not None:
+        return _merged(pool, clock, taken, sha)
+    if reason is not None:
+        return _out_of_queue(pool, clock, taken, writer, reason)
+    left = cast(tuple[Any, ...], _left_queue(pool, clock, taken))  # the claim was taken just now in this pass
+    return _run(pool, clock, left, assessor, writer)
+
+
+def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, reason: str) -> str:
+    """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
+    not merged it (`_look`)."""
+    request = pinned(row)
+    if not writer.dequeue(request):
+        return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
+    sha = writer.merged_at(request)
+    if sha is not None:
+        return _merged(pool, clock, row, sha)  # GitHub merged it before it left the queue
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        out = _update(connection, fresh, "enqueued_at = NULL", ())
+        _settle(connection, cast(tuple[Any, ...], out), reason, clock())
+    return reason
+
+
+def _retried(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer) -> str | None:
+    """A request after an unclear answer or a lost lease: never a second write of a done merge - `merged` when GitHub
+    merged it at the pinned head, `failed` once its attempts ran out, None when it may be tried again."""
+    try:
+        sha = writer.merged_at(pinned(row))
+    except WriterError:  # GitHub does not answer the read (the App cannot see the repository, for example)
+        return _unread(pool, clock, row)
+    if sha is not None:
+        return _merged(pool, clock, row, sha)
+    return _exhausted(pool, clock, row) if int(row[ATTEMPTS]) >= MAX_ATTEMPTS else None
+
+
+def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """A retried request whose read of GitHub fails (`_retried`): never written blindly, and never held without end -
+    a cancel ends it, after `MAX_ATTEMPTS` it ends `failed` (`read_failed`), else it waits `RECHECK_SECONDS`."""
+    with pool.connection() as connection, connection.transaction():
+        now = clock()
+        if row[CANCEL]:
+            ended = _end(connection, row, "cancelled", "cancelled", now)
+            return "cancelled" if ended else "lost"
+        if int(row[ATTEMPTS]) >= MAX_ATTEMPTS:
+            return "read_failed" if _end(connection, row, "failed", READ_FAILED, now) else "lost"
+        done = _update(
+            connection,
+            row,
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
+            " attempts = least(attempts + 1, 10)",
+            (READ_FAILED, now, now),
+        )
+        if done is not None:
+            requests.audit(connection, done, "requeued", now=now, actor=None)
+    return "lost" if done is None else READ_FAILED
+
+
+def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
+    """Carry out one claimed request (or look at one in the merge queue, `_look`); the state it ends in, or why it
+    waits or was left."""
+    if row[STATE] == "queued":
+        return _look(pool, clock, row, assessor, writer)
+    request = pinned(row)
+    if request.attempts > 0:
+        done = _retried(pool, clock, row, writer)
+        if done is not None:
+            return done
     stopped = _cleared(pool, clock, row, assessor, None)
     if stopped is not None:
         return stopped
@@ -291,16 +490,21 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, assessment)
     if stopped is not None:
         return stopped
-    return _record(pool, clock, row, writer, writer.merge(request, cast(str, assessment.method)))
+    try:
+        written = writer.merge(request, cast(str, assessment.method))
+    except WriterError:  # the writer could not begin (its token did not come): nothing was written
+        written = Written(UNWRITTEN)
+    return _record(pool, clock, row, writer, written)
 
 
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
     """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
     request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
-    (`github_refused`); back to `queued` after an unclear one."""
+    (`github_refused`); back to `queued` after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`,
+    none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
-    if written.outcome == "refused":
+    if written.outcome == "refused" and int(row[ATTEMPTS]) > 0:  # only an earlier write of it can have merged it
         sha = writer.merged_at(pinned(row))
         if sha is not None:
             return _merged(pool, clock, row, sha)
@@ -311,8 +515,33 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         if written.outcome == "refused":
             _end(connection, fresh, "refused", "github_refused", clock())
             return "github_refused"
-        _requeue(connection, fresh, "unclear", clock(), attempt=True)
-        return "unclear"
+        return _back(connection, fresh, written, clock())
+
+
+def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:
+    """Back to `queued` after a write that merged nothing yet (`_record`): enqueued - also an enqueue GitHub may have
+    taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt) or unclear (one more attempt)."""
+    if written.outcome == ENQUEUED:
+        done = _update(
+            connection,
+            fresh,
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s,"
+            " enqueued_at = %s, looked_at = %s",
+            (ENQUEUED, now, now, now),
+        )
+        requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
+        return ENQUEUED
+    if written.outcome == UNWRITTEN:  # back after `RECHECK_SECONDS` (`_DUE`), so a writer that keeps failing loops not
+        done = _update(
+            connection,
+            fresh,
+            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+            (UNWRITTEN, now, now),
+        )
+        requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
+        return UNWRITTEN
+    _requeue(connection, fresh, "unclear", now, attempt=True)
+    return "unclear"
 
 
 def run_pass(
@@ -335,7 +564,8 @@ def run_pass(
             requests.audit(connection, expired, "lease_expired", now=now, actor=None)
             moved += 1
     with pool.connection() as connection:
-        bases = connection.execute(_BASES, (BASES_PER_PASS,)).fetchall()
+        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS)}
+        bases = connection.execute(_BASES, params).fetchall()
     for org, repo, base in bases:
         claimed = _claim(pool, clock(), org, repo, base)
         if claimed is None:
