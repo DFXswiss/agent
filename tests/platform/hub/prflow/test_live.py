@@ -866,13 +866,19 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     monkeypatch.setattr(live, "WRITER", [writer])
     assessor = Assessing()
     monkeypatch.setattr(jobs, "ASSESSOR", [assessor])
-    both = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    on = frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE})
+    both = features.Switches("prd", on)
     for switches in (
-        features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION})),
-        features.Switches("dev", frozenset({features.HUB_PR_LIVE})),
+        features.Switches("prd", frozenset({features.HUB_PR_ORCHESTRATION})),
+        features.Switches("prd", frozenset({features.HUB_PR_LIVE})),
+        # the owner's rule of 2026-12-19: no real GitHub write outside PRD, whatever the switches say
+        features.Switches("dev", on),
+        features.Switches("stg", on),
+        features.Switches("local", on),
     ):
         context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=switches))
         assert live.sweep(context) == {}
+    assert writer.writes == []
     context = SimpleNamespace(pool=hub_pool, clock=clock, config=SimpleNamespace(features=both))
     assert live.sweep(context) == {"done": 2}  # the job asks the shadow job's assessor
     assert (assessor.asked, _runs(owner)[ready]) == (1, "done")

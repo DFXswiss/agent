@@ -148,8 +148,8 @@
     "coordinator_base_merge": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -180,24 +180,24 @@
     "coordinator_review1_scope": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "coordinator_check_triage": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "coordinator_light_on_push": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -228,8 +228,8 @@
     "merge_requests": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -237,14 +237,14 @@
       "environments": {
         "dev": true,
         "stg": false,
-        "prd": false,
+        "prd": true,
         "local": false
       }
     },
     "hub_pr_orchestration": {
       "environments": {
         "dev": true,
-        "stg": false,
+        "stg": true,
         "prd": false,
         "local": false
       }
@@ -262,6 +262,14 @@
         "dev": false,
         "stg": false,
         "prd": false,
+        "local": false
+      }
+    },
+    "merge_criteria_hub": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": true,
         "local": false
       }
     }

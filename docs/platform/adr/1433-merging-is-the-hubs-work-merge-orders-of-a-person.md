@@ -65,11 +65,11 @@ What existed before this decision:
 ### 4. Who carries the merge out
 
 - The hub decides every merge and orders it with the organization's merge account (ADR-695 D4); the merge itself still runs where ADR-1316 P6 says: on the watching device until the hub holds a write credential of its own.
-- That credential is the open decision D-1 of ADR-1316, which touches a secret and waits for the owner; this decision does not take it.
+- That credential is decision D-1 of ADR-1316, which the owner took on 2026-12-18 for the merge: the hub's merge App of ADR-1660.
 
 ## Consequences
 
 - The owner's order of 2026-12-16 becomes one central record instead of an instruction to every session.
 - A finished bug fix or feature of a covered person merges without a person's click, under the same review and check conditions as a test-only change.
 - Sessions lose `github.merge`; a running session that requests it gets `rights_denied`.
-- Until D-1 is decided, the merge still depends on the watching device of the task carrying out the hub's order.
+- Until the hub's merge executor runs with that App (ADR-1660 section 7), the merge still depends on the watching device of the task carrying out the hub's order.
