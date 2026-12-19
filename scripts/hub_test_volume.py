@@ -193,10 +193,10 @@ SAMPLE_ROW = (
 )
 WORK_START_ROW = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
-    " retry_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " retry_at, reason, operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
-WORK_STARTS_PER_DEVICE = 12
-"""Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's five reasons twice,
+WORK_STARTS_PER_DEVICE = 14
+"""Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's six reasons twice,
 and two not judged yet."""
 GIB = 1024**3
 Sample = tuple[str, str, str, str | None, float, int, str, int, list[str]]
@@ -1833,19 +1833,26 @@ class Seeder:
         """The central work starts that wait for each of `devices` (WORK-DISK, `agent_hub.capacity.starts.waiting`): the
         rows of the hub's queue without content (`hub.work_start`), as `POST /v1/device/work-start` stores a ticket
         (one start of a live session asked by its device, without a grant), `WORK_STARTS_PER_DEVICE` per device,
-        asked over the last hour and judged with every reason the hub gives (`starts.REASONS`; every sixth not judged
-        yet), their lease a day ahead, so every row still waits while the lane runs - the rows of the platform
-        overview's section of central work starts and its sub-page `/platform/fleet/work-starts`. None without a live
-        session (a data set shrunk to none)."""
+        asked over the last hour and judged with every reason the hub gives (`starts.REASONS`, `ineligible` only on a
+        start of kind `run` with its operation, ADR-1776; every seventh not judged yet), their lease a day ahead, so
+        every row still waits while the lane runs - the rows of the platform overview's section of central work starts
+        and its sub-page `/platform/fleet/work-starts`. None without a live session (a data set shrunk to none)."""
         if not self.live:
             return []
         rows: list[tuple[object, ...]] = []
         for number, device in enumerate(devices):
+            judged = 0
             for index in range(WORK_STARTS_PER_DEVICE):
                 position = number * WORK_STARTS_PER_DEVICE + index
                 asked = at - timedelta(minutes=5 + (position * 7) % 55)
-                reason = None if index % 6 == 5 else starts.REASONS[index % len(starts.REASONS)]
+                reason = None
+                if index % 7 != 6:  # every seventh not judged yet
+                    reason = starts.REASONS[judged % len(starts.REASONS)]
+                    judged += 1
                 cpus = (2, 4, 8)[index % 3]
+                # `ineligible` is the reason of a `test.run` only: a start of kind `run` with its operation (ADR-1776)
+                run = reason == starts.INELIGIBLE
+                kind = "run" if run else "ci" if index % 4 == 3 else "work"
                 rows.append(
                     (
                         self.live[position % len(self.live)][1],
@@ -1854,11 +1861,12 @@ class Seeder:
                         cpus,
                         cpus * 2048,
                         cpus * 15 * 1024,
-                        "ci" if index % 4 == 3 else "work",
+                        kind,
                         asked,
                         at + timedelta(days=1),
                         at + timedelta(days=1),
                         reason,
+                        str(uuid7()) if run else None,
                     )
                 )
         return rows

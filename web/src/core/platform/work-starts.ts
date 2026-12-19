@@ -13,7 +13,7 @@ import { isRecord } from '../registry';
 import { count } from '../org/capacity';
 
 /** The reasons of the hub (`agent_hub.capacity.starts`), in the order they are named on the page. */
-export const WORK_START_REASONS = ['disk', 'busy', 'turn', 'moving', 'refused', 'new'] as const;
+export const WORK_START_REASONS = ['disk', 'busy', 'turn', 'moving', 'refused', 'ineligible', 'new'] as const;
 export type WorkStartReason = (typeof WORK_START_REASONS)[number];
 
 /** One reason of the hub with how many starts wait for it. A reason this client does not know yet is `other`, with
