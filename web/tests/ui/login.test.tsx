@@ -202,16 +202,109 @@ describe('LoginScreen', () => {
     expect([...bundles.keys()]).toEqual(['recovery']);
   });
 
-  it('offers "Stay signed in", on by default, and keeps the choice for this browser (rule E-40)', async () => {
-    const { app } = await loginPage();
-    const stay = screen.getByTestId('login.stay') as HTMLInputElement;
-    expect(stay.checked).toBe(true);
-    expect(screen.getByTestId('login.stay.hint')).toHaveTextContent('until you sign out');
-    fireEvent.click(stay);
-    expect(stay.checked).toBe(false);
-    expect(app.prefs.staySignedIn()).toBe(false);
-    fireEvent.click(stay);
+  it('shows the heading, the instruction and the button only: no header link, no switch, no recovery', async () => {
+    await loginPage();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in');
+    expect(screen.getByText('Sign in with your passkey.')).toBeInTheDocument();
+    expect(screen.getByTestId('login.submit')).toHaveTextContent('Sign in with passkey');
+    expect(screen.getByTestId('shell.brand')).toHaveTextContent('Agent');
+    // neither in the DOM nor in the accessibility tree
+    expect(screen.queryByTestId('shell.signin')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText(/stays signed in/)).toBeNull();
+    expect(screen.queryByTestId('login.recover')).toBeNull();
+    expect(screen.queryByRole('link', { name: /recover/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('signs in staying signed in by default (rule E-40), without a choice on the page', async () => {
+    const { app, router, user } = await loginPage();
     expect(app.prefs.staySignedIn()).toBe(true);
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${user.org}`));
+    expect(app.prefs.staySignedIn()).toBe(true);
+  });
+
+  it('offers account recovery only after a failed sign-in, and hides it on the next attempt', async () => {
+    const { auth, router } = await loginPage();
+    // pending: the passkey dialog is open, nothing but the waiting button
+    let release!: () => void;
+    const original = auth.get.bind(auth);
+    vi.spyOn(auth, 'get').mockImplementationOnce(async (options) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return original(options);
+    });
+    auth.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await waitFor(() => expect(screen.getByTestId('login.submit')).toBeDisabled());
+    expect(screen.getByTestId('login.submit')).toHaveTextContent('Waiting for your passkey');
+    expect(screen.queryByTestId('login.recover')).toBeNull();
+    expect(screen.queryByTestId('shell.signin')).toBeNull();
+    release();
+    // failed: the error with the link "Recover your account", without the old lead-in
+    expect(await screen.findByTestId('login.error')).toHaveTextContent('Sign-in was cancelled');
+    const link = screen.getByRole('link', { name: 'Recover your account' });
+    expect(link).toHaveAttribute('href', '/recover');
+    expect(link).toHaveTextContent(/^Recover your account$/);
+    expect(screen.queryByTestId('shell.signin')).toBeNull();
+    // retry: hidden while it runs; a success leaves the page
+    fireEvent.click(screen.getByTestId('login.submit'));
+    expect(screen.queryByTestId('login.recover')).toBeNull();
+    expect(screen.queryByTestId('login.error')).toBeNull();
+    await waitFor(() => expect(router.state.location.pathname).not.toBe('/login'));
+    expect(screen.queryByTestId('login.recover')).toBeNull();
+  });
+
+  it('offers recovery after a refused sign-in too, and the link leads to /recover by keyboard', async () => {
+    const { hub, router } = await loginPage();
+    hub.override.set('POST /v1/passkeys/login/finish', new HubFailure(400, 'credential_invalid'));
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await screen.findByTestId('login.error');
+    const link = screen.getByTestId('login.recover');
+    link.focus();
+    expect(link).toHaveFocus();
+    fireEvent.click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/recover'));
+    expect(await screen.findByTestId('recover.page')).toBeInTheDocument();
+    // the header's sign-in link belongs to the other signed-out pages
+    expect(screen.getByTestId('shell.signin')).toHaveAttribute('href', '/login');
+  });
+
+  it('shows no recovery on a fresh page after a failed attempt', async () => {
+    const { auth, router } = await loginPage();
+    auth.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await screen.findByTestId('login.recover');
+    await act(async () => {
+      await router.navigate('/recover');
+    });
+    await act(async () => {
+      await router.navigate('/login');
+    });
+    await screen.findByTestId('login.submit');
+    expect(screen.queryByTestId('login.recover')).toBeNull();
+    expect(screen.queryByTestId('login.error')).toBeNull();
+  });
+
+  it('speaks German: "Konto wiederherstellen" without "Passkeys verloren?"', async () => {
+    const hub = new SimHub();
+    const auth = new FakeAuthenticator();
+    await renderApp('/login', { hub, auth, languages: ['de'] }, async (made) => {
+      await registeredUser(hub, auth, made, { slot: true });
+    });
+    await screen.findByTestId('login.submit');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Anmelden');
+    expect(screen.queryByText('Angemeldet bleiben')).toBeNull();
+    expect(screen.queryByText(/Dieser Browser bleibt angemeldet/)).toBeNull();
+    expect(screen.queryByText(/Passkeys verloren/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Anmelden' })).toBeNull();
+    auth.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getByTestId('login.submit'));
+    expect(await screen.findByTestId('login.error')).toHaveTextContent('Die Anmeldung wurde abgebrochen');
+    expect(screen.getByTestId('login.recover')).toHaveTextContent(/^Konto wiederherstellen$/);
+    expect(screen.queryByText(/Passkeys verloren/)).toBeNull();
   });
 
   it('brings a task link through the sign-in back to the task, which says plainly when it cannot be read', async () => {

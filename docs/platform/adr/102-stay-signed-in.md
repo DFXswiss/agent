@@ -1,6 +1,10 @@
 # ADR-102: Stay signed in – the browser's device key opens the identity at start-up, the session renews itself with the still valid session key
 
 Status: Accepted (2026-11-26, KOR-76)
+Amended 2026-12-19 (pull request #1823): `/login` has no checkbox any more; every sign-in stays signed in by default,
+a choice "off" kept from before for a browser still applies, and "Stay signed in on this browser" in `/settings` turns
+it on again (06-web.md §3.4).
+Device key, renewal, sign-out and "Forget on this browser" are unchanged.
 
 - [KONZEPT](../KONZEPT.md): [E-40](../KONZEPT.md#e-40), [E-25](../KONZEPT.md#e-25), [E-12](../KONZEPT.md#e-12)
 - Deviates from DESIGN.md: no
