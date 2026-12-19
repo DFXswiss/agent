@@ -160,9 +160,10 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   At a stop the final flush waits for the lock, pass after pass, until every row that waited when its passes began is appended, as its repeat rows always waited for it;
   the repeats of a read whose row began to wait after that are named as lost in the hub's log (`unplaced`), never dropped silently.
   A sweep with more waiting windows than `MAX_KEYS` waits too, so the windows that wait stay bounded.
-  A pass reads only the rows whose action its release knows and checks each again: a row it cannot append (an action
-  of a newer release before a rollback, a form it does not accept) is logged and stays waiting for a release that can,
-  without holding up the rows after it; nothing is marked for good.
+  A pass reads only the rows whose action its release knows and checks each again: a row of a known action whose form
+  it does not accept is logged and stays waiting, and a row of an action it does not know (of a newer release before
+  a rollback) is not read at all and stays waiting for a release that knows it, in `reads_waiting` but without a line
+  in the log; neither holds up the rows after it, and nothing is marked for good.
   The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
   its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
 

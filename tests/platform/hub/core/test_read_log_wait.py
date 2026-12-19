@@ -242,6 +242,31 @@ def test_the_passes_end_at_the_rows_that_waited_when_they_began(
     assert readwait.chain_all(hub_pool, wait=False) == {}  # nothing waits: no pass at all
 
 
+def test_a_window_whose_row_waits_from_before_the_final_passes_read_it_gets_its_place(
+    hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read whose row begins to wait after the final flush began but before its passes read the newest waiting row:
+    the passes append it, and its window takes its place from them, so the stop names no repeat of it as lost (the
+    windows are taken after the passes, Review 1 of #1653)."""
+    log = ReadLog(hub_pool)
+    first, late = make_row(), make_row(resource="me.devices")
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, first).result(timeout=10)
+        worker.submit(log.admit, first).result(timeout=10)
+    every_pass = readwait.chain_all
+
+    def a_read_waits_first(pool: Pool, *, wait: bool, batch: int = readwait.BATCH) -> dict[int, int]:
+        with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+            worker.submit(log.admit, late).result(timeout=10)
+            worker.submit(log.admit, late).result(timeout=10)
+        return every_pass(pool, wait=wait, batch=batch)
+
+    monkeypatch.setattr(readwait, "chain_all", a_read_waits_first)
+    assert log.flush(final=True) == 2
+    assert log.unplaced() == 0
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
+
+
 def test_a_pass_of_rows_this_release_does_not_accept_appends_nothing(
     hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
 ) -> None:

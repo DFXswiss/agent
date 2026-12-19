@@ -365,30 +365,35 @@ class ReadLog:
         for the audit lock (`readwait.chain_all` without `wait`): pass after pass while the lock is free, so the
         waiting rows do not pile up while it is free, and the sweep ends at the first pass that finds it held; the
         final flush, and a sweep while more windows wait than `max_keys`, run passes that wait for it until every row
-        that waited when they began is appended, so the
-        windows that wait stay bounded and a stop places every repeat count of those rows (background work, never a
-        request). A failure is logged; the rows and windows wait for the next sweep, and at a stop `stop` names the
-        repeats that are lost (`unplaced`), also those of a read whose row began to wait after the passes began."""
+        that waited when they began is appended, so the windows that wait stay bounded and a stop places every repeat
+        count of those rows (background work, never a request). The windows are taken after the passes, so a window
+        whose row began to wait while they ran and that they appended gets its `first_seq` too. A failure is logged;
+        the rows and windows wait for the next sweep, and at a stop `stop` names the repeats that are lost
+        (`unplaced`), also those of a read whose row began to wait after the passes began."""
         with self._lock:
-            mine = {
-                window.waiting: window
-                for window in (*self._open.values(), *self._ended)
-                if window.waiting is not None and window.first_seq is None
-            }
+            backlog = len(self._waiting_windows())
         try:
-            seqs = readwait.chain_all(self._pool, wait=final or len(mine) > self._max_keys)
+            seqs = readwait.chain_all(self._pool, wait=final or backlog > self._max_keys)
+            with self._lock:
+                mine = self._waiting_windows()
             missing = [waiting for waiting in mine if waiting not in seqs]
             if missing:
                 seqs = {**seqs, **readwait.chained(self._pool, missing)}
         except Exception:
-            LOG.error(
-                "read log: appending the waiting first rows failed; %d windows wait for the next sweep", len(mine)
-            )
+            LOG.error("read log: appending the waiting first rows failed; %d windows wait for the next sweep", backlog)
             return
         with self._lock:
             for waiting, window in mine.items():
                 if waiting in seqs:
                     window.first_seq = seqs[waiting]
+
+    def _waiting_windows(self) -> dict[int, _Window]:
+        """This process's windows whose first row waits for its place, by the row's `id` (the caller holds `_lock`)."""
+        return {
+            window.waiting: window
+            for window in (*self._open.values(), *self._ended)
+            if window.waiting is not None and window.first_seq is None
+        }
 
     def _flush(self, *, all_windows: bool, final: bool = False) -> int:
         self._chain_waiting(final=final)
