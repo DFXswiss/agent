@@ -134,6 +134,11 @@
     "body": "This browser has not joined the community yet.",
     "action": "Reload the page and try again."
   },
+  "confirmation_required": {
+    "title": "Confirmation needed",
+    "body": "This step of the person needs your confirmation of exactly this request with your passkey.",
+    "action": "Confirm it under Settings, Confirmations, then repeat the request."
+  },
   "conflict": {
     "title": "Already there",
     "body": "An equal entry already exists.",

@@ -2142,6 +2142,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
+| GET | `/v1/me/step-confirmations` | browser | plain | not measured |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | not measured |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | not measured |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |

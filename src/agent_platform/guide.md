@@ -2374,6 +2374,8 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
+agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -2615,10 +2617,14 @@ fields with `task edit`, find the task of a pull request with `pr show` and `pr 
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
-account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
-they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
-computer the tool runs on.
+The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
+person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
+your user's own computer, and the hub decides them.
+While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
+`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
+code, the laptop bridge and the commands that act on the computer the tool runs on.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task

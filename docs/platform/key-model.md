@@ -1381,6 +1381,7 @@ bearing on keys).
 - Concept: [E-91](KONZEPT.md#e-91)
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    The step confirmation of gap G1 (feature `step_confirmation`) uses the existing passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added; the hub keeps only the SHA-256 of the confirmed request's body and the reference of the confirming passkey.
     No new key, no new key holder.
   - Status: none
   - Section: –

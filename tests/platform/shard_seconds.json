@@ -878,6 +878,7 @@
   "hub/sprints/test_unseen.py": 10.1,
   "hub/starts/test_routes.py": 12.1,
   "hub/starts/test_volume.py": 2.3,
+  "hub/stepconfirm/test_step_confirmation.py": 15.0,
   "hub/storage/test_bounds.py": 1.7,
   "hub/storage/test_browser_pictures.py": 3.8,
   "hub/storage/test_chunk_autovacuum.py": 1.1,

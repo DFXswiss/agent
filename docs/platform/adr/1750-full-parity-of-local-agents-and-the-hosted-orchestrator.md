@@ -59,6 +59,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G1, ADR-1528 section 3 (`agents.scope.ORCHESTRATOR_EXCEPTIONS`, `agents.scope.session_paired`, `relay.LOCAL_OPTIONS`): steps a locally connected agent takes and the hosted orchestrator is refused.
   They are removing a passkey or an approval key, confirming or revoking an agent, a new recovery code, a key bundle or a rotation of the credential key, the owner's confirmation of a held message, mail or session, the settings of those confirmations, the confirmation of an organization (`org catch-up --trust`) and a person's steps of a subscription login.
   Target: one requirement per step for both sides, the person's own confirmation where the step needs one.
+  Closed behind the feature switch `step_confirmation` (section 5, "Decision of 2026-12-19 on G1"), apart from `recovery new` and `vnc` of the agent tool and the subscription options of a person's screen; while the switch is off, the built behaviour stays.
 - G2, ADR-1528 section 2 (`relay.SESSION_REFUSED`, `PATH_OPTIONS`): the hosted orchestrator's agent tool refuses every command option that reads or writes a path, for example a file of a prompt (`task prompt --file`) or a saved attachment, log or picture (`--output`).
   Target: the same platform action with a path inside the hosted orchestrator's own workspace, without exposing the agent's keys.
 - G3, ADR-1528 section 4, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-912](912-orchestrator-reads-code-and-web-pages.md): the platform operations of the hosted orchestrator's session are limited (`profiles.model.ORCHESTRATOR_OPERATIONS`).
@@ -77,7 +78,29 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G6: closed by that guard: it fails on every route of the gate, every refused command or option of the agent tool in a session and every operation type that differs between the two sides without an open gap or a reason of section 2, and on a gap that no longer differs.
   For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
-- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (the staged file transport, its own change), G4, G5 and G7.
+- G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
+- Open: the rest of G1 named below, G2 (the staged file transport, its own change), G4, G5 and G7.
+
+#### Decision of 2026-12-19 on G1
+
+The task's main session decided it under the owner's standing rule: one requirement for both sides.
+Every agent of a user - a local agent of any program and the hosted orchestrator - takes the steps of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with a single-use personal confirmation of the person, given with a fresh passkey assertion and bound to exactly that request.
+Reason: section 3 forbids lifting the hosted orchestrator's refusal without the control and forbids taking capabilities from local agents; a shared confirmation keeps both.
+
+How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirmation`):
+
+- The request pipeline decides it once the body is read, never a handler: a request of an active agent on a step finds a confirmed, unused, unexpired confirmation of the same user and agent with the same method, concrete target and SHA-256 of the exact body, consumes it once with a guarded update, and is admitted.
+- Without one the hub stores a pending confirmation (five minutes, an identical open one is named again) and answers `403 confirmation_required` with `{confirmation_id, expires_at}`; a declined one refuses the request with `forbidden` and the reason `confirmation_declined` until it expires.
+- The person sees the open confirmations in the web client and confirms one with the passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added; `POST /v1/me/step-confirmations/{confirmation_id}/confirm` is an entry of `agents.scope.EXCEPTIONS`, so no agent confirms.
+- The trust entry of an organization (`org catch-up --trust`) is decided by the same confirmation in `agent_hub.orgs.routes.post_log`, the one step whose route is decided by the content of its body.
+- An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
+- An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
+- Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
+- The agent tool waits for the person's decision and repeats exactly the same request, so a command that draws a new key each run (`credentials rotate`) completes; `confirmations list` and `confirmations decline` read and decline for both sides.
+- The agent tool in a session no longer refuses `passkey remove`, `agents confirm`, `agents revoke`, `credentials rotate`, `vault confirm`, `vault decide`, `vault send`, `vault vm`, `mailbox write` and `org catch-up --trust`: their hub route decides.
+- Still open of G1: `recovery new` (the tool draws a new code each run and shows it on the agent's terminal, so the person would never see it), `vnc` (a screen with the user's own identity, ADR-106) and the options `--vnc`, `--click` and `--from-kas` of the subscription commands, which the tool itself refuses to an agent without the user's own identity; no hub route decides them.
+- Several steps need an authenticator of the person or are refused by their handler for every agent of an account with a passkey (adding an approval key, `POST /v1/me/agents`, making a session a main orchestrator): after the confirmation both sides get the same answer of the handler.
+- `tests/platform/hub/agents/test_local_hosted_parity.py` states both states of the switch: with it on no route of the gate differs between the two sides, with it off exactly the built G1 differs.
 
 ## Consequences
 

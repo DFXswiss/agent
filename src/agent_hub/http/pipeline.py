@@ -81,6 +81,8 @@ UNROUTED = RouteSpec(auth="anon", rights=("anon",), read_resource=None, max_body
 REQUIRED_KIND = {"browser": "session", "device": "device", "agent": "agent", "root": "root"}
 POLICY_VIOLATION = 1008
 SOURCE_KEY = "agent_hub.source"
+STEP_GATED_KEY = "agent_hub.step_gated"
+"""Whether the person's step confirmation decides the request (`step_gated`); its gate runs after the query check."""
 _QUERY_NAMES: dict[int, frozenset[str]] = {}
 
 
@@ -362,8 +364,7 @@ class HubPipeline:
         method = scope.get("method", "GET")
         gated = step_gated(context.config.features, spec, principal, method, path)
         check_auth(spec, principal, signed=True, method=method, path=path, confirmed_steps=gated)
-        if gated:
-            await self._confirm_step(context, scope, spec, principal, body, path=str(path))
+        scope[STEP_GATED_KEY] = gated
         agent = acting_agent(principal)
         if agent is not None and principal.attributes.get("state") == "active":
             # the use of an agent is recorded only for a verified signature (review L2, decisions KOR-24)
@@ -400,6 +401,8 @@ class HubPipeline:
             principal = await self._authenticate(context, scope, spec, signed, body, path=route_path(match.route))
             scope[PRINCIPAL_KEY] = principal
             check_query(match.route, scope, context.config.features)
+            if scope.get(STEP_GATED_KEY):
+                await self._confirm_step(context, scope, spec, principal, body, path=str(route_path(match.route)))
         except ClientGone:
             return
         except HubError as error:

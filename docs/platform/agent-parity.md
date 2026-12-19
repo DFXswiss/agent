@@ -478,6 +478,18 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432)
   - Command: `agents confirm --link --code`
   - State: done
+- Action: step-confirmations-list
+  - Screen: settings/confirmations (the person's open confirmations of steps of the person, ADR-1750 gap G1, feature `step_confirmation`)
+  - Command: `confirmations list`
+  - State: done
+- Action: step-confirmations-confirm
+  - Screen: settings/confirmations
+  - Command: (a fresh passkey assertion of the person: no agent confirms a step of the person, `agents.scope.EXCEPTIONS`)
+  - State: n/a
+- Action: step-confirmations-decline
+  - Screen: settings/confirmations
+  - Command: `confirmations decline --id`
+  - State: done
 - Action: agents-revoke
   - Screen: settings/agents
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
@@ -1459,7 +1471,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `PUT /v1/vault/items/{id}/vm/sessions/{session}`
   - Actions: vault-confirm
 - Route: `POST /v1/me/recovery/begin`
-  - Actions: recovery-new
+  - Actions: recovery-new, step-confirmations-confirm
+- Route: `GET /v1/me/step-confirmations`
+  - Actions: step-confirmations-list
+- Route: `POST /v1/me/step-confirmations/{confirmation}/confirm`
+  - Actions: step-confirmations-confirm
+- Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
+  - Actions: step-confirmations-decline
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
@@ -1925,12 +1943,15 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
+  - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is on, the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, then step-confirmations-confirm in the web, then the same request again); while it is off the hub refuses the hosted orchestrator (`403 forbidden`)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; the person's passkey stays the person's
 - Actions: org-trust (`org catch-up --trust`)
-  - Hosted orchestrator: refused (`not_in_session`; hub `403 forbidden` for a log batch with a `trust` entry from an agent paired to a session); `org catch-up` without `--trust` runs
-  - Reason: ADR-1528 §3, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+  - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
+  - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: passkey-add, recovery-new, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
