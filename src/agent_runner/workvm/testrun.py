@@ -58,8 +58,11 @@ whose job list cannot be read while a fresh look does not find the volume in pla
 list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
 
-A run executes on the device of its session, where its workspace is: it is never handed to another device (ADR-631,
-addendum of 2026-12-12: the hub stores no copy of a workspace).
+A runner that takes part in placed runs (`placed`, rule E-92, ADR-1774 gaps V2 and V3, ADR-1776) never obtains the
+run's VM itself: the hub places it on the least loaded eligible device - this one included, by the same path - and the
+exported workspace streams to that device sealed to its key, through the hub, which keeps no copy (`_run_placed`,
+`agent_runner.runplace`). The row and the events stay here; the VM, the job and the tail are the target's, and its
+result comes back sealed to this device. Without `placed` a run executes on the device of its session as before.
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
@@ -320,6 +323,9 @@ class TestRuns:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     reconcile_held: bool = False
     """`reconcile` waits for the volume of the slot homes; logged once per absence."""
+    placed: Callable[[Any], Any] | None = None
+    """The source of placed runs for a runner context (`agent_runner.runplace.wiring.source_for`), None where this
+    runner does not take part in placed runs; it answers None while the device cannot (not enrolled, no keys)."""
 
     # -- executor ------------------------------------------------------------------------------------------------
 
@@ -414,6 +420,9 @@ class TestRuns:
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
+        source = None if self.placed is None else self.placed(ctx.context)
+        if source is not None:  # rule E-92, ADR-1776: the hub places the run's VM by itself, also on this device
+            return await self._run_placed(ctx, active, digest, choice, source=source, exported=exported)
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
@@ -450,6 +459,66 @@ class TestRuns:
             )
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active)))
+        return run.result
+
+    async def _run_placed(
+        self, ctx: OperationContext, active: Active, digest: str, choice: Choice, *, source: Any, exported: Path
+    ) -> dict[str, Any]:
+        """A run whose VM the hub places (`agent_runner.runplace.source`): the row and the events stay on the session's
+        device as for a run on it, the VM and the job are the target's; the result is the target's, sealed to this
+        device."""
+        from agent_runner.runplace.source import Order  # noqa: PLC0415 - the placed path imports this module
+
+        session, params = ctx.session, ctx.params
+        run = Run(
+            run_id=active.run_id,
+            operation_id=ctx.operation.id,
+            identity=Identity(session.org_id, session.wg_id, session.task_id, session.id),
+            kind=str(params["kind"]),
+            command=str(params["command"]),
+            cwd=str(params.get("cwd", WORKSPACE)),
+            cpus=choice.cpus,
+            timeout=int(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
+            started_at=self.store.now(),
+            ready_ms=0,
+            resources=choice.body(),
+        )
+        await self._insert(run, None, digest)
+        await self._event(run, "running")
+        order = Order(
+            session_id=session.id,
+            task_id=session.task_id,
+            operation_id=ctx.operation.id,
+            cpus=choice.cpus,
+            kind=run.kind,
+            command=run.command,
+            cwd=run.cwd,
+            timeout_seconds=run.timeout,
+            digest=digest,
+            vault=list(params.get("vault") or []),
+        )
+        try:
+            result = await source.run(run.run_id, order, exported, stopped=lambda: self._stop_reason(active))
+        except BaseException:
+            run.result = {
+                "run_id": run.run_id,
+                "state": "error",
+                "exit_code": None,
+                "duration_ms": 0,
+                "ready_ms": 0,
+                "summary": None,
+                "log": None,
+                "tail": "",
+                "reason": "start_failed",
+                "resources": run.resources,
+            }
+            await asyncio.shield(asyncio.ensure_future(self._end(run, "error")))
+            raise
+        run.result = {**result, "run_id": run.run_id, "resources": result.get("resources") or run.resources}
+        run.result["reason"] = _result_reason(run.result.get("reason"))
+        state = str(run.result["state"])
+        await self._end(run, state)
+        self.store.log(f"runner.testrun ended run_id={run.run_id} state={state} placed=true")
         return run.result
 
     async def _vault_precheck(self, ctx: OperationContext, entries: Sequence[Mapping[str, Any]]) -> None:
@@ -674,6 +743,18 @@ class TestRuns:
 
     async def _finish(self, vm: WorkVm, run: Run, outcome: Outcome, active: Active) -> None:
         """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
+        run.result = await self.conclude(vm, run, outcome)
+        state = str(run.result["state"])
+        await self._end(run, state)
+        self.store.log(
+            f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
+            f" output_bytes={outcome.output_bytes}"
+        )
+
+    async def conclude(self, vm: WorkVm, run: Run, outcome: Outcome) -> dict[str, Any]:
+        """The run's result after its job: the tail and the log reference taken, the memory timeline sent, the VM
+        deleted - on the session's device (`_finish`) and on the device a placed run runs on
+        (`agent_runner.runplace.target`) alike, so one device or two gives the same result (rule E-92)."""
         if outcome.state is None:
             outcome.end("error", reason="vm_lost")  # the executor was cancelled while the job ran
         tail = outcome.note
@@ -686,10 +767,9 @@ class TestRuns:
                 await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
         finally:
             await self.workvms.delete(vm, reason=reason or "run_ended")
-        state = str(outcome.state)
-        run.result = {
+        return {
             "run_id": run.run_id,
-            "state": state,
+            "state": str(outcome.state),
             "exit_code": outcome.exit_code,
             "duration_ms": outcome.duration_ms,
             "ready_ms": run.ready_ms,
@@ -699,11 +779,6 @@ class TestRuns:
             "reason": _result_reason(outcome.reason),
             "resources": run.resources,
         }
-        await self._end(run, state)
-        self.store.log(
-            f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
-            f" output_bytes={outcome.output_bytes}"
-        )
 
     # -- cancellation ----------------------------------------------------------------------------------------------
 
@@ -857,7 +932,7 @@ class TestRuns:
 
     # -- rows and events -------------------------------------------------------------------------------------------
 
-    async def _insert(self, run: Run, vm: WorkVm, digest: str) -> None:
+    async def _insert(self, run: Run, vm: WorkVm | None, digest: str) -> None:
         identity = run.identity
         async with self.store.db.connection() as conn:
             await conn.execute(
@@ -871,7 +946,7 @@ class TestRuns:
                     identity.task_id,
                     identity.org_id,
                     identity.wg_id,
-                    vm.id,
+                    None if vm is None else vm.id,
                     run.kind,
                     run.command,
                     run.cwd,

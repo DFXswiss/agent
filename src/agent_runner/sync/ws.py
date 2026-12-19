@@ -83,6 +83,7 @@ which a runner of version 4 drops). The hub gives a device whose
 running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
 test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
+    "run.placed",
     "log.admit",
     "log.org_assign",
     "log.platform_join",

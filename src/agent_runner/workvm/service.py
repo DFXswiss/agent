@@ -132,9 +132,17 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
         workvms=workvms,
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
         spool_keep=int(context.config.log_max_mib) * MIB,
+        placed=_placed_source,
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
+
+
+def _placed_source(context: Any) -> Any:
+    """The session's side of a placed run (rule E-92, ADR-1776, `agent_runner.runplace.wiring.source_for`)."""
+    from agent_runner.runplace.wiring import source_for  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return source_for(context)
 
 
 def browsers_for(context: Any) -> Browsers | None:

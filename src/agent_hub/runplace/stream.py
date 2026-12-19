@@ -38,8 +38,8 @@ SOURCE, TARGET = relay.CLIENT, relay.DEVICE
 """The source takes the tunnel's first side and the target the second; `Tunnels` knows them by those names."""
 PART_CT_BYTES = 12 + 1024 * 1024 + 16
 """The largest sealed part (`agent_runner.runplace.seal.PART_CT_BYTES`)."""
-RECORD_MAX = 4 + PART_CT_BYTES
-"""The largest record: a 4-byte frame header (`agent_runner.runplace.stream`) and one sealed part."""
+RECORD_MAX = 8 + PART_CT_BYTES
+"""The largest record: one sealed part and the frame header of `agent_runner.runplace.stream` (5 bytes), with room."""
 PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
 STREAM_SECONDS = 3600.0
