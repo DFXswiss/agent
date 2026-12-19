@@ -16,8 +16,8 @@ or where it is pushed. A **build rule item** is one version of one rule:
   `OPTIONAL_NAMES` (ADR-865 amendment of 2026-12-18): `context`, the build context directory in the repository
   (absent: the repository's root); `dockerfile`, the Dockerfile's path in the context (absent: `Dockerfile`);
   `version_file` with `version_key`, both or neither, a `KEY=value` file in the context whose key names a version tag
-  (`version_tag`); `paths`, the repository paths a head must change to be built. A rule without them builds exactly
-  as before;
+  (`version_tag`); `paths`, the repository paths a head must change to be built, unless the image the channel tag
+  names has other build inputs. A rule without them builds exactly as before;
 - `sig` = Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`.
 
 `rule_refusal` is the one check of a rule's content: the operator CLI applies it before it signs, the hub before it
