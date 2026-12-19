@@ -99,6 +99,10 @@ agent_runner = ["store/migrations/*.sql", "model/model-catalog.json", "vm_packag
 agent_platform = ["guide.md"]
 agent_core = ["static/*"]
 agent_hub = ["static/**", "db/migrations/*.sql", "features.json", "pulls/core_repos.json", "vm_packages.json"]
+# The one App's identity, which `agent_hub.dfx_app.identity` loads next to its module (ADR-1759 section 3); without it
+# the installed hub fails with FileNotFoundError once the App's socket is configured
+# (tests/platform/hub/dfx_app/test_installed_identity.py).
+"agent_hub.dfx_app" = ["dfx_app.json"]
 agent_guest = ["contract_changes/*.json"]
 
 [tool.pytest.ini_options]

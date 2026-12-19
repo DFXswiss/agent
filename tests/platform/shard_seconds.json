@@ -519,6 +519,7 @@
   "hub/device/test_wraps.py": 4.4,
   "hub/dfx_app/test_config.py": 0.6,
   "hub/dfx_app/test_identity_file.py": 0.1,
+  "hub/dfx_app/test_installed_identity.py": 2.7,
   "hub/dfx_app/test_provider.py": 0.4,
   "hub/dfx_app/test_provider_failures.py": 0.2,
   "hub/dfx_app/test_reader_app.py": 0.1,
