@@ -80,7 +80,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G6: closed by that guard: it fails on every route of the gate, every refused command or option of the agent tool in a session and every operation type that differs between the two sides without an open gap or a reason of section 2, and on a gap that no longer differs.
   For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
-- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (the staged file transport, its own change), G4, G5 and G7.
+- Open: G1 (one requirement per step for both sides, waiting for the owner's choice of the confirmation), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G4, G5 and G7.
 
 ## Consequences
 

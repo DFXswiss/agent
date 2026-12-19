@@ -242,11 +242,13 @@ def unstaged(argv: Sequence[str], stage: str | None) -> list[str]:
 def refused_in_session(argv: Sequence[str], stage: str | None = None) -> bool:
     """A command of `SESSION_REFUSED` (but the guest's own commands) and every command with a path-writing or
     path-reading option, also an abbreviated one (module docstring), unless the option names a path of the MCP server's
-    `stage` of this call (`unstaged`); every other command runs."""
+    `stage` of this call (`unstaged`); every other command runs. The guest's own commands are judged on the whole
+    `argv`: one with a staged option is no guest command and stays refused (fail closed)."""
+    whole = list(argv)
     argv = unstaged(argv, stage)
     if any(path_option(arg) for arg in argv):
         return True
-    if guest_command(argv):
+    if guest_command(whole):
         return False
     words = command_words(argv)
     if not words:

@@ -85,6 +85,11 @@ def test_a_staged_file_opens_the_platform_action_in_a_session(argv: list[str]) -
         [f"--output={STAGE}/out/x", "mcp", "--socket", "/x"],
         [f"--file={STAGE}/in/x", "telegram-prompt", "--session"],
         [f"--file={STAGE}/in/x", "task", "list"],
+        # a guest's own command with a staged option after it is no guest command (Review 2 of #1757)
+        ["pair", "--session", f"--file={STAGE}/in/x"],
+        ["pair", "--session", "--handover", "--output", f"{STAGE}/out/x"],
+        ["telegram-prompt", "--session", "--file", f"{STAGE}/in/x"],
+        ["mcp", "--socket", "/s", f"--output={STAGE}/out/x"],
     ],
 )
 def test_no_path_but_the_stage_is_admitted_in_a_session(argv: list[str]) -> None:
