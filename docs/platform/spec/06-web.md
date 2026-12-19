@@ -3612,6 +3612,13 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   from another org, without a dialog.
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
+- Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
+  It shows the hub's accounts and roles, the permanent access as one number split into sign-in passkeys (a disc) and agent pairings (a square), and the valid browser sessions apart.
+  The removed and inactive items, the workspace's devices (with a link to §7.3) and the time of its data stand below.
+  The member table gains the hub's columns Passkeys, Agents, Permanent and Sessions, and each row opens the person's details: registration where the hub gives it, membership since, workgroups, each numbered passkey and agent pairing with its kind and times, the valid browser sessions per passkey.
+  The times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
+  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again and every minute while it is visible; a failed read shows its failure with "Try again", and a read older than three minutes says so.
+  A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
