@@ -9,7 +9,7 @@ It states no duty: which calls are open and what a pull request that touches a c
 The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tests that do not fit the rule) are listed there and in part D, not here.
 
 All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene.
-The one exception is [V24](#v24): its production figures are the hub's log lines the owner gave in a task's instructions.
+An entry whose figures come from elsewhere names their source: several rest on runs on GitHub's runners, and [V24](#v24) on the hub's production log lines the owner gave in a task's instructions.
 The hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are part of this inventory only where an entry names them.
 Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget` and the dashboard `agent-platform-hub` show such a call in production; a call they show belongs here with its figures.
 
@@ -60,7 +60,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
-- Renamed since: #1536 M44 (now [V23](#v23), by #1732).
+- Renamed since: #1536 M44 (now [V23](#v23), by #1732); #1516 M41 (now [V24](#v24), by #1653 and #1697).
 
 ## Violations
 
