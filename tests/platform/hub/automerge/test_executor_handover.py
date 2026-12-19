@@ -10,6 +10,7 @@ D-7, decided per link and read once per report)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -22,6 +23,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import executor as merge_executor
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER
@@ -37,6 +39,8 @@ from tests.platform.hub.automerge.test_decision import (
     shown,
 )
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import Engine
+from tests.platform.hub.merging.support import Writer as MergeWriter
 
 
 @pytest.fixture(autouse=True)
@@ -841,3 +845,85 @@ def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpo
     found = decided(checkpoints, merge_item(facts()), merge_item(facts()), merge_item(facts()))
     assert [(entry["state"], entry["attempt"]) for entry in found] == [("merging", None)] * 3
     assert len(checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request")) == 1
+
+
+@dataclass
+class OrgWriter(MergeWriter):
+    """The merge writer of the shared provider as the executor sees it: it writes only for `orgs` (`organizations`,
+    empty while the provider is not ready)."""
+
+    orgs: frozenset[str] = frozenset()
+
+    def organizations(self) -> frozenset[str]:
+        return self.orgs
+
+
+def test_a_writer_of_another_organization_hands_nothing_over(checkpoints: Checkpoints) -> None:
+    """Cross-organization denial: the shared provider writes for organization A only, so a link of organization B is
+    never handed to the executor, which would never claim its request; it keeps the device's way."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    policy.set_hand_over(True, writable=lambda: frozenset({str(uuid7())}))  # another organization's provider
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_a_writer_that_is_not_ready_hands_nothing_over(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the key arrives, after a failed delivery or a refusal the provider writes for no organization: nothing is
+    handed over, and the set is read once per report from memory."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    reads: list[int] = []
+
+    def none_ready() -> frozenset[str]:
+        reads.append(1)
+        return frozenset()
+
+    policy.set_hand_over(True, writable=none_ready)
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # the device's way
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request") == []
+    assert len(reads) == 1  # one read for the report, no statement
+
+
+def test_a_handed_link_whose_organization_stops_being_writable_goes_back_to_the_device(
+    checkpoints: Checkpoints,
+) -> None:
+    """The provider stops writing for the link's organization after the hand-over (a failed delivery, a refusal): the
+    next report stops the queued request (`outdated`), counts nothing against the head and gives the device the
+    order."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    orgs = {str(desk.org)}
+    policy.set_hand_over(True, writable=lambda: frozenset(orgs))
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    ident = request_of(checkpoints)[0]
+    orgs.clear()
+    [found] = decided(checkpoints, merge_item(facts()))
+    assert found["attempt"] is not None  # decided again on the same report, now for the device
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("cancelled",)]
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert "refused" not in [name for name, _reason, _code in events(checkpoints)]
+    assert assignment(checkpoints)["attempt"] is not None
+
+
+def test_a_link_of_the_writers_organization_is_merged_by_the_executor(checkpoints: Checkpoints) -> None:
+    """The allowed way: the provider writes for the link's organization, the link is handed over, the executor claims
+    the request with that writer and merges it, and the next report ends the link `merged`."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    writer = OrgWriter(orgs=frozenset({str(desk.org)}))
+    policy.set_hand_over(True, writable=writer.organizations)
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    [(ident, version)] = desk.rows("SELECT id, policy_version FROM hub.merge_request")
+    engine = Engine(version_now=version)
+    merge_executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", ident) == [("merged",)]
+    assert [call[0] for call in writer.calls] == [str(ident)]
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merged"

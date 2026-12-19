@@ -105,7 +105,10 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   it, so such a link is never handed over and the device carries it out. A link handed over before its workgroup
   stopped being judged (a new settings event not yet published, a dispute, passed verdicts or separate duties) is
   stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the device
-  gets the order again.
+  gets the order again. The same holds for a link whose organization the hub's merge writer cannot write for now
+  (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from
+  memory once per report): the executor would never claim its request, so it is not handed over, and a handed one is
+  stopped and goes back to the device.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -1043,6 +1046,8 @@ class Prefetched:
     judged: dict[str, bool] = field(default_factory=dict)
     """Whether the executor can pass a workgroup's own merge constraints at all (`constraints.judged`), read in one
     statement for every workgroup of the report's links at its first hand-over (`_judged`)."""
+    writable: list[frozenset[str] | None] = field(default_factory=list)
+    """The organizations the hub's merge writer can write for now (`_writable`), read once per report from memory."""
     held: dict[UUID, dict[tuple[str, int], set[tuple[UUID | None, str]]]] = field(default_factory=dict)
     """The live merge requests on the report's pull requests by `(repo, number)`, as `(wg_id, idempotency_key)`, read at
     most once per report and organization (`_held`) and kept up to date by the report's own tries."""
@@ -1182,6 +1187,17 @@ def _judged(connection: Connection, link: Link, memo: Prefetched) -> bool:
     return memo.judged[wg]
 
 
+def _writable(link: Link, memo: Prefetched) -> bool:
+    """Whether the hub's merge writer can write for the link's organization now (`merging_policy.hand_over_orgs`, the
+    organizations of the shared provider while it is ready): the executor claims only their requests
+    (`executor._BASES`), so a link of any other organization, or every link while the set is empty, keeps the device's
+    way. Read once per report from memory (`Prefetched.writable`), no statement (ADR-1191)."""
+    if not memo.writable:
+        memo.writable.append(merging_policy.hand_over_orgs())
+    orgs = memo.writable[0]
+    return orgs is None or str(link.org_id).lower() in orgs
+
+
 _HELD = (
     "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %s"
     " AND state IN ('queued', 'running') AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
@@ -1260,8 +1276,10 @@ def _hand_over(
     ordered = cast(State, decision.ordered)
     if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
         return
-    if not _judged(connection, link, memo):
-        # the executor would refuse every request of the workgroup (its own constraints, ADR-1316 D-7): the device's way
+    if not (_writable(link, memo) and _judged(connection, link, memo)):
+        # the executor would never claim a request of the organization (its writer cannot write for it now, decided
+        # from memory before any statement) or would refuse every request of the workgroup (its own constraints,
+        # ADR-1316 D-7): the device's way
         return
     origin = "merge_order" if link.merge_order is not None else "auto_merge"
     attempt = cast(UUID, ordered.attempt)
@@ -1436,7 +1454,10 @@ def decide(
         gone = _gone(link, before, None if found is None else hubfacts.facts_of(found, link.conditions))
         # the workgroup's own constraints are no longer ones the executor can pass (ADR-1316 D-7, `_judged`): a ground
         # that went as well, read once per report with the hand-over's read (`Prefetched.judged`)
-        unjudged = not gone and not _judged(connection, link, Prefetched({}, {}) if prefetched is None else prefetched)
+        memo = Prefetched({}, {}) if prefetched is None else prefetched
+        # the merge writer cannot write for the link's organization any more (`_writable`): the executor never claims
+        # its request, so it is a ground that went like an unjudged workgroup, read from memory
+        unjudged = not gone and not (_writable(link, memo) and _judged(connection, link, memo))
         gone = gone or unjudged
         executed = None if prefetched is None else prefetched.executed_of(connection).get(key)
         reported = _executed(connection, link, before, gone=gone, known=executed, unjudged=unjudged)

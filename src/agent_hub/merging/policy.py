@@ -20,7 +20,7 @@ the shared credential provider in place.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -178,9 +178,11 @@ def writer() -> Writer:
 
 
 class _HandOver:
-    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`)."""
+    """Whether auto-merge hands its orders to the executor in this hub (`set_hand_over`), and where the organizations
+    it may hand over for are read from (`hand_over_orgs`)."""
 
     on = False
+    writable: Callable[[], frozenset[str]] | None = None
 
 
 def hands_over() -> bool:
@@ -192,9 +194,25 @@ def hands_over() -> bool:
     return _HandOver.on
 
 
-def set_hand_over(on: bool) -> None:
-    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests."""
+def set_hand_over(on: bool, *, writable: Callable[[], frozenset[str]] | None = None) -> None:
+    """Set `hands_over` at the hub's start (`agent_hub.app`) and back at its stop and in tests; `writable`: the
+    organizations the shared provider can give a writer's token for now (`TokenSource.organizations`, memory only),
+    the same source the executor's writer reads (`writable_orgs`)."""
     _HandOver.on = on
+    _HandOver.writable = writable if on else None
+
+
+def hand_over_orgs() -> frozenset[str] | None:
+    """The organizations auto-merge may hand an attempt over for now, from memory and with no statement: those the
+    shared provider of the hub's start can give a writer's token for (`set_hand_over`), else those of the writer in
+    use (`writable_orgs`, as the executor claims only their requests, `executor._BASES`); None only for a writer
+    without such a limit (a test double). Empty while the provider is not ready (no key yet, a failed delivery, a
+    refusal): a request of any other organization would never be claimed, so its link keeps the device's way
+    (ADR-1660 section 3)."""
+    if _HandOver.writable is not None:
+        return frozenset(str(org).lower() for org in _HandOver.writable())
+    found = writable_orgs(writer())
+    return None if found is None else frozenset(org.lower() for org in found)
 
 
 def configure(*, assessor: Assessor | None = None, writer_: Writer | None = None) -> None:
