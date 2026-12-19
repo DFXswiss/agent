@@ -24,6 +24,7 @@ from agent_hub.deploy import sshsig
 from agent_hub.merging import requests
 from agent_hub.release import approvals, gate, jobs, stale, trust
 from agent_hub.release import facts as facts_module
+from agent_hub.release import text as text_module
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import grant, repo_id
 from tests.platform.hub.release.support import (
@@ -357,6 +358,54 @@ def test_the_executor_counts_only_approvals_with_their_delivered_entries(checkpo
     # the mailbox holds the entries of this request only: under another request ID none of them is delivered
     checkpoints.outbox.desk.execute("UPDATE hub.release_request SET request_id = %s", "0" * 64)
     assert _check_merge(checkpoints) == "release_unapproved"
+
+
+def _entry(checkpoints: Checkpoints, device: Device, request_id: str, key: Authenticator, by: str) -> None:
+    """A sealed signature entry of `key` over the request `request_id` in the device's mailbox, stored by `by`."""
+    device.seq += 1
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint, by_user, entry,"
+        " received_at) VALUES (%s, %s, %s, %s, %s, 'signature', %s, %s, %s, '{}', now())",
+        device.target,
+        device.seq,
+        uuid7(),
+        desk.org,
+        device.wg,
+        request_id,
+        fingerprint_of(key),
+        by,
+    )
+
+
+def test_only_the_approving_persons_own_delivered_entry_counts(checkpoints: Checkpoints) -> None:
+    """Delivery is bound to the approving person: an entry with the right key and request that another member of the
+    workgroup stored never counts - the approval route refuses `signature_undelivered` and stores nothing, and the
+    executor refuses `release_unapproved` - while the approver's own entry counts on both paths."""
+    writer, device, first, release = _collecting(checkpoints)
+    other = checkpoints.scene.admin.id  # another member of the workgroup, signed in on their own
+    second = enroll(checkpoints, writer.id)
+    seq, signed = device.propose(release)
+    _entry(checkpoints, device, text_module.request_id(release), second, other)
+    status, refused = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed, deliver=False)
+    assert (status, refused["detail"]) == (409, {"reason": "signature_undelivered"})
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.release_approval") == [(1,)]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    # the approver's own entry: the same approval orders the merge
+    status, two = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed)
+    assert (status, two["state"], two["count"]) == (200, "ordered", 2)
+    assert _check_merge(checkpoints) is None
+    # the executor: under another request ID the mailbox holds only the other member's entries of both keys
+    moved = "0" * 64
+    for key in (first, second):
+        _entry(checkpoints, device, moved, key, other)
+    checkpoints.outbox.desk.execute("UPDATE hub.release_request SET request_id = %s", moved)
+    assert _check_merge(checkpoints) == "release_unapproved"
+    # one of them also from the approver: still one short; both from the approver: counted again
+    _entry(checkpoints, device, moved, first, writer.id)
+    assert _check_merge(checkpoints) == "release_unapproved"
+    _entry(checkpoints, device, moved, second, writer.id)
+    assert _check_merge(checkpoints) is None
 
 
 # --- a void request never counts again, whatever the allowlist says later ---

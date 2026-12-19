@@ -45,11 +45,12 @@ _PROOFS = (
     " ON q.id = a.release_id JOIN hub.approval_passkey p"
     " ON p.credential_id = a.credential_id AND p.user_id = a.person_id AND p.retired_at IS NULL"
     " WHERE a.release_id = %s AND EXISTS (SELECT 1 FROM hub.deploy_entry e WHERE e.target_id = q.target"
-    " AND e.kind = 'signature' AND e.request = q.request_id AND e.fingerprint = a.fingerprint)"
+    " AND e.kind = 'signature' AND e.request = q.request_id AND e.fingerprint = a.fingerprint"
+    " AND e.by_user = a.person_id)"
     " ORDER BY a.at, a.id"
 )
-"""The stored approvals of a request whose sealed signature entry is in the device's mailbox (device first): an
-approval without it never counts for the write."""
+"""The stored approvals of a request whose sealed signature entry the approving person stored in the device's mailbox
+(device first): an approval without it, or with only another member's entry, never counts for the write."""
 
 
 @dataclass(frozen=True)

@@ -19,9 +19,9 @@
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
   `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
   `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
-  again over its text, each with its sealed signature entry delivered to the device's mailbox, else
-  `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts and no
-  closure, merge or other head the reader recorded since the request was created, also when reverted since
+  again over its text, each with its sealed signature entry delivered to the device's mailbox by its approving person,
+  else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
+  and no closure, merge or other head the reader recorded since the request was created, also when reverted since
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later

@@ -109,9 +109,10 @@ class Device:
         )
         return self.seq, sshsig.sign_ed25519(self.key, release.encode("ascii"), sshsig.NS_PROPOSAL)
 
-    def deliver(self, release: str, fingerprint: str) -> int:
-        """Put the sealed signature entry of the key `fingerprint` over `release` into the mailbox, as the browser does
-        before it gives the approval to the hub (`POST .../signatures`, device first); its seq."""
+    def deliver(self, release: str, fingerprint: str, by: str) -> int:
+        """Put the sealed signature entry of the key `fingerprint` over `release` into the mailbox, stored by the person
+        `by`, as the browser of the approving person does before it gives the approval to the hub (`POST
+        .../signatures`, device first); its seq."""
         self.seq += 1
         self.desk.execute(
             "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint, by_user,"
@@ -123,7 +124,7 @@ class Device:
             self.wg,
             text.parse(release).request_id,
             fingerprint,
-            self.desk.scene.admin.id,
+            by,
         )
         return self.seq
 
@@ -341,11 +342,12 @@ def approve(
 ) -> tuple[int, Any]:
     """`POST .../release-approvals` by `actor` (an actor of the scene or an agent client): the device proposes
     `release` first unless `seq` and `proposal_sig` are given, and the key's sealed signature entry goes into the
-    device's mailbox first unless `deliver` is false (the order of the web client, device first)."""
+    device's mailbox first unless `deliver` is false (the order of the web client, device first), stored by the
+    approving person (an agent client: the scene's writer, whose agent it is in these suites)."""
     if seq is None or proposal_sig is None:
         seq, proposal_sig = device.propose(release)
     if deliver and _parses(release):
-        device.deliver(release, fingerprint_of(authenticator))
+        device.deliver(release, fingerprint_of(authenticator), str(getattr(actor, "id", checkpoints.scene.writer.id)))
     body = {
         "target": str(device.target),
         "seq": seq,

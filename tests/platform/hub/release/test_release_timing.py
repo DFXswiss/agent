@@ -105,7 +105,7 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
     seq, signed = device.propose(release)
     one, two = first.approve(release), second.approve(release)
     for key in (first, second):  # the sealed signature entries are in the device's mailbox first (device first)
-        device.deliver(release, fingerprint_of(key))
+        device.deliver(release, fingerprint_of(key), writer.id)
 
     def body(key: Any, signature: str) -> dict[str, Any]:
         return {

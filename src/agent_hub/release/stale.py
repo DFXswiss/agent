@@ -76,17 +76,14 @@ _DONE = (
     ") v WHERE q.id = v.id AND v.reason IS NOT NULL AND q.state = 'open'"
     " RETURNING q.id, q.org_id, q.wg_id, q.number, q.reason"
 )
-SWEEP = (
-    _UPDATE + _SELECT + " WHERE o.state = 'open' ORDER BY o.id LIMIT %(limit)s FOR UPDATE OF o SKIP LOCKED" + _DONE
-)
+SWEEP = _UPDATE + _SELECT + " WHERE o.state = 'open' ORDER BY o.id LIMIT %(limit)s FOR UPDATE OF o SKIP LOCKED" + _DONE
 """Every open request whose observation moved becomes `void` with its reason (module docstring); `SKIP LOCKED` leaves
 a request an approval holds right now to that approval's own check or the next pass."""
 SWEEP_PULL = (
     _UPDATE
     + _SELECT
     + " WHERE o.state = 'open' AND o.org_id = %(org)s AND o.number = %(number)s ORDER BY o.id LIMIT %(limit)s"
-    " FOR UPDATE OF o"
-    + _DONE
+    " FOR UPDATE OF o" + _DONE
 )
 """The same for the open requests of one pull request, waiting for their locks: run in the transaction that keeps the
 pull request's facts (`facts.read_facts`)."""

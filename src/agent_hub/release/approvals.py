@@ -29,9 +29,10 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    (`401 signature_invalid`, `gate.verify_approval`);
 9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
    approval of the request has it yet (`key_used`);
-10. the device's mailbox of `target` holds the sealed signature entry of this key over this request (`409 conflict`,
-    `signature_undelivered`, `delivered`): the device has its approval before the hub counts it, so no merge is ordered
-    unless both approvals were delivered (the owner's order, device first).
+10. the device's mailbox of `target` holds the sealed signature entry of this key over this request, stored by the
+    approving person (`409 conflict`, `signature_undelivered`, `delivered`): the device has its approval before the hub
+    counts it, so no merge is ordered unless both approvals were delivered by their own persons (the owner's order,
+    device first).
 
 A retry after a lost reply - the caller's stored approval of the same request with the same credential and exactly the
 same signature - is answered right after step 2 with the request's stored state, whatever happened since (open,
@@ -151,16 +152,18 @@ def _counts(fingerprint: str, active: bool) -> bool:
 
 DELIVERED = (
     "SELECT 1 FROM hub.deploy_entry WHERE target_id = %s AND kind = 'signature' AND request = %s AND fingerprint = %s"
-    " LIMIT 1"
+    " AND by_user = %s LIMIT 1"
 )
-"""The sealed signature entry of one key over one request in the device's mailbox (ADR-849 section 3.4): one probe of
-the partial index `deploy_entry_signature`."""
+"""The sealed signature entry of one key over one request in the device's mailbox (ADR-849 section 3.4), stored by the
+approving person: one probe of the partial index `deploy_entry_signature` (its few rows of the key filtered by
+`by_user`)."""
 
 
-def delivered(connection: Connection, target: UUID, request_id: str, fingerprint: str) -> bool:
-    """The device's mailbox of `target` holds the sealed signature of the key `fingerprint` over the request: the
-    device can fetch it before the hub orders anything (the owner's order: no merge unless delivery has happened)."""
-    return connection.execute(DELIVERED, (target, request_id, fingerprint)).fetchone() is not None
+def delivered(connection: Connection, target: UUID, request_id: str, fingerprint: str, person: UUID) -> bool:
+    """The device's mailbox of `target` holds the sealed signature of the key `fingerprint` over the request, stored by
+    `person` - the authenticated person who gives the approval: the device can fetch it before the hub orders anything
+    (the owner's order: no merge unless delivery has happened), and an entry another member stored never counts."""
+    return connection.execute(DELIVERED, (target, request_id, fingerprint, person)).fetchone() is not None
 
 
 def counting(connection: Connection, ids: list[UUID]) -> dict[UUID, int]:
@@ -279,18 +282,24 @@ def _moved(
 
 
 def _given(
-    connection: Connection, row: tuple[Any, ...] | None, body: Approval, release: Release, fingerprint: str
+    connection: Connection,
+    row: tuple[Any, ...] | None,
+    body: Approval,
+    release: Release,
+    fingerprint: str,
+    *,
+    user: UUID,
 ) -> list[tuple[Any, ...]]:
     """Steps 9 and 10 after the key's checks: the request's stored approvals, refusing the same key with another
     signature (`key_used`; a repetition was answered before every other check), a request no longer open
-    (`request_ordered`) and an approval whose sealed signature entry the device's mailbox does not hold yet
-    (`signature_undelivered`, device first)."""
+    (`request_ordered`) and an approval whose sealed signature entry the approving person `user` did not store in the
+    device's mailbox (`signature_undelivered`, device first; an entry another member stored never counts)."""
     given = [] if row is None else connection.execute(_APPROVALS, ([row[0]],)).fetchall()
     if any(item[1] == fingerprint for item in given):
         raise HubError("conflict", detail={"reason": "key_used"})
     if row is not None and row[5] != "open":
         raise HubError("conflict", detail={"reason": "request_ordered"})
-    if not delivered(connection, body.target, release.request_id, fingerprint):
+    if not delivered(connection, body.target, release.request_id, fingerprint, user):
         raise HubError("conflict", detail={"reason": "signature_undelivered"})
     return list(given)
 
@@ -410,7 +419,7 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    given = _given(connection, row, body, release, fingerprint)
+    given = _given(connection, row, body, release, fingerprint, user=user)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)
     connection.execute(
