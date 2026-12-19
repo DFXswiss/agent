@@ -142,26 +142,21 @@ Rotating the webhook secret (a platform operator and an owner of DFXswiss togeth
 
 A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
 
-### 2.2 The hub's merge App (ADR-1660 section 7, ADR-1316 D-1)
+### 2.2 The merge executor's writer (ADR-1660 section 7)
 
-The merge executor merges with a GitHub App of its own, separate from the reader's read-only App of section 2.1.
-Without its three variables the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
-Only production gets it; a partial or malformed set refuses the hub's start, the message names the variable, never its value.
+The merge executor merges with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1), through the hub's shared credential provider of task #2218: a short-lived token per repository of the mandate and per operation (`READ`, `WRITE` of `merging.github_writer`), never installation-wide.
+There is no App, installation, key or variable of its own for merging; no App is created and no key is copied for it.
+Without the shared provider the executor's writer stays fail-closed: it claims nothing, and every merge request waits (the assessor, ADR-1688, is put in place by the switch alone).
 
-1. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App, installable only on this account, no webhook.
-   - Repository permissions: Contents "Read and write", Pull requests "Read and write", Metadata "Read-only"; nothing else, no organization permission.
-2. **Key and installation**: generate a private key, install the App on DFXswiss for the eight repositories of the mandate (`merging.MERGE_REPOS`, ADR-1660 section 2), note the App ID and the installation ID.
-3. **The branch rules**: add the App to the bypass list or to the allowed mergers of every ruleset or branch protection that restricts who merges into `develop` (and, only when releases are to go through the hub, `staging` and `main`); with a merge queue, the App only enqueues and GitHub merges.
-4. **The hub's service environment** (as in section 1, never a file of the repository; the key only from the owner's age/YubiKey-protected store, no plaintext copy kept):
-   - `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`;
-   - `AGENT_HUB_MERGE_APP_KEY`: the `.pem` in base64 on one line; delete the downloaded file afterwards.
+1. **The shared provider** (task #2218): in place at the hub's start (`context.github_tokens`, `merging.policy.TokenSource`), bound to the verified identity of App 6080269 and its DFXswiss installation, refusing every scope but the asked repository and permissions.
+2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.
 5. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
    The executor still refuses every request with `merge_criteria` until the switch `merge_criteria_hub` is on for the environment in the same way and the hub keeps the request's workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7; they live in device-held settings, and the hub's own conditions never stand for them).
-6. Restart the hub; the log line `merging.execute wired app_id=<id>` says the executor runs with the App.
+6. Restart the hub; the log line `merging.execute wired the shared provider` says the executor runs with it.
 7. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
 
 Emergency stop: a merge manager (step 7) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
-Revoking the key on the App's page stops every write within the hour the last token lives; rotate it like the reader's key.
+Taking the shared provider away (task #2218) stops every write within the life of the last token it gave.
 
 ## 3. Database and start
 

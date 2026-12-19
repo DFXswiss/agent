@@ -7,18 +7,20 @@
   (`requests._insert`).
 - `Writer`: the single write of a merge, with the pinned head as GitHub's expected head SHA, and the read whether a pull
   request is already merged at a head. The hub's writer is `agent_hub.merging.github_writer.AppWriter`, which merges
-  with the hub's own GitHub App (ADR-1316 D-1); its key stays in the hub's process, no token reaches a device, a
-  session or a work VM.
+  with the one GitHub App of DFX Agent through the hub's shared credential provider (`TokenSource`, the owner's
+  decision of 2026-12-19 superseding a separate merge App of ADR-1316 D-1): a token per repository and operation,
+  never installation-wide; no token reaches a device, a session or a work VM.
 
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
 executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests. The hub's
 start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
-switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub holds its
-merge App (the owner's decision D-1 of ADR-1316).
+switch `merge_executor` on; the executor's job sets the writer (`agent_hub.merging.jobs`) when the hub's start put
+the shared credential provider in place.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -84,6 +86,27 @@ class Writer(Protocol):
     def dequeue(self, request: Pinned) -> bool: ...
 
 
+class TokenUnavailable(Exception):
+    """The shared credential provider gave no token for the asked scope: its `code` (for example `unconfigured`,
+    `identity_mismatch`, `scope_refused`, `repository_refused`, `throttled`, `unreachable`), never a token or a key."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class TokenSource(Protocol):
+    """The hub's shared credential provider of the one GitHub App of DFX Agent (the owner's decision of 2026-12-19,
+    task #2218): a short-lived installation token limited to exactly one repository (`owner/name`, lower case) and
+    exactly the named repository permissions - never an installation-wide token or a token with other permissions,
+    also not as a fallback. `token` raises `TokenUnavailable` when it cannot give exactly that; `drop` forgets a token
+    GitHub refused (`401`), so the next `token` exchanges a new one for the same scope."""
+
+    def token(self, repo: str, permissions: Mapping[str, str]) -> str: ...
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str) -> None: ...
+
+
 class Unassessed:
     """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
     would assess it, and an assessment never passes."""
@@ -96,7 +119,7 @@ class Unassessed:
 
 
 class Unconfigured:
-    """No merge App on the hub: never available, never writes."""
+    """No shared credential provider on the hub (`TokenSource`): never available, never writes."""
 
     def available(self) -> bool:
         return False

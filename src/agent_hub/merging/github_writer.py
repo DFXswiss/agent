@@ -1,18 +1,19 @@
-"""The hub's own merge writer (ADR-1660 section 7, ADR-1316 D-1 as the owner decided it on 2026-12-18): the single
-write of the merge executor, with the hub's own GitHub App that merges (`AGENT_HUB_MERGE_APP_*`,
-`agent_hub.config.HubConfig.merge_app`).
+"""The hub's merge writer (ADR-1660 section 7): the single write of the merge executor, with the one GitHub App of DFX
+Agent (the owner's decision of 2026-12-19, superseding a separate merge App of ADR-1316 D-1).
 
-- **Where the key lives.** The App's private key is read at the hub's start and stays in this process; an installation
-  token is exchanged for each hour (`POST /app/installations/{id}/access_tokens`, signed with
-  `pulls.github_app.app_jwt`, the reader's own signing), kept in memory only and dropped on a 401. No token reaches a
-  device, a session, a work VM, a log line or an answer. The reader's client (`pulls.github_app.GitHubApp`) stays
-  read-only and keeps its own installation, rate guard and token; this writer shares only its signing and constants.
+- **Tokens.** The writer holds no key and exchanges no token itself: every call asks the hub's shared credential
+  provider (`merging.policy.TokenSource`, task #2218) for a token limited to exactly the request's repository and
+  exactly the operation's permissions - `READ` (`pull_requests` and `metadata` read) for the reads, `WRITE`
+  (`contents` and `pull_requests` write, `metadata` read) for the merge and the merge queue's mutations - never an
+  installation-wide token, also not as a fallback. A provider that cannot give exactly that raises `TokenUnavailable`,
+  which is `WriterError` with its code: nothing is written. A `401` drops that token at the provider and asks once
+  more. No token reaches a device, a session, a work VM, a log line or an answer.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
   merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`; a timeout,
   a transport error, a `5xx` or a `403` of GitHub's rate limit (`RATE_LIMITED`) is `unclear`, which the executor never
-  writes again blindly. The token is taken before the write: a failed exchange raises `WriterError`, nothing was
-  written, and the executor puts the request back without an attempt.
+  writes again blindly. The token is taken before the write: a token the provider does not give raises `WriterError`,
+  nothing was written, and the executor puts the request back without an attempt.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
   then enqueues the pull request with its pinned head (GraphQL `enqueuePullRequest`, `expectedHeadOid`), which is
   `enqueued`; an error of the mutation is `enqueued` too when GitHub's own read then shows the pull request in the
@@ -29,29 +30,21 @@ Every call is bounded by `TIMEOUT_SECONDS`, well inside `policy.ANSWER_SECONDS`;
 
 from __future__ import annotations
 
-import calendar
 import re
-import time
-from collections.abc import Callable
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 import httpx
 
-from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, Written
-from agent_hub.pulls.github_app import (
-    API_URL,
-    API_VERSION,
-    TIMEOUT_SECONDS,
-    TOKEN_EXPIRY_MARGIN_SECONDS,
-    TOKEN_RENEW_SECONDS,
-    AppCredentials,
-    app_jwt,
-)
+from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
+from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
 USER_AGENT = "agent-hub-merge"
-TOKEN_MARGIN_SECONDS = TOKEN_EXPIRY_MARGIN_SECONDS
-"""The bound of one call (`TIMEOUT_SECONDS`, below `policy.ANSWER_SECONDS`) and the renewal of a token are the
-reader's own (`pulls.github_app`): the same GitHub, the same installation tokens."""
+READ: Mapping[str, str] = MappingProxyType({"metadata": "read", "pull_requests": "read"})
+"""The permissions of the writer's reads (`merged_at`, the merge queue's state)."""
+WRITE: Mapping[str, str] = MappingProxyType({"contents": "write", "metadata": "read", "pull_requests": "write"})
+"""The permissions of the merge and of the merge queue's mutations (`enqueuePullRequest`, `dequeuePullRequest`)."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -86,17 +79,10 @@ class WriterError(Exception):
 
 
 class AppWriter:
-    """The writer of the executor with the hub's merge App (module docstring)."""
+    """The writer of the executor with the one App of DFX Agent through the shared provider (module docstring)."""
 
-    def __init__(
-        self,
-        app: AppCredentials,
-        *,
-        transport: httpx.BaseTransport | None = None,
-        clock: Callable[[], float] = time.time,
-    ) -> None:
-        self._app = app
-        self._clock = clock
+    def __init__(self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None) -> None:
+        self._tokens = tokens
         self._client = httpx.Client(
             base_url=API_URL,
             timeout=TIMEOUT_SECONDS,
@@ -108,61 +94,36 @@ class AppWriter:
                 "User-Agent": USER_AGENT,
             },
         )
-        self._token: tuple[str, float] | None = None
 
     def __repr__(self) -> str:
-        return f"AppWriter(app_id={self._app.app_id})"
+        return "AppWriter(shared provider)"
 
     def available(self) -> bool:
         return True
 
     # --- the token -------------------------------------------------------------------------------------------------
 
-    def _token_value(self) -> str:
-        now = self._clock()
-        if self._token is not None and now < self._token[1]:
-            return self._token[0]
+    def _token(self, repo: str, scope: Mapping[str, str]) -> str:
+        """A token of exactly `repo` and `scope` from the shared provider (module docstring)."""
         try:
-            answer = self._client.post(
-                f"/app/installations/{self._app.installation_id}/access_tokens",
-                headers={"Authorization": f"Bearer {app_jwt(self._app, now)}"},
-            )
-        except httpx.TimeoutException:
-            raise WriterError("timeout") from None
-        except httpx.TransportError:
-            raise WriterError("unreachable") from None
-        if answer.status_code != 201:
-            raise WriterError(f"http_{answer.status_code}")
-        body = _json(answer)
-        token = body.get("token")
-        if not isinstance(token, str) or not token:
-            raise WriterError("invalid_answer")
-        renew = now + TOKEN_RENEW_SECONDS
-        expires = body.get("expires_at")
-        if isinstance(expires, str):
-            try:
-                at = calendar.timegm(time.strptime(expires, "%Y-%m-%dT%H:%M:%SZ"))
-                renew = min(renew, at - TOKEN_MARGIN_SECONDS)
-            except ValueError:
-                pass
-        self._token = (token, renew)
-        return token
+            return self._tokens.token(repo, scope)
+        except TokenUnavailable as refused:
+            raise WriterError(f"token_{refused.code}") from None
 
-    def _call(self, method: str, path: str, *, headers: dict[str, str] | None = None, **options: Any) -> httpx.Response:
-        """One call with the installation token; a 401 drops the token and asks once more, with the same headers."""
-        answer = self._client.request(method, path, headers=self._sent(headers), **options)
+    def _call(self, method: str, path: str, repo: str, scope: Mapping[str, str], **options: Any) -> httpx.Response:
+        """One call with a token of `repo` and `scope`; a 401 drops that token at the provider and asks once more."""
+        token = self._token(repo, scope)
+        answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
         if answer.status_code == 401:
-            self._token = None
-            answer = self._client.request(method, path, headers=self._sent(headers), **options)
+            self._tokens.drop(repo, scope, token)
+            token = self._token(repo, scope)
+            answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
         return answer
 
-    def _sent(self, headers: dict[str, str] | None) -> dict[str, str]:
-        return {"Authorization": f"token {self._token_value()}", **(headers or {})}
-
-    def _read(self, method: str, path: str) -> httpx.Response:
+    def _read(self, method: str, path: str, repo: str) -> httpx.Response:
         """A read: its answer, `WriterError` for a failed call or one other than `200` (a `404` too)."""
         try:
-            answer = self._call(method, path)
+            answer = self._call(method, path, repo, READ)
         except httpx.TimeoutException:
             raise WriterError("timeout") from None
         except httpx.TransportError:
@@ -174,7 +135,7 @@ class AppWriter:
     # --- the reads -------------------------------------------------------------------------------------------------
 
     def merged_at(self, request: Pinned) -> str | None:
-        body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}"))
+        body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request.repo))
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
         sha = body.get("merge_commit_sha")
@@ -182,9 +143,9 @@ class AppWriter:
             return sha
         return None
 
-    def _graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def _graphql(self, query: str, variables: dict[str, Any], repo: str, scope: Mapping[str, str]) -> dict[str, Any]:
         try:
-            answer = self._call("POST", "/graphql", json={"query": query, "variables": variables})
+            answer = self._call("POST", "/graphql", repo, scope, json={"query": query, "variables": variables})
         except httpx.TimeoutException:
             raise WriterError("timeout") from None
         except httpx.TransportError:
@@ -205,7 +166,7 @@ class AppWriter:
         answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
         may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
-        found = self._graphql(_PULL, {"owner": owner, "name": name, "number": request.number})
+        found = self._graphql(_PULL, {"owner": owner, "name": name, "number": request.number}, request.repo, READ)
         errors = found.get("errors")
         if errors and not (
             isinstance(errors, list)
@@ -240,7 +201,7 @@ class AppWriter:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
                 return True
-            done = self._graphql(_DEQUEUE, {"id": pull[0]})
+            done = self._graphql(_DEQUEUE, {"id": pull[0]}, request.repo, WRITE)
             if not done.get("errors"):
                 return True
             again = self._pull(request)
@@ -251,11 +212,13 @@ class AppWriter:
     # --- the write -------------------------------------------------------------------------------------------------
 
     def merge(self, request: Pinned, method: str) -> Written:
-        self._token_value()  # a failed exchange raises before anything is written (module docstring)
+        self._token(request.repo, WRITE)  # a token not given raises before anything is written (module docstring)
         try:
             answer = self._call(
                 "PUT",
                 f"/repos/{request.repo}/pulls/{request.number}/merge",
+                request.repo,
+                WRITE,
                 json={"sha": request.head_sha, "merge_method": method},
             )
         except (httpx.TimeoutException, httpx.TransportError):
@@ -285,7 +248,7 @@ class AppWriter:
     def _send(self, request: Pinned, ident: str) -> Written:
         """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`)."""
         try:
-            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha})
+            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request.repo, WRITE)
             again = self._pull(request) if done.get("errors") else (ident, "sent")
         except WriterError:
             return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)

@@ -15,7 +15,6 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -23,7 +22,6 @@ from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
 from agent_hub.merging.github_writer import AppWriter, WriterError
-from agent_hub.pulls.github_app import AppCredentials
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -817,21 +815,24 @@ def test_the_assessor_learns_who_asked_and_through_which_path(checkpoints: Check
     assert (seen[hub_path].person, seen[hub_path].origin) == (False, "merge_order")
 
 
-def test_the_job_wires_the_merge_app_once_and_stays_fail_closed_without_it(
+def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The writer only: the assessor the hub's start put in place (ADR-1688) stays."""
+    """The writer only, on the hub's shared credential provider of the one App of DFX Agent: the assessor the hub's
+    start put in place (ADR-1688) stays; without the provider there is no writer and no other way to a token."""
     hub = checkpoints.outbox.hub
     engine = Engine()
     policy.configure(assessor=engine)
     features = Switches("local", frozenset({MERGE_EXECUTOR}))
-    bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=None))
+    bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features))
+    assert jobs.tokens_of(bare) is None
     assert jobs.wire(bare) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
-    app = AppCredentials(
-        app_id=5, installation_id=6, key=rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
+    context = SimpleNamespace(
+        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features), github_tokens=tokens
     )
-    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=app))
+    assert jobs.tokens_of(context) is tokens
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     assert jobs.execute(context) == 0
     assert policy.current() is engine

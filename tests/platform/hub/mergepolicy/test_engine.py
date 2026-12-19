@@ -232,6 +232,16 @@ def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None
     assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
     assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
+    assert engine.keeps_criteria() is False
+    engine.uninstall()
+
+
+def test_install_gives_the_assessor_the_hubs_check_of_the_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`install` takes `WORKGROUP_CRITERIA`; `keeps_criteria` is true only once it is not the default."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", held)
+    assert engine.keeps_criteria() is True
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is held
     engine.uninstall()
 
 
