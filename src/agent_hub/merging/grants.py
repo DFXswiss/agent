@@ -172,15 +172,22 @@ def revoke(
     connection: Connection, user: UUID, wg: UUID, grant_id: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke`: a revoked grant stays revoked. A queued request it
-    covered is refused by the executor before its write (`grant_revoked`, ADR-1660 section 4)."""
+    covered is refused by the executor before its write (`grant_revoked`, ADR-1660 section 4).
+
+    A grant the read finds revoked is answered from that read without a row lock: the lock made the repetition a write
+    transaction with a durable commit of its own that changed nothing (ADR-1191 section 4). Only a grant to revoke is
+    locked and read again, so one revoked between the two reads stays as it is."""
     org = manager_of(connection, user, wg, session=session)
-    row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s FOR UPDATE", (grant_id, wg)
-    ).fetchone()
+    read = f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s"
+    row = connection.execute(read, (grant_id, wg)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[-1] is not None:
         unchanged()
+        return _view(row)
+    row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (grant_id, wg)).fetchone())  # never deleted
+    if row[-1] is not None:
+        unchanged()  # revoked between the read and the lock
         return _view(row)
     revoked = connection.execute(
         f"UPDATE hub.merge_grant SET revoked_by = %s, revoked_at = %s WHERE id = %s RETURNING {_COLUMNS}",
