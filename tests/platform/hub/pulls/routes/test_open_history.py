@@ -1,0 +1,275 @@
+"""U-HUB-open-history (ADR-1516 section 8): the history of the open pull requests of the overview setting.
+
+The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, from the counts of
+`open-counts` read in the same transaction; `GET /v1/orgs/{org}/pulls/open-history` answers one point per slot - the
+stock at that time, a partial or a missing slot as null, never a zero or a line across a gap - for everyone or for one
+responsible person within the workgroups the reader reads. Checked here: open, close and reopen move the stock;
+nothing is counted twice; a missing or partial count is no point; the person of a point is the one of its time; another
+workgroup's pull requests stay out of a person's line; a complete snapshot equals the page's total at the same time."""
+
+from __future__ import annotations
+
+import itertools
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+
+from agent_hub.pulls import history, overview
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import Seed
+
+Json = dict[str, Any]
+SLOT = history.SLOT_SECONDS
+
+
+def path(desk: Desk) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pulls/open-history"
+
+
+def get(desk: Desk, query: str = "", status: int = 200, actor: Any = None) -> Json:
+    extensions = NOT_CONTRACT if status != 200 else {}
+    response = (actor or desk.scene.reader).browser.get(path(desk) + query, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def now(desk: Desk) -> datetime:
+    return desk.hub.clock()
+
+
+def run(desk: Desk) -> int:
+    """One pass of the job at the hub's time."""
+    return history.run_job(SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock))
+
+
+def next_slot(desk: Desk, slots: int = 1) -> None:
+    """The hub's clock a few seconds into the slot `slots` after the current one."""
+    target = history.slot_of(now(desk)) + timedelta(seconds=slots * SLOT + 5)
+    desk.hub.clock.advance((target - now(desk)).total_seconds())
+
+
+def counts(desk: Desk) -> Json:
+    with desk.hub.pool.connection() as connection:
+        return overview.counts(connection, UUID(str(desk.scene.org)), now(desk))
+
+
+def read_all(desk: Desk, *repos: str) -> None:
+    """Every repository read at the hub's time: their counts are current."""
+    for repo in repos:
+        desk.fleet.rows("UPDATE hub.core_repo SET read_at = %s WHERE id = %s RETURNING id", now(desk), repo)
+
+
+def set_state(desk: Desk, repo: str, number: int, state: str) -> None:
+    closed = None if state == "open" else now(desk)
+    desk.fleet.rows(
+        "UPDATE hub.core_pull SET state = %s, closed_at = %s, updated_at = %s WHERE repo_id = %s AND number = %s"
+        " RETURNING id",
+        state,
+        closed,
+        now(desk),
+        repo,
+        number,
+    )
+
+
+def scene_of(desk: Desk) -> Any:
+    """The open pull requests of the scene: repository `app` with three (two more merged and closed), `docs` with
+    one. The person of app#1 is the writer (the owner of its task), of app#2 the reader (its task's assignee); app#3 has
+    no task; docs#1 is the writer's in a workgroup nobody of the scene reads."""
+    seed = Seed(desk.hub.pool, desk.scene.org, now(desk))
+    writer, reader = str(desk.scene.writer.id), str(desk.scene.reader.id)
+    own = seed.task(desk.scene.wg, writer)
+    assigned = seed.task(desk.scene.wg, writer)
+    desk.fleet.rows("UPDATE hub.task SET assignee_id = %s WHERE id = %s RETURNING id", reader, assigned)
+    hidden = seed.task(str(uuid4()), writer)
+    app = seed.repo("example-org/app", read_at=now(desk))
+    docs = seed.repo("example-org/docs", read_at=now(desk))
+    seed.pull(app, 1)
+    seed.pull(app, 2, draft=True, **{"class": "draft"})
+    seed.pull(app, 3)
+    seed.pull(app, 4, state="merged", merged_by="someone", merged_at=now(desk), closed_at=now(desk))
+    seed.pull(app, 5, state="closed", closed_at=now(desk))
+    seed.pull(docs, 1)
+    # the responsible task of each by a link row of its title (`agent_hub.pulls.tasks`, source 2); the merged app#4
+    # has a task too and counts nowhere
+    for repo, number, task in ((app, 1, own), (app, 2, assigned), (docs, 1, hidden), (app, 4, own)):
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "task_id": task,
+                "source": "title",
+                "at": now(desk),
+            },
+        )
+    response = desk.scene.admin.browser.put(
+        f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": ["Example-Org/App", "example-org/docs"]}
+    )
+    assert response.status_code == 200, response.text
+    return SimpleNamespace(app=app, docs=docs, writer=writer, reader=reader, assigned=assigned, seed=seed)
+
+
+def rows(desk: Desk) -> list[tuple[Any, ...]]:
+    return desk.fleet.rows(
+        "SELECT slot, complete, total, uncounted, unattributed FROM hub.core_pull_open_snapshot ORDER BY slot"
+    )
+
+
+def persons(desk: Desk) -> list[tuple[Any, ...]]:
+    return desk.fleet.rows(
+        "SELECT person_id::text, wg_id::text, open FROM hub.core_pull_open_person ORDER BY slot, person_id, wg_id"
+    )
+
+
+def values(answer: Json) -> list[tuple[Any, str]]:
+    return [(value, kind) for _, value, kind in answer["points"]]
+
+
+def test_no_snapshot_is_an_honest_empty_history(desk: Desk) -> None:
+    assert get(desk) == {
+        "slot_seconds": 1800,
+        "days": 30,
+        "person": None,
+        "first_at": None,
+        "latest_at": None,
+        "points": [],
+    }
+    # a stranger reads nothing; a malformed window or person is refused
+    assert desk.scene.stranger.browser.get(path(desk), extensions=NOT_CONTRACT).status_code == 404
+    assert get(desk, "?days=90", status=400) == {"error": "request_invalid", "detail": {"pointers": ["/days"]}}
+    assert get(desk, "?person=nobody", status=400) == {"error": "request_invalid", "detail": {"pointers": ["/person"]}}
+    # a setting without a repository has nothing to count: no snapshot
+    response = desk.scene.admin.browser.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": []})
+    assert response.status_code == 200, response.text
+    assert run(desk) == 0
+
+
+def test_one_snapshot_per_slot_equals_the_pages_total_and_counts_nothing_twice(desk: Desk) -> None:
+    scene = scene_of(desk)
+    page = counts(desk)
+    assert (page["total"], page["uncounted"]) == (4, 0)
+    assert run(desk) == 1
+    # a second pass in the same slot writes nothing: one point per slot
+    desk.hub.clock.advance(300)
+    assert run(desk) == 0
+    assert rows(desk) == [(history.slot_of(now(desk)), True, 4, 0, 1)]
+    # per person and workgroup at the time of the snapshot; with app#3 (no task) they add up to the page's total
+    assert sorted((person, count) for person, _, count in persons(desk)) == sorted(
+        [(scene.writer, 1), (scene.writer, 1), (scene.reader, 1)]
+    )
+    assert sum(count for _, _, count in persons(desk)) + 1 == page["total"]
+    answer = get(desk, "?days=1")
+    assert answer["first_at"] == answer["points"][0][0]
+    assert values(answer) == [(4, "complete")]
+    assert answer["latest_at"] is not None
+
+
+def test_open_close_and_reopen_move_the_stock_and_a_gap_stays_a_gap(desk: Desk) -> None:
+    scene = scene_of(desk)
+    assert run(desk) == 1  # 4 open
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    set_state(desk, scene.app, 1, "closed")
+    assert run(desk) == 1  # 3 open
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    set_state(desk, scene.app, 1, "open")  # reopened
+    scene.seed.now = now(desk)
+    scene.seed.pull(scene.app, 6)  # a new one
+    assert run(desk) == 1  # 5 open
+    # one slot without a pass of the job: missing, no point
+    next_slot(desk, 2)
+    read_all(desk, scene.app, scene.docs)
+    assert run(desk) == 1  # 5 open
+    answer = get(desk, "?days=1")
+    assert values(answer) == [(4, "complete"), (3, "complete"), (5, "complete"), (None, "missing"), (5, "complete")]
+    # the slots follow each other without a hole
+    times = [datetime.fromisoformat(at.replace("Z", "+00:00")) for at, _, _ in answer["points"]]
+    assert all(b - a == timedelta(seconds=SLOT) for a, b in itertools.pairwise(times))
+    # the newest complete snapshot is the page's total at the same database state
+    assert answer["points"][-1][1] == counts(desk)["total"]
+
+
+def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_its_slot(desk: Desk) -> None:
+    scene = scene_of(desk)
+    # `docs` was read too long ago: its count is null, the page's total covers `app` alone
+    desk.fleet.rows(
+        "UPDATE hub.core_repo SET read_at = %s WHERE id = %s RETURNING id",
+        now(desk) - timedelta(seconds=overview.STALE_SECONDS + 1),
+        scene.docs,
+    )
+    assert (counts(desk)["total"], counts(desk)["uncounted"]) == (3, 1)
+    assert run(desk) == 0  # early in the slot: a later pass may find the count again
+    assert rows(desk) == []
+    desk.hub.clock.advance((history.slot_of(now(desk)) + timedelta(seconds=SLOT - 60) - now(desk)).total_seconds())
+    read_all(desk, scene.app)
+    assert run(desk) == 1
+    assert [row[1:] for row in rows(desk)] == [(False, 3, 1, None)]
+    assert persons(desk) == []  # no person's figure of a partial slot either
+    for query in ("?days=1", f"?days=1&person={scene.writer}"):
+        assert values(get(desk, query)) == [(None, "partial")]
+
+
+def test_a_persons_line_is_theirs_at_each_time_and_only_of_the_workgroups_the_reader_reads(desk: Desk) -> None:
+    scene = scene_of(desk)
+    assert run(desk) == 1
+    # the person of app#2 changes afterwards: the point already taken stays the reader's
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    desk.fleet.rows("UPDATE hub.task SET assignee_id = %s WHERE id = %s RETURNING id", scene.writer, scene.assigned)
+    assert run(desk) == 1
+
+    def line(person: str, actor: Any = None) -> list[Any]:
+        return [value for value, _ in values(get(desk, f"?days=1&person={person}", actor=actor))]
+
+    # the writer's app#1 (and app#2 from the second slot) count; docs#1 lies in a workgroup the reader does not read
+    assert line(scene.writer) == [1, 2]
+    assert line(scene.reader) == [1, 0]
+    assert line(scene.writer, actor=desk.scene.writer) == [1, 2]
+    # a person without any pull request: a real zero on a complete slot, never a missing one
+    assert line(str(uuid4())) == [0, 0]
+    # everyone: the total, also the pull requests of a workgroup the reader does not read and those without a task
+    assert [value for value, _ in values(get(desk, "?days=1"))] == [4, 4]
+    # the answer names the person it is for
+    assert get(desk, f"?person={scene.reader}")["person"] == scene.reader
+
+
+def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> None:
+    scene_of(desk)
+    assert run(desk) == 1
+    later = now(desk) + timedelta(days=2)
+    user = UUID(str(desk.scene.reader.id))
+    with desk.hub.pool.connection() as connection:
+        answers = {
+            days: history.history(connection, UUID(str(desk.scene.org)), user, days=days, person=None, now=later)
+            for days in history.DAYS
+        }
+    # one day back from the newest slot: the first snapshot lies before it, every slot is missing
+    assert values(answers[1]) == [(None, "missing")] * 48
+    # a window that reaches back past the first snapshot starts there
+    for days in (7, 30):
+        assert answers[days]["points"][0][1:] == [4, "complete"]
+        assert len(answers[days]["points"]) == 2 * 48 + 1
+    # the longest window holds at most 1,440 points
+    assert len(history.points(*history._window(30, later), {}, {}, False)) == 1440
+
+
+def test_the_tables_are_append_only(desk: Desk) -> None:
+    scene_of(desk)
+    assert run(desk) == 1
+    for statement in (
+        "UPDATE hub.core_pull_open_snapshot SET total = 0",
+        "DELETE FROM hub.core_pull_open_snapshot",
+        "DELETE FROM hub.core_pull_open_person",
+    ):
+        with pytest.raises(psycopg.Error, match=r"append-only|permission denied"):
+            desk.fleet.rows(statement + " RETURNING 1")
+    assert len(rows(desk)) == 1

@@ -1,0 +1,8 @@
+{
+  "slot_seconds": 1800,
+  "days": 1,
+  "person": null,
+  "first_at": "2026-12-19T16:00:00.000Z",
+  "latest_at": "2026-12-19T16:00:12.345Z",
+  "points": [["2026-12-19T16:00:00.000Z", 0, "interpolated"]]
+}

@@ -11,6 +11,7 @@
 | `POST /v1/orgs/{org}/pulls/ignores` | `org:member`: audit `pull_ignore.add` |
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
+| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
 
@@ -52,7 +53,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, ignores, overview, read, sync
+from agent_hub.pulls import frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -293,6 +294,25 @@ async def get_open_counts(context: Context, principal: CurrentPrincipal, org: st
         org,
         "open_counts",
         lambda connection, org_id, _user: overview.counts(connection, org_id, now),
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-history", auth="browser", right="org:member", read_resource="org.pull_open_history"
+)
+async def get_open_history(
+    context: Context, principal: CurrentPrincipal, org: str, *, days: str | None = None, person: str | None = None
+) -> dict[str, Any]:
+    window = history.check_days(days)
+    if window is None:
+        raise _invalid("days")
+    now, who = context.clock(), _id("person", person)
+    return await _read(
+        context,
+        principal,
+        org,
+        "open_history",
+        lambda connection, org_id, user: history.history(connection, org_id, user, days=window, person=who, now=now),
     )
 
 
