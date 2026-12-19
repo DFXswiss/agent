@@ -64,7 +64,7 @@ from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures
+from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
 
 with warnings.catch_warnings():
@@ -237,6 +237,18 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture
+def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
+    """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
+    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
+    test file (`statement_budget.TAKERS`)."""
+    item: pytest.Item = request.node
+    if not statement_budget.taker(item):
+        pytest.fail("slow_statements is only for the tests of the timing machinery (statement_budget.TAKERS)")
+    return item.stash[statement_budget.COLLECTOR]
 
 
 @pytest.fixture

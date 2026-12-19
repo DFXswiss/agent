@@ -407,9 +407,11 @@ def test_a_frame_is_never_left_without_a_lease(scene: Scene, hub: HubHarness) ->
             (session, now + timedelta(seconds=browser.LEASE_SECONDS)),
         )
     released = threading.Event()
+    pid: list[int] = []
 
     def release() -> None:  # the other process's last stream stops watching the session
         with hub.pool.connection() as connection, connection.transaction():
+            pid.append(connection.info.backend_pid)
             browser.write_leases(connection, "other", {uuid.UUID(session): None}, now)
         released.set()
 
@@ -421,7 +423,16 @@ def test_a_frame_is_never_left_without_a_lease(scene: Scene, hub: HubHarness) ->
         assert (posted.answer["kbps"], posted.seq) == (500, 3)
         worker = threading.Thread(target=release)
         worker.start()
-        time.sleep(0.3)
+        # committed as soon as the release waits for the lease (`pg_locks`), not after a fixed sleep that made the
+        # waiting statement a hub statement over the budget (`tests/platform/hub/statement_budget.py`)
+        deadline = time.monotonic() + 10
+        with hub.pool.connection() as probe:
+            while (
+                not pid
+                or probe.execute("SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted", pid).fetchone() is None
+            ):
+                assert time.monotonic() < deadline, "the release never waited for the frame's lease"
+                time.sleep(0.002)
         assert not released.is_set()  # the lease is held until the frame is committed
     worker.join(10)
     assert released.is_set()
