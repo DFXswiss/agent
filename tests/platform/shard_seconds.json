@@ -847,6 +847,7 @@
   "hub/release/test_release_executor.py": 4.0,
   "hub/release/test_release_facts.py": 2.0,
   "hub/release/test_release_mailbox.py": 1.7,
+  "hub/release/test_release_merge_now.py": 4.0,
   "hub/release/test_release_paths.py": 4.0,
   "hub/release/test_release_stale.py": 8.2,
   "hub/release/test_release_text.py": 0.1,
