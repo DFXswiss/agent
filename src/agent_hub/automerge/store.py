@@ -992,11 +992,8 @@ def _audit(
             # why the head is in no class (ADR-1276); it stands for `change_class` (then `none` or not reported), so a
             # row keeps within `audit.chain.MAX_DETAIL_KEYS`
             detail["class_reason"] = class_reason(facts, asked=link.by_class)
-        else:
-            # the class the head was decided in (ADR-1276): a head without a merge order that is not `not_eligible` is
-            # in a class (`conditions.classed`), so `change_class` is set; a link the workgroup holds (`workgroup_off`,
-            # `no_merge_account`) is no candidate and never decided
-            detail["change_class"] = facts.change_class
+        elif facts.change_class is not None:
+            detail["change_class"] = facts.change_class  # the class the head was decided in (ADR-1276)
         detail.update({flag: getattr(facts, flag) for flag in FINISHED_FLAGS if getattr(facts, flag) is not None})
         if facts.merge_methods is not None:
             detail["merge_method"] = method_of(facts)  # the method the hub orders on these facts, null for none

@@ -33,6 +33,8 @@ from tests.platform.hub.automerge.test_decision import (
     events,
     facts,
     merge_item,
+    ordered,
+    outcome,
     ready,
     shown,
 )
@@ -588,17 +590,21 @@ def test_a_decision_on_facts_without_merge_methods_audits_no_method(checkpoints:
     assert set(automerge_store.FACT_FLAGS) <= set(detail)
 
 
-def test_a_link_the_workgroup_holds_is_not_decided_on_facts_in_no_class(checkpoints: Checkpoints) -> None:
-    """What `_audit` relies on when it names `change_class` of every row on facts without a merge order that is not
-    `not_eligible`: a reason the hub names before the class (`no_merge_account`) holds the link without a decision, so
-    facts in no class (no `change_class`) are never audited under it - no state row and no `pr.auto_merge` row."""
-    _task, _session, identity = ready(checkpoints)
-    desk = checkpoints.outbox.desk
-    desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", identity)
-    found = decided(checkpoints, merge_item(UNCLASSED))
-    assert found == [{"state": "waiting", "reason": "no_merge_account", "attempt": None}]
-    assert desk.rows("SELECT count(*) FROM hub.auto_merge_state") == [(0,)]
-    assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'pr.auto_merge'") == [(0,)]
+def test_an_outcome_on_facts_now_in_no_class_audits_no_class(checkpoints: Checkpoints) -> None:
+    """`_audit` of the events of a report whose outcome the device reports while the hub's facts of the head are in no
+    class any more (no `change_class`): the report answers (no row with a null class, which the audit refuses), and
+    neither the `refused` row nor the `not_eligible` row that follows names a `change_class`."""
+    ready(checkpoints)
+    attempt = ordered(checkpoints)
+    found = decided(checkpoints, merge_item(UNCLASSED, outcome(attempt, "refused", "rights_denied")))
+    assert (found[0]["state"], found[0]["reason"]) == ("waiting", "not_eligible")
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT detail FROM hub.audit WHERE action = 'pr.auto_merge' ORDER BY seq DESC LIMIT 2"
+    )
+    assert [(detail["event"], detail["reason"], "change_class" in detail) for (detail,) in reversed(rows)] == [
+        ("refused", "refused", False),
+        ("waiting", "not_eligible", False),
+    ]
 
 
 def test_a_report_beyond_its_budget_orders_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
