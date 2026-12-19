@@ -84,7 +84,7 @@ from agent_runner.vm.capacity import (
     disk_room_gib,
     vm_footprint_mib,
 )
-from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
+from agent_runner.vm.lima import SHARED_PREFIX, Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 from agent_runner.vm.room import Room
@@ -611,7 +611,10 @@ async def clone_disk_gib(env: VmEnv, golden: GoldenRef, cpus: int) -> int:
     the disk room count that larger disk (`vm.clone_disk`), never the smaller one of the cores. The same rule as the
     work VMs' bases (`agent_runner.workvm.manager.WorkVms._clone_disk`)."""
     wanted = env.settings.disk_of(cpus)
-    found = await env.blocking(env.lima.get, golden.lima_name)
+    # a shared golden cache (`cache-golden-<tag>`, `image adopt`) lies outside the runner's prefix: `get` refuses it,
+    # `shared` reads it, as `golden.Builder.adopt` does; every other golden is the runner's own instance
+    read = env.lima.shared if golden.lima_name.startswith(SHARED_PREFIX) else env.lima.get
+    found = await env.blocking(read, golden.lima_name)
     base = 0 if found is None else -(-found.disk_bytes // GIB)
     if base <= wanted:
         return wanted

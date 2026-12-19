@@ -3939,7 +3939,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /v1/public/vm-offers` mit den angebotenen Grössen, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
   Die Klasse eines Geräts folgt seinem Chip (oder der Wahl eines Plattform-Operators); ein Gerät mit einem Chip, den keine Klasse nennt, bekommt keine neue VM.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB der Klasse M5 (Punkt 11 d; die Platte folgt seit dem Nachtrag 2026-12-19 zu ADR-1085 15 GiB je Kern),
   die 12-Kern-VM der Klasse M6 bekommt noch nicht allen RAM des Geräts und belegt es noch nicht allein (der Runner gibt ihr 24 GiB; Punkt 12, ADR-1085 „What stays open“),
   ein Gerät der Klasse M6 vergibt noch nicht höchstens so viele Kerne, wie es hat (die Zulassung zählt RAM und Festplatte; Punkt 6 und 11 g, ADR-1085 „What stays open“),
   das Entfernen der Zuweisungen anderer Organisationen an die Geräte der Klasse M5, die der Scheduler dort nicht mehr bedient (eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
@@ -4825,7 +4825,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12); die öffentliche Route `GET /v1/public/vm-offers` nennt für 12 Kerne deshalb 24 GiB, den RAM des ganzen Geräts erst mit dem Nachfolgepaket.
     Ein Gerät der Klasse M6 kann mehr Kerne vergeben, als es hat (E-84 Punkt 6 und Punkt 11 g): Die Zulassung zählt RAM und Festplatte, nicht die Kerne.
     Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; der Scheduler bedient dort nur noch die Workgroups der Organisation, der sie gehören, sobald der Hub-Schalter `vm_classes` an ist (E-84 Punkt 11, [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12).
-    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
+    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 werden noch geprüft (die Platte: 15 GiB je Kern, Nachtrag 2026-12-19 zu ADR-1085)
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers;
     12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); keine Kerne über die des Geräts in der Klasse M6: Paket noch nicht vergeben (Zählung der Kerne in der Zulassung); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
 - Regel / Stelle: Ideen 27–47, §16

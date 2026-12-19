@@ -10,7 +10,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the offered sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /v1/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
-  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with its own size table (1-8 cores at 2 GiB per core, 16 cores with 48 GiB, disk 25-200 GiB, handed out several times over as today, without the disk-sum check), never charged and never offered to other organizations,
+  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with its own size table (1-8 cores at 2 GiB per core, 16 cores with 48 GiB, disk 15 GiB per core since the addendum of 2026-12-19, 15-240 GiB, handed out several times over as today, without the disk-sum check), never charged and never offered to other organizations,
   but its consumption is computed in USD with the hub's market prices like every consumption, and the hub derives the class from the device the work runs on (D15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -89,7 +89,7 @@ A clone never has less disk than the base it is cloned from, because Lima can gr
 The owner ordered on 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
 So the clone base of a work VM has the smallest disk of the device class's table, and each clone grows it to exactly the disk of its cores.
 A base cannot be smaller than the exported disk of its work image, because Lima creates no disk smaller than its source image.
-While the work image is built with the 50 GiB of `images/workvm.yaml`, a work VM whose cores give less keeps 50 GiB.
+A work image built with 50 GiB (before the addendum of 2026-12-19, which builds it with 15 GiB) gives a work VM whose cores give less its 50 GiB.
 That larger disk is the owner's decision for this case, not a deviation: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
 The bases already follow the class minimum, so a smaller work image, a separate change, makes every clone get exactly the disk of its row.
 The disk checks reserve the disk a clone really gets, and its row records it.
@@ -424,7 +424,7 @@ Not built, each a follow-up:
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The public page itself: a separate pull request (D14).
 - Removing the assignments of other organizations from the devices of class M5, which the scheduler no longer serves there once the switch `vm_classes` is on (D12, D15): an operation of the owner on the live hub, and switching it on in an environment is a one-line change of `src/agent_hub/features.json`.
-- The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size and its 25 GiB disks are being verified, and the owner can change the table (D15).
+- The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size is being verified (its disks follow the 15 GiB per core of the addendum of 2026-12-19), and the owner can change the table (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
 - Overbooking: not ordered (for the disk it is excluded by D3).
