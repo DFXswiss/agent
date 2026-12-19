@@ -38,6 +38,7 @@ import {
   type SendFailed,
   sign,
   type Signed,
+  UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
 import { HubError } from '../../core/net/signedFetch';
@@ -85,7 +86,7 @@ const REASONS = [
   'request_ordered',
   'frozen',
   'duplicate',
-  'signature_undelivered',
+  UNDELIVERED,
 ];
 
 /** The release action once per workgroup that links the pull request (module comment). */
@@ -268,10 +269,18 @@ function Flow({
     } catch (caught) {
       const failed = caught as SendFailed;
       const cause = failed.failure;
+      const reason = mergeErrorReason(cause);
+      if (reason === UNDELIVERED) {
+        // the device's mailbox does not hold the signature yet: the same approval waits for "Send again", which posts
+        // the same entry to the mailbox first - no new gesture
+        setKept(failed.signed);
+        setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
+        return;
+      }
       if (!unclear(cause)) {
         // the hub refused: the same bytes would be refused again
         setKept(null);
-        setNotice({ kind: 'error', code: requestErrorCode(cause), reason: mergeErrorReason(cause) });
+        setNotice({ kind: 'error', code: requestErrorCode(cause), reason });
         return;
       }
       setKept(failed.signed);
