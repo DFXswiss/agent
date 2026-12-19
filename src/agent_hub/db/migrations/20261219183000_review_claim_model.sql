@@ -9,15 +9,26 @@
 -- unique index `review_claim_live` now holds at most one live row per workgroup, pull request, head, kind, result and
 -- model (`NULLS NOT DISTINCT`), so a Review 2 of another model is not held by the live row of the earlier one; the hub
 -- itself refuses a claim next to a live row of an unknown model, and a claim of an unknown model next to any live row
--- of the same result (fail closed). Existing rows keep a null model. The column holds a model number, no personal
--- data. The previous hub code names the old index's columns in its `ON CONFLICT`, which no index matches any more.
+-- of the same result (fail closed).
+--
+-- `hub.review_claim.model_read`: the registration named the key `model` (a runner of `limits.api` 7 or later), so a
+-- null model means the lanes named none alike. False for every existing row (the default: written before the model was
+-- recorded) and for a registration without the key (an older runner): such a row's model was never recorded. The hub
+-- lets it hold every model while its operation (`hub.operation`) is not `succeeded`, and lets it stop holding a
+-- Review 2 of a known model once that operation succeeded (`agent_hub.operations.reviews.SETTLED` ago): its comment is
+-- on GitHub then, and the runner reads its model in the posted reviews. A succeeded claim is never released, so without
+-- this every head whose Review 2 of another model was posted before this release would refuse the owed one. A known
+-- model is always read (`review_claim_model_read`). The columns hold a model number and a flag, no personal data. The
+-- previous hub code names the old index's columns in its `ON CONFLICT`, which no index matches any more.
 
 ALTER TABLE hub.review_claim
   ADD COLUMN model text
   CONSTRAINT review_claim_model CHECK (
     model IS NULL
     OR (run = 'second' AND char_length(model) BETWEEN 1 AND 128 AND model ~ '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$')
-  );
+  ),
+  ADD COLUMN model_read boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT review_claim_model_read CHECK (model IS NULL OR model_read);
 
 DROP INDEX hub.review_claim_live;
 

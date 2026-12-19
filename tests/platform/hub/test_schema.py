@@ -1033,7 +1033,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
     # ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and
-    # result; the model of a Review 2 (migration 20261219183000_review_claim_model, #1839)
+    # result; the model of a Review 2 and whether the registration named it (migration
+    # 20261219183000_review_claim_model, #1839, #1842)
     "review_claim": [
         ("operation_id", U),
         ("wg_id", U),
@@ -1046,6 +1047,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("released_at", TS),
         ("model", T),
+        ("model_read", BOOL),
     ],
     # 2.6
     "whiteboard_entry": [

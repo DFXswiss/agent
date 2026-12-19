@@ -333,7 +333,9 @@ def test_the_review_2_of_the_policy_model_after_one_of_another_model_is_no_repet
         facts("second", model=POLICY, posted=[held(model=POLICY)]),  # the same model and result
     ],
 )
-def test_a_review_2_whose_model_is_unknown_or_the_same_stays_a_repetition(ops: Ops, review_once: dict[str, Any]) -> None:
+def test_a_review_2_whose_model_is_unknown_or_the_same_stays_a_repetition(
+    ops: Ops, review_once: dict[str, Any]
+) -> None:
     _task, session = ops.session()
     assert decide(ops, session, "github.comment", review_once)[1] == REFUSED
 
@@ -378,6 +380,87 @@ def test_the_claim_s_model_is_bound_like_the_contract(ops: Ops) -> None:
             ops.desk.execute("UPDATE hub.review_claim SET model = %s", value)
     with pytest.raises(Exception, match="review_claim"):
         ops.desk.execute("UPDATE hub.review_claim SET run = 'first'")
+
+
+def model_reads(ops: Ops) -> list[tuple[Any, ...]]:
+    return [
+        tuple(row)
+        for row in ops.desk.rows(
+            "SELECT operation_id::text, model, model_read FROM hub.review_claim ORDER BY created_at, operation_id"
+        )
+    ]
+
+
+def unrecorded(ops: Ops, session: str) -> str:
+    """A live Review 2 claim whose model was never recorded, as every row written before migration
+    20261219183000_review_claim_model is (model null, `model_read` false): here registered by a runner before
+    `limits.api` 7, which names no key `model`; the comment it posts names the model OTHER."""
+    operation, answer = decide(ops, session, "github.comment", facts("second", posted=[]))
+    assert answer == {"state": "accepted"}
+    assert model_reads(ops) == [(operation, None, False)]
+    return operation
+
+
+OWED = facts("second", model=POLICY, posted=[held(model=OTHER)])
+"""The owed Review 2 of the policy model; the runner read the earlier comment with its model OTHER."""
+
+
+def test_a_succeeded_claim_whose_model_was_never_recorded_frees_the_owed_review_2(ops: Ops) -> None:
+    """DFXswiss/agent#1842, Review 1 (the backfill): a succeeded claim is never released, and every claim written
+    before the hub recorded models names none. Once its operation succeeded `SETTLED` ago its comment is on GitHub and
+    in `posted`, so it no longer holds a Review 2 of a known model - the owed one of the policy model passes, and the
+    posted review decides as ever (#1639, DFXswiss/app#2279)."""
+    _task, session = ops.session()
+    earlier = unrecorded(ops, session)
+    ops.finish(earlier, "succeeded")
+    ops.hub.clock.advance(reviews.SETTLED.total_seconds())
+    owed, answer = decide(ops, session, "github.comment", OWED)
+    assert answer == {"state": "accepted"}
+    assert model_reads(ops) == [(earlier, None, False), (owed, POLICY, True)]
+    # the posted review of the policy model, and the live claim of it, still refuse the same again
+    again = facts("second", model=POLICY, posted=[held(model=OTHER), held(comment_id=FIRST + 1, model=POLICY)])
+    assert decide(ops, session, "github.comment", again)[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))[1] == REFUSED
+    # a review of an unknown model stays held by the unrecorded row (fail closed)
+    assert decide(ops, session, "github.comment", facts("second", model=None, posted=[]))[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts("second", posted=[]))[1] == REFUSED
+
+
+@pytest.mark.parametrize("state", ["accepted", "executing", "succeeded just now"])
+def test_an_unrecorded_claim_whose_operation_has_not_settled_holds_every_model(ops: Ops, state: str) -> None:
+    """The race stays closed: while the operation of an unrecorded claim is pending or executing - or succeeded less
+    than `SETTLED` ago, so the runner of the new review may have read the comments before that comment was posted -
+    it holds a Review 2 of every model."""
+    _task, session = ops.session()
+    earlier = unrecorded(ops, session)
+    if state == "executing":
+        assert ops.step(earlier, "executing")[0][1] == "ok"
+    elif state != "accepted":
+        ops.finish(earlier, "succeeded")
+        ops.hub.clock.advance(reviews.SETTLED.total_seconds() - 1)
+    assert decide(ops, session, "github.comment", OWED)[1] == REFUSED
+    assert decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))[1] == REFUSED
+
+
+@pytest.mark.parametrize(("model", "read"), [(None, True), (POLICY, True)])
+def test_a_succeeded_claim_with_unknown_lanes_or_the_same_model_holds(ops: Ops, model: str | None, read: bool) -> None:
+    """A claim whose registration named the key `model` keeps the rule of `other_model` after its operation succeeded:
+    null there means the lanes named no model alike and holds every model; a known model holds the same model."""
+    _task, session = ops.session()
+    earlier, answer = decide(ops, session, "github.comment", facts("second", model=model, posted=[]))
+    assert answer == {"state": "accepted"}
+    assert model_reads(ops) == [(earlier, model, read)]
+    ops.finish(earlier, "succeeded")
+    ops.hub.clock.advance(reviews.SETTLED.total_seconds() * 10)
+    assert decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))[1] == REFUSED
+
+
+def test_a_known_model_is_always_read(ops: Ops) -> None:
+    """The CHECK `review_claim_model_read`: a row that names a model was written from a registration that named it."""
+    _task, session = ops.session()
+    decide(ops, session, "github.comment", facts("second", model=POLICY, posted=[]))
+    with pytest.raises(Exception, match="review_claim_model_read"):
+        ops.desk.execute("UPDATE hub.review_claim SET model_read = false")
 
 
 def announce_review_once(ops: Ops) -> None:
@@ -490,11 +573,13 @@ def test_the_codes_and_the_interface_version() -> None:
     assert API >= 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
     assert API >= 7  # and the model of a Review 2 only to a hub with 7 or more (ADR-1145 as amended 2026-12-19)
     schema = json.loads((ROOT / "contracts/api/device-operations.request.json").read_text())
-    review_once = schema["properties"]["review_once"]["properties"]
+    (passed,) = [branch for branch in schema["oneOf"] if branch["properties"]["local_check"].get("const") == "passed"]
+    review_once = passed["properties"]["review_once"]["properties"]
     posted = review_once["posted"]["anyOf"][0]["items"]["properties"]
     for model in (review_once["model"], posted["model"]):
         assert model["anyOf"][0]["pattern"] == reviews.MODEL_PATTERN
-    assert "model" not in schema["properties"]["review_once"].get("required", [])  # an older runner stays valid
+    assert "model" not in passed["properties"]["review_once"]["required"]  # an older runner stays valid
+    assert "model" not in review_once["posted"]["anyOf"][0]["items"]["required"]
     assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
     assert reviews.CODE == "review_duplicate"
     assert reviews.OUTDATED_CODE == "params_invalid"
@@ -532,7 +617,11 @@ def test_the_codes_and_the_interface_version() -> None:
         ("github.comment", reviews.ReviewFacts(**facts("second", model=None, posted=[held(model=OTHER)])), CODE),
         ("github.comment", reviews.ReviewFacts(**facts(model=POLICY, posted=[held(model=OTHER)])), CODE),
         ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(1, model=POLICY)])), None),
-        ("github.comment", reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(None, model=OTHER)])), CODE),
+        (
+            "github.comment",
+            reviews.ReviewFacts(**facts("second", model=POLICY, posted=[held(None, model=OTHER)])),
+            CODE,
+        ),
     ],
 )
 def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: str | None) -> None:

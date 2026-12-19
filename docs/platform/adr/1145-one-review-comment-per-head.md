@@ -118,4 +118,12 @@ The live claim follows the same rule: `hub.review_claim` keeps the model of a Re
 The runner reads the models and names them (`model` in `review_once` and in each posted review) only to a hub with `limits.api` 7; towards an older hub it sends exactly what it sent before, and its message of the refusal follows the rule of the hub it was sent to.
 A hub of `limits.api` 7 takes a registration without `model` as before (unknown model: a repetition), so hub and runners may be released in either order.
 The hub migration `20261219183000_review_claim_model` adds the column and re-creates the index; existing rows keep a null model.
+
+A succeeded operation's claim is never released, and no row written before this migration names a model.
+A null model alone would therefore keep refusing the owed Review 2 on every head whose Review 2 of another model was posted before this release, and on every head whose Review 2 an older runner registers while the hub is already new.
+So the migration also adds `model_read` (not null, default false): true when the registration named the key `model`, so that a null model means the lanes named none alike; false for every existing row and for a registration without the key, whose model was never recorded.
+A live row with `model_read` true keeps the rule above (null holds every model, a known model holds the same model).
+A live row with `model_read` false holds every model while its operation is not `succeeded` (a race of two registrations), and always holds a review of an unknown model; it no longer holds a Review 2 of a known model once its operation succeeded at least five minutes ago (`agent_hub.operations.reviews.SETTLED`).
+Its comment is on GitHub then: the registering runner reads it with its model among the posted reviews, which decide as above, fail closed.
+The five minutes cover a registration whose runner read the comments just before that comment was posted.
 The previous hub code names the old index's columns in its `ON CONFLICT`, which no index matches any more: on this schema it would answer every registration of a review comment with an error, so the hub is not rolled back past this release.

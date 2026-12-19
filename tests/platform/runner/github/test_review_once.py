@@ -544,9 +544,7 @@ def test_a_review_2_names_the_model_its_pass_lanes_name_alike() -> None:
         comment(review2(models=("bad model", "bad model")), 14),  # outside the pattern: unknown
     ]
     found = read(Client(comments=posted), review2())
-    assert found == facts(
-        run="second", model=POLICY, posted=[held(11, model=OTHER), held(12), held(13), held(14)]
-    )
+    assert found == facts(run="second", model=POLICY, posted=[held(11, model=OTHER), held(12), held(13), held(14)])
     # a lane that did not pass does not count; no pass lane at all names no model
     assert read(Client(comments=[]), review2(models=(POLICY, OTHER), results=("pass", "n_a")))["model"] == POLICY
     assert read(Client(comments=[]), review2(results=("n_a", "n_a")))["model"] is None
@@ -559,7 +557,8 @@ def test_a_review_1_names_no_model() -> None:
     assert review_once.model_of({"lanes": lanes}, "second") == POLICY
     assert review_once.model_of({"lanes": "none"}, "second") is None
     assert review_once.model_of({"lanes": [{"result": "pass", "model_number": ["x"]}]}, "second") is None
-    first = review_body().replace('"id":"conformity-a"', f'"id":"conformity-a","result":"pass","model_number":"{OTHER}"')
+    lane = f'"id":"conformity-a","result":"pass","model_number":"{OTHER}"'
+    first = review_body().replace('"id":"conformity-a"', lane)
     assert read(Client(comments=[comment(first, 15)]), first) == facts(posted=[held(15)])
 
 

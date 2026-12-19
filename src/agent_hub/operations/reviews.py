@@ -60,16 +60,27 @@ the hub reads neither), head, kind, result (`defects` and, for Review 2, `blocks
 written in the registration's transaction when it accepts the operation (`claim`, after the dedupe slot): a second
 operation for that row is refused with `CODE` while the first one is pending, executing or succeeded. A live row of
 the same result with an unknown model, or a new review with an unknown model next to a live row of any model, holds as
-well (the rule of `other_model`; checked under a lock of the pull request, head and kind, `CLAIM_LOCK`). A review
-without `pull` cannot be told apart and is refused (`repeated`). When the operation fails or expires the row is released (`release`, from
-`agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can be posted again. The same
+well (the rule of `other_model`; checked under a lock of the pull request, head and kind, `CLAIM_LOCK`).
+
+A row's model is unknown for two reasons, told apart by `model_read`: the registration named the key `model` and the
+lanes named none alike (`model_read` true: unknown lanes, the row holds every model), or the model was never recorded -
+a row written before the column existed, or from a runner before `limits.api` 7 (`model_read` false). Such an
+unrecorded row holds every model while its operation is not `succeeded` (a race of two registrations), and every
+review of an unknown model always; it no longer holds a Review 2 of a known model once its operation succeeded at
+least `SETTLED` ago: its comment is on GitHub then, the registering runner reads it - with its model - in `posted`, and
+`repeated` decides on it, fail closed as ever (ADR-1145 as amended 2026-12-19, the backfill of DFXswiss/agent#1842).
+`SETTLED` covers a registration whose runner read the comments just before that comment was posted.
+
+A review without `pull` cannot be told apart and is refused (`repeated`). When the operation fails or expires the row
+is released (`release`, from `agent_hub.outbox.handlers_operation`), never deleted (KONZEPT E-66), so the review can
+be posted again. The same
 holds for a refusal after the claim in the registration itself: a hand-over the hub cannot route is `rejected` with
 `params_lost` and releases its row (`agent_hub.operations.register._write_decision`, ADR-538 section 4b point 1).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -99,6 +110,10 @@ CHECK of `hub.review_claim.model`)."""
 Model = Annotated[str, StringConstraints(pattern=MODEL_PATTERN)]
 CLAIM_LOCK = 742181839
 """The advisory lock of the claims of one pull request, head and kind (`claim`; DFXswiss/agent#1839)."""
+SETTLED = timedelta(minutes=5)
+"""How long ago the operation of a live claim whose model was never recorded (`model_read` false) must have succeeded
+before it stops holding a Review 2 of a known model (`claim`, module docstring): far longer than a runner takes from
+reading the comments to its registration."""
 
 
 class PostedReview(Strict):
@@ -179,35 +194,51 @@ def claim(
     """Record the review of an operation the hub accepts (module docstring, "Two registrations"): one live row of
     `hub.review_claim` per workgroup, pull request, head, kind, result - `defects` and, for Review 2, `blocks_merge`
     (`blocks`; null for Review 1, equal to null in the unique index `review_claim_live`, `NULLS NOT DISTINCT`) - and,
-    for Review 2, model (`model_of`; null for Review 1 and when unknown); False when another operation holds the same
-    result - one still pending, executing or succeeded - that is not a Review 2 of another known model (`other_model`:
-    a live row with an unknown model holds every model, and a review with an unknown model is held by a live row of any
-    model; read under `CLAIM_LOCK` of the pull request, head and kind, so two such registrations are serialized), so
-    this one is refused with `CODE`. Every other operation claims nothing (True)."""
+    for Review 2, model (`model_of`; null for Review 1 and when unknown) and `model_read` (the registration named the
+    key `model`); False when another operation holds the same result - one still pending, executing or succeeded - that
+    is not a Review 2 of another known model (`other_model`: a live row with an unknown model holds every model, and a
+    review with an unknown model is held by a live row of any model; read under `CLAIM_LOCK` of the pull request, head
+    and kind, so two such registrations are serialized), so this one is refused with `CODE`. A live row whose model
+    was never recorded (`model_read` false) stops holding a Review 2 of a known model once its operation succeeded
+    `SETTLED` ago or earlier (module docstring); a row without its operation holds. Every other operation claims
+    nothing (True)."""
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
     flag = blocks(facts.run, facts.blocks_merge)
     model = model_of(facts.run, facts.model)
+    read = "model" in facts.model_fields_set
     pull = facts.pull
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(%s, pg_catalog.hashtext(%s))",
         (CLAIM_LOCK, f"{wg_id}/{pull.tag}/{facts.head}/{facts.run}"),
     )
     held = connection.execute(
-        "SELECT 1 FROM hub.review_claim WHERE wg_id = %s AND tag = %s AND head = %s AND run = %s AND defects = %s"
-        " AND blocks_merge IS NOT DISTINCT FROM %s AND released_at IS NULL"
-        " AND (model IS NULL OR %s::text IS NULL OR model = %s) LIMIT 1",
-        (wg_id, pull.tag, facts.head, facts.run, facts.defects, flag, model, model),
+        "SELECT 1 FROM hub.review_claim c LEFT JOIN hub.operation o ON o.id = c.operation_id"
+        " WHERE c.wg_id = %(wg)s AND c.tag = %(tag)s AND c.head = %(head)s AND c.run = %(run)s"
+        " AND c.defects = %(defects)s AND c.blocks_merge IS NOT DISTINCT FROM %(flag)s AND c.released_at IS NULL"
+        " AND (%(model)s::text IS NULL OR c.model = %(model)s OR (c.model IS NULL AND (c.model_read"
+        " OR o.state IS DISTINCT FROM 'succeeded' OR o.finished_at IS NULL OR o.finished_at > %(settled)s)))"
+        " LIMIT 1",
+        {
+            "wg": wg_id,
+            "tag": pull.tag,
+            "head": facts.head,
+            "run": facts.run,
+            "defects": facts.defects,
+            "flag": flag,
+            "model": model,
+            "settled": now - SETTLED,
+        },
     ).fetchone()
     if held is not None:
         return False
     row = connection.execute(
         "INSERT INTO hub.review_claim"
-        " (operation_id, wg_id, epoch, tag, head, run, defects, blocks_merge, model, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " (operation_id, wg_id, epoch, tag, head, run, defects, blocks_merge, model, model_read, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, tag, head, run, defects, blocks_merge, model)"
         " WHERE released_at IS NULL DO NOTHING RETURNING operation_id",
-        (operation, wg_id, pull.epoch, pull.tag, facts.head, facts.run, facts.defects, flag, model, now),
+        (operation, wg_id, pull.epoch, pull.tag, facts.head, facts.run, facts.defects, flag, model, read, now),
     ).fetchone()
     return row is not None
 
