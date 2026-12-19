@@ -10,7 +10,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -233,10 +233,42 @@ def test_without_the_owners_decision_d7_no_request_of_any_stage_passes() -> None
     hub = context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)
     assert engine.install(hub) is True
     assert cast(engine.HubAssessor, policy.current()).criteria_on_hub is True
-    # the hub's start checks the constraints the hub keeps of the workgroup (ADR-1660 amendment of 2026-12-19)
+    # the hub keeps the workgroups' constraints (ADR-1660 amendment of 2026-12-19): `install` binds its check to the
+    # hub's clock, and the hand-over to the executor knows it
     installed = cast(engine.HubAssessor, policy.current()).criteria
+    assert isinstance(engine.WORKGROUP_CRITERIA, KeptCriteria)
     assert isinstance(installed, KeptCriteria)
+    assert installed is not engine.WORKGROUP_CRITERIA
     assert installed.clock is hub.clock
+    assert engine.keeps_criteria() is True
+    engine.uninstall()
+
+
+def test_without_the_kept_check_the_default_refuses_and_nothing_is_handed_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fail-closed default stays: with `WORKGROUP_CRITERIA` set back to `no_kept_criteria`, `keeps_criteria` is
+    false and `install` gives the assessor the default as it is."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", engine.no_kept_criteria)
+    assert engine.keeps_criteria() is False
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is engine.no_kept_criteria
+    engine.uninstall()
+
+
+def test_the_kept_check_without_a_clock_judges_on_the_wall_clock() -> None:
+    unbound = KeptCriteria()
+    before = datetime.now(UTC)
+    assert before <= unbound.now() <= datetime.now(UTC)
+    assert unbound.on(lambda: NOW).now() == NOW
+
+
+def test_install_gives_the_assessor_the_hubs_check_of_the_kept_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`install` takes `WORKGROUP_CRITERIA`; `keeps_criteria` is true only once it is not the default."""
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", held)
+    assert engine.keeps_criteria() is True
+    assert engine.install(context(MERGE_EXECUTOR, MERGE_CRITERIA_HUB)) is True
+    assert cast(engine.HubAssessor, policy.current()).criteria is held
     engine.uninstall()
 
 

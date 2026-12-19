@@ -15,15 +15,16 @@
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
-  `merge_executor` is on; the writer stays as it is - the executor's job sets the hub's merge App writer
-  (`agent_hub.merging.jobs.wire`, ADR-1316 D-1 as the owner decided it on 2026-12-18, ADR-1660 section 7).
+  `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
+  (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
 - ADR-1316 D-7: the workgroup's merge criteria, separate duties and protected branches hold for the hub's merges as
   they are, never replaced by weaker ones. While the owner's switch `merge_criteria_hub` is off, every request fails on
   `merge_criteria`, of every stage. With it on, the request passes only when the workgroup's own constraints, as the
   hub keeps them, hold (`HubAssessor.criteria`); without kept constraints (`no_kept_criteria`, the default) it still
-  fails on `merge_criteria`: the hub's own conditions never stand for them. The hub's start puts the real check in
-  place (`install`): `agent_hub.mergepolicy.constraints.KeptCriteria`, the constraints that holders of the workgroup
-  key published for the newest settings event (ADR-1660 amendment of 2026-12-19).
+  fails on `merge_criteria`: the hub's own conditions never stand for them. The hub's check is
+  `agent_hub.mergepolicy.constraints.KeptCriteria` (`WORKGROUP_CRITERIA`), the constraints that holders of the
+  workgroup key published for the newest settings event (ADR-1660 amendment of 2026-12-19); `install` binds it to the
+  hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease.
 """
 
 from __future__ import annotations
@@ -62,6 +63,17 @@ reason; it never answers None for constraints it does not know."""
 def no_kept_criteria(connection: Any, request: Pinned) -> str | None:
     """The default check: the hub keeps no workgroup constraints, so none is known to hold (module docstring)."""
     return CRITERIA
+
+
+WORKGROUP_CRITERIA: Criteria = KeptCriteria()
+"""The check `install` gives the hub's assessor: the constraints the hub keeps of every workgroup (`KeptCriteria`,
+bound to the hub's clock by `install`); `no_kept_criteria` stays the fail-closed default of `HubAssessor`."""
+
+
+def keeps_criteria() -> bool:
+    """Whether the hub checks the workgroups' own constraints (`WORKGROUP_CRITERIA` is not the default): every
+    process knows it alike, so the hub hands nothing to its executor that the default would refuse anyway."""
+    return WORKGROUP_CRITERIA is not no_kept_criteria
 
 
 def _version() -> str:
@@ -178,11 +190,14 @@ def install(context: Any) -> bool:
     features = context.config.features
     if not features.enabled(MERGE_EXECUTOR):
         return False
+    criteria = WORKGROUP_CRITERIA
+    if isinstance(criteria, KeptCriteria):
+        criteria = criteria.on(context.clock)  # the freshness of the kept facts on the hub's own clock
     assessor = HubAssessor(
         context.pool,
         context.clock,
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
-        criteria=KeptCriteria(context.clock),
+        criteria=criteria,
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

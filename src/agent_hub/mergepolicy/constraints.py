@@ -49,7 +49,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -373,10 +373,19 @@ def _facts_refusal(
 
 class KeptCriteria:
     """The check behind the seam `criteria` of the merge assessment (module docstring, "Check"): `(connection,
-    request)` -> None when the workgroup's kept constraints hold for exactly the pinned head, else the reason."""
+    request)` -> None when the workgroup's kept constraints hold for exactly the pinned head, else the reason. The
+    freshness of the kept facts is judged on `clock`; without one (the module seam `engine.WORKGROUP_CRITERIA` before
+    `engine.install` binds the hub's clock with `on`) on the wall clock in UTC."""
 
-    def __init__(self, clock: Callable[[], datetime]) -> None:
+    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
         self.clock = clock
+
+    def on(self, clock: Callable[[], datetime]) -> KeptCriteria:
+        """The same check on `clock`."""
+        return KeptCriteria(clock)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC) if self.clock is None else self.clock()
 
     def __call__(self, connection: Connection, request: Pinned) -> str | None:
         row = connection.execute(KEPT, (request.id,)).fetchone()
@@ -392,4 +401,4 @@ class KeptCriteria:
         if not green and int(approvals) == 0:
             return None
         facts = connection.execute(FACTS, (request.id,)).fetchone()
-        return _facts_refusal(facts, request, bool(green), int(approvals), self.clock())
+        return _facts_refusal(facts, request, bool(green), int(approvals), self.now())

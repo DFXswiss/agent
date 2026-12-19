@@ -416,7 +416,7 @@ zero-knowledge canary scan, KM-36); its own operator settings aside, the credent
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
 A GitHub App of the hub that writes for coordination is decision D-1 of [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (rule [E-88](KONZEPT.md#e-88)), which the owner took on 2026-12-18 for the merge ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7):
-the hub holds the key of its merge App (`AGENT_HUB_MERGE_APP_*`) in its service environment, its installation tokens in memory only; the owner creates the App and its key.
+the hub merges with the one existing App of DFX Agent through its shared credential provider (the owner's decision of 2026-12-19): tokens per repository and operation in memory only, no separate merge App and no key of its own.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
 The read log of
