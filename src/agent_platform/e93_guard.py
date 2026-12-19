@@ -16,7 +16,6 @@ Usage in the hub:
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Callable
 from typing import Any
 

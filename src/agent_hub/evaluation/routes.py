@@ -9,7 +9,6 @@ from __future__ import annotations
 from aiohttp import web
 
 from agent_hub.db.pool import transaction
-from agent_hub.http.context import Session
 
 
 async def _repo_id(cur, owner: str, name: str):
