@@ -26,7 +26,7 @@ it keeps them.
   8 h until its VM runs a golden with the change (the golden switch moves it, ADR-320 section 4).
 
 - No pause for elapsed idle time either: the idle suspend (`prompts.deliver.suspend_idle`) leaves a main session the
-  hub marks alone (`marked`), also before its pairing; before, only a paired session stayed.
+  hub marks alone (`marked_ids`, read once per pass), also before its pairing; before, only a paired session stayed.
 
 Nothing else changes: a stop, a revocation, the billing, model and golden pauses (the golden switch still pauses the
 marked session to move its VM, `prompts.deliver.pause`), the memory, CPU and task bounds and the runtime of children all
@@ -65,9 +65,26 @@ def kept(found: Mapping[str, Any] | None) -> bool:
 
 
 def marked(desired: Mapping[str, Any] | None, session_id: str) -> bool:
-    """`kept` of the session's entry in `desired`: it runs without a lifetime and no idle suspend pauses it, also before
-    its pairing (`prompts.deliver.suspend_idle`)."""
+    """`kept` of the session's entry in `desired`: it runs without a lifetime (`limits`)."""
     return kept(entry(desired, session_id))
+
+
+def marked_ids(desired: Mapping[str, Any] | None) -> frozenset[str]:
+    """The IDs of every session `marked` in `desired`, in one pass over its list (`prompts.deliver.suspend_idle` asks
+    for each of its sessions: one scan per session would make the pass quadratic). The same reading as `entry`: an
+    item that is no object or names no session is skipped, and only the first entry of a session counts."""
+    found: set[str] = set()
+    seen: set[str] = set()
+    for item in (desired or {}).get("sessions") or ():
+        if not isinstance(item, Mapping):
+            continue
+        session_id = item.get("session_id")
+        if not isinstance(session_id, str) or session_id in seen:
+            continue
+        seen.add(session_id)
+        if kept(item):
+            found.add(session_id)
+    return frozenset(found)
 
 
 async def limits(env: Any, session_id: str, depth: int, vm_id: str | None) -> dict[str, Any]:

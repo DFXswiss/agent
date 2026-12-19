@@ -120,3 +120,31 @@ def test_a_child_or_no_device_state_never_gets_it() -> None:
     after_junk = {"sessions": ["junk", *marked["sessions"]]}
     assert asyncio.run(lifetime.limits(Env(after_junk), sid, 0, None)) == {**MAIN, "runtime_unbounded": True}
     assert MAIN["runtime_max_sec"] == 8 * 3600  # every other main session keeps 8 h
+
+
+def test_the_marked_ids_are_read_in_one_pass_as_marked_reads_them() -> None:
+    """`marked_ids` gives exactly the sessions `marked` gives, from one pass over the list: only the JSON `true`, an
+    item that is no object or names no session skipped, the first entry of a session counting."""
+    ids = [session_id(n) for n in range(1, 8)]
+    desired = {
+        "sessions": [
+            "junk",
+            None,
+            {"orchestrator_kept": True},  # no session
+            {"session_id": 7, "orchestrator_kept": True},  # no session ID text
+            {"session_id": ids[0], "orchestrator_kept": True},
+            {"session_id": ids[1], "orchestrator_kept": False},
+            {"session_id": ids[2], "orchestrator_kept": "true"},
+            {"session_id": ids[3], "orchestrator_kept": 1},
+            {"session_id": ids[4]},
+            {"session_id": ids[5]},  # its first entry counts, not the later one
+            {"session_id": ids[5], "orchestrator_kept": True},
+            {"session_id": ids[6], "depth": 1, "orchestrator_kept": True},  # the caller's depth decides
+        ]
+    }
+    found = lifetime.marked_ids(desired)
+    assert found == {ids[0], ids[6]}
+    assert found == {sid for sid in ids if lifetime.marked(desired, sid)}
+    assert lifetime.marked_ids(None) == frozenset()
+    assert lifetime.marked_ids({}) == frozenset()
+    assert lifetime.marked_ids({"sessions": None}) == frozenset()

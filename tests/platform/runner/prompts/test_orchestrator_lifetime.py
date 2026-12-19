@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from agent_guest.schema import SchemaSet
 from agent_runner.orchestrator import moves
@@ -108,9 +109,16 @@ def test_the_idle_suspend_never_pauses_the_marked_session_before_its_pairing(rig
                 for item in desired["sessions"]
             ],
         }
-        await pk.deliverer.suspend_idle()
-        env.clock.now += 9 * 3600.0  # past the former 8 h boundary, without waiting for it
-        await pk.deliverer.suspend_idle()
+        # one read of the hub's marks per pass, never one scan per session (`lifetime.marked_ids`)
+        with (
+            mock.patch.object(lifetime, "marked_ids", wraps=lifetime.marked_ids) as reads,
+            mock.patch.object(lifetime, "marked", side_effect=AssertionError("a scan per session")),
+            mock.patch.object(lifetime, "entry", side_effect=AssertionError("a scan per session")),
+        ):
+            await pk.deliverer.suspend_idle()
+            env.clock.now += 9 * 3600.0  # past the former 8 h boundary, without waiting for it
+            await pk.deliverer.suspend_idle()
+        assert reads.call_count == 2
         assert (await pk.session(kept)).state == "idle"
         assert (await pk.session(other)).state == "suspended"
 

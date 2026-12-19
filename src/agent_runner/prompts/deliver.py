@@ -903,6 +903,8 @@ class Deliverer:
     async def suspend_idle(self) -> None:
         env = self.env
         now = env.clock()
+        # the hub's marks read once per pass, outside the transaction (`lifetime.marked_ids`)
+        hosted = lifetime.marked_ids(env.desired)
         async with env.transaction() as conn:
             local = [session for session in await records.listed(conn) if session.depth == 0]
             busy = set(await queue.sessions_with_open_rows(conn))
@@ -910,7 +912,7 @@ class Deliverer:
             busy |= await orchestrator_store.session_ids(conn)
             # the hosted orchestrator's main session the hub marks stays as well, also before its pairing: elapsed idle
             # time never pauses it (`sessions.lifetime`, ADR-320 section 4, owner decision of 2026-12-19)
-            busy |= {session.id for session in local if lifetime.marked(env.desired, session.id)}
+            busy |= {session.id for session in local if session.id in hosted}
             # a session waiting in its terminal is suspended only by a guest that takes it (an older one refuses)
             busy |= {
                 session.id
