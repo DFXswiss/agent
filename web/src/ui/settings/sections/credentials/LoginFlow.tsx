@@ -58,7 +58,7 @@ function Authorize({
     onCode(code);
   };
   return (
-    <form className="flex flex-col gap-3" onSubmit={submit} data-testid="claude.authorize">
+    <form className="flex flex-col gap-4" onSubmit={submit} data-testid="claude.authorize">
       {automationFailed && (
         <p role="alert" data-testid="claude.automation-failed" data-code={AUTOMATION_FAILED}>
           {error(AUTOMATION_FAILED).title}. {error(AUTOMATION_FAILED).action}
@@ -82,7 +82,7 @@ function Authorize({
       <label htmlFor="claude-code">{t('credentials.claude.code.label')}</label>
       <input
         id="claude-code"
-        className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+        className="min-h-11 rounded border border-gray-400 px-4 font-mono"
         autoComplete="off"
         spellCheck={false}
         value={code}
@@ -149,7 +149,7 @@ export function LoginRequest({
   };
   const readError = follow.readError ?? original.readError;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {progress.step === 'waiting' && (
         <p aria-live="polite" data-testid="claude.waiting">
           {t('credentials.waiting')}
@@ -232,7 +232,7 @@ export function LoginFlow({
   };
   const retry = () => setPhase({ kind: 'pick' });
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid="claude.flow">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="claude.flow">
       <h4 className="font-semibold">{t('credentials.claude.flow.title')}</h4>
       {phase.kind === 'pick' && (
         <DevicePicker

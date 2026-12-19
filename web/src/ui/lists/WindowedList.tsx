@@ -384,12 +384,15 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const shownKeys = keys.slice(range.from, range.to);
   const shownItems = items.slice(range.from, range.to);
   return (
-    <div ref={root} className="flex flex-col gap-3" data-list={props.listId}>
+    <div ref={root} className="flex flex-col gap-4" data-list={props.listId}>
       {newest === 'end' ? olderBar : newerBar}
       <ScrollKeeper list={list} shown={shownKeys}>
         <List
           ref={list}
           className={props.className}
+          // a window of its own (a card table, the board) is no list of rows: the element holds it without list
+          // semantics, so assistive technology meets the window's own structure (axe: a list holds list items only)
+          role={props.renderWindow === undefined ? undefined : 'presentation'}
           data-testid={testId}
           data-total={n}
           data-shown={shownKeys.length}

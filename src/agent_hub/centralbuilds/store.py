@@ -4,19 +4,24 @@ The hub keeps every state of a build as one row of `hub.central_build` (appended
 decides each next row in one transaction (`decide`, the job `centralbuilds.loop`, `agent_hub.centralbuilds.jobs`):
 
 1. **Losses** (`_losses`). A running build whose executor is no valid central executor any more
-   (`agent_hub.central.store.is_executor`) or not present (`present`: a live connection with a recent heartbeat, the
-   plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a build whose
-   device is not present while it builds or uploads is `lost` and placed again, at most four times per head. A
-   running build is never stopped for a feature or a channel its executor no longer announces.
+   (`agent_hub.central.store.executors`) or not present (`presence.online_devices`: a live connection with a recent
+   heartbeat, the plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a
+   build whose device is not present while it builds or uploads is `lost` and placed again, at most four times per
+   head. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
+   once per pass for all builds, as the newest record of every rule's reads (`last_reads`), so a pass stays within the
+   bound of 100 ms at the volume of V18 (`test_loop_timing.py`).
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
    (ADR-1137); what the read gave is recorded in `hub.central_build_read` when it differs from the newest record (a
    failed read with GitHub's code, message and HTTP status and the App account's quota, a branch that does not exist
    as `not_found`), so the rule is shown with GitHub's error once until it changes (`record_read`). A head becomes a
    build by the rules of `loop.on_head`.
 3. **Steps.** A waiting build goes to `judge` with the online valid central executor with the smallest device ID that
-   announced `central.builds`, reported its archive channel (`seams.channel`) and holds a `registry_token` record named
-   by the rule's `registry` and a `github_app` record named by its `app` (the newest version of each, sealed to it;
-   metadata only, the hub opens nothing), unless another rule's build of the same image runs on the same head.
+   announced `central.builds`, reported its archive channel (`seams.channel`) and - for a branch rule - holds a
+   `registry_token` record named by the rule's `registry` and a `github_app` record named by its `app` (the newest
+   version of each, sealed to it; metadata only, the hub opens nothing), unless another rule's build of the same image
+   runs on the same head. An external rule (amendment of #1632) needs no record: its executor is the first that also
+   announces `central.builds.socket` (`SOCKET_FEATURE`, its secrets socket is set up); while none does, the build
+   waits and shows the reason `no_socket_executor` once.
 4. **Placement.** A build `placing` goes to the platform runner device with the smallest occupancy once it takes the
    build, then the lowest load, then in turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
    the scheduler offers
@@ -38,12 +43,36 @@ the newest signed item of every rule, removed ones included, in `central.build_r
 executor verifies them and judges a rule's conflict with the other rules against that set, so a removal or a new
 version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
-with its organization, workgroup and main session (`with_owners`), the cores, the time limit, the size limit, the
-head and the placement - no repository, branch, image or tag.
+with its organization, workgroup and main session (`with_owners`), the kind of the rule (which fixed build command
+runs), the cores, the time limit, the size limit, the head and the placement - no repository, branch, path, image or
+tag.
+
+**Published images** (`published`): the newest `published` row of every external rule with the signed digest and the
+revision tag the executor reported (ADR-538 section 4c, amendment of #1632), which `GET /v1/platform/build-rules`
+lists for the operator next to the rules (`published`), so a consumer pins exactly that digest.
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
 `central_build.state` with its state and reason (ADR-063: every successful write leaves its own audit row).
+
+**Locks** (E-87, violation V22 of the hub call inventory): the rows of one build are appended one after the other, each
+decided from the one before. A report takes the lock of its own build (`lock_build`, from before it reads the build to
+its commit) and nothing else of the builds, so it never waits for a pass or for a report of another build. A pass takes
+`LOCK` when it is free (one pass at a time; a pass of a second hub process that finds it held writes nothing and never
+waits) and first decides every row of points 1 to 3 and 5 without a build's lock, keeping them per rule
+(`Changes.put`). At its end it claims and appends them rule by rule (`Changes.commit`): it changes a build it read only
+while it gets that build's lock at once and the build is still the row it read (`Changes.claim`, a try that never
+waits, then the build's newest `seq` read again under READ COMMITTED); a rule one of whose builds a report holds or
+changed meanwhile keeps none of the pass's rows, and the next pass decides it from its newest row. Right before it
+claims, a pass that will write a row of a build or place one takes the placement's lock, which is the audit lock
+(`agent_hub.scheduler.occupancy.LOCK`, `_audit_lock`), so it waits for the hub's other audited writes while it holds no
+build's lock. The placements of point 4 run last (`_place`), and each placed build is claimed the same way. The pass
+keeps its audit rows and appends them together last (`agent_hub.audit.chain.held`). So a report of a build the pass
+changes waits for the pass only from that build's claim, at the pass's end, to its commit - never for the pass's wait
+for the audit lock -, and a writer of the audit chain only from the pass's claims or its audit rows on. A report takes
+a build's lock and then the audit lock; the pass takes `LOCK`, then the audit lock, and never waits for a build's lock -
+so no two writers wait for each other in a circle. A pass claims a build only where it changes it: a build it leaves as
+it is costs no statement.
 """
 
 from __future__ import annotations
@@ -58,7 +87,9 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import recorder
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, hold
+from agent_hub.audit.chain import held as audit_kept
+from agent_hub.central import buildrule
 from agent_hub.central import store as central
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.crypto.ids import uuid7
@@ -67,6 +98,11 @@ from agent_hub.errors import HubError
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
 """Announced by a central executor whose setting of the builds is set and whose archive channel is set up."""
+SOCKET_FEATURE = "central.builds.socket"
+"""Announced next to `FEATURE` by an executor whose secrets socket for the external rules is set up
+(`agent_runner.central.buildrun.socket_ready`): the one signal by which an external rule gets its executor."""
+NO_SOCKET_EXECUTOR = "no_socket_executor"
+"""The reason a waiting build of an external rule shows while no serving executor announces `SOCKET_FEATURE`."""
 DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
 MIB_PER_CORE = 2048
@@ -79,27 +115,37 @@ its VM, so it is not placed, or a placed one ends; judged again on a new head or
 AUDIT = "central_build.state"
 READ_AUDIT = "central_build.read"
 LOCK = 538_0005
-"""The transaction lock of the builds (`lock`)."""
+"""The transaction lock of the loop's passes (`lock`): one pass at a time. No report takes it (module docstring,
+**Locks**); with a build's ID it keys the lock of that build (`lock_build`), a lock of another key space."""
+BUILD_LOCK = "SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))"
+TRY_BUILD_LOCK = "SELECT pg_try_advisory_xact_lock(%s::int4, hashtext(%s))"
+SEQ = "SELECT max(seq) FROM hub.central_build WHERE id = %s"
+"""The newest `seq` of a build: a pass changes a build only while it is the one the pass read (`Changes.claim`)."""
 LOG = logging.getLogger("agent_hub.centralbuilds")
 NOT_FOUND = "not_found"
 COLUMNS = (
-    "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size, sha256"
+    "id, rule_id, version, label, image, head, state, reason, executor_id, device_id, placements, retries, size,"
+    " sha256, digest, tag"
 )
 NEWEST = (
-    f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.central_build"
+    f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS}, seq FROM hub.central_build"
     " WHERE rule_id = r.id ORDER BY n DESC LIMIT 1) AS b"
 )
-"""The newest row of every rule's builds: one build of a rule does not end before the next starts, so it is the state
-of the rule's newest build (`loop.on_head`)."""
+"""The newest row of every rule's builds with its `seq`: one build of a rule does not end before the next starts, so it
+is the state of the rule's newest build (`loop.on_head`)."""
 BUILD = f"SELECT {COLUMNS} FROM hub.central_build WHERE id = %s ORDER BY seq DESC LIMIT 1"
 INSERT = (
     f"INSERT INTO hub.central_build ({COLUMNS}, seq, at)"
-    " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+    " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
 )
-LAST_READ = (
-    "SELECT head, failure, failure_text, status FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+LAST_READS = (
+    "SELECT r.id, l.head, l.failure, l.failure_text, l.status FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL"
+    " (SELECT head, failure, failure_text, status FROM hub.central_build_read WHERE rule_id = r.id"
+    " ORDER BY id DESC LIMIT 1) AS l"
 )
+"""The newest record of the reads of every rule of a pass in one statement (`last_reads`; the index of
+`hub.central_build_read` by rule, newest first)."""
 READ_INSERT = (
     "INSERT INTO hub.central_build_read"
     " (rule_id, head, failure, failure_text, status, quota_remaining, quota_limit, quota_reset, at)"
@@ -147,6 +193,11 @@ class RuleView:
     def field(self, name: str) -> Any:
         return cast(Mapping[str, Any], self.item["rule"])[name]
 
+    @property
+    def external(self) -> bool:
+        """An external image rule (`buildrule.kind_of`), whose executor needs no central record."""
+        return buildrule.kind_of(cast(Mapping[str, Any], self.item["rule"])) == buildrule.EXTERNAL
+
     def loop_rule(self) -> loop.Rule:
         return loop.Rule(self.id, self.version, self.label, str(self.field("image")))
 
@@ -181,16 +232,29 @@ def _build(row: tuple[Any, ...]) -> loop.Build:
         retries=int(row[11]),
         size=None if row[12] is None else int(row[12]),
         sha256=row[13],
+        digest=row[14],
+        tag=row[15],
     )
 
 
 def newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, loop.Build]:
     """The newest row of each rule's builds, by rule ID (`NEWEST`); no read while there is no rule."""
+    return {rule_id: build for rule_id, (build, _seq) in _newest(connection, rule_ids).items()}
+
+
+def _newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[loop.Build, int]]:
+    """`newest` with the `seq` of each row, which a pass checks before it changes the build (`Changes.claim`)."""
     wanted = sorted(set(rule_ids))
     if not wanted:
         return {}
     rows = connection.execute(NEWEST, (wanted,)).fetchall()
-    return {str(row[1]): _build(row) for row in rows}
+    return {str(row[1]): (_build(row), int(row[16])) for row in rows}
+
+
+def lock_build(connection: Connection, build_id: str) -> None:
+    """The transaction lock of one build (`LOCK` and the build's ID): a report holds it from before it reads the build
+    to its commit, so the rows of one build are appended one after the other, each decided from the one before."""
+    connection.execute(BUILD_LOCK, (LOCK, build_id))
 
 
 def build_of(connection: Connection, build_id: str) -> loop.Build | None:
@@ -216,6 +280,8 @@ def append(connection: Connection, build: loop.Build, now: datetime, reporter: U
         build.retries,
         build.size,
         build.sha256,
+        build.digest,
+        build.tag,
     )
     connection.execute(INSERT, (*values, now, build.id))
     detail: dict[str, str | int | bool | None] = {
@@ -224,9 +290,11 @@ def append(connection: Connection, build: loop.Build, now: datetime, reporter: U
         "state": build.state,
         "reason": build.reason,
     }
+    if build.digest is not None and build.tag is not None:  # the image an external rule published: a consumer pins it
+        detail.update({"digest": build.digest, "tag": build.tag})
     kind = "hub" if reporter is None else "device"
     row = AuditRow(at=now, actor_kind=kind, action=AUDIT, result="ok", device_id=reporter, detail=detail)
-    append_audit(connection, row)
+    hold(connection, row)  # a pass appends its audit rows last (`decide`), a report at once
 
 
 def views(connection: Connection) -> dict[str, RuleView]:
@@ -239,20 +307,32 @@ def to_read(connection: Connection) -> list[RuleView]:
     return [view for view in views(connection).values() if not view.removed]
 
 
-def lock(connection: Connection) -> None:
-    """The transaction lock of the builds (`LOCK`): the job's pass and every report take it before they read a build,
-    so no two writers append a row to one build from the same read."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+def lock(connection: Connection) -> bool:
+    """The transaction lock of the loop's passes (`LOCK`), taken only when free: one pass at a time; no report takes it
+    (module docstring, **Locks**). False while another pass holds it."""
+    found = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK,)).fetchone()
+    return found is not None and bool(found[0])
 
 
-def record_read(connection: Connection, rule: RuleView, found: Read, now: datetime) -> bool:
+def last_reads(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[Any, ...]]:
+    """The newest record of each rule's reads, by rule ID, in one statement (`LAST_READS`): a pass compares every
+    rule's read with it without a statement per rule."""
+    wanted = sorted(set(rule_ids))
+    if not wanted:
+        return {}
+    return {str(row[0]): tuple(row[1:]) for row in connection.execute(LAST_READS, (wanted,)).fetchall()}
+
+
+def record_read(
+    connection: Connection, rule: RuleView, found: Read, now: datetime, last: tuple[Any, ...] | None
+) -> bool:
     """Keep what the read gave when it differs from the newest record of the rule (head, code, message and status; the
     quota alone makes no new record), with a log line and the audit row `central_build.read`, so a failed read is shown
     without a query (ADR-1316 section 4): the log line names GitHub's code, status, message and the quota, the audit
-    row the same without the message, which stays in the table (an audit detail carries no text of a third party)."""
-    last = connection.execute(LAST_READ, (rule.id,)).fetchone()
+    row the same without the message, which stays in the table (an audit detail carries no text of a third party).
+    `last` is the rule's newest record, which the pass read for all its rules at once (`last_reads`; None: none)."""
     value = (found.head, found.code, found.message, found.status)
-    if last is not None and tuple(last) == value:
+    if last is not None and last == value:
         return False
     reset = None if found.reset is None else datetime.fromtimestamp(found.reset, UTC)
     connection.execute(READ_INSERT, (rule.id, *value, found.remaining, found.limit, reset, now))
@@ -277,16 +357,8 @@ def record_read(connection: Connection, rule: RuleView, found: Read, now: dateti
         "limit": found.limit,
         "reset": shown,
     }
-    append_audit(connection, AuditRow(at=now, actor_kind="hub", action=READ_AUDIT, result="ok", detail=detail))
+    hold(connection, AuditRow(at=now, actor_kind="hub", action=READ_AUDIT, result="ok", detail=detail))
     return True
-
-
-def present(connection: Connection, device: str, now: datetime, online_seconds: int) -> bool:
-    """The device has a live connection with a recent heartbeat (the plain presence rule of
-    `agent_hub.stream.presence`, without the minimum runner version: running work is never stopped for it, E-89)."""
-    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
-
-    return bool(presence.online_devices(connection, [UUID(device)], now, online_seconds))
 
 
 def serving(connection: Connection, root_key: bytes, now: datetime, online_seconds: int) -> list[UUID]:
@@ -303,10 +375,31 @@ def holds(connection: Connection, executor: UUID, registry: str, app: str) -> bo
 
 
 def executor_for(connection: Connection, rule: RuleView, executors: list[UUID]) -> str | None:
-    """The executor of a waiting build (module docstring, point 3)."""
-    registry, app = str(rule.field("registry")), str(rule.field("app"))
-    found = next((executor for executor in sorted(executors) if holds(connection, executor, registry, app)), None)
+    """The executor of a waiting build (module docstring, point 3): for a branch rule the first that holds its two
+    records, for an external rule the first that announces `SOCKET_FEATURE` - never by a central record."""
+    if rule.external:
+        found = next(iter(central._announced(connection, executors, SOCKET_FEATURE)), None)
+    else:
+        registry, app = str(rule.field("registry")), str(rule.field("app"))
+        found = next((executor for executor in sorted(executors) if holds(connection, executor, registry, app)), None)
     return None if found is None else str(found)
+
+
+def _started(
+    connection: Connection, build: loop.Build, rule: RuleView, executors: list[UUID], others: list[loop.Build]
+) -> loop.Build | None:
+    """The next row of a waiting build: `judge` with its executor (`executor_for`), or, without one, the row that
+    shows why an external rule's build waits (`waiting_for_socket`)."""
+    executor = executor_for(connection, rule, executors)
+    return loop.start(build, executor, others) if executor is not None else waiting_for_socket(build, rule)
+
+
+def waiting_for_socket(build: loop.Build, rule: RuleView) -> loop.Build | None:
+    """The row that shows why a waiting build of an external rule waits: no serving executor announces
+    `SOCKET_FEATURE` (`NO_SOCKET_EXECUTOR`); written once, None while it shows it already or for a branch rule."""
+    if not rule.external or build.reason == NO_SOCKET_EXECUTOR:
+        return None
+    return loop.ended(build, loop.WAITING, NO_SOCKET_EXECUTOR)
 
 
 def device_for(
@@ -332,7 +425,7 @@ def device_for(
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
-    # in the order every pass takes them)
+    # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
     found = [
         candidate
         for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
@@ -371,16 +464,70 @@ def device_for(
 
 @dataclass
 class Changes:
-    """What one pass wrote: the rows, and the executors and devices whose orders changed (they are told `reconcile`)."""
+    """What one pass wrote: the rows, and the executors and devices whose orders changed (they are told `reconcile`).
+    `read` is the `seq` of every build the pass read, by build ID; `claimed` the builds whose lock the pass holds;
+    `busy` the builds it leaves to its next pass (`claim`). `first` is every rule's newest row as the pass read it, by
+    rule ID; `kept` the rows the pass decided per rule and appends at its end (`put`, `commit`)."""
 
     rows: int = 0
     told: set[str] = field(default_factory=set)
+    read: dict[str, int] = field(default_factory=dict)
+    claimed: set[str] = field(default_factory=set)
+    busy: set[str] = field(default_factory=set)
+    first: dict[str, loop.Build] = field(default_factory=dict)
+    kept: dict[str, list[loop.Build]] = field(default_factory=dict)
 
-    def add(self, connection: Connection, build: loop.Build, now: datetime) -> loop.Build:
+    def claim(self, connection: Connection, build_id: str) -> bool:
+        """Whether the pass may change the build: a build it read only while it gets the build's lock at once
+        (`TRY_BUILD_LOCK`, never a wait: a report holds it) and the build is still the row it read (`SEQ`, no report
+        changed it since); otherwise the build is `busy` for the rest of the pass, and its next pass decides it from
+        its newest row. A build the pass created itself is its own."""
+        if build_id in self.claimed:
+            return True
+        if build_id in self.busy:
+            return False
+        if build_id in self.read:
+            locked = connection.execute(TRY_BUILD_LOCK, (LOCK, build_id)).fetchone()
+            found = connection.execute(SEQ, (build_id,)).fetchone() if locked is not None and locked[0] else None
+            if found is None or found[0] != self.read[build_id]:
+                self.busy.add(build_id)
+                return False
+        self.claimed.add(build_id)
+        return True
+
+    def put(self, builds: dict[str, loop.Build], rule_id: str, build: loop.Build) -> None:
+        """Keep `build` as the next row of the rule's build, the pass's newest row of that rule: decided now without a
+        statement, appended at the pass's end (`commit`) or not at all."""
+        self.kept.setdefault(rule_id, []).append(build)
+        builds[rule_id] = build
+
+    def commit(self, connection: Connection, builds: dict[str, loop.Build], now: datetime) -> None:
+        """Append the kept rows rule by rule, each rule's only while the pass may change every build of its rows
+        (`claim`); a rule with a build the pass may not change keeps none of its rows, and its newest row is again the
+        one the pass read (module docstring, **Locks**)."""
+        for rule_id, rows in sorted(self.kept.items()):
+            if all(self.claim(connection, build_id) for build_id in dict.fromkeys(row.id for row in rows)):
+                for row in rows:
+                    self._append(connection, row, now)
+            else:
+                builds[rule_id] = self.first[rule_id]  # only a build the pass read can be busy: the rule had one
+        self.kept.clear()
+
+    def place(
+        self, connection: Connection, builds: dict[str, loop.Build], rule_id: str, build: loop.Build, now: datetime
+    ) -> bool:
+        """Append a placement at once when the pass may change the build (`claim`): the placements run last
+        (`_place`), each one counting the ones before it as rows of the transaction (ADR-1452)."""
+        if not self.claim(connection, build.id):
+            return False
+        self._append(connection, build, now)
+        builds[rule_id] = build
+        return True
+
+    def _append(self, connection: Connection, build: loop.Build, now: datetime) -> None:
         append(connection, build, now)
         self.rows += 1
         self.told |= {who for who in (build.executor, build.device) if who is not None}
-        return build
 
 
 def _losses(
@@ -393,55 +540,86 @@ def _losses(
     changes: Changes,
 ) -> None:
     """A running build whose executor is no valid central executor any more or not present, or whose device is not
-    present while it builds or uploads (the plain presence rule: never the minimum runner version, E-89)."""
+    present while it builds or uploads (the plain presence rule: never the minimum runner version, E-89). The valid
+    executors and the present devices are read once for every build of the pass (`central.executors`,
+    `presence.online_devices`), never per build: a pass at the volume of V18 held the lock of the builds over 100 ms."""
+    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
+
+    running = [build for build in builds.values() if build.running and build.executor is not None]
+    placed = [build for build in builds.values() if build.state in loop.ON_DEVICE and build.device is not None]
+    valid = {str(found) for found in central.executors(connection, root_key)} if running else set()
+    wanted = {str(build.executor) for build in running} | {str(build.device) for build in placed}
+    here = {str(found) for found in presence.online_devices(connection, wanted, now, online_seconds)}
     for rule_id, build in sorted(builds.items()):
         changed = None
         executor = build.executor
-        if (
-            build.running
-            and executor is not None
-            and not (
-                central.is_executor(connection, UUID(executor), root_key)
-                and present(connection, executor, now, online_seconds)
-            )
-        ):
+        if build.running and executor is not None and not (executor in valid and executor in here):
             changed = loop.on_executor_lost(build)
         elif build.state in loop.ON_DEVICE and build.device is not None:
-            changed = None if present(connection, build.device, now, online_seconds) else loop.on_device_lost(build)
+            changed = None if build.device in here else loop.on_device_lost(build)
         if changed is not None:
-            builds[rule_id] = changes.add(connection, changed, now)
+            changes.put(builds, rule_id, changed)
 
 
 def decide(
     connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
 ) -> Changes:
-    """One pass of the loop over what the job read (module docstring)."""
-    lock(connection)
-    changes = Changes()
+    """One pass of the loop over what the job read (module docstring). Its audit rows are kept and appended together
+    last (`agent_hub.audit.chain.held`), so the pass takes the audit lock only at its end (module docstring,
+    **Locks**). While another pass runs (a second hub process) it writes nothing and leaves the builds to that pass and
+    the job's next one: both decide from the same rows, so it never waits for it."""
+    if not lock(connection):
+        LOG.info("centralbuilds.loop pass left to the pass that runs")
+        return Changes()
+    with audit_kept(connection):
+        changes = _pass(connection, root_key, heads, now, online_seconds)
+    if not changes.rows:
+        recorder.unchanged()
+    return changes
+
+
+def _pass(
+    connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
+) -> Changes:
     rules = views(connection)
-    builds = newest(connection, rules)
+    found_builds = _newest(connection, rules)
+    builds = {rule_id: build for rule_id, (build, _seq) in found_builds.items()}
+    changes = Changes(read={build.id: seq for build, seq in found_builds.values()}, first=dict(builds))
     executors = serving(connection, root_key, now, online_seconds)
     _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
+    lasts = last_reads(connection, (rule.id for rule in rules.values() if not rule.removed and rule.id in heads))
     for rule in sorted(rules.values(), key=lambda view: view.id):
         found = heads.get(rule.id)
         if rule.removed or found is None:
             continue
-        record_read(connection, rule, found, now)
+        record_read(connection, rule, found, now, lasts.get(rule.id))
         if found.head is None:
             continue
         current = builds.get(rule.id)
         active = current if current is not None and current.state not in loop.ENDED else None
         last = current if current is not None and current.state in loop.ENDED else None
         for row in loop.on_head(rule.loop_rule(), found.head, active, last, str(uuid7())):
-            builds[rule.id] = changes.add(connection, row, now)
-    _advance(connection, rules, builds, executors, now=now, online_seconds=online_seconds, changes=changes)
+            changes.put(builds, rule.id, row)  # a report that holds or changed the active build: the next pass judges
+    own = _advance(connection, rules, builds, executors, changes=changes)
     for rule_id, build in sorted(builds.items()):
         again = loop.retry(build)
         if again is not None:  # step 5: the step reported `unreachable` is ordered again now, not at the report
-            builds[rule_id] = changes.add(connection, again, now)
-    if not changes.rows:
-        recorder.unchanged()
+            changes.put(builds, rule_id, again)
+    _audit_lock(connection, builds, changes)
+    changes.commit(connection, builds, now)  # the builds' locks from here to the commit only (module docstring)
+    _place(connection, builds, own, now=now, online_seconds=online_seconds, changes=changes)
     return changes
+
+
+def _audit_lock(connection: Connection, builds: Mapping[str, loop.Build], changes: Changes) -> None:
+    """The audit lock, which is the placement's lock (`agent_hub.scheduler.occupancy.LOCK`), taken before the pass
+    claims a build when it will write a row of a build or place one: the pass waits for the hub's other audited writes
+    while it holds no build's lock, so a report of a build the pass changes never waits for that wait, only for the
+    pass's claims, appends and commit (module docstring, **Locks**; Review 2 at d73d54d5)."""
+    from agent_hub.scheduler import occupancy  # noqa: PLC0415 - the scheduler imports the central area
+
+    if changes.kept or any(build.state == loop.PLACING for build in builds.values()):
+        occupancy.lock(connection)
 
 
 def _advance(
@@ -450,11 +628,11 @@ def _advance(
     builds: dict[str, loop.Build],
     executors: list[UUID],
     *,
-    now: datetime,
-    online_seconds: int,
     changes: Changes,
-) -> None:
-    """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
+) -> dict[str, RuleView | None]:
+    """Step 3 of the module docstring and the ends before step 4: a waiting build to its executor, a build of a removed
+    rule or of a task without owners ended - kept (`Changes.put`), without a lock. Answers the own rule version of every
+    placing and placed build, which the placements at the pass's end use (`_place`)."""
     own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
         connection,
         rules,
@@ -464,41 +642,61 @@ def _advance(
             if build.state == loop.PLACING or build.state in loop.ON_DEVICE
         ],
     )
+    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
+    held = owners(connection, (task for task in owned.values() if task is not None))
+    for rule_id, task in sorted(owned.items()):
+        build = builds[rule_id]
+        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
+            changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
+    for rule_id, build in sorted(builds.items()):
+        view = rules.get(rule_id)
+        if build.state not in (loop.WAITING, loop.PLACING):
+            continue
+        if view is None or view.removed:
+            changes.put(builds, rule_id, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED))
+        elif build.state == loop.PLACING:
+            if owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
+                changes.put(builds, rule_id, loop.ended(build, loop.ERROR, NO_OWNER))
+        else:
+            # a build the pass read running counts too, as the pass may keep none of its rows (`Changes.commit`)
+            others = [other for key, other in (*builds.items(), *changes.first.items()) if key != rule_id]
+            started = _started(connection, build, view, executors, others)
+            if started is not None:
+                changes.put(builds, rule_id, started)
+    return own
+
+
+def _place(
+    connection: Connection,
+    builds: dict[str, loop.Build],
+    own: Mapping[str, RuleView | None],
+    *,
+    now: datetime,
+    online_seconds: int,
+    changes: Changes,
+) -> None:
+    """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
+    placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
+    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
     placed: dict[str, tuple[int, int]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
-    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
-    held = owners(connection, (task for task in owned.values() if task is not None))
-    for rule_id, task in sorted(owned.items()):
-        build = builds[rule_id]
-        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
-            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
     for rule_id, build in sorted(builds.items()):
-        view = rules.get(rule_id)
-        if build.state not in (loop.WAITING, loop.PLACING):
+        if build.state != loop.PLACING or build.id in changes.busy:
             continue
-        if view is None or view.removed:
-            builds[rule_id] = changes.add(connection, loop.ended(build, loop.SUPERSEDED, RULE_REMOVED), now)
+        version = own[rule_id]  # a placing build without a held version or owners ended in `_advance`
+        assert version is not None
+        device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
+        if device is None:
             continue
-        if build.state == loop.WAITING:
-            others = [other for key, other in builds.items() if key != rule_id]
-            started = loop.start(build, executor_for(connection, view, executors), others)
-        elif owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
-            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
-            continue
-        else:
-            version = own[rule_id]
-            assert version is not None  # a version without a task is not held
-            device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
-            started = None if device is None else loop.place(build, device)
-            if device is not None:
-                count, cores = placed.get(device, (0, 0))
-                placed[device] = (count + 1, cores + int(version.field("cpus")))
-        if started is not None:
-            builds[rule_id] = changes.add(connection, started, now)
+        started = loop.place(build, device)
+        assert started is not None  # the build is placing
+        if changes.place(connection, builds, rule_id, started, now):  # a report took the build: no placement
+            count, cores = placed.get(device, (0, 0))
+            placed[device] = (count + 1, cores + int(version.field("cpus")))
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------
@@ -605,6 +803,9 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "executor": executor,
                 "channel": channels[executor],
                 "task_id": str(rule["task"]),
+                # the fixed command the device runs: the root `Dockerfile` of a branch rule, or the recipe's of an
+                # external rule (`agent_runner.ci.build.external_command`); never the repository or the recipe's path
+                "kind": buildrule.kind_of(rule),
                 "cpus": int(rule["cpus"]),
                 "timeout_seconds": int(rule["timeout_seconds"]),
                 "max_bytes": int(rule["max_bytes"]),
@@ -640,6 +841,35 @@ def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[di
     return [{**order, **found[order["task_id"]]} for order in orders if order["task_id"] in found]
 
 
+# -- the published images --------------------------------------------------------------------------------------------
+
+PUBLISHED_ROWS = (
+    "SELECT DISTINCT ON (rule_id) rule_id, label, image, head, digest, tag, at FROM hub.central_build"
+    " WHERE state = 'published' AND digest IS NOT NULL ORDER BY rule_id, n DESC LIMIT %s"
+)
+"""The newest published image of every external rule (`published`)."""
+PUBLISHED_LIMIT = 500
+
+
+def published(connection: Connection) -> dict[str, Any]:
+    """The newest image every external rule published, by label (module docstring, **Published images**): `{label,
+    rule_id, image, head, digest, tag, at}`, the digest the executor signed and read back after the push."""
+    rows = connection.execute(PUBLISHED_ROWS, (PUBLISHED_LIMIT,)).fetchall()
+    images = [
+        {
+            "rule_id": str(row[0]),
+            "label": str(row[1]),
+            "image": str(row[2]),
+            "head": str(row[3]),
+            "digest": str(row[4]),
+            "tag": str(row[5]),
+            "at": cast(datetime, row[6]).strftime("%Y-%m-%dT%H:%M:%S.") + f"{row[6].microsecond // 1000:03d}Z",
+        }
+        for row in rows
+    ]
+    return {"published": sorted(images, key=lambda image: (image["label"], image["rule_id"]))}
+
+
 # -- the reports -----------------------------------------------------------------------------------------------------
 
 
@@ -654,21 +884,60 @@ def _reported(
 
 
 def step_report(
-    connection: Connection, executor: UUID, build_id: str, *, step: str, outcome: str, reason: str | None, now: datetime
+    connection: Connection,
+    executor: UUID,
+    build_id: str,
+    *,
+    step: str,
+    outcome: str,
+    reason: str | None,
+    now: datetime,
+    digest: str | None = None,
+    tag: str | None = None,
+    seen: list[loop.Build] | None = None,
 ) -> dict[str, Any]:
-    """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own."""
-    lock(connection)
+    """The executor's report of a step (module docstring); `404 not_found` for a build that is not its own. `digest`
+    and `tag` name the image an external rule's build published (`loop.on_step`); `seen` receives the build's newest
+    row, so the route names its executor and device without a second read. It takes the build's lock alone
+    (`lock_build`), never the lock of the passes (module docstring, **Locks**)."""
+    lock_build(connection, build_id)
     build = build_of(connection, build_id)
     if build is None or build.executor != str(executor):
         raise HubError("not_found")
-    return _reported(connection, build, now, loop.on_step(build, step, outcome, reason), executor)
+    changed = loop.on_step(
+        build,
+        step,
+        outcome,
+        reason,
+        digest=digest,
+        tag=tag,
+        external=outcome == loop.PUBLISHED and _external(connection, build),
+    )
+    if seen is not None:
+        seen.append(build if changed is None else changed)
+    return _reported(connection, build, now, changed, executor)
+
+
+def _external(connection: Connection, build: loop.Build) -> bool:
+    """The build's own rule version is an external rule (`_items_of`, as its orders name it): only its `published`
+    carries a signed digest and tag (`loop.on_step`); a version the hub does not hold counts as none."""
+    version = _version(_items_of(connection, views(connection), [build]).get(build.id))
+    return version is not None and version.external
 
 
 def device_report(
-    connection: Connection, device: UUID, build_id: str, body: Mapping[str, Any], now: datetime
+    connection: Connection,
+    device: UUID,
+    build_id: str,
+    body: Mapping[str, Any],
+    now: datetime,
+    *,
+    seen: list[loop.Build] | None = None,
 ) -> dict[str, Any]:
-    """The device's report (module docstring); `404 not_found` for a build not placed on it."""
-    lock(connection)
+    """The device's report (module docstring); `404 not_found` for a build not placed on it. `seen` receives the
+    build's newest row, so the route names its executor and device without a second read. It takes the build's lock
+    alone (`lock_build`), never the lock of the passes (module docstring, **Locks**)."""
+    lock_build(connection, build_id)
     build = build_of(connection, build_id)
     if build is None or build.device != str(device):
         raise HubError("not_found")
@@ -680,4 +949,6 @@ def device_report(
         size=body.get("size"),
         sha256=body.get("sha256"),
     )
+    if seen is not None:
+        seen.append(build if changed is None else changed)
     return _reported(connection, build, now, changed, device)

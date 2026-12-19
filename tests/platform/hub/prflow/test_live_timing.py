@@ -1,0 +1,158 @@
+"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within 100 ms on each
+single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+
+The jobs run outside every request, but each of their statements runs in a transaction that holds rows a request may
+need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `PULLS` open pull requests with the hub's
+facts of their heads and `LINKS` task links each; `OLD` live intents recorded before the window (E-66 keeps them; the
+pending read must not walk them), `RUN` of the window that already ran and `PENDING` that did not, all on the heads of
+the pull requests; every intent that ran has its claim and its outcome in `hub.core_pull_intent_run`. Measured, every
+call and never an average: the pending read (its plan uses the index `core_pull_intent_recorded`), the claim check
+`live._RAN`, a claim and an outcome (`live._RUN`), the view the revalidation reads (`store.read_pull`), what was
+recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`) and the workgroup of the merge handoff
+(`handoff._WORKGROUP`).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.prflow import facts, handoff, live, store
+from agent_hub.prflow.plan import WRITES
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
+
+BOUND = 0.100
+CALLS = 20
+PULLS = 3_000
+LINKS = 3
+OLD = 100_000
+RUN = 2_000
+PENDING = 300
+ORG = UUID("01930000-0000-7000-8000-000000000005")
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.core_pull_task",
+    "hub.core_pull_intent",
+    "hub.core_pull_intent_run",
+)
+
+
+def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
+    now = clock()
+    repo = UUID(str(uuid7()))
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-volume', now(), 'ok', 60, false)",
+        (repo, ORG),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature',"
+        " lpad(to_hex(n), 40, '0'), %s, %s, 'draft', true, false, false, %s, 'reconcile'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, now, now, now, PULLS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop', '{\"fork\": false}', true, %s, %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, now, now, PULLS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, gen_random_uuid(), gen_random_uuid(), 'commented', 'operation',"
+        " %s::timestamptz - (k * interval '1 minute')"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, now, PULLS, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, 1 + n %% %s, lpad(to_hex(1 + n %% %s), 40, '0'), 'status',"
+        " encode(sha256(('i' || n)::bytea), 'hex'), 'live', '{\"description\": \"x\"}',"
+        " CASE WHEN n <= %s THEN %s::timestamptz ELSE %s::timestamptz END"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, PULLS, OLD, now - timedelta(days=3), now - timedelta(minutes=10), OLD + RUN + PENDING),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('i' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, now, OLD + RUN),
+    )
+    return repo
+
+
+def _each_call(label: str, call: Callable[[], object]) -> None:
+    call()  # the first call warms the plan cache, as the job's first pass does
+    for index in range(CALLS):
+        started = time.perf_counter()
+        call()
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    now = clock()
+    start = now - live.LIVE_WINDOW
+    params = (start, start, UUID(int=0), sorted(WRITES), live.LIVE_LIMIT)
+    first = writer.execute(live._PENDING, params).fetchall()
+    assert len(first) == live.LIVE_LIMIT
+    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
+    assert "core_pull_intent_recorded" in plan
+    _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
+    # the next page of a pass after a full page of deferred intents (`live.PAGES`)
+    page = (start, first[-1][7], first[-1][8], sorted(WRITES), live.LIVE_LIMIT)
+    following = writer.execute(live._PENDING, page).fetchall()
+    assert len(following) == live.LIVE_LIMIT
+    assert following[0][7:9] > first[-1][7:9]
+    _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
+
+    ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
+    assert ran is not None
+    assert writer.execute(live._RAN, (ORG, ran[0])).fetchone() is not None
+    _each_call("claim check", lambda: writer.execute(live._RAN, (ORG, ran[0])).fetchone())
+
+    counter = iter(range(10_000))
+
+    def claim_and_record() -> None:
+        key = f"{next(counter):064x}"
+        with writer.transaction():
+            writer.execute(live._RUN, (uuid7(), ORG, key, live.CLAIMED, now))
+        with writer.transaction():
+            writer.execute(live._RUN, (uuid7(), ORG, key, "done", now))
+
+    _each_call("claim and outcome", claim_and_record)
+
+    middle = PULLS // 2
+    pull = store.read_pull(writer, repo, middle)
+    assert pull is not None
+    _each_call("read_pull", lambda: store.read_pull(writer, repo, middle))
+    done = store.read_done(writer, pull, now)
+    assert len(done.keys) >= OLD // PULLS
+    _each_call("read_done", lambda: store.read_done(writer, pull, now))
+
+    assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
+    _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
+
+    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
+    links = writer.execute(
+        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
+    ).fetchone()
+    assert links == (LINKS,)
+    _each_call("workgroup", lambda: handoff.workgroup(writer, pull))

@@ -63,7 +63,7 @@ export function SubscriptionLogin({
   const done = useCallback(() => onDone(), [onDone]);
   const retry = () => setPhase({ kind: 'starting' });
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid="sublogin.flow">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="sublogin.flow">
       {phase.kind === 'starting' && (
         <p aria-live="polite" data-testid="sublogin.starting">
           {t('subscription-login.starting')}

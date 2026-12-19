@@ -74,9 +74,10 @@ test('makes a running main session an orchestrator with the passkey next to the 
   await navigateInApp(page, `/o/${ada.org}/s/${child}`);
   await expect(page.getByTestId('session.title')).toContainText('Subagent 1');
   await expect(page.getByTestId('session.tabs')).toBeVisible();
-  await expect(page.getByTestId('orchestrator.make')).toHaveCount(0);
+  await expect(page.getByTestId('session.menu.more')).toHaveCount(0);
 
   await navigateInApp(page, `/o/${ada.org}/s/${session}`);
+  await page.getByTestId('session.menu.more').click();
   await page.getByTestId('orchestrator.make').click();
   const dialog = page.getByTestId('orchestrator.dialog');
   await expect(dialog.getByTestId('orchestrator.session')).toHaveText('This session');
@@ -114,7 +115,7 @@ test('makes a running main session an orchestrator with the passkey next to the 
   await dialog.getByTestId('orchestrator.close').click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('orchestrator.current')).toHaveText('This session is one of your orchestrators.');
-  await expect(page.getByTestId('orchestrator.make')).toHaveCount(0);
+  await expect(page.getByTestId('session.menu.more')).toHaveCount(0);
 
   // the session's agent is Ada's agent in the log next to her local one and acts with its own key
   expect((await user.log(ada.org)).state.activeAgents(user.userId).map((found) => found.id)).toEqual([
@@ -143,7 +144,7 @@ test('makes a running main session an orchestrator with the passkey next to the 
   // a stopped session is not offered (in-app navigation: a page load would drop the browser coverage so far)
   await navigateInApp(page, `/o/${ada.org}/s/${session}`);
   await expect(page.getByTestId('session.tabs')).toBeVisible();
-  await expect(page.getByTestId('orchestrator.make')).toHaveCount(0);
+  await expect(page.getByTestId('session.menu.more')).toHaveCount(0);
   await expect(page.getByTestId('orchestrator.current')).toHaveCount(0);
   await navigateInApp(page, '/settings');
   await expect(item).toHaveAttribute('data-state', 'revoked');
@@ -162,6 +163,7 @@ test('refuses keys the device did not sign, asks for the gesture again and fails
 
   // the hub shows a signature of another key over the session's keys: the browser refuses before any gesture
   await navigateInApp(page, `/o/${ada.org}/s/${forgedSession}`);
+  await page.getByTestId('session.menu.more').click();
   await page.getByTestId('orchestrator.make').click();
   const dialog = page.getByTestId('orchestrator.dialog');
   await expect(dialog.getByTestId('orchestrator.replaces')).toHaveCount(0);
@@ -176,6 +178,7 @@ test('refuses keys the device did not sign, asks for the gesture again and fails
   await navigateInApp(page, `/o/${ada.org}`);
   const session = await runningTask(page, 'Second try');
   await navigateInApp(page, `/o/${ada.org}/s/${session}`);
+  await page.getByTestId('session.menu.more').click();
   await page.getByTestId('orchestrator.make').click();
   const drawn = await TestAgent.session(origin);
   await registered(session, drawn);

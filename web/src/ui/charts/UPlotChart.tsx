@@ -24,7 +24,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { barAt, barIndex, barKey, barRange, shownBars, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
-import { type ChartColors, seriesColor, useChartColors } from './colors';
+import { type ChartColors, lineColor, useChartColors } from './colors';
 import type { ChartAxis, ChartProps } from './types';
 
 export const HEIGHT = 200;
@@ -81,6 +81,78 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
 
 /** The font of the texts drawn on the canvas, in canvas pixels. */
 const font = (bold: boolean) => `${bold ? '600' : '400'} ${Math.round(12 * uPlot.pxRatio)}px system-ui, sans-serif`;
+
+/** The monospace of the design's axis text (11 px), in CSS pixels. */
+const MONO = '"Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace';
+/** The axis text of the line style, in canvas pixels. */
+const axisFont = () => `400 ${Math.round(11 * uPlot.pxRatio)}px ${MONO}`;
+
+/** The three places of the design's axes (06-web.md section 12.3a, "Charts"): the start, the middle and the end. */
+export const threeSplits = (min: number, max: number): number[] => [min, (min + max) / 2, max];
+
+/** The x labels of the line style: the first at the left edge of the plot, the middle one centred, the last at the
+ *  right edge, so none passes the edge of the canvas; 11 px monospace in the tertiary colour, in the 24 px gutter. */
+function edgeLabelsPlugin(current: { readonly current: ChartProps }, colors: ChartColors): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (plot) => {
+        const { min, max } = plot.scales.x!;
+        if (min === undefined || max === undefined || min === null || max === null) return;
+        const { ctx } = plot;
+        const { left, top, width, height } = plot.bbox;
+        const ratio = uPlot.pxRatio;
+        ctx.save();
+        ctx.font = axisFont();
+        ctx.fillStyle = colors.label;
+        ctx.textBaseline = 'top';
+        const y = top + height + 6 * ratio;
+        const span = max - min;
+        const at: [number, CanvasTextAlign, number][] = [
+          [min, 'left', left],
+          [(min + max) / 2, 'center', left + width / 2],
+          [max, 'right', left + width],
+        ];
+        for (const [value, align, x] of at) {
+          ctx.textAlign = align;
+          ctx.fillText(current.current.formatTick(value, span), x, y);
+        }
+        ctx.restore();
+      },
+    },
+  };
+}
+
+/** The dot of 4 px on the last measured point of every shown line (the design's line style); none for bars. */
+function lastDotPlugin(stroke: (index: number) => string, ahead: boolean): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (plot) => {
+        const { ctx } = plot;
+        const ratio = uPlot.pxRatio;
+        ctx.save();
+        plot.series.forEach((series, index) => {
+          // the measured part of a line (with a preview every second series is the foreseen part)
+          if (index === 0 || series.show === false || (ahead && index % 2 === 0)) return;
+          const values = plot.data[index]!;
+          let last = values.length - 1;
+          while (last >= 0 && typeof values[last] !== 'number') last -= 1;
+          if (last < 0) return;
+          ctx.fillStyle = stroke(ahead ? (index - 1) >> 1 : index - 1);
+          ctx.beginPath();
+          ctx.arc(
+            plot.valToPos(plot.data[0][last]!, 'x', true),
+            plot.valToPos(values[last] as number, 'y', true),
+            2 * ratio,
+            0,
+            2 * Math.PI,
+          );
+          ctx.fill();
+        });
+        ctx.restore();
+      },
+    },
+  };
+}
 
 /** The light background of a preview, from `from` to the right end of the chart. */
 function drawArea(plot: uPlot, from: number, colors: ChartColors): void {
@@ -173,7 +245,11 @@ const legendPlugin: uPlot.Plugin = {
  * the line "now" with its label, the caption (its short form, or none, where the area is too narrow) and a dot where a
  * series first reaches the top of the axis.
  */
-function previewPlugin(current: { readonly current: ChartProps }, colors: ChartColors): uPlot.Plugin {
+function previewPlugin(
+  current: { readonly current: ChartProps },
+  colors: ChartColors,
+  stroke: (index: number) => string,
+): uPlot.Plugin {
   return {
     hooks: {
       drawClear: (plot) => drawArea(plot, current.current.preview!.from, colors),
@@ -192,7 +268,7 @@ function previewPlugin(current: { readonly current: ChartProps }, colors: ChartC
         ctx.fillStyle = colors.previewText;
         ctx.fillText(fitting([preview.caption, preview.short], room, measure), x + 6 * ratio, top + 30 * ratio);
         for (const point of topPoints(data, preview)) {
-          ctx.fillStyle = seriesColor(colors, point.position);
+          ctx.fillStyle = stroke(point.position);
           ctx.beginPath();
           ctx.arc(
             plot.valToPos(point.x, 'x', true),
@@ -219,10 +295,10 @@ export const tickSpace = (label: string, measure: (text: string) => number, rati
   Math.max(TICK_SPACE, Math.ceil(measure(label) / ratio) + 16);
 
 /** The font of the value axis's labels: the one it is measured with (`yAxisSize`) is the one it is drawn with. */
-export const Y_AXIS_FONT = '12px system-ui, sans-serif';
+export const Y_AXIS_FONT = `11px ${MONO}`;
 
 /** The least width of the value axis, in CSS pixels (its width before it followed its labels). */
-export const Y_AXIS_SIZE = 80;
+export const Y_AXIS_SIZE = 40;
 
 /** What the value axis needs beside its widest label, in CSS pixels: uPlot's tick (10) and gap (5) between the plot
  *  and a label, and 4 of room. */
@@ -305,24 +381,30 @@ export default function UPlotChart(props: ChartProps) {
     tooltip.className =
       'pointer-events-none absolute z-10 whitespace-pre rounded bg-gray-900 px-2 py-1 text-xs text-white';
     tooltip.dataset.testid = 'monitoring.chart.tooltip';
-    // the labels of an axis, its grid and its ticks in the colours of the theme (in the light theme uPlot's own)
-    const axisColors = { stroke: colors.axis, grid: { stroke: colors.grid }, ticks: { stroke: colors.grid } };
+    // the axes of the design's line style (06-web.md section 12.3a, "Charts"): the text 11 px monospace in the
+    // tertiary colour, three hairline gridlines (the top, the middle and 0) and no ticks
+    const axisColors = { stroke: colors.label, grid: { stroke: colors.hairline, width: 1 }, ticks: { show: false } };
+    // one or two lines in the primary and the tertiary colour; more lines, bars or an own palette keep their colours
+    const stroke = (index: number) =>
+      lineColor(colors, index, names.length, bars === undefined && latest.current.palette === undefined);
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 200),
       height: HEIGHT,
+      // room above the top line and beside the last point's dot
+      padding: [8, 8, 0, 0],
       series: [
         {},
         ...names.flatMap((label, index) => [
           bars === undefined
-            ? { label, stroke: seriesColor(colors, index), width: 2, spanGaps: false }
-            : barSeries(label, seriesColor(colors, index)),
+            ? { label, stroke: stroke(index), width: 2, spanGaps: false, points: { show: false } }
+            : barSeries(label, stroke(index)),
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
           ...(!ahead
             ? []
             : [
                 {
                   label: `${label} · ${latest.current.preview!.mark}`,
-                  stroke: seriesColor(colors, index),
+                  stroke: stroke(index),
                   width: 2,
                   dash: [7, 5],
                   paths: uPlot.paths.stepped!({ align: 1 }),
@@ -335,7 +417,7 @@ export default function UPlotChart(props: ChartProps) {
       // colour and name of every series, no values: without a cursor they were empty, and the tooltip names them
       legend: {
         live: false,
-        markers: { fill: (_plot, index) => seriesColor(colors, ahead ? (index - 1) >> 1 : index - 1) },
+        markers: { fill: (_plot, index) => stroke(ahead ? (index - 1) >> 1 : index - 1) },
       },
       // in the preview the cursor stands on the step it is in, not on the nearest point
       cursor: {
@@ -344,20 +426,13 @@ export default function UPlotChart(props: ChartProps) {
       axes: [
         {
           ...axisColors,
-          // as much room per tick as its widest label (the one of the end of the axis, in the format of the span)
-          space: (plot, _axis, min, max) => {
-            const { ctx } = plot;
-            ctx.save();
-            ctx.font = font(false);
-            const label = latest.current.formatTick(max, max - min);
-            const room = tickSpace(label, (text) => ctx.measureText(text).width, uPlot.pxRatio);
-            ctx.restore();
-            return room;
-          },
-          values: (plot, ticks) => {
-            const span = plot.scales.x!.max! - plot.scales.x!.min!;
-            return ticks.map((tick) => latest.current.formatTick(tick, span));
-          },
+          // no vertical gridlines; the first, the middle and the last time stand in the 24 px gutter below the plot,
+          // drawn at the plot's edges (`edgeLabelsPlugin`), so the axis itself writes none
+          grid: { show: false },
+          size: 24,
+          font: Y_AXIS_FONT,
+          splits: (_plot, _axis, min, max) => threeSplits(min, max),
+          values: (_plot, ticks) => ticks.map(() => ''),
         },
         {
           ...axisColors,
@@ -367,12 +442,17 @@ export default function UPlotChart(props: ChartProps) {
             const { ctx } = plot;
             ctx.save();
             // `Y_AXIS_FONT` in canvas pixels, as uPlot draws it
-            ctx.font = font(false);
+            ctx.font = axisFont();
             const room = yAxisSize(labels, (text) => ctx.measureText(text).width, uPlot.pxRatio);
             ctx.restore();
             return room;
           },
-          values: (_plot, values) => values.map((value) => (latest.current.formatAxis ?? latest.current.format)(value)),
+          // three hairlines - 0, the middle and the top -, written only at the top (the largest value) and at 0
+          splits: (_plot, _axis, min, max) => threeSplits(min, max),
+          values: (_plot, values) =>
+            values.map((value, index) =>
+              index === 1 ? '' : (latest.current.formatAxis ?? latest.current.format)(value),
+            ),
         },
       ],
       scales: {
@@ -385,13 +465,15 @@ export default function UPlotChart(props: ChartProps) {
             return xRange(preview, min, max, width, axis);
           },
         },
-        // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an
-        // axis)
-        y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
+        // from zero to the largest value, as the design's charts (or up to the fixed top); at least one unit high (an
+        // all-zero series still gets an axis)
+        y: { range: (_plot, _min, max) => [0, yMax ?? (max > 0 ? max : 1)] },
       },
       plugins: [
         tooltipPlugin(latest, tooltip),
-        ...(ahead ? [previewPlugin(latest, colors), legendPlugin] : [aheadPlugin(latest, colors)]),
+        ...(ahead ? [previewPlugin(latest, colors, stroke), legendPlugin] : [aheadPlugin(latest, colors)]),
+        edgeLabelsPlugin(latest, colors),
+        ...(bars === undefined ? [lastDotPlugin(stroke, ahead)] : []),
       ],
     };
     const plot = new uPlot(options, aligned(latest.current), element);

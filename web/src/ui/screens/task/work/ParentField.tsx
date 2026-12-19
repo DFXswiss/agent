@@ -281,7 +281,7 @@ function Picker({
       {numberFailed !== null && (
         <button
           type="button"
-          className="min-h-11 self-start rounded border border-theme-border px-3 text-sm text-theme-text"
+          className="min-h-11 self-start rounded border border-theme-border px-4 text-sm text-theme-text"
           onClick={() => {
             // the button goes while the number is read again: the focus waits on the search field, never the body
             input.current?.focus();
@@ -327,7 +327,7 @@ function Picker({
         {onRemove !== null && (
           <button
             type="button"
-            className="min-h-11 rounded border border-theme-border px-3 text-sm"
+            className="min-h-11 rounded border border-theme-border px-4 text-sm"
             onClick={onRemove}
             data-testid="task.parent.remove"
           >
@@ -336,7 +336,7 @@ function Picker({
         )}
         <button
           type="button"
-          className="min-h-11 rounded border border-theme-border px-3 text-sm"
+          className="min-h-11 rounded border border-theme-border px-4 text-sm"
           onClick={onClose}
           data-testid="task.parent.cancel"
         >
@@ -465,7 +465,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           </span>
           <button
             type="button"
-            className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text aria-disabled:cursor-progress"
+            className="min-h-11 rounded border border-theme-border px-4 text-sm text-theme-text aria-disabled:cursor-progress"
             aria-disabled={rereading || undefined}
             onClick={() => {
               if (rereading) return;
@@ -490,7 +490,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
         <button
           ref={button}
           type="button"
-          className="min-h-11 rounded border border-theme-border px-3 text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-progress"
+          className="min-h-11 rounded border border-theme-border px-4 text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-progress"
           aria-expanded={picking}
           aria-disabled={pending || undefined}
           aria-label={`${t('work.page.parent.change')} – ${task}`}

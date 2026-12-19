@@ -5,7 +5,7 @@
 // account of <org> · connected <date>" (company records are sealed to the organization's devices, KM-35) – and
 // `IdentityName` renders the name of an identity of a task (an App by its bot login). Texts from GitHub (login, name)
 // are rendered as text only.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { botLogin, type GithubIdentity, identityName, loadIdentities } from '../../../../core/github/identities';
 import type { GithubIdentitiesState } from '../../../../core/store/slices/githubIdentities';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -27,10 +27,20 @@ export function useIdentities(): IdentitiesView {
   const { app } = useAppEnv();
   const state = useStore((current) => current.githubIdentities, app.store);
   const [error, setError] = useState<string | null>(null);
+  // a load may end after the view closed: its outcome then sets no state of the closed view
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const reload = useCallback(() => {
     void loadIdentities(app.tasks)
       .then(() => null, requestErrorCode)
-      .then(setError);
+      .then((code) => {
+        if (live.current) setError(code);
+      });
   }, [app]);
   useEffect(reload, [reload]);
   return { state, error, reload };

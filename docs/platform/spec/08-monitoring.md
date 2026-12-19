@@ -523,7 +523,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
   - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
   - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
-  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= pool_size= pool_available= pool_waiting= pool_max= http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= device_threads_busy= device_threads_queued=` and, in the same line,
+    `pool_size= pool_available= pool_waiting= pool_max= general_pool_size= general_pool_available= general_pool_waiting= general_pool_max=` and
+    `http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - The worker threads have two lanes (`agent_hub.http.timing.TimedExecutor`): the work of the routes under `/v1/device/` runs on a device lane of its own, everything else on the general lane, so device calls never take the threads of a browser read; `threads_*` and `threads` count both lanes, `device_threads_*` the device lane alone.
+  - The connections follow the same lanes (`agent_hub.db.pool.HubPool`): `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.

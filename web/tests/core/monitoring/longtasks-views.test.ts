@@ -93,6 +93,7 @@ describe('viewOf', () => {
     ['/o/org-1/s/sess-1', '?tab=chat', 'session.chat'],
     ['/o/org-1/s/sess-1', '?x=1&tab=children', 'session.children'],
     ['/o/org-1/s/sess-1', '?tab=browser', 'session.browser'],
+    ['/o/org-1/s/sess-1', '?tab=details', 'session.details'],
     ['/o/org-1/s/sess-1', '?tab=nope', 'session.chat'],
     // the former session tab of the terminal recording (KONZEPT E-46): an old link opens the chat
     ['/o/org-1/s/sess-1', '?tab=terminal', 'session.chat'],

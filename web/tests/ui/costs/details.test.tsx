@@ -35,7 +35,8 @@ describe('the period switch', () => {
     await waitFor(() => expect(targets()).toHaveLength(1));
     const group = screen.getByRole('radiogroup', { name: 'Period' });
     const buttons = within(group).getAllByRole('radio');
-    expect(buttons.map((button) => button.textContent)).toEqual(['Today', '7 days', '30 days', 'Custom']);
+    // the prototype's Day, Week and Month (today, 7 and 30 days), and "Custom" (a chosen span) as the last option
+    expect(buttons.map((button) => button.textContent)).toEqual(['Day', 'Week', 'Month', 'Custom']);
     expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1, -1]);
     fireEvent.keyDown(buttons[0]!, { key: 'ArrowRight' });
     await waitFor(() => expect(address()).toBe(`${COSTS}?period=7d`));
@@ -44,20 +45,31 @@ describe('the period switch', () => {
     fireEvent.keyDown(screen.getByTestId('costs.period.7d'), { key: 'ArrowLeft' });
     await waitFor(() => expect(address()).toBe(COSTS));
     fireEvent.keyDown(screen.getByTestId('costs.period.today'), { key: 'ArrowUp' });
-    await waitFor(() => expect(address()).toContain('period=range'));
+    await waitFor(() => expect(address()).toMatch(new RegExp(`^${COSTS}\\?period=range&from=`)));
+    // the chosen span brings its two fields
+    expect(screen.getByTestId('costs.from')).toBeVisible();
+    expect(screen.getByTestId('costs.to')).toBeVisible();
     // another key does nothing
     fireEvent.keyDown(screen.getByTestId('costs.period.range'), { key: 'Enter' });
-    expect(address()).toContain('period=range');
+    expect(address()).toMatch(/period=range/);
   });
 
-  it('names its bucket group and has its first button as the tab stop while the hub has named none', async () => {
-    const { address } = open(COSTS, () => new Promise(() => undefined));
-    const group = await screen.findByRole('radiogroup', { name: 'Per' });
+  it('offers Hour or Day quietly in the tools of the course card, not only for an address that names one', async () => {
+    const { address } = open(COSTS, () => overview());
+    const card = await screen.findByTestId('costs.course-card');
+    const group = within(within(card).getByTestId('costs.course-card.head')).getByRole('radiogroup', { name: 'Per' });
     const buttons = within(group).getAllByRole('radio');
-    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['false', 'false']);
-    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1]);
-    fireEvent.keyDown(buttons[0]!, { key: 'ArrowDown' });
-    await waitFor(() => expect(address()).toBe(`${COSTS}?bucket=day`));
+    // the hub's bucket of the answer is checked while the address names none
+    expect(buttons.map((button) => button.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(address()).toBe(`${COSTS}?bucket=hour`));
+    // the period bar holds the period alone
+    expect(within(screen.getByTestId('costs.period')).queryByRole('radiogroup', { name: 'Per' })).toBeNull();
+    cleanup();
+    // Month has no hours: no choice
+    open(`${COSTS}?period=30d`, () => overview());
+    await screen.findByTestId('costs.course-card');
+    expect(screen.queryByRole('radiogroup', { name: 'Per' })).toBeNull();
   });
 });
 
@@ -175,7 +187,11 @@ describe('the tokens by model', () => {
     const names = screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
     expect(names).toEqual([...MODELS.slice(0, 8).map((item) => item.model_id), 'Model not known']);
     expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
-    fireEvent.change(screen.getByTestId('costs.person.models.page.sort'), { target: { value: 'tokens_asc' } });
+    // the head of the tokens orders by them: the most first, then the fewest
+    const tokens = () => screen.getAllByTestId('costs.list.sort').find((button) => button.dataset.column === 'tokens')!;
+    fireEvent.click(tokens());
+    await waitFor(() => expect(paramsOf(targets().at(-1)!)).toMatchObject({ models_sort: 'tokens_desc' }));
+    fireEvent.click(await waitFor(() => tokens()));
     await waitFor(() =>
       expect(paramsOf(targets().at(-1)!)).toMatchObject({ period: '30d', models_sort: 'tokens_asc' }),
     );
@@ -223,7 +239,9 @@ describe('the tokens by model', () => {
     expect(within(first).getByTestId('costs.row.computed')).toHaveTextContent('Computed $1.00');
     expect(within(first).getByTestId('costs.row.real')).toHaveTextContent('Real $0.00');
     expect(within(first).getByTestId('costs.model.tokens')).toHaveTextContent('10K tokens');
-    expect(within(first).getByRole('meter')).toHaveAccessibleName('Share of model-0 of the computed token costs');
+    expect(within(first).getByTestId('costs.model.share')).toHaveAccessibleName(
+      /^Share of model-0 of the computed token costs: \d+ %$/,
+    );
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by model' }), { target: { value: 'not known' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(1));
     expect(screen.getByTestId('costs.model.name')).toHaveTextContent('Model not known');

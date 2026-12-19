@@ -1,47 +1,62 @@
-// Members and rights (06-web.md section 7.1, route `/o/:org/members`, right org:member, edit: admin). The list comes
-// from the verified log (names: the member's own `member.profile`, else a provisional name an admin gave – marked with
-// who gave it –, else "Name not known yet" with what happens next; the ID only on request, ADR-073); admins see the
-// controls – enter or change a provisional name, – invite, change role (hidden for
-// the last admin), grant workgroup access (optionally with history; every writable workgroup, the key holders deliver
-// the key), ungrant an explicit access, remove – each change through the confirmation dialog ("Saving …",
-// `submitBatch`). An access an admin has only by its role shows "reads as admin" and has nothing to ungrant (ADR-058).
-// Every member can leave (hidden for the last admin). Controls the user's verified rights do not allow are not
-// rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered), built
-// once per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
+// Members and rights (06-web.md section 7.1, route `/o/:org/members`, right org:member, edit: admin), in the DFX Work
+// design: the page head with "Leave organization", the admin's "+" in the head of the members' card (the one dialog that invites by link or adds an
+// existing account, `AddMember`), the members as the design's card table with sortable heads, the invitations below.
+// The list comes from the verified log (names: the member's own `member.profile`, else a provisional name an admin
+// gave – who gave it is the name's tooltip –, else "Name not known yet"; the ID only on request, ADR-073: "Copy ID" of
+// the row menu). The role is a plain word; the workgroups and their access a quiet line ("reads as admin" for an access
+// an admin has only by its role, ADR-058). The prototype's columns "Open tasks", "Waiting" and "Running agents" are the
+// hub's counts by responsible person as it sends them (`usePeopleCounts`, only while the hub has `work_management` on):
+// `open`, `by_work_state.waiting` and `active`, nothing added up; "Waiting" only from a hub that counts the task states
+// per person (DFX-WORK-STATES, the answer's form), in the reader's locale; a member the answer does not name has 0, or
+// "–" when the hub cut its list of people (`complete` false, said above the card). Every change - enter or change a provisional name, change the role (not for the last
+// admin), grant workgroup access (optionally with history), remove an explicit access, remove the member - is an item of the row
+// menu and runs through the confirmation dialog ("Saving …", `submitBatch`). Every member can leave (not the last
+// admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
+// (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered, `useRowWindow`).
 import '../../../core/i18n/lazy/members';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { directMessagesOn } from '../../../core/work/features';
+import { ASSIGNEE } from '../tasks/listAddress';
+import { directMessagesOn, workManagementOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { APP_START } from '../login/StartRedirect';
 import { type Planner, submitBatch, type SubmitProgress } from '../../../core/org/batch';
+import { formatAccountCode } from '../../../core/crypto/identity';
 import {
   type Access,
   canManage,
   grantable,
   grantPlan,
   leavePlan,
-  type MemberAccess,
   type MemberRow,
   memberRows,
   removePlan,
   rolePlan,
   ungrantPlan,
 } from '../../../core/org/members';
+import type { PeopleCounts } from '../../../core/tasks/people';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
-import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { ActionDialog, BUTTON } from './ActionDialog';
-import { AdmitSection } from './AdmitSection';
-import { Chips } from './Chips';
-import { InviteSection } from './InviteSection';
+import { usePeopleCounts } from '../tasks/usePeopleCounts';
+import { PeopleStatus } from '../tasks/Grouping';
+import { formatNumber } from '../../../core/i18n';
+import { ActionDialog, BUTTON, FIELD, ICON_BUTTON, LABEL, PlusIcon } from './ActionDialog';
+import { AddMember } from './AddMember';
+import type { Admitted } from './AdmitSection';
+import { InviteStatuses } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
 import { conversationPath } from '../messages/paths';
-import { PAGE, sameValue } from './lists';
+import { PAGE, useRowWindow } from './lists';
+import { WindowMoves } from './WindowMoves';
+import { Card } from '../../calm/Card';
+import { Page, PageHead } from '../../calm/Page';
+import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
+import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
+import { useTableSort } from '../../calm/useTableSort';
 import '../../../core/i18n/lazy/names';
 
 /** The dialog that is open, with what it acts on. */
@@ -51,7 +66,8 @@ export type Open =
   | { readonly kind: 'ungrant'; readonly member: MemberRow; readonly wg: string }
   | { readonly kind: 'grant'; readonly member: MemberRow }
   | { readonly kind: 'name'; readonly member: MemberRow }
-  | { readonly kind: 'leave' };
+  | { readonly kind: 'leave' }
+  | { readonly kind: 'add' };
 
 /** A member's name as text: the own name, "<name> (provisional)", or "Name not known yet" (never an ID). */
 export function memberName(
@@ -90,11 +106,11 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
       {choices.length === 0 ? (
         <p data-testid="members.grant.none">{t('members.grant.none')}</p>
       ) : (
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1">
-            <span>{t('members.grant.workgroup')}</span>
+        <div className="flex flex-col gap-4">
+          <label className={LABEL}>
+            {t('members.grant.workgroup')}
             <select
-              className="min-h-11 rounded border border-gray-300 px-2"
+              className={FIELD}
               value={wg}
               onChange={(event) => setWg(event.target.value)}
               data-testid="members.grant.wg"
@@ -106,10 +122,10 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1">
-            <span>{t('members.grant.access')}</span>
+          <label className={LABEL}>
+            {t('members.grant.access')}
             <select
-              className="min-h-11 rounded border border-gray-300 px-2"
+              className={FIELD}
               value={access}
               onChange={(event) => setAccess(event.target.value as Access)}
               data-testid="members.grant.access"
@@ -118,7 +134,7 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
               <option value="write">{t('members.access.write')}</option>
             </select>
           </label>
-          <label className="flex min-h-11 items-center gap-2">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
             <input
               type="checkbox"
               checked={history}
@@ -133,173 +149,277 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
   );
 }
 
-/** What a member row shows: the row, the viewer's rights, the names of the org (one selector for the list), and the
- *  organization whose conversations a row links to while the hub has direct messages on (ADR-1050), else null. */
-interface MemberEntry {
-  readonly row: MemberRow;
-  readonly admin: boolean;
-  readonly directory: Directory;
-  readonly onOpen: (open: Open) => void;
-  readonly messagesOrg: string | null;
-}
-
-function MemberRowView({ item }: { readonly item: MemberEntry }) {
-  const { row, admin, directory, onOpen, messagesOrg } = item;
-  const { t } = useI18n();
-  const manage = admin && !row.lastAdmin;
-  const own = row.nameSource?.source === 'own';
-  const given = row.name === null || own ? null : givenBy(t, directory, row.id);
-  const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          className="font-medium"
-          data-testid="members.item.name"
-          data-source={row.nameSource?.source ?? 'none'}
-          title={t('names.id.value', { id: row.id })}
-        >
-          {row.name ?? t('names.person.unknown')}
-        </span>
-        {row.isMe && <span className="text-sm text-gray-600">{t('members.me')}</span>}
-        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="members.item.role">
-          {t(`members.role.${row.role}`)}
-        </span>
-        {messagesOrg !== null && !row.isMe && (
-          <Link
-            className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={conversationPath(messagesOrg, row.id)}
-            data-testid="members.item.write"
-          >
-            {t('messages.write')}
-          </Link>
-        )}
-      </div>
-      {row.name === null && (
-        <p className="text-sm text-gray-700" data-testid="members.item.unnamed">
-          {t(admin ? 'names.person.unknown.hint.admin' : 'names.person.unknown.hint')}
-        </p>
-      )}
-      {given !== null && (
-        <p className="text-sm text-gray-700" data-testid="members.item.given">
-          {given}
-        </p>
-      )}
-      <details className="text-sm text-gray-600" data-testid="members.item.id">
-        <summary className="min-h-11 cursor-pointer">{t('names.id.show')}</summary>
-        <code className="break-all">{row.id}</code>
-      </details>
-      <Chips
-        items={row.access}
-        wgOf={accessWg}
-        testId="members.item.access"
-        more="members.access.more"
-        render={(access) => (
-          <>
-            <span>{wgName(access.wg)}</span>
-            <span className="text-gray-600" data-inherited={access.inherited}>
-              {access.inherited ? t('members.access.inherited') : t(`members.access.${access.access}`)}
-            </span>
-            {admin && !access.isDefault && !access.inherited && (
-              <button
-                type="button"
-                className="min-h-11 min-w-11 underline"
-                onClick={() => onOpen({ kind: 'ungrant', member: row, wg: access.wg })}
-                aria-label={t('members.ungrant.label', { name: memberName(t, row), wg: wgName(access.wg) })}
-                data-testid="members.item.ungrant"
-              >
-                ×
-              </button>
-            )}
-          </>
-        )}
-      />
-      {admin && (
-        <div className="flex flex-wrap gap-2">
-          {!own && !row.isMe && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'name', member: row })}
-              data-testid="members.item.give-name"
-            >
-              {row.name === null ? t('names.give.open') : t('names.give.change')}
-            </button>
-          )}
-          {manage && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'role', member: row })}
-              data-testid="members.item.role-change"
-            >
-              {row.role === 'admin' ? t('members.role.to-member') : t('members.role.to-admin')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => onOpen({ kind: 'grant', member: row })}
-            data-testid="members.item.grant"
-          >
-            {t('members.grant.open')}
-          </button>
-          {!row.isMe && (
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => onOpen({ kind: 'remove', member: row })}
-              data-testid="members.item.remove"
-            >
-              {t('members.remove.open')}
-            </button>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
-/** The most member rows rendered. A member row is a heavy row (name, role, the ID's disclosure, up to `CHIP_LIMIT`
- *  workgroup chips of three elements each and an admin's four controls: about 45 elements), so the list sets its
- *  window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not only rows"): 200 rows of an org
- *  with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35); the first window of two pages
- *  is also the largest (about 4 500). */
+/** The most member rows rendered: a list of heavy rows sets its window from their weight, below the 200 of a plain table
+ *  (ADR-086 section 1, "Weight, not only rows"), so the members page stays within the page budget of 6 000 elements
+ *  (KOR-35) also for an org with many workgroups. */
 export const MEMBER_MAX_ROWS = 2 * PAGE;
 
-const accessWg = (access: MemberAccess) => access.wg;
-const memberKey = (entry: MemberEntry) => entry.row.id;
-const memberAttributes = (entry: MemberEntry) => ({ 'data-testid': 'members.item', 'data-member': entry.row.id });
-
-/** The member rows in the order of `memberRows` (admins first, then by name), windowed. */
-export function MemberList(props: {
+/** What the member table needs besides the rows: the viewer's rights, the names, the counts and the actions. */
+export interface MemberTableProps {
   readonly rows: readonly MemberRow[];
   readonly admin: boolean;
   readonly directory: Directory;
   readonly onOpen: (open: Open) => void;
+  /** The organization whose conversations "Write a message" opens while the hub has direct messages on (ADR-1050). */
   readonly messagesOrg?: string | null;
-}) {
-  const { rows, admin, directory, onOpen, messagesOrg = null } = props;
-  const entries = useMemo(
-    () => rows.map((row): MemberEntry => ({ row, admin, directory, onOpen, messagesOrg })),
-    [rows, admin, directory, onOpen, messagesOrg],
-  );
+  /** The hub's open tasks and running agents per person; null: the columns are left out. */
+  readonly people?: PeopleCounts | null;
+  readonly onWrite?: (member: string) => void;
+  /** The address of a member's tasks (the task list filtered by the person, `assignee`); absent: the name is no link. */
+  readonly tasksOf?: (member: string) => string;
+  /** The tools of the card's head (the admin's "+", as the prototype puts it). */
+  readonly tools?: ReactNode;
+}
+
+const memberKey = (row: MemberRow) => row.id;
+const memberAttributes = (row: MemberRow) => ({ 'data-testid': 'members.item', 'data-member': row.id });
+const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
+
+/** The members as the design's card table: sortable heads, the role as a word, the actions in the row menu. */
+export function MemberList(props: MemberTableProps) {
+  const { rows, admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf } = props;
+  const { t, locale } = useI18n();
+  const columns = useMemo((): readonly Column<MemberRow>[] => {
+    const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
+    const accessText = (row: MemberRow) =>
+      row.access
+        .map(
+          (access) =>
+            `${wgName(access.wg)} ${access.inherited ? t('members.access.inherited') : t(`members.access.${access.access}`)}`,
+        )
+        .join(', ');
+    // a member the hub's answer does not name has no open task - unless the hub cut its list (`complete` false, at
+    // most `PEOPLE_MAX` people): then the figure is not known (null, shown as "–"), never a 0 that may be wrong
+    const absent = (): number | null => (people?.complete === false ? null : 0);
+    const count = (row: MemberRow, field: 'open' | 'active'): number | null =>
+      people?.counts.get(row.id)?.[field] ?? absent();
+    // the hub's waiting tasks per person (`by_work_state.waiting`, DFX-WORK-STATES) as it counts them; the column
+    // follows the form of the hub's answer, so it stays when nobody has an open task
+    const waitingCounted = people?.workStates === true;
+    const waiting = (row: MemberRow): number | null => {
+      const entry = people?.counts.get(row.id);
+      return entry === undefined ? absent() : (entry.byWorkState?.waiting ?? 0);
+    };
+    // the figures in the reader's locale, "–" for one that is not known; an unknown one sorts below every number
+    const shown = (value: number | null) => (value === null ? '–' : formatNumber(value, locale));
+    const sortable = (value: number | null) => value ?? -1;
+    const list: Column<MemberRow>[] = [
+      {
+        id: 'name',
+        header: t('members.column.name'),
+        kind: 'title',
+        sortable: true,
+        sortValue: (row) => memberName(t, row),
+        cell: (row) => {
+          const own = row.nameSource?.source === 'own';
+          // who gave a provisional name, or what happens to a missing one: the name's tooltip, no second line
+          const note =
+            row.name === null
+              ? t(admin ? 'names.person.unknown.hint.admin' : 'names.person.unknown.hint')
+              : own
+                ? null
+                : givenBy(t, directory, row.id);
+          return (
+            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
+              {tasksOf === undefined ? (
+                <span
+                  data-testid="members.item.name"
+                  data-source={row.nameSource?.source ?? 'none'}
+                  title={note ?? undefined}
+                >
+                  {memberName(t, row)}
+                </span>
+              ) : (
+                <Link
+                  className={ROW_HIT}
+                  to={tasksOf(row.id)}
+                  data-testid="members.item.name"
+                  data-source={row.nameSource?.source ?? 'none'}
+                  title={note ?? undefined}
+                >
+                  {memberName(t, row)}
+                </Link>
+              )}
+              {row.isMe && <span className="text-sm font-normal text-gray-600">{t('members.me')}</span>}
+            </span>
+          );
+        },
+      },
+      {
+        id: 'role',
+        header: t('members.column.role'),
+        kind: 'status',
+        sortable: true,
+        sortValue: (row) => t(`members.role.${row.role}`),
+        cell: (row) => (
+          <span className="whitespace-nowrap text-sm" data-testid="members.item.role">
+            {t(`members.role.${row.role}`)}
+          </span>
+        ),
+      },
+    ];
+    if (people !== null) {
+      list.push(
+        {
+          id: 'open',
+          header: t('members.column.open'),
+          kind: 'num',
+          sortable: true,
+          sortValue: (row) => sortable(count(row, 'open')),
+          cell: (row) => (
+            <span data-testid="members.item.open">
+              {shown(count(row, 'open'))}
+              <span className="md:hidden"> {t('members.count.open')}</span>
+            </span>
+          ),
+        },
+        // the waiting tasks only from a hub that counts the task states per person
+        ...(waitingCounted
+          ? [
+              {
+                id: 'waiting',
+                header: t('members.column.waiting'),
+                kind: 'num' as const,
+                sortable: true,
+                sortValue: (row: MemberRow) => sortable(waiting(row)),
+                cell: (row: MemberRow) => (
+                  <span data-testid="members.item.waiting">
+                    {shown(waiting(row))}
+                    <span className="md:hidden"> {t('members.count.waiting')}</span>
+                  </span>
+                ),
+              },
+            ]
+          : []),
+        {
+          id: 'running',
+          header: t('members.column.running'),
+          kind: 'num',
+          sortable: true,
+          sortValue: (row) => sortable(count(row, 'active')),
+          cell: (row) => (
+            <span data-testid="members.item.running">
+              {shown(count(row, 'active'))}
+              <span className="md:hidden"> {t('members.count.running')}</span>
+            </span>
+          ),
+        },
+      );
+    }
+    list.push(
+      {
+        id: 'workgroups',
+        header: t('members.column.workgroups'),
+        kind: 'extra',
+        sortable: true,
+        sortValue: accessText,
+        cell: (row) => (
+          <span className="text-sm text-gray-600" data-testid="members.item.access">
+            {accessText(row)}
+          </span>
+        ),
+      },
+      {
+        id: 'menu',
+        header: t('members.column.actions'),
+        kind: 'menu',
+        cell: (row) => {
+          const own = row.nameSource?.source === 'own';
+          const manage = admin && !row.lastAdmin;
+          const items: RowMenuItem[] = [];
+          if (messagesOrg !== null && !row.isMe && onWrite !== undefined) {
+            items.push({
+              id: 'write',
+              label: t('messages.write'),
+              onSelect: () => onWrite(row.id),
+              testId: 'members.item.write',
+            });
+          }
+          if (admin && !own && !row.isMe) {
+            items.push({
+              id: 'name',
+              label: row.name === null ? t('names.give.open') : t('names.give.change'),
+              onSelect: () => onOpen({ kind: 'name', member: row }),
+              testId: 'members.item.give-name',
+            });
+          }
+          if (manage) {
+            items.push({
+              id: 'role',
+              label: row.role === 'admin' ? t('members.role.to-member') : t('members.role.to-admin'),
+              onSelect: () => onOpen({ kind: 'role', member: row }),
+              testId: 'members.item.role-change',
+            });
+          }
+          if (admin) {
+            items.push({
+              id: 'grant',
+              label: t('members.grant.open'),
+              onSelect: () => onOpen({ kind: 'grant', member: row }),
+              testId: 'members.item.grant',
+            });
+          }
+          items.push({
+            id: 'copy-id',
+            label: t('calm.copy-id'),
+            onSelect: () => void clipboardWrite(row.id).catch(() => undefined),
+            testId: 'members.item.id',
+          });
+          if (admin) {
+            for (const access of row.access) {
+              if (access.isDefault || access.inherited) continue;
+              items.push({
+                id: `ungrant-${access.wg}`,
+                label: t('members.ungrant.item', { wg: wgName(access.wg) }),
+                onSelect: () => onOpen({ kind: 'ungrant', member: row, wg: access.wg }),
+                danger: true,
+                testId: 'members.item.ungrant',
+              });
+            }
+          }
+          if (admin && !row.isMe) {
+            items.push({
+              id: 'remove',
+              label: t('members.remove.open'),
+              onSelect: () => onOpen({ kind: 'remove', member: row }),
+              danger: true,
+              testId: 'members.item.remove',
+            });
+          }
+          return <RowMenu name={memberName(t, row)} items={items} testId="members.item.menu" />;
+        },
+      },
+    );
+    return list;
+  }, [t, locale, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
+  const sorted = useTableSort(columns, rows, { locale });
+  const window = useRowWindow(sorted.rows, MEMBER_MAX_ROWS);
   return (
-    <WindowedList
-      listId="members"
-      items={entries}
-      getKey={memberKey}
-      Row={MemberRowView}
-      same={sameValue}
-      newest="start"
-      page={PAGE}
-      maxRows={MEMBER_MAX_ROWS}
-      testId="members.list"
-      labels={{ older: 'members.list.more', newer: 'members.list.above', newest: 'members.list.top' }}
-      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-3"
-      rowAttributes={memberAttributes}
-      rowHeight="lg"
-    />
+    <>
+      {/* a hub that cut its people says so, as the grouping by person of the task list does */}
+      {people !== null && !people.complete && <PeopleStatus people={people} failed={false} />}
+      <Card
+        title={t('members.title')}
+        count={rows.length}
+        {...(props.tools !== undefined && { tools: props.tools })}
+        testId="members.list.card"
+      >
+        <ResponsiveTable
+          label={t('members.title')}
+          columns={columns}
+          rows={window.rows}
+          limit={window.rows.length}
+          getKey={memberKey}
+          sort={sorted.sort}
+          onSort={sorted.onSort}
+          rowAttributes={memberAttributes}
+          empty={t('members.empty')}
+          listId="members"
+          testId="members.list"
+        />
+      </Card>
+      <WindowMoves window={window} above="members.list.above" below="members.list.more" testId="members.list" />
+    </>
   );
 }
 
@@ -311,11 +431,23 @@ export function MembersScreen() {
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const messages = useStore(directMessagesOn, app.store);
+  const counted = useStore(workManagementOn, app.store);
   const [open, setOpen] = useState<Open | null>(null);
+  const [version, setVersion] = useState(0);
+  const [admitted, setAdmitted] = useState<Admitted | null>(null);
   // rebuilt only when the verified log, the user or the names change, not on every render
   const rows = useMemo(
     () => (state === null || userId === null ? [] : memberRows(state, userId, directory)),
     [state, userId, directory],
+  );
+  const wgs = useMemo(() => (state === null ? [] : [...state.workgroups.keys()].sort()), [state]);
+  const orgs = useMemo(() => [org], [org]);
+  const none = useMemo((): readonly string[] => [], []);
+  const people = usePeopleCounts(counted && state !== null, orgs, null, none, wgs, none);
+  // a member's name opens the task list filtered by the person (the list's `assignee`)
+  const tasksOf = useCallback(
+    (member: string) => `/o/${encodeURIComponent(org)}/tasks/all?${ASSIGNEE}=${encodeURIComponent(member)}`,
+    [org],
   );
   if (state === null) {
     return (
@@ -336,27 +468,67 @@ export function MembersScreen() {
   const close = () => setOpen(null);
   const run = (planner: Planner) => (progress: (step: SubmitProgress) => void) =>
     submitBatch(app.tasks, org, planner, progress);
+  // the prototype's page: "Leave organization" in the page head, the admin's "+" in the head of the members' card
+  const tools = !me.lastAdmin ? (
+    <button type="button" className={BUTTON} onClick={() => setOpen({ kind: 'leave' })} data-testid="members.leave">
+      {t('members.leave.open')}
+    </button>
+  ) : undefined;
+  const cardTools = (
+    <>
+      {admin && (
+        <button
+          type="button"
+          className={ICON_BUTTON}
+          aria-label={t('members.invite.open')}
+          aria-haspopup="dialog"
+          title={t('members.invite.open')}
+          onClick={() => {
+            setAdmitted(null);
+            setOpen({ kind: 'add' });
+          }}
+          data-testid="members.invite.open"
+        >
+          <PlusIcon />
+        </button>
+      )}
+    </>
+  );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="members.screen">
-      <h1 className="text-xl font-semibold">{t('members.title')}</h1>
-      {admin && <AdmitSection org={org} state={state} directory={directory} />}
-      {admin && <InviteSection org={org} state={state} directory={directory} />}
+    <Page
+      head={<PageHead title={t('members.title')} {...(tools !== undefined && { tools })} />}
+      testId="members.screen"
+    >
+      {admitted !== null && (
+        <p role="status" className="text-sm" data-testid="members.admit.done">
+          {t('members.admit.done', { name: admitted.name, code: formatAccountCode(admitted.identity.accountCode) })}
+          {!admitted.named && ` ${t('members.admit.unnamed')}`}
+        </p>
+      )}
       <MemberList
         rows={rows}
         admin={admin}
         directory={directory}
         onOpen={setOpen}
         messagesOrg={messages ? org : null}
+        people={counted ? people.people : null}
+        onWrite={(member) => navigate(conversationPath(org, member))}
+        tasksOf={tasksOf}
+        tools={cardTools}
       />
-      {!me.lastAdmin && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => setOpen({ kind: 'leave' })}
-          data-testid="members.leave"
-        >
-          {t('members.leave.open')}
-        </button>
+      {admin && <InviteStatuses org={org} state={state} version={version} directory={directory} />}
+      {open?.kind === 'add' && (
+        <AddMember
+          org={org}
+          state={state}
+          directory={directory}
+          onInvited={() => setVersion((v) => v + 1)}
+          onAdmitted={(result) => {
+            setAdmitted(result);
+            close();
+          }}
+          onClose={close}
+        />
       )}
       {open?.kind === 'role' && (
         <ActionDialog
@@ -421,6 +593,6 @@ export function MembersScreen() {
           <p>{t('members.leave.body')}</p>
         </ActionDialog>
       )}
-    </main>
+    </Page>
   );
 }

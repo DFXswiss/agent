@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-build-rules-get.response.json",
   "title": "GET /v1/platform/build-rules response",
-  "description": "The newest version of every build rule as its root-signed item, removed rules included (ADR-538 section 4c point 1), by label.",
+  "description": "The newest version of every build rule as its root-signed item, removed rules included (ADR-538 section 4c point 1), by label, and the newest image every external image rule published with its signed digest and immutable revision tag (amendment of #1632).",
   "type": "object",
   "properties": {
     "rules": {
@@ -11,10 +11,56 @@
       "items": {
         "$ref": "platform-build-rules-post.request.json#/$defs/build_rule"
       }
+    },
+    "published": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "image": {
+            "type": "string",
+            "pattern": "^[a-z0-9._/-]{3,255}$"
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "tag": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"
+          },
+          "at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "rule_id",
+          "label",
+          "image",
+          "head",
+          "digest",
+          "tag",
+          "at"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
-    "rules"
+    "rules",
+    "published"
   ],
   "additionalProperties": false
 }

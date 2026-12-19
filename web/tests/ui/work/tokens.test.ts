@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { OWN_TOKENS, THEME_COLOR } from '../../../theme/tokens';
 
-const PAGE = { light: '#f6f8fc', dark: '#0b1426' } as const;
+const PAGE = { light: '#f6f8fc', dark: '#111214' } as const;
 const THEMES = ['light', 'dark'] as const;
 
 function luminance(hex: string): number {

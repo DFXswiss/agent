@@ -15,7 +15,7 @@ export function Unsupported({ missing }: { readonly missing: readonly Feature[] 
       size="page"
       title={t('shell.unsupported.title')}
       body={
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <p>{t('shell.unsupported.body')}</p>
           {missing.length > 0 && (
             <p data-testid="unsupported.missing">

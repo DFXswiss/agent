@@ -101,7 +101,10 @@ export function NetFreeChart({
   below,
   lead,
   compact = false,
+  side = false,
 }: {
+  /** The chart `below` beside the course from `lg` instead of under it ("My subscriptions"). */
+  readonly side?: boolean;
   readonly variant: Variant;
   readonly ready: boolean;
   readonly rangeId: string;
@@ -136,16 +139,37 @@ export function NetFreeChart({
           {controls}
         </div>
       )}
-      <FreeChart
-        variant={variant}
-        course={course}
-        range={range}
-        foresee={foresee}
-        fable={fable}
-        now={now}
-        compact={compact}
-      />
-      {below?.(course, range)}
+      {side && below !== undefined ? (
+        // the two charts side by side from `lg` (the prototype's "Model availability"), one switch of the range above
+        // both; below `lg` one under the other
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2" data-testid={`${testId}.side`}>
+          <div className="min-w-0">
+            <FreeChart
+              variant={variant}
+              course={course}
+              range={range}
+              foresee={foresee}
+              fable={fable}
+              now={now}
+              compact={compact}
+            />
+          </div>
+          <div className="min-w-0">{below(course, range)}</div>
+        </div>
+      ) : (
+        <>
+          <FreeChart
+            variant={variant}
+            course={course}
+            range={range}
+            foresee={foresee}
+            fable={fable}
+            now={now}
+            compact={compact}
+          />
+          {below?.(course, range)}
+        </>
+      )}
     </section>
   );
 }

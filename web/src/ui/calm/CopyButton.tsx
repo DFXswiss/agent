@@ -37,6 +37,8 @@ export interface CopyButtonProps {
   readonly icon?: boolean;
   /** The tooltip of the control. */
   readonly title?: string;
+  /** The accessible name of the labelled button where its label alone does not say it (a short ID, `ShortId`). */
+  readonly spoken?: string;
   /** The texts of the outcome, shown beside the control in a polite live region (`<testId>.status`). */
   readonly status?: { readonly copied: string; readonly failed: string };
   /** Called with the outcome of every copy. */
@@ -74,7 +76,7 @@ export function CopyButton(props: CopyButtonProps) {
     <>
       <button
         type="button"
-        {...(icon && { 'aria-label': label })}
+        {...(icon ? { 'aria-label': label } : props.spoken !== undefined && { 'aria-label': props.spoken })}
         {...(props.title !== undefined && { title: props.title })}
         className={icon ? ICON : (props.className ?? BUTTON)}
         onClick={() => void write()}

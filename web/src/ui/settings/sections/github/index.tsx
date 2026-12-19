@@ -23,7 +23,8 @@ import { GithubRelease } from './Release';
 import { useReason } from './reason';
 import '../../../../core/i18n/lazy/credentials';
 
-const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
+const BUTTON =
+  'min-h-11 self-start rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 
 export function GithubSection() {
   const { app } = useAppEnv();
@@ -102,7 +103,7 @@ export function GithubSection() {
   if (connection.status === 'unknown') return <p data-testid="github.loading">{t('github.loading')}</p>;
   const canConnect = connection.status !== 'connected';
   return (
-    <div className="flex flex-col gap-3" data-testid="github.state" data-status={connection.status}>
+    <div className="flex flex-col gap-4" data-testid="github.state" data-status={connection.status}>
       {refreshError !== null && (
         <p role="alert" data-testid="github.refresh-failed" data-code={refreshError}>
           {t('github.load-failed', { reason: reason(refreshError) })}
@@ -177,21 +178,21 @@ export function GithubSection() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              onClick={() => void disconnect()}
-              disabled={busy}
-              data-testid="github.disconnect.confirm"
-            >
-              {t('github.disconnect')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               onClick={() => setConfirming(false)}
               disabled={busy}
               data-testid="github.disconnect.cancel"
             >
               {t('github.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              onClick={() => void disconnect()}
+              disabled={busy}
+              data-testid="github.disconnect.confirm"
+            >
+              {t('github.disconnect')}
             </button>
           </div>
         </Dialog>

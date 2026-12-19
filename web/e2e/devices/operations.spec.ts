@@ -95,10 +95,9 @@ test('shows operation cards, duplicates, renames and the Operations tab', async 
   await expect(items).toHaveCount(7);
   await expect(items.first().getByTestId('operation.type')).toHaveText('Rename task');
   await expect(items.last().getByTestId('operation.type')).toHaveText('Create pull request');
-  await page
-    .locator(`[data-testid="operations.item"][data-operation="${push.operation_id}"]`)
-    .getByTestId('operations.open')
-    .click();
+  const pushItem = page.locator(`[data-testid="operations.item"][data-operation="${push.operation_id}"]`);
+  await pushItem.getByTestId('operations.menu.more').click();
+  await pushItem.getByTestId('operations.open').click();
   const detail = page.getByTestId('operations.detail');
   await expect(detail.getByTestId('operations.transition')).toHaveCount(4);
   await expect(detail.getByTestId('operations.transition').nth(1)).toContainText('hub');
@@ -106,11 +105,11 @@ test('shows operation cards, duplicates, renames and the Operations tab', async 
   await expect(detail.getByTestId('operations.detail.result')).toContainText('"code": "non_fast_forward"');
   await detail.getByTestId('operations.detail.close').click();
   await expect(detail).toHaveCount(0);
-  // the duplicate's link opens its original
-  await page
-    .locator(`[data-testid="operations.item"][data-operation="${again.operation_id}"]`)
-    .getByTestId('operation.duplicate-of')
-    .click();
+  // the duplicate's link in its dialog opens its original
+  const duplicateItem = page.locator(`[data-testid="operations.item"][data-operation="${again.operation_id}"]`);
+  await duplicateItem.getByTestId('operations.menu.more').click();
+  await duplicateItem.getByTestId('operations.open').click();
+  await page.getByTestId('operations.detail').getByTestId('operation.duplicate-of').click();
   await expect(page).toHaveURL(new RegExp(`op=${first.operation_id}$`));
   await expect(page.getByTestId('operations.detail').getByTestId('operation.fact').locator('a')).toHaveAttribute(
     'href',

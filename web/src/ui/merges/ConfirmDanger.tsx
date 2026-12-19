@@ -3,15 +3,20 @@
 // harmless one, and its menu is named with the thing it acts on, since a page holds several. Selecting it opens the
 // shared confirmation dialog of destructive changes (`ActionDialog`, danger) that says exactly what is revoked or
 // cancelled; only its confirm button acts.
+//
+// In the DFX Work design the action of a table row or of a card's row is the row's menu (`RowMenu`, 06-web.md section
+// 12.3a): with `row` the menu is that three-dot button, named "Actions for <row>", and the action stands in it in red.
 import { useState } from 'react';
 import { ActionGroup } from '../calm/ActionGroup';
+import { RowMenu } from '../calm/RowMenu';
 import { useI18n } from '../i18n';
 import { ActionDialog } from '../screens/members/ActionDialog';
 import '../../core/i18n/lazy/merge';
 
 export function ConfirmDanger({
   label,
-  menuLabel,
+  name,
+  row = false,
   question,
   busy,
   onConfirm,
@@ -19,8 +24,10 @@ export function ConfirmDanger({
 }: {
   /** The action's words. */
   readonly label: string;
-  /** The accessible name of its menu: the action with the thing it acts on (several on one page). */
-  readonly menuLabel: string;
+  /** The name of the thing it acts on (several on one page), and how its menu looks: `row` the row's menu
+   *  (`RowMenu`, named "Actions for <name>"), else the shared menu named `<label>: <name>`. */
+  readonly name: string;
+  readonly row?: boolean;
   /** What exactly happens, in words: the person, repository and base, or the pull request. */
   readonly question: string;
   readonly busy: boolean;
@@ -29,13 +36,14 @@ export function ConfirmDanger({
 }) {
   const { t } = useI18n();
   const [asking, setAsking] = useState(false);
+  const action = { id: testId, label, onSelect: () => setAsking(true), disabled: busy, testId };
   return (
     <>
-      <ActionGroup
-        label={menuLabel}
-        destructive={[{ id: testId, label, onSelect: () => setAsking(true), disabled: busy, testId }]}
-        testId={`${testId}.actions`}
-      />
+      {row ? (
+        <RowMenu name={name} items={[{ ...action, danger: true }]} testId={`${testId}.actions`} />
+      ) : (
+        <ActionGroup label={`${label}: ${name}`} destructive={[action]} testId={`${testId}.actions`} />
+      )}
       {asking && (
         <ActionDialog
           title={label}

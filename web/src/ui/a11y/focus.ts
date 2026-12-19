@@ -1,6 +1,6 @@
 // Focus handling of modal dialogs and sheets (06-web.md section 12.3): keyboard operable with a focus trap – Tab and
-// Shift+Tab cycle through the focusable elements of the box, Escape closes it; focus moves to the first control on
-// open and back to the opener on close.
+// Shift+Tab cycle through the focusable elements of the box, Escape closes it; focus moves to the first field (else the
+// first control) on open and back to the opener on close.
 import { type KeyboardEvent, type RefObject, useEffect } from 'react';
 
 export const FOCUSABLE =
@@ -28,11 +28,16 @@ export function trapKey(event: KeyboardEvent<HTMLElement>, box: HTMLElement, clo
   }
 }
 
-/** On mount: focus the first focusable element of `box`; on unmount: focus the element that was focused before. */
+/** The fields of a dialog: what a person types or chooses in (a checkbox or a choice of radio buttons included). */
+export const FIELD = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])';
+
+/** On mount: focus the first field of `box`, as the design's dialogs do, or its first focusable element when it has
+ *  no field; on unmount: focus the element that was focused before. */
 export function useInitialFocus(box: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    box.current!.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    const root = box.current!;
+    (root.querySelector<HTMLElement>(FIELD) ?? root.querySelector<HTMLElement>(FOCUSABLE))?.focus();
     return () => opener?.focus();
   }, [box]);
 }
