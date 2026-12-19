@@ -77,7 +77,7 @@ The order:
 3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
 
 The owner creates the ruleset of step 2 only when ADR-1458 section 4 step 1 holds: once the hub's merge enqueues the pull requests it merges by itself.
-That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), with the hub's merge App of D-1 (decided by the owner on 2026-12-18, ADR-1660 section 4), since the device never enqueues (section 3, E-88).
+That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), with the one App of DFX Agent through the hub's shared credential provider (D-1, settled by the owner on 2026-12-19, ADR-1660 sections 4 and 7), since the device never enqueues (section 3, E-88).
 The queue is a ruleset of its own, not a change of the existing ruleset of `develop` (ID 21100948, which ADR-1458 section 4 step 2 named): disabling it leaves that ruleset as it is.
 Should the ruleset be on earlier, section 3 keeps the hub from merge calls GitHub would refuse, and those pull requests wait for a person's "Merge when ready".
 
@@ -139,7 +139,7 @@ With the ruleset disabled, GitHub sends no `merge_group`, the rules read brings 
 
 - `develop` gets only merge results whose `check` passed, one at a time; a pull request that would break `develop` with the ones before it leaves the queue instead.
 - A pull request waits for one run of `check` (a few minutes) in the queue after it is finished.
-- The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until the hub's executor of ADR-1660 runs with its merge App and enqueues them (P6).
+- The pull requests the hub merges by their class (ADR-1276) wait for a person's "Merge when ready" while the queue is on, until the hub's executor of ADR-1660 runs with the shared credential provider and enqueues them (P6).
 - The push run of `develop` checks the merged commit again; removing that second run is a later, separate change.
 
 ## Alternatives considered

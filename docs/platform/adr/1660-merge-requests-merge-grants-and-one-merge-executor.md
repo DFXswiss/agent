@@ -72,7 +72,16 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Until the switch of section 7 is on, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- With all four, auto-merge hands every attempt it orders for a repository of the mandate to the executor (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
+  Only a refusal of exactly the head and a person's cancel count as `refused`, and nothing is ever given to the device instead.
+  A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
+  One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
+  A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
+  While the freeze holds, a link whose order the hub took back is not decided again as long as its head stays, and nothing is tried; a new head is decided.
+  A report with a handed link reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a report without one reads nothing for them, and a request it read as marked already costs no stop statement.
+  The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
+  Every process of the hub knows from its configuration whether it hands over (`merging.policy.hands_over`), whether or not it runs the executor's job.
 
 ### 4. One executor per base revalidates everything right before the write
 
@@ -139,11 +148,11 @@ What existed before this decision:
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
 - Its writer is `agent_hub.merging.github_writer.AppWriter` with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of D-1 of ADR-1316).
-  It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, task #2218) for a token of exactly the request's repository and exactly the operation's permissions.
+  It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, `merging.jobs.tokens_of`; without it the writer stays fail-closed) for a token of exactly the request's repository and exactly the operation's permissions.
   `READ` serves its reads, `WRITE` (`contents` and `pull_requests` write) the merge and the merge queue's mutations; never an installation-wide token, also not as a fallback.
   The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
-  No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging.
+  No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 

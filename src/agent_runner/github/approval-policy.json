@@ -3,7 +3,7 @@
   "check_name": "agent/approval",
   "check_app_id": 6080269,
   "environments": {
-    "dev": true,
+    "dev": false,
     "stg": false,
     "prd": false
   },
