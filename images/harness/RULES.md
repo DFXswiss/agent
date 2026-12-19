@@ -1238,7 +1238,8 @@ The tools of the MCP server
    On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>` for one pull
    request, `pr merge --all --repo <owner>/<name>` for every ready one of a repository; the hub checks every condition
    at the current head and merges, never into `staging` or `main`, and you pass on its answer - the merge commit,
-   one line per blocker, `pending` or `unclear` (a request may exist: check `merge list`); a refusal for lack of
+   one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
+   with the hub's reason; a refusal for lack of
    rights (`no_grant`) is for your user's merge manager to settle.
    Only the steps that stay with the person are refused (`not_in_session`): the passkey, the account's security, the
    person's approvals and the laptop bridge; tell your user which step is theirs.

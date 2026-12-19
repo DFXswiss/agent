@@ -29,9 +29,15 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
 - **Every ready one.** `pr merge --all --repo <owner>/<name>` asks for every open pull request of the repository the
   hub keeps, but drafts and release pull requests (reported as blocked from the hub's row, never asked), and reports
   `merged`, `blocked`, `pending` (still queued when `--wait` ended) and `unclear` (a request may exist and still
-  merge: check with `merge list`) per pull request.
+  merge: check with `merge list`) per pull request, and in `ended` the requests that ended `cancelled` (by their
+  requester or an admin) or `failed` (the hub could not complete the write after its attempts), each with its reason.
+- **Outcomes.** `merged` (with `merge_sha`), `blocked` (refused, or never asked: every blocker), `pending`, `unclear`,
+  `cancelled` and `failed` (with the hub's reason as their line).
 - **Live requests.** A request of the same pull request that is still queued or running (`duplicate`) is followed
-  instead of asked again.
+  instead of asked again; when the list no longer shows it live, its newest ended request of the same head is
+  reported, else the outcome is `unclear`.
+- **The hub's rows** are read in the form `merge target` reads them (`pullstate.valid_pull`, the base and the full
+  head); a row out of form is `response_invalid`.
 
 The tool never calls GitHub, never merges and decides nothing (KONZEPT E-58): every line comes from the hub.
 """
@@ -43,7 +49,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, pulls, sessions
+from agent_platform import mergerequests, pulls, pullstate, sessions
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -144,6 +150,20 @@ class _Places:
         return self.known[task]
 
 
+def _checked(row: object) -> dict[str, Any]:
+    """A row of the hub in the form the tool reads (`pullstate.valid_pull`, a base of `mergerequests.BRANCH` and a full
+    head, as `merge target` reads it), else `response_invalid`."""
+    if (
+        not pullstate.valid_pull(row)
+        or not isinstance(row, dict)
+        or not isinstance(row.get("base"), str)
+        or mergerequests.BRANCH.fullmatch(row["base"]) is None
+        or mergerequests.SHA.fullmatch(row["head_sha"]) is None
+    ):
+        raise unverified("response_invalid")
+    return row
+
+
 def _precheck(row: dict[str, Any]) -> str | None:
     """A blocker the hub's row states already, so no request is sent (module docstring)."""
     if row.get("state") != "open":
@@ -166,6 +186,18 @@ def _live(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] |
     return None
 
 
+def _held(account: Account, wg: str, repo: str, number: int, head: str) -> dict[str, Any] | None:
+    """After a `duplicate`: the pull request's live request, else its newest ended request of exactly `head` in the
+    workgroup's list (newest first), None without one (another workgroup holds it, or the list was cut)."""
+    live = _live(account, wg, repo, number)
+    if live is not None:
+        return live
+    for item in mergerequests.merge_list(account, wg)["requests"]:
+        if item["repo"].lower() == repo.lower() and item["number"] == number and item["head_sha"] == head:
+            return dict(item)
+    return None
+
+
 def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
     """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result."""
     repo, number = str(row["repo"]), int(row["number"])
@@ -183,9 +215,12 @@ def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, 
         if error.code != "hub_refused" or not isinstance(code, str):
             raise
         if reason == "duplicate":
-            live = _live(account, wg, repo, number)
-            if live is not None:
-                return {"request": live}
+            # a live request held the pull request a moment ago: follow it, or report how it ended; never `blocked`
+            # on the refusal itself (it may have merged meanwhile), else `unclear` (`_recovered`)
+            held = _held(account, wg, repo, number, str(row["head_sha"]))
+            if held is not None:
+                return {"request": held}
+            raise
         return _blocked(ref, [_blocker(reason if isinstance(reason, str) else code)], wg_id=wg)
     found = mergerequests.request_of(answer.get("request", answer))
     if (found["repo"].lower(), found["number"], found["head_sha"]) != (repo.lower(), number, row["head_sha"]):
@@ -301,8 +336,8 @@ def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tu
 
 
 def _failure(error: PlatformError) -> str:
-    """The code of a failed call as a blocker code: the hub's error, else the reason, else the tool's own code."""
-    found = error.fields.get("hub_error") or error.fields.get("reason") or error.code
+    """The code of a failed call as a blocker code: the reason, else the hub's error, else the tool's own code."""
+    found = error.fields.get("reason") or error.detail.get("reason") or error.fields.get("hub_error") or error.code
     code = str(found)
     return code if mergerequests.CODE.fullmatch(code) else "unanswered"
 
@@ -318,7 +353,7 @@ def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) ->
     if row is None:
         result = _blocked(shown, [_blocker("not_kept")])
         return {**result, "lines": lines_of(result)}
-    [result] = _run(account, _Places(account, wg), [(shown, row)], seconds)
+    [result] = _run(account, _Places(account, wg), [(shown, _checked(row))], seconds)
     return result
 
 
@@ -330,9 +365,9 @@ def _open_rows(account: Account, org: str, repo: str) -> list[dict[str, Any]]:
         query = {"repo": repo.lower(), "state": "open", **({"after": after} if after else {})}
         page = account.call("GET", f"{PULLS.format(org=segment(org))}?{urlencode(query)}")
         items = page.get("pulls")
-        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        if not isinstance(items, list):
             raise unverified("response_invalid")
-        found.extend(item for item in items if str(item.get("repo", "")).lower() == repo.lower())
+        found.extend(item for item in map(_checked, items) if str(item["repo"]).lower() == repo.lower())
         following = page.get("next")
         if page.get("more") is not True or not isinstance(following, str) or following == after:
             return found

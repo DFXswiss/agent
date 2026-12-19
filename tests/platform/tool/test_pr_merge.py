@@ -334,13 +334,36 @@ def test_the_follow_reads_only_its_own_requests_until_the_wait_ends(
     assert scene.listed == 3  # at 0, 5 and 10 seconds
 
 
-def test_a_duplicate_without_a_live_request_is_a_blocker(tool: Tool, scene: Scene) -> None:
+def test_a_duplicate_whose_request_ended_meanwhile_reports_how_it_ended(tool: Tool, scene: Scene) -> None:
+    """The live request that held the pull request merged before the list was read: reported merged, never
+    `blocked`."""
     scene.keep(row())
-    scene.requests.append(request(42, state="merged", merge_sha=MERGED))  # ended meanwhile, not live
+    scene.requests.append(request(42, head_sha="d" * 40, state="refused", reason="stale_head"))  # an older head
+    ended = request(42, state="merged", merge_sha=MERGED)
+    scene.requests.append(ended)
     scene.requests.append(request(9, state="running"))
     scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    assert found["blockers"] == [{"code": "duplicate", "text": "The hub refused the request."}]
+    assert (found["outcome"], found["merge_sha"], found["request_id"]) == ("merged", MERGED, ended["id"])
+
+
+def test_a_duplicate_held_elsewhere_is_unclear_never_blocked(tool: Tool, scene: Scene) -> None:
+    """Another workgroup's live request holds the pull request, or the list was cut: the outcome is unknown here."""
+    scene.keep(row())
+    scene.requests.append(request(42, head_sha="d" * 40, state="refused", reason="stale_head"))  # another head
+    scene.refusals[42] = (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["blockers"]) == ("unclear", [{"code": "duplicate", "text": prmerge.UNANSWERED}])
+
+
+@pytest.mark.parametrize("changes", [{"base": None}, {"base": "bad base!"}, {"head_sha": "short"}, {"draft": "no"}])
+def test_a_row_of_the_hub_out_of_form_is_refused(tool: Tool, scene: Scene, changes: dict[str, Any]) -> None:
+    scene.keep(row(**changes))
+    single = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (single["error"], single["reason"]) == ("hub_refused", "response_invalid")
+    every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert (every["error"], every["reason"]) == ("hub_refused", "response_invalid")
+    assert scene.posted() == []
 
 
 def test_the_bulk_form_reads_every_page_and_refuses_what_it_cannot_read(tool: Tool, scene: Scene) -> None:

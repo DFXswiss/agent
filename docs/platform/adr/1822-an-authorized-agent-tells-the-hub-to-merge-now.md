@@ -30,7 +30,11 @@ A refused request named only its first reason.
   It asks the hub for exactly its head into exactly its base (the route of ADR-1660 section 2, no second door) and follows the request until it ended or `--wait` seconds passed (default 600, at most 3600, 0: do not wait).
   It answers `outcome` `merged` with `merge_sha`, `blocked` with `blockers`, or `pending` (still queued when `--wait` ended), plus `lines`: one line per blocker.
   It answers `unclear` when the hub did not answer as expected: a request may exist and still merge, checked with `merge list` or `merge show --follow`.
-- `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps and reports `merged`, `blocked`, `pending` and `unclear` (a request may exist; check with `merge list`) per pull request.
+  A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write after its attempts) is answered with that outcome and the hub's reason as its line.
+- `pr merge --all --repo <owner>/<name>` does the same for every open pull request of the repository the hub keeps.
+  It reports `merged`, `blocked`, `pending` and `unclear` (a request may exist; check with `merge list`) per pull request, and the `cancelled` and `failed` ones under `ended`.
+- A `duplicate` (a live request holds the pull request) is followed; when the list no longer shows it live, its newest ended request of the same head is reported, else the outcome is `unclear`.
+- The hub's rows are read in the form `merge target` reads them; a row out of form is `response_invalid`.
 - A pull request into `staging` or `main` is never asked (`release_pull`); a release stays `merge request --release` under a release grant.
 - A failure of one pull request is that pull request's line; the others go on.
   A task that cannot be read is `blocked` (`task_unreadable`, nothing was asked).
