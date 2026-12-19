@@ -102,6 +102,40 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "work_max_cpus": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "const": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1836 (the switch work_vm_one_core): the most cores an ordinary work VM has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser; the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; the test VMs of test.run and the CI VMs keep their sizes; null while the switch is off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
+        },
+        "work_cap_scopes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z_]{1,32}$"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1836: the scopes of the work VMs work_max_cpus holds for (task, session, browser); the runner applies the cap to exactly these and has no list of its own; null while the switch work_vm_one_core is off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
+        },
+        "report_vm_purpose": {
+          "type": "boolean",
+          "const": true,
+          "description": "ADR-1836: this hub takes the purpose of a work VM (work, test_run, ci) in its workvm metric samples; the runner names purpose only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },

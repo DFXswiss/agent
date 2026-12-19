@@ -6458,6 +6458,8 @@ covers that.
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
+- Module: `src/agent_runner/workvm/session_request.py`
+  - Items: none - names the hub's cap of an ordinary work VM in the harness context (`work_max_cpus` of the device state, ADR-1836) and decides nothing
 - Module: `src/agent_runner/workvm/session_state.py`
   - Items: WV-24
 - Module: `src/agent_runner/workvm/shell.py`
@@ -6476,3 +6478,5 @@ covers that.
   - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
 - Module: `src/agent_runner/workvm/volume.py`
   - Items: WV-22
+- Module: `src/agent_runner/workvm/work_cap.py`
+  - Items: none - reads the hub's cap and the scopes it holds for (`work_max_cpus`, `work_cap_scopes` of the device state, ADR-1836) and has neither of its own

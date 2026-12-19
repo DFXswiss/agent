@@ -2000,6 +2000,11 @@
   "tool/test_worklogs.py": 14.9,
   "tool/test_workspace_hours.py": 25.8,
   "tool/test_workvm.py": 6.8,
-  "tool/test_wsclient.py": 0.4
+  "tool/test_wsclient.py": 0.4,
+  "hub/monitoring/test_test_vm_timing.py": 12.2,
+  "hub/outbox/test_test_vm_timing.py": 19.5,
+  "hub/sessions/test_work_cap.py": 1.2,
+  "runner/metrics/test_workvm_purpose.py": 2.3,
+  "runner/workvm/test_work_cap.py": 5.9
  }
 }

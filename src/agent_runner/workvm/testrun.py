@@ -444,9 +444,14 @@ class TestRuns:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        choice = self.workvms.size_for(need, requested, any_class=placed)
+        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: the hub's cap
+        # of ordinary work VMs names no such scope, so it keeps the sizes of the class table (ADR-1836); a placed run
+        # by every class's table (`any_class`, ADR-1776)
+        choice = self.workvms.size_for(need, requested, scope=RUN_SCOPE, any_class=placed)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
-            return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus(), any_class=placed))
+            return cast(
+                Choice, self.workvms.size_for(None, self.workvms.default_cpus(), scope=RUN_SCOPE, any_class=placed)
+            )
         return choice
 
     async def _run(
