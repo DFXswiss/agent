@@ -181,7 +181,18 @@ clone from (`workvm/service.py` `default_template`) and the work image sources i
 image outdated, so a change of these files switches the runner (on a device with work VMs: `runner_update.py`
 `plan`)."""
 RUNNER_PINS_FILE = "images/versions.json"
-RUNNER_PINS = ("node", "node_tarball_url", "node_tarball_sha256")
+RUNNER_PINS = (
+    "node",
+    "node_tarball_url",
+    "node_tarball_sha256",
+    "node24",
+    "node24_tarball_url",
+    "node24_tarball_sha256",
+    "postgresql",
+    "rust",
+    "rustup_init_url",
+    "rustup_init_sha256",
+)
 """The pins the daemon's source tag takes in (`workvm/image.py` `SOURCE_PINS`): only a change of one of them counts
 for the runner. The other pins are read by the `doctor` and `image build` commands alone, never by the daemon: such a
 pin change restarts no runner (a Claude Code pin moves `login/setup_token.py` `CHECKED_VERSION` with it, which is a
