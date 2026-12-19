@@ -1,10 +1,10 @@
 // U-WEB-ui-open-pulls (ADR-1516, a calm page without exception by the owner's decision of 2026-12-18): the open pull
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/pulls` (the one
 // entry "Pull Requests", owner decision of 2026-12-19, whose former addresses lead there) opens
-// with its heading and the hub's two summary figures (C14), then at most ten rows of "Repository" / "Open PRs" in the
-// setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no count and a zero
-// where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload" and shows no row;
-// the sub-page `/o/:org/pulls/repos` holds every row in the shared shell with its search (C4); the page
+// with its heading and the hub's two summary figures (C14), then at most ten rows of "Organization" / "Repository" /
+// "Open PRs" in the setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no
+// count and a zero where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload"
+// and shows no row; the sub-page `/o/:org/pulls/repos` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
 // member; the core reads refuse an answer outside the contract.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -121,7 +121,7 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
     expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
     expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
-    // the two-column table in its card, the explanation behind the (i) of the heading
+    // the three-column table in its card, the explanation behind the (i) of the heading
     expect(screen.getByTestId('open-pulls.repos')).toContainElement(table);
     expect(screen.getByTestId('open-pulls.info')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('1,234');
@@ -422,11 +422,10 @@ describe('the page "Open pull requests"', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), {
       target: { value: 'other-org/web' },
     });
+    // the row's identity is the full `owner/name` on the shared list's item around the row
+    const repoOf = (row: HTMLElement) => row.closest('[data-repo]')?.getAttribute('data-repo');
     await waitFor(() =>
-      // the row's identity is the full `owner/name` on the shared list's item around the row
-      expect(
-        screen.getAllByTestId('open-pulls.all.row').map((row) => row.closest('[data-repo]')?.getAttribute('data-repo')),
-      ).toEqual(['Other-Org/web.site']),
+      expect(screen.getAllByTestId('open-pulls.all.row').map(repoOf)).toEqual(['Other-Org/web.site']),
     );
   });
 
