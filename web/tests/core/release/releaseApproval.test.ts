@@ -113,7 +113,9 @@ describe('the release pull request', () => {
     client.on('GET /v1/orgs/o/pulls/DFXswiss/agent/2274', () => row);
     const pull = await loadReleasePull(context, 'o', 'DFXswiss/agent', 2274);
     expect(isReleasePull(pull)).toBe(true);
-    for (const change of [{ repo: 'DFXswiss/app' }, { base: 'develop' }, { head: 'feature' }, { state: 'merged' }]) {
+    // a closed or merged release pull request is still the release one (its requests show invalid)
+    expect(isReleasePull({ ...pull, state: 'closed' })).toBe(true);
+    for (const change of [{ repo: 'DFXswiss/app' }, { base: 'develop' }, { head: 'feature' }]) {
       expect(isReleasePull({ ...pull, ...change })).toBe(false);
     }
   });

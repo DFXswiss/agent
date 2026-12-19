@@ -2,7 +2,7 @@
 // the pull request page reads and does for a release pull request `staging` -> `main`, all through the Agent API.
 //
 // - `loadReleasePull`: the pull request as the hub's own reader keeps it (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{n}`):
-//   its base, head branch, head and state. `isReleasePull`: DFXswiss/agent, `main` <- `staging`, open.
+//   its base, head branch, head and state. `isReleasePull`: DFXswiss/agent, `main` <- `staging` (open or not).
 // - `findProposal`: the workgroup's target of `agent-core/agent-hub` (a record that opened, not retired), its entries,
 //   and the newest proposal the device signed: opened with the reader key, the device's Ed25519 SSHSIG checked in the
 //   namespace `dfx-deploy-proposal` (`sshsig.ts`), the text parsed strictly as `dfx-agent-release-v1`
@@ -76,12 +76,10 @@ export async function loadReleasePull(
   return { repo: row.repo, number, base: row.base, head: row.head, headSha: row.head_sha, state: row.state };
 }
 
-/** Whether the one-step release serves this pull request: DFXswiss/agent, `staging` into `main`, open. */
+/** Whether the one-step release serves this pull request: DFXswiss/agent, `staging` into `main`, in any state - a
+ *  closed one keeps showing its requests, invalid (ADR-1821 section 6). */
 export const isReleasePull = (pull: ReleasePull): boolean =>
-  pull.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase() &&
-  pull.base === 'main' &&
-  pull.head === 'staging' &&
-  pull.state === 'open';
+  pull.repo.toLowerCase() === RELEASE_REPOSITORY.toLowerCase() && pull.base === 'main' && pull.head === 'staging';
 
 /** The target of the one-step release among the workgroup's targets: opened, not retired, and marked `release` in its
  *  sealed record (which the record allows only for agent-core/agent-hub of DFXswiss/agent). */

@@ -1,7 +1,8 @@
 // The one release action on the page of the release pull request of DFXswiss/agent (ADR-1821 section 4, on ADR-849's
 // mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup that links the pull request, only while the hub
-// serves merge requests, only for an open pull request `staging` -> `main` of DFXswiss/agent, and only to a person with
-// a live release grant of `dfxswiss/agent` into `main` in that workgroup (`useReleaseGrant`, `opensReleaseFlow`).
+// serves merge requests, only for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show
+// invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
+// (`useReleaseGrant`, `opensReleaseFlow`).
 //
 // - Fewer than two registered approval keys: the two key steps inline (`ApprovalKeys`), nothing else; no other page.
 // - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
@@ -124,22 +125,23 @@ function PlaceRow({ item }: RowProps<Place>) {
   return <ReleaseSection {...item} />;
 }
 
-/** Whether the hub's reader names an open release pull request `staging` -> `main`; false until known and on failure. */
-function useReleasePull(org: string, repo: string, number: number, on: boolean): boolean {
+/** The release pull request `staging` -> `main` as the hub's reader names it, with whether it is open; null until
+ *  known, for any other pull request and on failure. */
+function useReleasePull(org: string, repo: string, number: number, on: boolean): { readonly open: boolean } | null {
   const { app } = useAppEnv();
-  const [found, setFound] = useState(false);
+  const [found, setFound] = useState<{ readonly open: boolean } | null>(null);
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
     loadReleasePull(app.tasks, org, repo, number).then(
-      (pull) => live && setFound(isReleasePull(pull)),
-      () => live && setFound(false),
+      (pull) => live && setFound(isReleasePull(pull) ? { open: pull.state === 'open' } : null),
+      () => live && setFound(null),
     );
     return () => {
       live = false;
     };
   }, [app, org, repo, number, on]);
-  return on && found;
+  return on ? found : null;
 }
 
 function ReleaseSection({
@@ -156,7 +158,7 @@ function ReleaseSection({
   const { t } = useI18n();
   const held = useReleaseGrant(wg, true);
   const release = useReleasePull(org, repo, number, held);
-  if (!release) return null;
+  if (release === null) return null;
   return (
     <section
       className={CARD_SECTION}
@@ -168,7 +170,7 @@ function ReleaseSection({
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
         {t('release.approve.warning')}
       </p>
-      <Flow org={org} wg={wg} number={number} />
+      <Flow org={org} wg={wg} number={number} open={release.open} />
     </section>
   );
 }
@@ -197,7 +199,18 @@ type Notice =
   | { readonly kind: 'done' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
 
-function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; readonly number: number }) {
+function Flow({
+  org,
+  wg,
+  number,
+  open,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly number: number;
+  /** Whether the pull request is open: a closed one's requests are shown invalid and take no approval. */
+  readonly open: boolean;
+}) {
   const { app, credentials, origin } = useAppEnv();
   const { t } = useI18n();
   const [view, setView] = useState<View>({ kind: 'loading' });
@@ -342,6 +355,7 @@ function Flow({ org, wg, number }: { readonly org: string; readonly wg: string; 
       {view.kind === 'ready' && (
         <Ready
           org={org}
+          open={open}
           view={view}
           busy={busy}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
@@ -442,6 +456,7 @@ function ApprovalRow({ item }: RowProps<Given>) {
 
 function Ready({
   org,
+  open,
   view,
   busy,
   kept,
@@ -449,6 +464,7 @@ function Ready({
   onResend,
 }: {
   readonly org: string;
+  readonly open: boolean;
   readonly view: Extract<View, { kind: 'ready' }>;
   readonly busy: boolean;
   readonly kept: Signed | null;
@@ -460,11 +476,13 @@ function Ready({
   const { proposal, approval, keys } = view;
   const { request } = proposal;
   const count = approval?.count ?? 0;
-  // the hub's state and reason decide (a request it voided in the background stays void with its reason); a request
-  // whose time ran out is invalid at once, also before the hub's next pass, and never takes an approval
-  const lapsed = proposal.expired && (approval?.state ?? 'open') === 'open';
+  // the hub's state and reason decide (a request it voided in the background stays void with its reason); a request of
+  // a closed pull request or whose time ran out is invalid at once, also before the hub's next pass, and never takes
+  // an approval
+  const late = !open ? 'not_open' : proposal.expired ? 'expired' : null;
+  const lapsed = late !== null && (approval?.state ?? 'open') === 'open';
   const state = lapsed ? 'void' : (approval?.state ?? 'open');
-  const reason = lapsed ? 'expired' : (approval?.reason ?? null);
+  const reason = lapsed ? late : (approval?.reason ?? null);
   const unused = unusedKeys(keys, approval);
   const mine = (approval?.approvals ?? []).some((item) => item.personId === app.userId);
   const merge = approval?.mergeRequest ?? null;

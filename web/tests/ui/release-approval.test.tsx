@@ -268,6 +268,40 @@ describe('the release action', () => {
     expect(screen.queryByTestId('release.approve.reason')).toBeNull();
   });
 
+  it('shows the requests of a closed release pull request invalid, before and after the hub voided them', async () => {
+    const made = await setup();
+    await made.propose();
+    const requestId = await requestIdOf(releaseText());
+    made.pull({ state: 'closed' });
+    // the hub has not voided it yet: invalid at once, `not_open`, no approval
+    made.hub.approvals.push(answer(requestId, [{ fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id }]));
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'void'));
+    expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'not_open');
+    expect(screen.getByTestId('release.approve.reason')).toHaveTextContent('no longer open');
+    expect(screen.queryByTestId('release.approve.give')).toBeNull();
+    // the hub voided it: its own reason; a merged pull request with an ordered request stays ordered
+    cleanup();
+    made.hub.approvals[0] = { ...answer(requestId, [], 'void'), reason: 'stale_head' };
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'stale_head'),
+    );
+    cleanup();
+    made.pull({ state: 'merged' });
+    made.hub.approvals[0] = answer(
+      requestId,
+      [
+        { fingerprint: `SHA256:${'C'.repeat(43)}`, person_id: made.t.me.id },
+        { fingerprint: `SHA256:${'D'.repeat(43)}`, person_id: made.t.me.id },
+      ],
+      'ordered',
+    );
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(screen.getByTestId('release.approve.count')).toHaveAttribute('data-state', 'ordered'));
+    expect(screen.queryByTestId('release.approve.reason')).toBeNull();
+  });
+
   it('says a void request, an open one counted twice, and approvals of other people', async () => {
     const made = await setup();
     await made.propose();
@@ -563,7 +597,7 @@ describe('where the action shows', () => {
       </AppEnvProvider>,
     );
     await absent();
-    for (const change of [{ head: 'develop' }, { base: 'develop' }, { state: 'merged' }]) {
+    for (const change of [{ head: 'develop' }, { base: 'develop' }]) {
       made.pull(change);
       inApp(made.t, made.auth.credentials, null);
       await absent();
