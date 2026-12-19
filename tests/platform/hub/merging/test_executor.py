@@ -140,7 +140,7 @@ def test_the_job_runs_only_while_its_switch_is_on(checkpoints: Checkpoints) -> N
     hub = checkpoints.outbox.hub
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("stg")))
     assert jobs.execute(context) == 0
-    context.config.features = Switches("local", frozenset({MERGE_EXECUTOR}))
+    context.config.features = Switches("prd", frozenset({MERGE_EXECUTOR}))
     assert jobs.execute(context) == 0  # on, but the shipped writer claims nothing
     assert state(checkpoints, ident) == ("queued", None, 0, None)
 
@@ -368,7 +368,7 @@ def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints)
     policy.configure(assessor=engine, writer_=writer)
     hub = checkpoints.outbox.hub
     context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("local", frozenset({MERGE_EXECUTOR})))
+        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("prd", frozenset({MERGE_EXECUTOR})))
     )
     assert jobs.execute(context) == 1
     assert state(checkpoints, ident)[0] == "merged"

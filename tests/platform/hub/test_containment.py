@@ -164,8 +164,8 @@ def test_outside_prd_the_credential_is_never_loaded_and_the_hub_starts(
     the ignored variables, never a value."""
     values = (
         {
-            "AGENT_HUB_GITHUB_APP_ID": "42",
-            "AGENT_HUB_GITHUB_APP_INSTALLATION_ID": "77",
+            "AGENT_HUB_GITHUB_APP_ID": "424242",
+            "AGENT_HUB_GITHUB_APP_INSTALLATION_ID": "555333",
             "AGENT_HUB_GITHUB_APP_KEY": key_b64,
         }
         if valid

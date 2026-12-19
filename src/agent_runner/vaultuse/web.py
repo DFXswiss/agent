@@ -68,6 +68,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 
+from agent_runner import containment
 from agent_runner.httpshare import tls_context
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import address as address_rule  # `address` is this module's checked address below
@@ -219,6 +220,10 @@ def check(params: Mapping[str, Any]) -> None:
         bad.append(_pointer("headers"))
     if bad:
         raise CheckFailed("params_invalid", pointers=bad, message="The parameters of the web request do not fit.")
+    try:  # a device of a DEV or STG hub never reaches the real GitHub, also not with a vault item (ADR-1778)
+        containment.check(str(params["url"]))
+    except containment.RealGitHubRefused as contained:
+        raise CheckFailed("rights_denied", pointers=[_pointer("url")], message=str(contained)) from None
     refused = ready_refusal(params)
     if refused is not None:
         raise CheckFailed("rights_denied", pointers=[_pointer("body")], message=refused)

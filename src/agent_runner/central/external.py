@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
+from agent_runner import containment
 from agent_runner.central.builds import UNREACHABLE, Refused
 from agent_runner.ci import publish
 from agent_runner.ci.build import (
@@ -466,6 +467,15 @@ def run_git(argv: Sequence[str], cwd: Path | None) -> str:
     return done.stdout.decode("utf-8", errors="replace")
 
 
+def _contained(url: str) -> None:
+    """No `git ls-remote` or `git fetch` of the real GitHub from a device of a DEV or STG hub (ADR-1778): refused
+    `SOURCE_NOT_ALLOWED` before Git runs (`agent_runner.containment.check`)."""
+    try:
+        containment.check(url)
+    except containment.RealGitHubRefused:
+        raise Refused(SOURCE_NOT_ALLOWED) from None
+
+
 @dataclass
 class Git:
     """The source remote of an external rule, read anonymously (module docstring, **The source**)."""
@@ -474,10 +484,12 @@ class Git:
 
     def resolve(self, url: str, tag: str) -> str | None:
         """The commit the tag names on the remote (`peeled`), None for a tag that does not exist."""
+        _contained(url)
         return peeled(self.run(["ls-remote", url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], None), tag)
 
     def fetch(self, url: str, commit: str, target: Path) -> None:
         """The source at `commit` checked out into `target` (a new directory); its head must be `commit`."""
+        _contained(url)
         target.mkdir(parents=True)
         self.run(["init", "-q"], target)
         self.run(["fetch", "-q", "--depth", "1", url, commit], target)
