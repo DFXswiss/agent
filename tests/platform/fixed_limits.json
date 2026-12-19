@@ -1812,7 +1812,6 @@
    "RUN_COMMAND_LIMIT": "page",
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
-   "disk_max_gib": "external",
    "max_cpus": "setting"
   },
   "src/agent_runner/workvm/public_ci.py": {
