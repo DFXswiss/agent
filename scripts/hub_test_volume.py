@@ -180,8 +180,8 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
-`worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so the
-detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page."""
+`worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
+the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -589,10 +589,8 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
-        lap("children")
-        people = [founder.id, *(member.id for member in members)]
-        self.watchers(org, tasks[0], people[: counts["watchers"]], counts["worklogs"])
-        lap("watchers and work logs")
+        self.watchers(org, tasks[0], [founder.id, *(member.id for member in members)][: counts["watchers"]], counts)
+        lap("children, watchers and work logs")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1438,8 +1436,8 @@ class Seeder:
                 [(parent, child) for child in children],
             )
 
-    def watchers(self, org: Org, task: str, people: Sequence[str], logs: int) -> None:
-        """The open watches of `task` by `people` and `logs` work logs of its first person, every tenth voided (work
+    def watchers(self, org: Org, task: str, people: Sequence[str], counts: dict[str, int]) -> None:
+        """The open watches of `task` by `people` and the work logs of its first person, every tenth voided (work
         management, WM-17; `watchers` and `worklogs` of `COUNTS`): rows without content, inserted directly like the
         tasks themselves; a watch the hub already holds (the creator's) is kept as it is."""
         start = now() - timedelta(days=2)
@@ -1453,7 +1451,7 @@ class Seeder:
                 ],
             )
             rows: list[tuple[Any, ...]] = []
-            for index in range(logs):
+            for index in range(counts["worklogs"]):
                 at = start + timedelta(minutes=index)
                 voided = index % 10 == 9
                 rows.append(
