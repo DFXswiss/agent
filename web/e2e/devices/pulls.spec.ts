@@ -40,7 +40,11 @@ test('a linked pull request takes its state from the hub, which names a reposito
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working']);
   await expect.poll(async () => (await mainSession(task)).state, { timeout: 20_000 }).toBe('working');
+  // the entry "Pull Requests" opens the organization's overview (ADR-1516 section 5); its link leads to the pull
+  // requests of the default workgroup
   await openNav(page, 'pulls');
+  await expect(page.getByTestId('open-pulls.title')).toBeVisible();
+  await page.getByTestId('open-pulls.workgroup.link').click();
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   await expect(page.getByTestId('pulls.empty')).toBeVisible();
   // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
