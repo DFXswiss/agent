@@ -1309,6 +1309,7 @@
   "src/agent_runner/login/container.py": {
    "HEAD_LIMIT": "size",
    "LIMITS": "resource",
+   "MAX_BRIDGE_WAITING": "rate",
    "MAX_DIALED": "rate",
    "MAX_TUNNELS": "rate"
   },
