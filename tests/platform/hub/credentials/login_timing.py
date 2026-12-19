@@ -19,6 +19,7 @@ from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, _request
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_limits_timing import (
+    VOLUME_TABLES,
     _own,
     clone,
     deferred_indexes,
@@ -42,6 +43,11 @@ KIND = f"{FAMILY}_subscription"
 """The second program's subscription."""
 DEFERRED = ("device_request", "credential_notice")
 """The tables of `_estate` whose secondary indexes are built after its load (`deferred_indexes`)."""
+SEEDED = ("hub.device_request", "hub.credential", "hub.credential_notice", "hub.device")
+"""The tables `estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+PLACED_SEEDED = tuple(dict.fromkeys((*VOLUME_TABLES.replace(" ", "").split(","), *SEEDED)))
+"""The tables `placed` fills (the session volume, `VOLUME_TABLES`, and `estate`), quieted before the first timed call;
+`hub.device` is in both and is quieted once."""
 
 _REQUEST = {
     "id": "gen_random_uuid()",
