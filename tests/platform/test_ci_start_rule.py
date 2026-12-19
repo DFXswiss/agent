@@ -6532,7 +6532,7 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     assert committed()["platform-pr-check.yml"]["jobs"]["check"]["timeout-minutes"] == (
-        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
+        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
         "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
     )
     steps = _pr_check_steps()

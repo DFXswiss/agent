@@ -294,7 +294,7 @@ def test_the_light_job_stays_light() -> None:
     heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
     job = check_job()
     assert job["timeout-minutes"] == (
-        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || "
+        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
         "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
     )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}

@@ -32,22 +32,30 @@ FANOUT = {
 LIMIT = 600
 
 
-def automatic_minutes(name: str, job: dict[str, Any], *, event: str) -> int:
+def standard_minutes(name: str, job: dict[str, Any], *, target: str, manual: bool = False) -> int:
     """Read the actual job limits. Fail on an unfamiliar expression instead of guessing its upper bound."""
     value = job["timeout-minutes"]
     if name in (CHECK, STATIC):
-        prefix = r"\$\{\{ github.event_name == 'workflow_dispatch' && inputs.extended && (\d+) \|\| "
-        push = event in {"develop", "staging", "main"}
+        prefix = r"\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.extended && (\d+) \|\| "
+        release_branch = target in {"develop", "staging", "main"}
         if name == CHECK:
-            prefix += r"github.ref == 'refs/heads/staging' && (\d+) \|\| "
-        match = re.fullmatch(prefix + r"github.event_name == 'push' && (\d+) \|\| (\d+) \}\}", str(value))
+            prefix += r"github\.event_name == 'push' && github\.ref == 'refs/heads/staging' && (\d+) \|\| "
+            condition = "github.event_name == 'push'"
+        else:
+            condition = (
+                "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
+                "github.ref == 'refs/heads/main')"
+            )
+        match = re.fullmatch(prefix + re.escape(condition) + r" && (\d+) \|\| (\d+) \}\}", str(value))
         assert match, value
-        extended, *staging, on_push, ordinary = map(int, match.groups())
+        extended, *staging, release, ordinary = map(int, match.groups())
         assert 0 < extended <= 9
-        assert min(*staging, on_push, ordinary) > 0
-        if staging and event == "staging":
+        assert min(*staging, release, ordinary) > 0
+        if name == CHECK and manual:
+            return ordinary
+        if staging and target == "staging":
             return staging[0]
-        return on_push if push else ordinary
+        return release if release_branch else ordinary
     if name == GATE:
         assert value == "${{ github.event_name == 'pull_request' && 1 || 3 }}"
         return 1  # Only the pull_request event belongs to this push.
@@ -65,7 +73,7 @@ def seconds(files: dict[str, Any], event: str) -> int:
         assert "strategy" not in job, name
         assert "uses" not in job, name
         assert not job.get("continue-on-error"), name
-        total += 60 * automatic_minutes(name, job, event=event)
+        total += 60 * standard_minutes(name, job, target=event)
     return total
 
 
@@ -88,6 +96,13 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     # Increasing just the PR opener by one minute must exceed the combined staging budget.
     larger = {**files, OPEN: {"jobs": {"open": {"timeout-minutes": 2}}}}
     assert seconds(larger, "staging") > LIMIT
+
+
+@pytest.mark.parametrize("branch", ["develop", "staging", "main"])
+def test_release_dispatch_without_extended_gets_time_for_the_work_it_runs(files: dict[str, Any], branch: str) -> None:
+    # A dispatch runs the full check and the release branch's static targets, even on staging.
+    assert standard_minutes(CHECK, files[CHECK]["jobs"]["check"], target=branch, manual=True) == 7
+    assert standard_minutes(STATIC, files[STATIC]["jobs"]["static"], target=branch, manual=True) == 3
 
 
 def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
