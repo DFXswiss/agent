@@ -712,8 +712,8 @@ class Deps:
     the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
     work_max_cpus: Callable[[], work_cap.Cap | None] = field(default_factory=lambda: _no_work_cap)
     """The hub's cap of the work VMs of the scopes it names (`work_cap.of` of the desired state, ADR-1836); None: the
-    hub names none and the class table applies; `work_cap.CapMissing` for a value in another form. Read at every check, so a switch
-    the hub flips reaches the next start, resume and job."""
+    hub names none and the class table applies; `work_cap.CapMissing` for a value in another form. Read at every
+    check, so a switch the hub flips reaches the next start, resume and job."""
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
