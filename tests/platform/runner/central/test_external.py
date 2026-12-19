@@ -786,6 +786,10 @@ def test_the_fields_of_a_mount_spec() -> None:
         # the literal contract: an expansion in a cargo build's command cannot prove the lock, wherever it stands
         f"FROM rust{PIN}\nRUN cargo build --locked --release -j $(nproc)\n",
         f"FROM rust{PIN}\nRUN cargo build --locked -j $JOBS\n",
+        # Review 1 of #1798: a program running a split string runs cargo, and env is no cargo
+        f"FROM rust{PIN}\nRUN env --split-string=cargo build\n",
+        f"FROM rust{PIN}\nRUN env -Scargo build\n",
+        f"FROM rust{PIN}\nRUN env --split-string=cargo build --locked\n",
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -904,6 +908,7 @@ def test_json_nested_too_deep_is_refused_or_passes_but_never_raises(form: str, d
         "CARGO_HOME=/c cargo build --locked",
         '["cargo", "build", "--locked", "--release"]',
         "cargo build --locked --release | tee build.log",
+        "cargo build --out=build --locked",
         'echo "$HOME" > /tmp/x && cargo build --frozen --release',  # quotes and expansions elsewhere are no matter
     ],
 )
