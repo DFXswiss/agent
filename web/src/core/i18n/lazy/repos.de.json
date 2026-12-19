@@ -101,5 +101,21 @@
   "setting.failed": "Die Änderung wurde abgelehnt: {error}",
   "setting.invalid": "Zeilen, die kein owner/name sind oder ein Repository doppelt nennen: {lines}",
   "setting.readonly": "Nur ein Admin der Organisation ändert diese Liste.",
-  "setting.page": "Zu den offenen Pull Requests"
+  "setting.page": "Zu den offenen Pull Requests",
+  "open.workgroup": "Pull Requests der Arbeitsgruppen: verknüpfen, Filter, nach verantwortlicher Person",
+  "open.back": "Pull Requests",
+  "open.repo.open": "Offene Pull Requests von {repo}",
+  "open.repo.title": "{repo} · offene Pull Requests",
+  "open.repo.label": "Offene Pull Requests von {repo}",
+  "open.repo.count": "Offene PRs",
+  "open.repo.pull": "Pull Request #{number} auf GitHub: {title}",
+  "open.repo.draft": "Entwurf",
+  "open.repo.release": "Release",
+  "open.repo.ignored": "Von dir ignoriert",
+  "open.repo.base": "nach {base}",
+  "open.repo.none": "Kein Pull Request dieses Repositorys ist offen.",
+  "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
+  "open.repo.pages": "Seiten",
+  "open.repo.first": "Erste Seite",
+  "open.repo.next": "Nächste Seite"
 }

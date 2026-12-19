@@ -101,5 +101,21 @@
   "setting.failed": "The change was refused: {error}",
   "setting.invalid": "Lines that are no owner/name or name a repository twice: {lines}",
   "setting.readonly": "Only an admin of the organization changes this list.",
-  "setting.page": "Go to the open pull requests"
+  "setting.page": "Go to the open pull requests",
+  "open.workgroup": "Pull requests of the workgroups: link, filters, by responsible person",
+  "open.back": "Pull Requests",
+  "open.repo.open": "Open pull requests of {repo}",
+  "open.repo.title": "{repo} · open pull requests",
+  "open.repo.label": "Open pull requests of {repo}",
+  "open.repo.count": "Open PRs",
+  "open.repo.pull": "Pull request #{number} on GitHub: {title}",
+  "open.repo.draft": "Draft",
+  "open.repo.release": "Release",
+  "open.repo.ignored": "Ignored by you",
+  "open.repo.base": "into {base}",
+  "open.repo.none": "No pull request of this repository is open.",
+  "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
+  "open.repo.pages": "Pages",
+  "open.repo.first": "First page",
+  "open.repo.next": "Next page"
 }
