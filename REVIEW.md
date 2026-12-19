@@ -312,6 +312,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   request, or a default other than 1 core), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (ADR-1836).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
