@@ -964,7 +964,7 @@ def test_a_suite_event_deferred_while_the_daemon_waits_ends_that_wait() -> None:
         assert not approval_gate.wake(context, {"event": "check_suite", "repo": REPO, "head_sha": OTHER})
         assert await asyncio.wait_for(waiting, 1.0) is True
         gate.wake.clear()
-        assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})
+        assert approval_gate.targets_of(gate, sweep=False) == ({}, {})
         assert approval_gate.pause(gate, swept=10.0) == 30.0
 
     asyncio.run(main())
@@ -976,9 +976,9 @@ def test_a_deferred_suite_event_is_judged_once_its_window_ended() -> None:
     gate.clock = lambda: now[0]
     gate.deferred = {(REPO, 6, OTHER): 20.0, (REPO, None, HEAD): 70.0}
     assert approval_gate.pause(gate, swept=10.0) == 10.0  # the daemon wakes when the first window ends
-    assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})  # nothing is due yet
+    assert approval_gate.targets_of(gate, sweep=False) == ({}, {})  # nothing is due yet
     now[0] = 20.0
-    numbers, _commits = approval_gate.targets_of(gate, POLICY, sweep=False)
+    numbers, _commits = approval_gate.targets_of(gate, sweep=False)
     assert numbers == {REPO.lower(): {6}}
     assert gate.deferred == {(REPO, None, HEAD): 70.0}
     gate.deferred = {}
@@ -1012,15 +1012,16 @@ def test_the_feed_hands_every_event_to_the_gate(monkeypatch: pytest.MonkeyPatch)
     assert woken == ["pull_request"]
 
 
-def test_targets_keep_served_repositories_and_add_the_known_ones_on_a_sweep() -> None:
+def test_targets_keep_every_named_repository_and_add_the_known_ones_on_a_sweep() -> None:
+    """No list of names chooses the targets: the organization's record decides in the round (`run_once`)."""
     gate = approval_gate.Gate()
     gate.wanted = {(REPO, 5, None), (REPO, None, HEAD), ("someone/else", 1, None), ("DFXswiss/x", None, None)}
     gate.known = {"dfxswiss/agent": None, "someone/else": None}
-    numbers, commits = approval_gate.targets_of(gate, POLICY, sweep=True)
-    assert numbers == {REPO.lower(): {5}, "dfxswiss/agent": set()}
+    numbers, commits = approval_gate.targets_of(gate, sweep=True)
+    assert numbers == {REPO.lower(): {5}, "someone/else": {1}, "dfxswiss/agent": set()}
     assert commits == {REPO.lower(): {HEAD}}
     assert gate.wanted == set()
-    assert approval_gate.targets_of(gate, POLICY, sweep=False) == ({}, {})
+    assert approval_gate.targets_of(gate, sweep=False) == ({}, {})
 
 
 def app_record(account: str) -> app.App:
@@ -1212,7 +1213,7 @@ def test_a_round_acts_only_through_an_app_of_the_owner(monkeypatch: pytest.Monke
         "round_failed repo=dfxswiss/cut error=NotConnected",
     ):
         assert line in log
-    assert "other/app" not in log  # a repository the policy does not serve is not even looked at
+    assert "no_app repo=other/app" in log  # no record covers its owner: nothing read or written there
 
 
 class Stopping:
@@ -1250,7 +1251,7 @@ def test_the_organizations_record_decides_access_never_a_name_in_code(monkeypatc
     organizations' records. Each device acts only through its own organization's installation, is denied every other
     organization's repository (`no_app`, nothing read or written), and no organization is denied by its name. A round
     takes no environment at all: an environment is isolated by the records its hub holds, not by the gate."""
-    inventory = replace(POLICY, repositories=("DFXswiss/*", "example-org/*", "other-org/*"))
+    inventory = POLICY  # the shipped inventory, which names neither test organization
     acted: list[tuple[str, str]] = []
 
     @asynccontextmanager

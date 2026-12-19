@@ -906,7 +906,9 @@ The owner's clarification of the same day: features keep working in every enviro
 
 - Access: the gate reaches a repository only through a GitHub App record of an organization that the environment's hub released to the device and whose installation covers the repository's owner (`approval_gate.apps`, `app_for`), with a token GitHub narrows to that one repository (`app.AppTokens`); without such a record it reads and writes nothing there (`no_app`).
   So DEV and STG are isolated by separate organization configuration and identities: their hubs hold no record of a real DFX organization, only those of test organizations with authorized fixture repositories.
-- No name in code decides access: `repositories` and the `a38` lists describe which repositories the rule covers (inventory); no owner, tenant or host name refuses or allows a gate.
+- No name in code decides access: the gate's rounds take every repository an event or a sweep names (`approval_gate.targets_of`) and act only where a record covers it, so a test organization's fixture repositories are judged without its name in any file.
+  `repositories` and the `a38` lists describe which repositories the rule and the A38 assessment cover (inventory, also read by the review rule of a merge); no owner, tenant or host name decides which repository a gate reaches.
+  The hub's host name only selects which environment's switch applies (`approval_policy.environment_of`; a host that is no DNS name selects none).
   The refusal of `dev` and `stg` against `DFXswiss` that #1781 added to `approval_policy.parse` and `Policy.enabled` (`REAL_OWNERS`) is removed again (#1792).
 - Switch: this addendum changes no switch of `environments` in `src/agent_runner/github/approval-policy.json`; turning `environments.dev` or `environments.stg` on is a step of task #2184, which owns the switches, once the isolation of that environment is verified.
   `environments.prd` is the owner's separate step.
