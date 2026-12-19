@@ -1,0 +1,21 @@
+{
+  "title": "Production release",
+  "intro": "A production release needs two approvals, each signed with an approval key of its own. Set up your approval keys before a release is due.",
+  "keys.open": "Approval keys",
+  "keys.title": "Release approval keys",
+  "keys.close": "Close",
+  "keys.explain": "An approval key is a passkey only for approving releases: it never signs you in, and each approval asks for your fingerprint, face or PIN. You may hold both keys yourself, on two different authenticators.",
+  "keys.loading": "Reading your approval keys…",
+  "keys.retry": "Try again",
+  "keys.progress": "{count} of {required} approval keys set up",
+  "keys.list": "Your approval keys",
+  "keys.item": "Approval key {n}",
+  "keys.fingerprint": "Public fingerprint",
+  "keys.line": "Line for the allowlist of the target",
+  "keys.allowlist": "An operator adds each line to the allowlist of the target by hand, after comparing its fingerprint with you outside this platform. Until then the key approves nothing.",
+  "keys.add.this-device": "Add approval key on this device",
+  "keys.add.other-device": "Add approval key on a security key or another device",
+  "keys.added": "The approval key was added. Give its fingerprint to the operators for the allowlist.",
+  "keys.cancelled": "The passkey ceremony was cancelled – try again.",
+  "keys.exists": "This authenticator already holds one of your approval keys. Use another one for your second key."
+}
