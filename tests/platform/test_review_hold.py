@@ -94,7 +94,7 @@ def test_the_guest_tests_start_only_through_a_manual_run() -> None:
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:
     """Only platform-runner.yml calls the guest tests, and only the release suites call a heavy suite: once each, on
-    staging only, and the release suites start only on a push to staging or by hand. No other workflow names a heavy
+    staging only, and the release suites start only by hand (ADR-1065 section 11). No other workflow names a heavy
     suite in `uses`."""
     called = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -110,7 +110,7 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
                 continue
             assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
     assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
-    assert triggers(RELEASE_SUITES) == {"push": {"branches": ["staging"]}, "workflow_dispatch": None}
+    assert triggers(RELEASE_SUITES) == {"workflow_dispatch": None}
 
 
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])
