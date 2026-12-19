@@ -6,16 +6,21 @@ org, workgroup and sessions, and the orgs they name - IDs and operational values
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_hub.device.features import LOG_POLICY
+from agent_hub.errors import HubError
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, routes
 from agent_hub.scheduler.core import LOAD_KEYS
+from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
@@ -196,7 +201,7 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
     assert "cpus" not in vms[OTHER_WVM]["latest"]  # a sample without them names none
     assert (vms[STOPPED_WVM]["state"], vms[STOPPED_WVM]["size"]["cpus"]) == ("stopped", 2)
     assert vms[OTHER_WVM]["org_id"] == watch.other.id
-    # device order (newest enrolment first), then agent, pool, work, then ID
+    # device order (newest enrolment first), then agent, pool, work, ci, then ID
     order = [devices_index(found, item["device_id"]) for item in found["vms"]]
     assert order == sorted(order)
     own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
@@ -289,6 +294,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         # the active work of the uncut lists: what the devices' `active` add up to
         "active_vms": sum(item["active"]["vms"] for item in found["devices"]),
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
+        # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
+        "groups": {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS},
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -377,12 +384,13 @@ def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
     assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 2, "vms": 2}
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (3, 2)
     # stale samples: the device stopped reporting, so its VMs carry no work the page may show as active
-    watch.desk.execute(
-        "UPDATE hub.metric_sample SET ts = ts - make_interval(secs => %s) WHERE device_id = %s"
-        " AND entity_kind IN ('vm', 'workvm')",
-        STALE_SECONDS + 5,
-        watch.own.id,
-    )
+    for table in ("metric_sample", "metric_latest"):  # the samples and the newest of each, as the hub keeps it
+        watch.desk.execute(
+            f"UPDATE hub.{table} SET ts = ts - make_interval(secs => %s) WHERE device_id = %s"
+            " AND entity_kind IN ('vm', 'workvm')",
+            STALE_SECONDS + 5,
+            watch.own.id,
+        )
     found = read(reader)
     assert WVM in {item["vm_id"] for item in found["vms"]}  # still listed: within the grace of a work VM
     assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
@@ -406,6 +414,251 @@ def test_a_stopped_agent_vm_with_a_session_is_no_active_work(watch: Watch) -> No
     found = read(reader)
     assert {item["device_id"]: item for item in found["devices"]}[watch.own.id]["active"] == {"sessions": 0, "vms": 0}
     assert (found["summary"]["active_vms"], found["summary"]["active_sessions"]) == (0, 0)
+
+
+CI_WVM = "wvm-c1c1c1c1"
+COUNTED_WVM = "wvm-c2c2c2c2"
+STOPPED_CI_WVM = "wvm-c3c3c3c3"
+
+
+def counted_as_ci(watch: Watch, vm: str, session: str) -> None:
+    """A `runtime` item of `vm_kind` `ci` arrived for the VM (the handler adds it up in `hub.reservation_counter`), and
+    the rollup pass has not recorded it in `hub.ci_vm` yet."""
+    watch.desk.execute(
+        "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+        " VALUES (%s, %s, 'ci', 'held', 0, 5000)",
+        session,
+        vm,
+    )
+
+
+def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None:
+    """16-ci-runners.md section 17: the runner samples a CI VM as a work VM; the hub lists a work VM as `ci` once it
+    knows it as a CI VM - recorded in `hub.ci_vm` or named by a `runtime` item before the next rollup pass - and never
+    lists or counts it as `work` as well. A work VM that drew the random ID of a CI VM of another session stays work. A
+    running CI VM with a fresh sample carries work; a stopped one is inventory in the group `stopped`."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("workvm", CI_WVM, watch.own, age=1, session=session, cpus=4)
+    watch.sample("workvm", COUNTED_WVM, watch.own, age=1, session=session, cpus=4)
+    watch.sample("workvm", STOPPED_CI_WVM, watch.own, session=session, state="stopped", uptime_seconds=None)
+    before = read(reader)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", STOPPED_CI_WVM, session)
+    counted_as_ci(watch, COUNTED_WVM, session)
+    # the ID of a CI VM of another session: the work VM of this one stays work
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", OTHER_WVM, session)
+    counted_as_ci(watch, OTHER_WVM, session)
+    found = read(reader, extensions={"contract": True})
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    assert len(found["vms"]) == len(before["vms"])  # the same VMs, each listed once
+    assert [item["vm_id"] for item in found["vms"]].count(CI_WVM) == 1
+    assert (vms[CI_WVM]["kind"], vms[CI_WVM]["group"], vms[COUNTED_WVM]["kind"]) == ("ci", "ci", "ci")
+    assert (vms[CI_WVM]["session_id"], vms[CI_WVM]["size"]["cpus"], vms[CI_WVM]["latest"]["cpus"]) == (session, 4, 4)
+    assert (vms[STOPPED_CI_WVM]["kind"], vms[STOPPED_CI_WVM]["group"]) == ("ci", "stopped")
+    assert (vms[WVM]["kind"], vms[OTHER_WVM]["kind"]) == ("work", "work")
+    # the answer's order: within a device, work VMs before CI VMs
+    own_kinds = [item["kind"] for item in found["vms"] if item["device_id"] == watch.own.id]
+    assert own_kinds == sorted(own_kinds, key=fleet.KIND_ORDER.__getitem__)
+    devices = {item["device_id"]: item for item in found["devices"]}
+    own, earlier = devices[watch.own.id], {item["device_id"]: item for item in before["devices"]}[watch.own.id]
+    assert earlier["group_counts"]["work"] == own["group_counts"]["work"] + 2
+    assert (earlier["group_counts"]["ci"], own["group_counts"]["ci"]) == (0, 2)
+    assert own["group_counts"]["stopped"] == earlier["group_counts"]["stopped"]
+    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice
+    assert own["active"] == earlier["active"]
+    assert (found["summary"]["active_vms"], found["summary"]["vms"]) == (
+        before["summary"]["active_vms"],
+        before["summary"]["vms"],
+    )
+    groups = found["summary"]["groups"]
+    assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
+    assert sum(groups.values()) == found["summary"]["vms"]
+    assert groups == {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS}
+
+
+def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> None:
+    """An answer that cuts no list counts its summary from the lists (`summary_of`); an answer that cuts one has the
+    database count it (`_summary`). Both give the same figures for the same platform: agent, pool, stopped, broken,
+    work and CI VMs, a fresh memory alarm and a stale one, a paused device."""
+    reader = admin(watch)
+    ids = scene(watch)
+    session = ids["session"]
+    watch.sample("workvm", CI_WVM, watch.own, age=1, session=session)
+    watch.desk.execute("INSERT INTO hub.ci_vm (vm_id, session_id) VALUES (%s, %s)", CI_WVM, session)
+    watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
+    watch.sample("vm", ids["foreign"], watch.shared, age=90, memory=MEMORY)
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = now(), placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        reader.id,
+        watch.own.id,
+    )
+    found = read(reader)
+    assert {"devices_truncated", "vms_truncated"}.isdisjoint(found)
+    with watch.hub.pool.connection() as connection:
+        counted = fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds)
+    assert found["summary"] == counted == fleet.summary_of(found["devices"], found["vms"])
+    assert (counted["memory_alarms"], counted["paused"], counted["groups"]["ci"]) == (1, 1, 1)
+
+
+class HeldOverview:
+    """`fleet.overview` held open until `release`: counts its calls, signals each start and raises `fail` once."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.started = threading.Event()
+        self.released = threading.Event()
+        self.fail: Exception | None = None
+        self.real = fleet.overview
+
+    def __call__(self, connection: Any, now: Any, online: int) -> dict[str, Any]:
+        self.calls += 1
+        self.started.set()
+        assert self.released.wait(30), "the held overview was never released"
+        if self.fail is not None:
+            failure, self.fail = self.fail, None
+            raise failure
+        return self.real(connection, now, online)
+
+
+def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
+    found: list[Any] = []
+    thread = threading.Thread(target=lambda: found.append(call()))
+    thread.start()
+    return thread, found
+
+
+def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 section 7: a platform admin who reads while the answer is computed waits for that computation instead
+    of starting another; a caller without the right is refused at once, also while one runs; nothing is kept after the
+    computation, so the next read computes again."""
+    first, second = admin(watch), admin(watch, "inviter")
+    scene(watch)
+    held = HeldOverview()
+    monkeypatch.setattr(fleet, "overview", held)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    refused(watch.member)  # no right: refused while the computation runs, never handed its answer
+    time.sleep(0.2)  # the second read is waiting for the running computation
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [200, 200]
+    assert answers[0].content == joined[0].content
+    assert held.calls == 1
+    assert not routes._FLEET_RUNNING  # nothing kept after the computation
+    assert read(first)["devices"]
+    assert held.calls == 2
+
+
+def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_again(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = admin(watch), admin(watch, "inviter")
+    held = HeldOverview()
+    held.fail = HubError("unavailable")
+    monkeypatch.setattr(fleet, "overview", held)
+    one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
+    assert held.started.wait(30)
+    two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
+    time.sleep(0.2)
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert [response.status_code for response in (*answers, *joined)] == [503, 503]
+    assert (held.calls, routes._FLEET_RUNNING) == (1, {})
+    assert read(second)["devices"]
+    assert held.calls == 2
+
+
+def test_a_reader_that_leaves_does_not_cancel_the_shared_computation(watch: Watch) -> None:
+    """The computation runs shielded: cancelling one waiting caller leaves it to the others, and it is forgotten when
+    it ends (`_fleet_ended`)."""
+
+    async def scenario() -> tuple[bytes, bool]:
+        loop = asyncio.get_running_loop()
+        gate = asyncio.Event()
+
+        async def compute() -> bytes:
+            await gate.wait()
+            return b"answer"
+
+        task = routes._FLEET_RUNNING[loop] = loop.create_task(compute())
+        task.add_done_callback(lambda done: routes._fleet_ended(loop, done))
+        leaving, staying = asyncio.shield(task), asyncio.shield(task)
+        await asyncio.sleep(0)
+        leaving.cancel()
+        gate.set()
+        answer = await staying
+        await asyncio.sleep(0)
+        return answer, loop in routes._FLEET_RUNNING
+
+    assert asyncio.run(scenario()) == (b"answer", False)
+
+
+class Ended:
+    """A computation that has ended but is still registered (its done callback has not run yet)."""
+
+    def done(self) -> bool:
+        return True
+
+
+class StillRegistered(dict[Any, Any]):
+    """`_FLEET_RUNNING` in which every loop still names an ended computation until a new one takes its place."""
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        return super().get(key, Ended())
+
+
+def test_a_read_after_an_ended_computation_computes_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A computation that ended but is still registered is not joined: the read starts a new one, which takes its
+    place and is forgotten when it ends."""
+    reader = admin(watch)
+    registered = StillRegistered()
+    monkeypatch.setattr(routes, "_FLEET_RUNNING", registered)
+    held = HeldOverview()
+    held.released.set()
+    monkeypatch.setattr(fleet, "overview", held)
+    assert read(reader)["devices"]
+    assert held.calls == 1
+    assert dict(registered) == {}
+
+
+def test_an_ended_computation_leaves_the_newer_one_in_place() -> None:
+    """`_fleet_ended` of a computation that a newer one replaced already removes nothing."""
+
+    async def scenario() -> bool:
+        loop = asyncio.get_running_loop()
+
+        async def compute() -> bytes:
+            return b"answer"
+
+        older, newer = loop.create_task(compute()), loop.create_task(compute())
+        await asyncio.gather(older, newer)
+        routes._FLEET_RUNNING[loop] = newer
+        try:
+            routes._fleet_ended(loop, older)
+            return routes._FLEET_RUNNING.get(loop) is newer
+        finally:
+            routes._FLEET_RUNNING.pop(loop, None)
+
+    assert asyncio.run(scenario())
+
+
+MIGRATIONS = Path(__file__).parents[4] / "src/agent_hub/db/migrations"
+
+
+def test_the_index_of_the_occupying_sessions_names_the_states_the_reads_write() -> None:
+    """The partial index `session_vm_occupying` serves the counts of `fleet.SESSIONS_SQL` only while its predicate
+    names exactly the states of `OCCUPYING`, as literals."""
+    text = (MIGRATIONS / "20261219172651_session_vm_occupying.sql").read_text()
+    predicate = text.split("WHERE vm_id IS NOT NULL AND state IN (", 1)[1].split(")", 1)[0]
+    states = [part.strip().strip("'") for part in predicate.replace("\n", " ").split(",")]
+    assert states == list(OCCUPYING)
+    assert f"s.state IN ({fleet.OCCUPYING_SQL})" in fleet.SESSIONS_SQL
 
 
 def test_the_paused_devices_are_counted(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -439,9 +692,13 @@ def test_is_active_reads_the_group_the_state_and_the_freshness() -> None:
     assert not fleet.is_active(vm(kind="pool", group="pool", sessions=0))
     assert fleet.is_active(vm(kind="work", group="work", sessions=None))
     assert not fleet.is_active(vm(kind="work", group="work", sessions=None, state="starting"))
-    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    assert fleet.is_active(vm(kind="ci", group="ci", sessions=None))
+    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None, state="starting"))
+    assert not fleet.is_active(vm(kind="ci", group="stopped", sessions=None, state="stopped"))
+    assert not fleet.is_active(vm(kind="ci", group="ci", sessions=None, stale=True))
     work = vm(kind="work", group="work", sessions=None)
-    assert fleet.active_of([vm(sessions=3), work, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 2}
+    ci = vm(kind="ci", group="ci", sessions=None)
+    assert fleet.active_of([vm(sessions=3), work, ci, vm(stale=True, sessions=5)]) == {"sessions": 3, "vms": 3}
     assert fleet.active_of([]) == {"sessions": 0, "vms": 0}
 
 

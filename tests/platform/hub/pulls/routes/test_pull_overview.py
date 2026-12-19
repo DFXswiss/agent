@@ -149,23 +149,37 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             "created_at": seed.now,
         },
     )
-    seed.repo("example-org/docs", read_at=seed.now)  # read, no open pull request: a real zero
+    done = seed.now  # a completed reconciliation (`reconciled_at`, ADR-1490)
+    seed.repo("example-org/docs", read_at=seed.now, reconciled_at=done)  # read, no open pull request: a real zero
     seed.repo("example-org/never")  # listed, never read
-    failed = seed.repo("example-org/failed", read_at=seed.now, read_error="not_installed")
+    failed = seed.repo("example-org/failed", read_at=seed.now, read_error="not_installed", reconciled_at=done)
     seed.pull(failed, 1)
     # a failed reconciliation records `read_failure` and keeps `read_error` null and the old `read_at` (Review 2 of
     # #1516): its stored count is no current one
-    unread = seed.repo("example-org/unread", read_at=seed.now, read_failure="unavailable", read_failure_at=seed.now)
+    unread = seed.repo(
+        "example-org/unread", read_at=seed.now, read_failure="unavailable", read_failure_at=seed.now, reconciled_at=done
+    )
     seed.pull(unread, 1)
-    stale = seed.repo("example-org/stale", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS + 1))
+    # the first page after a read error it never got past (a private repository read `forbidden` until the reader
+    # could read its issues): facts written and `read_error` cleared, but its open pull requests still wait to be
+    # written - the one written so far is no count yet
+    recovering = seed.repo("example-org/recovering", read_at=seed.now, private=True)
+    seed.pull(recovering, 1)
+    stale = seed.repo(
+        "example-org/stale", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS + 1), reconciled_at=done
+    )
     seed.pull(stale, 1)
-    fresh = seed.repo("example-org/fresh", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS))
+    fresh = seed.repo(
+        "example-org/fresh", read_at=seed.now - timedelta(seconds=overview.STALE_SECONDS), reconciled_at=done
+    )
     seed.pull(fresh, 1)
-    gone = seed.repo("example-org/gone", read_at=seed.now, unlisted_at=seed.now)
+    gone = seed.repo("example-org/gone", read_at=seed.now, unlisted_at=seed.now, reconciled_at=done)
     seed.pull(gone, 1)
-    elsewhere = seed.repo("example-org/elsewhere", org=seed.id(), read_at=seed.now)
+    elsewhere = seed.repo("example-org/elsewhere", org=seed.id(), read_at=seed.now, reconciled_at=done)
     seed.pull(elsewhere, 1)
-    desk.fleet.rows("UPDATE hub.core_repo SET read_at = %s WHERE id = %s RETURNING id", seed.now, app)
+    desk.fleet.rows(
+        "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s WHERE id = %s RETURNING id", seed.now, done, app
+    )
     put(
         desk,
         [
@@ -174,6 +188,7 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             "example-org/never",
             "example-org/failed",
             "example-org/unread",
+            "example-org/recovering",
             "example-org/stale",
             "example-org/fresh",
             "example-org/gone",
@@ -189,6 +204,7 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             {"repo": "example-org/never", "open": None},
             {"repo": "example-org/failed", "open": None},
             {"repo": "example-org/unread", "open": None},
+            {"repo": "example-org/recovering", "open": None},
             {"repo": "example-org/stale", "open": None},
             {"repo": "example-org/fresh", "open": 1},
             {"repo": "example-org/gone", "open": None},
@@ -199,8 +215,14 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         # the summary of the page (owner decision of 2026-12-18): the sum of the counts the hub holds and how many it
         # does not hold
         "total": 6,
-        "uncounted": 7,
+        "uncounted": 8,
     }
+    # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
+    seed.pull(recovering, 2)
+    desk.fleet.rows("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s RETURNING id", done, recovering)
+    after = get(desk, counts_path(desk))
+    assert {"repo": "example-org/recovering", "open": 2} in after["repos"]
+    assert (after["total"], after["uncounted"]) == (8, 7)
     # every member reads the same counts; the ignore list of a person changes nothing
     assert get(desk, counts_path(desk), actor=desk.scene.writer) == get(desk, counts_path(desk))
 
@@ -241,8 +263,8 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     (`glance.read.pulls_of`); only the counts of the overview take it."""
     task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
     title = f"{task[:8]} - the task's change"
-    core = seed.repo("example-org/core", read_at=seed.now)
-    extra = seed.repo("example-org/extra", read_at=seed.now, coordinated=False)
+    core = seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now)
+    extra = seed.repo("example-org/extra", read_at=seed.now, reconciled_at=seed.now, coordinated=False)
     core_one = seed.pull(core, 1, title=title)
     seed.pull(core, 2)
     extra_one = seed.pull(extra, 1, title=title)

@@ -176,29 +176,55 @@ test('a session about to end renews itself without a gesture', async ({ page, ba
   expect(await gestures(authenticator)).toBe(before);
 });
 
-test('with "Stay signed in" off a reload is locked as before', async ({ page, baseURL }) => {
+test('the sign-in page stays signed in by default, with no switch, until the user signs out', async ({
+  page,
+  baseURL,
+}) => {
   await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL!, code: false });
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('shell.account.profile').click();
   await page.getByTestId('settings.sign-out').click();
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByTestId('login.stay')).toBeChecked();
-  await page.getByTestId('login.stay').uncheck();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await page.getByTestId('login.submit').click();
+  await expectUnlocked(page, done.org);
+  const { userId } = (await storedSession(page))!;
+  expect(await deviceEntries(page)).toEqual([userId]);
+  await page.reload();
+  await expectUnlocked(page, done.org);
+  // signing out still ends it: the next visit asks for the passkey
+  await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
+  await page.getByTestId('settings.sign-out').click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(await deviceEntries(page)).toEqual([]);
+  await page.goto(`/o/${done.org}`);
+  await expect(page).toHaveURL(/\/login\?next=/);
+});
+
+test('with "Stay signed in" switched off for this browser a reload is locked as before', async ({ page, baseURL }) => {
+  await addAuthenticator(page);
+  const done = await onboard(page, { origin: baseURL!, code: false });
+  await page.getByTestId('shell.settings').click();
+  await page.getByTestId('shell.account.profile').click();
+  await page.getByTestId('settings.sign-out').click();
+  await expect(page).toHaveURL(/\/login$/);
+  // a choice "off" kept from before for this browser (the sign-in page no longer offers the switch)
+  await page.evaluate(() => localStorage.setItem('agent-platform.stay-signed-in', 'off'));
   await page.getByTestId('login.submit').click();
   await expectUnlocked(page, done.org);
   expect(await deviceEntries(page)).toEqual([]);
   await page.reload();
   await expect(page).toHaveURL(/\/login\?next=/);
-  // the choice is kept for this browser
-  await expect(page.getByTestId('login.stay')).not.toBeChecked();
   await page.getByTestId('login.submit').click();
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('shell.account.profile').click();
   await expect(page.getByTestId('passkeys.browser.none')).toBeVisible();
-  // "Stay signed in on this browser" in the settings turns it on again
+  // "Stay signed in on this browser" in the settings turns it on again, also for the next sign-ins
   await page.getByTestId('passkeys.browser.remember').click();
   await expect(page.getByTestId('passkeys.browser.remembered')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('agent-platform.stay-signed-in'))).toBeNull();
   await page.reload();
   await expect(page.getByTestId('settings.page')).toBeVisible();
   // "Forget on this browser": the next reload asks for the passkey again

@@ -5,7 +5,10 @@ App 6080269 (`AGENT_HUB_DFX_APP_*`): it answers exactly what the reader App's cl
 answers - `guard`, `status`, `graphql` and `rest` - so the reader, the facts of auto-merge, the coordinator's carry and
 scope, the glance and the central builds read through it unchanged. Every read goes through the provider's role
 `reader` and its one operation `pulls.read`: a token per repository with metadata, contents, pull requests,
-checks, statuses and actions at read, nothing else.
+checks, statuses, actions and issues at read, nothing else. Issues at read is for the reconciliation's count of open
+issues (`issues(states: OPEN) { totalCount }`, ADR-1137 section 3): without it GitHub refuses that field of a private
+repository (`FORBIDDEN`), which nulls the whole `repository` and leaves the repository `forbidden` with no facts; a
+public repository's issues are readable without it, so only private repositories showed the refusal.
 
 - The repository of a read is named by the read itself: a GraphQL query by its variables `owner` and `name` (every
   query of the reader has them), a REST read by its path `/repos/{owner}/{name}/...`. A read without one or of a

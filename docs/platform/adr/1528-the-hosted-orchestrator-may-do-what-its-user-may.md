@@ -52,6 +52,7 @@ The decision text for this ADR, one sentence per line:
 - The deny-list holds for every agent tool in session mode: the hosted orchestrator and a main orchestrator made from a session (ADR-082 section 6).
   The hub still judges the latter as a session wherever section 1 names `session_agent` (a working mode, auto-merge, a merge order, auto-fix); only the hosted orchestrator acts there for its user.
 - Every command with an option that writes or reads a path stays refused (`PATH_OPTIONS`), because the tool runs as the guest's account that holds the agent's keys.
+  Since [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G2 such an option takes a file the MCP call carries or returns instead of a path (`relay.STAGED_INPUTS`, `relay.STAGED_OUTPUTS`); a path stays refused.
 - An option before the first command word other than `--help`, `-h` and `--version` is refused, so the deny-list cannot be passed by a shifted command line.
 
 ### 3. What stays with the person

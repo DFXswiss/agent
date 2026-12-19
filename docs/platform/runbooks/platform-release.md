@@ -241,7 +241,7 @@ component runs (its base) and the release commit; its docstring names exactly wh
 - Component: runner
   - Base: the device's `current`
   - Changed by: every module the daemon can import (all of `agent_runner` and what it imports, transitively), every file of the `agent_runner` packages it loads and the data the other packages it loads declare (`[tool.setuptools.package-data]`), the files of its tree it reads while it runs (`images/workvm.yaml`, the slot template,
-    and the work image sources its work VM service computes its source tag from and compares with the ready image: `images/workvm/`, `images/no-auto-updates-check.sh` and the work image's pins `node`, `node_tarball_url`, `node_tarball_sha256` of `images/versions.json` - only on a device with work VMs;
+    and the work image sources its work VM service computes its source tag from and compares with the ready image: `images/workvm/`, `images/no-auto-updates-check.sh` and the work image's pins of `images/versions.json` (`workvm/image.py` `SOURCE_PINS`, equal to `RUNNER_PINS` of `scripts/release/components.py`: Node.js, PostgreSQL, Rust) - only on a device with work VMs;
     not the other pins, which only the `doctor` and `image build` commands read), the runner's dependencies
 - Component: runner store migrations
   - Base: the device's `current`
