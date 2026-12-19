@@ -797,7 +797,7 @@ def test_a_browser_vm_above_the_hubs_cap_is_replaced_as_resized(world: World) ->
     old, fresh = old_and_fresh(world)
     assert old["delete_reason"] == "resized"
     with psycopg.connect(world.dsn, autocommit=True) as conn:
-        sizes = dict(conn.execute("SELECT id, cpus FROM runner.workvm").fetchall())
+        sizes: dict[str, int] = dict(conn.execute("SELECT id, cpus FROM runner.workvm").fetchall())
     assert (sizes[old["id"]], sizes[fresh["id"]]) == (browser.BROWSER_CPUS, 1)
     assert ("restarted", "resized") in states(world)
     assert any(line.startswith("runner.browser resized browser_id=") for line in world.logs)

@@ -48,8 +48,8 @@ def test_the_cap_follows_the_contract_of_the_device_state() -> None:
     scopes = jsonschema.Draft202012Validator(_active("work_cap_scopes"))
     scopes.validate(work_cap.work_cap_scopes(ON))
     scopes.validate(work_cap.work_cap_scopes(OFF))
-    for wrong in ([], [""], "task", [1]):
-        assert not scopes.is_valid(wrong), wrong
+    for bad in ([], [""], "task", [1]):
+        assert not scopes.is_valid(bad), bad
     purpose = jsonschema.Draft202012Validator(_active("report_vm_purpose"))
     purpose.validate(work_cap.REPORT_VM_PURPOSE)
     assert not purpose.is_valid(False)

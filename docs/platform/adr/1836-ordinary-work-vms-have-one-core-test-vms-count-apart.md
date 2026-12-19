@@ -59,8 +59,19 @@ This is an amendment of [E-84](../KONZEPT.md#e-84) point 3 ("Alle Arten gleich")
 
 ## Reused and added
 
-- Reused: the device state's sections (`agent_hub.sessions.device_state`), the feature switches (`agent_hub.features`), `size_for` and `obtain` of `WorkVms`, the work VM metric samples (`agent_runner.metrics.workvm`, `agent_hub.outbox.handlers_metrics`), `hub.ci_vm` and the hourly kinds of `agent_hub.monitoring.rollup`, the fleet groups of `agent_hub.platform.fleet`.
-- Added: `agent_hub.sessions.work_cap`, `agent_runner.workvm.work_cap` (the reader and the sentences `refusal`, `drain`, `MISSING`), `agent_runner.workvm.session_request`, `hub.test_vm`, the fleet tile "Test-VMs".
+- Reused:
+  - the device state's section `provide` (`src/agent_hub/sessions/device_state.py:352`) and the pattern of `test_rule` (`src/agent_hub/sessions/test_rule.py:72`, `src/agent_runner/workvm/test_rule.py:69`) for the hub's value and its reader;
+  - the switch file (`src/agent_hub/features.json`) and `features.FEATURES` (`src/agent_hub/features.py:215`);
+  - `WorkVms.size_for` (`src/agent_runner/workvm/manager.py:1419`) and `WorkVms.obtain` (`manager.py:1595`), extended instead of a second sizing path;
+  - the work VM samples (`src/agent_runner/metrics/workvm.py:155`, `src/agent_hub/outbox/handlers_metrics.py:151`);
+  - `hub.ci_vm` (`src/agent_hub/db/migrations/20261215132200_runner_usage_hour.sql:35`) and the hourly kinds (`src/agent_hub/monitoring/rollup.py:604`);
+  - the fleet groups and tiles (`src/agent_hub/platform/fleet.py:109`, `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:701`).
+- Added:
+  - `src/agent_hub/sessions/work_cap.py:36` (`work_max_cpus`, `work_cap_scopes`) and `src/agent_runner/workvm/work_cap.py:57` (the reader `of` and `Cap`, line 35);
+  - the sentences `work_cap.refusal` (line 91), `drain` (line 101) and `MISSING` (line 49): the existing `vm_size.message` (`src/agent_runner/vm_size.py:174`) refuses a size the class table does not offer, while these refuse a size the hub's cap does not allow, drain a larger VM and name an unreadable cap, so they are texts of another job;
+  - `src/agent_runner/workvm/session_request.py:20` (the context line);
+  - `hub.test_vm` (`src/agent_hub/db/migrations/20261219183000_test_vm.sql`) beside `hub.ci_vm`, because `ci_vm` names only CI VMs from billing items and has no purpose column;
+  - `fleet.TEST_KIND_SQL` (`src/agent_hub/platform/fleet.py:116`) and the fleet tile "Test-VMs" (`PlatformFleetScreen.tsx:923`).
 
 ## Limits
 
