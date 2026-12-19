@@ -31,11 +31,13 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1733: `GET /v1/platform/ui-health` holds, since #1734 as [M53](#m53) (#1733 had put it into M50 with `POST /v1/telemetry/ui`, the violation [V35](#v35) since #1734, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) held as M51 from #1663 until #1734, since then the violation [V25](#v25) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
-- Since #1734: `PUT /v1/me/settings` and `PUT /v1/subscriptions/{id}` are the violation [V25](#v25) and `POST /v1/device/notices/{id}` (until then partly measured as P4) the violation [V24](#v24), because GitHub's runners measured requests over 100 ms on develop 82805c81; since then `PUT /v1/tasks/{task}/model` is part of [V25](#v25) too (101.4 ms on a work VM before #1663).
+- Since #1734: `PUT /v1/me/settings` and `PUT /v1/subscriptions/{id}` are the violation [V25](#v25) and `POST /v1/device/notices/{id}` and `GET /v1/device/notices` (until then partly measured as P4) the violation [V24](#v24), because GitHub's runners measured requests over 100 ms on develop 82805c81.
+- Since #1734 `PUT /v1/tasks/{task}/model` is part of [V25](#v25) too (101.4 ms on a work VM before #1663).
 - A call with a request or statement over 100 ms measured on CI or a work VM is a violation with its figures, never held, until a run of CI measures it within the bound, also when a repair is merged.
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
-- How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes held (since #1734 the violation [V43](#v43)).
+- How these counts came about: since #1382 P3 became M8 (since #1734 the violation [V27](#v27)) and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32 (since #1734 the violation [V34](#v34) again).
+- Further: since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes held (since #1734 the violation [V43](#v43)).
 - Since #1395: `GET /v1/me/github-identities` held as M25; since #1734 it is the violation [V29](#v29).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Since #1660: the eight routes of merge grants, merge requests and the merge freeze hold as [M49](#m49).
@@ -61,13 +63,13 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1668: `POST /v1/telemetry/ui` held as M50, since #1734 the violation [V35](#v35) (counted above; #1660 had taken M49 first); #1668 recounted the rows of the route table after its merge of `develop` c67a7c3, which counts the eight routes of #1660 and the three of #1663 as well (559 rows, 93 measured, 66 held, 328 not measured): a report no longer waits for an advisory lock of its day.
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [V34](#v34) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
+- The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
 - Of #1415's entries M19 and M20 are since #1734 the violations [V28](#v28) and [V43](#v43).
 - Renamed since: #1536 M44 (now [V23](#v23), by #1732).
 
 ## Violations
 
-A violation is a call with at least one measured request over 100 ms in a cell.
+A violation is a call with at least one request or statement over 100 ms measured on CI or a work VM, in any cell, or a call behind a test's bounded figure that went over 100 ms when no call can be excluded from it; it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
 Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
 
@@ -332,7 +334,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured as ADR-1191 section 2 says (the timer around the hub app's whole ASGI stack, `tests/platform/hub/autofix/test_autofix_timing.py` `Timer`), four pages per case on the same VM: slowest page of 50 tasks 54.0 and 62.8 ms with and without `reviews` before, 52.3 and 57.5 ms after.
 - #1631 deviates from ADR-1191 section 6: it is a partial gain and does not show the bound on the release runners; the API, the page size and the product behaviour stay as they are, and the remaining gain belongs to #1633 or a later change.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
-- State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
+- State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the call stays a violation until a run of CI on the release runners measures it within the bound at a production-like volume.
 - Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner.
 
 ### V10
@@ -1030,7 +1032,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms: on GitHub's runners in release suites run 50334678209 (job platform timing 15/19, 155273202739, 2026-12-18) one or more figures of that test's `BOUNDED` set went over 100 ms; the log the hub can read cuts them, so which one is not known.
 - `BOUNDED` holds these three routes, `POST /v1/tasks/{task}/prompts` ([V6](#v6)) and seven statement figures that are no route.
 - `load.candidates (_rows)`: the scheduler's candidates, read by [V6](#v6) and `POST /v1/device/work-start` ([V23](#v23)).
-- `central.candidates` and `central.store.current`: the operation routing, [V33](#v33) and [V20](#v20); `placement.below_minimum`: the child placement of [V33](#v33) and these three routes.
+- `central.candidates` (`agent_hub.central.store.candidates`): the routing of `POST /v1/device/central-checks/route` ([V19](#v19)) and the registration hand-over of [V33](#v33) (`transfers.named`).
+- `central.store.current`: through `store.online`, [V19](#v19), [V33](#v33), [V20](#v20) (`peek`) and [V1](#v1) (`relay.serves`).
+- `placement.below_minimum`: only the child placement of [V33](#v33) (`agent_hub.operations.register`); the three device-list routes read `runner_version` directly.
 - `requests.store device check`: `POST /v1/device-requests`, not measured; `failover.outdated.due` and `failover.outdated.monitor_work`: the failover job, no API call.
 - `GET /v1/device/state` ([V1](#v1)) is measured there for the record only, not bounded.
 - So the overrun may be one of the three routes or a statement behind them; none of them can be excluded, and every other route behind the set is a violation already or not measured.
@@ -1059,7 +1063,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
-As for [V9](#v9), a measurement at a volume like production's decides whether a call without such a request holds; a figure of the same call on another scene is named in its entry.
+A call without such a request or statement holds only where it was measured at a volume like production's; a figure of the same call on another scene is named in its entry.
 The volume test's scene leaves some tables empty; an entry that rests on it names the tables its call reads on no rows and the kind of read, and holds only where those reads are probes by a key, not ranges or whole-table reads.
 
 ### M4
@@ -1250,7 +1254,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links), 1,000 pull requests of `dfxswiss/agent` linked to the measured task, 100,401 merge requests (98,000 of other workgroups, 500 live of the measured one) and 10,298 merge grants (10,000 of other workgroups).
 - Measured: 2026-12-18 by #1660 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merging_timing.py` on a work VM with 4 cores and PostgreSQL 16.
 - Since #1687 the writes of grants and the freeze also check the merge manager, and the two reads answer `can_manage`; the same test on #1687's head, on a work VM with 2 cores: slowest 11.3 ms (a new grant), every other route at most 7.7 ms.
-- Since #1729 the cancel of a queued request and the revoke of an open grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81); their repetitions below stay held here.
+- Since #1729 the cancel of a queued request and the revoke of an open grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81); their repetitions are measured below, and both routes stay the violation [V22](#v22).
 - A repetition that changes nothing still wrote: the cancel of an ended request, the revoke of a revoked grant and a freeze with the state it has took their row `FOR UPDATE` before they found nothing to change, a durable commit of a row lock alone.
 - #1729 answers them from a read without a lock; only a change is locked and read again (one statement more for it), so a row changed between the two reads is kept.
 - Before and after #1729 (the test's rows `(repeated)` and `(unchanged)`), durable commits, WAL (median), statements and slowest / p99 / median in ms follow.
@@ -1303,7 +1307,8 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Since #1734 the approval passkey begin and finish and `POST /v1/passkeys/register/finish` is the violation [V38](#v38): a request over 100 ms was measured (figures there), and no run of CI has measured it within the bound since.
 - Calls: the four routes of the approval passkeys, `POST /v1/passkeys/register/finish` (a further passkey, a first registration, a recovery) and `DELETE /v1/me/registration`, over 100,000 sign-in passkeys, 100,000 approval passkeys and 100,000 used ceremonies of other users (`tests/platform/hub/auth/test_approval_passkeys_timing.py`).
 - Since #1680 the test measures `POST /v1/passkeys/register/begin` with `add` and `POST /v1/recovery/finish` on the same scene as well.
-- On staging run 50103289851 (heavy suite, GitHub's runners) single requests went over 100 ms: approval passkey finish 296.8 ms (p99 25.0, median 7.0), first registration 236.4 ms, recovery 120.5 ms; the other routes held, among them the list (max, p99, median 21.0, 17.1, 3.8 ms) and the begin (25.3, 23.8, 7.5 ms).
+- On staging run 50103289851 (heavy suite, GitHub's runners) single requests went over 100 ms: approval passkey finish 296.8 ms (p99 25.0, median 7.0), first registration 236.4 ms, recovery 120.5 ms; the other routes stayed below 100 ms in that run, among them the list (max, p99, median 21.0, 17.1, 3.8 ms) and the approval begin (25.3, 23.8, 7.5 ms).
+- The approval begin went over 100 ms in release suites run 50334678209 (149.7 and 210.0 ms) and is the violation [V38](#v38).
 - Measured 2026-12-17 for #1505 on one 4-core work VM with PostgreSQL 16, 200 requests per route after 20 warm ones, base 250e7d1 and the head of #1505 (which only adds `quiet` after the seed): every request of every route below 12 ms on both, the slowest of each route 2.7 to 11.3 ms at the head.
 - What made the requests on the runners slow is not proven: the seed was not quieted before the measurement, and staging run 50105205581 (job timing 15/18) logged `COMMIT` statements of 156.9 and 214.9 ms in the set-up of the auto-fix timing test, which already calls `quiet`; the work VM reproduced neither.
 - Until #1734 all routes here were partly measured although requests over 100 ms were seen on GitHub's runners; since #1734 the routes with such requests are the violation [V38](#v38), and the others stay partly measured until a run of the quieted test on GitHub's runners measures them.
