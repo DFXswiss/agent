@@ -71,7 +71,7 @@ This is an amendment of [E-84](../KONZEPT.md#e-84) point 3 ("Alle Arten gleich")
   - the sentences `work_cap.refusal` (line 91), `drain` (line 101) and `MISSING` (line 49): the existing `vm_size.message` (`src/agent_runner/vm_size.py:174`) refuses a size the class table does not offer, while these refuse a size the hub's cap does not allow, drain a larger VM and name an unreadable cap, so they are texts of another job;
   - `src/agent_runner/workvm/session_request.py:20` (the context line);
   - `hub.test_vm` (`src/agent_hub/db/migrations/20261219183000_test_vm.sql`) beside `hub.ci_vm`, because `ci_vm` names only CI VMs from billing items and has no purpose column;
-  - `fleet.TEST_KIND_SQL` (`src/agent_hub/platform/fleet.py:116`) and the fleet tile "Test-VMs" (`PlatformFleetScreen.tsx:923`).
+  - `fleet.KIND_SQL` (`src/agent_hub/platform/fleet.py:152`, the CI rule `CI_SQL` of develop first, then `hub.test_vm`) and the fleet tile "Test-VMs" (`PlatformFleetScreen.tsx:966`).
 
 ## Limits
 

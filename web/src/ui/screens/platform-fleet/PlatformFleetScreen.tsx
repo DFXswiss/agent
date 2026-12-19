@@ -17,6 +17,11 @@
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session.
 //
+// A device whose runner the hub judged below the minimum runner version (KONZEPT E-89, ADR-1299, `runner_version`) is
+// marked "Outdated" ("Veraltet") beside its presence on every page, with its running and its minimum version, or
+// "unknown" where its runner reported none of the form - also while it is online; the hub gives it no new work. The
+// page of one device names the runner version of every device. The client compares no numbers: the state is the hub's.
+//
 // Device monitoring judges the physical host only (08-monitoring.md section 1.2): what these pages say about a device -
 // its figures, notice, bars, "needs attention", order and filters - comes from its host. A VM's memory light and alarms
 // and a VM set aside are VM monitoring: they show only on the page of one device, in the VM's group and line (the
@@ -53,6 +58,7 @@ import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
+import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
@@ -69,6 +75,7 @@ import {
   type Retired,
   retireDevice,
   retireReasonValid,
+  runnerOutdated,
   type VmGroupEntry,
 } from '../../../core/platform/fleet';
 import { selectKnownNames } from '../../../core/platform/fleet-names';
@@ -117,6 +124,7 @@ import { useAppEnv } from '../../shell/context';
 import { CapacityBadge } from '../devices/CapacityBadge';
 import { wholeGib } from '../devices/Capacity';
 import { LoadFigure } from '../devices/LoadFigure';
+import { RunnerBelow } from '../devices/RunnerBelow';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
@@ -387,8 +395,39 @@ function HostValue(props: {
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
 
+/** KONZEPT E-89: "Outdated" for a device whose runner the hub judged below the minimum runner version, with the
+ *  running and the minimum version in words - the one badge of the device card (`devices/RunnerBelow.tsx`); nothing
+ *  for any other device. */
+function RunnerOutdated({ device }: { readonly device: FleetDevice }) {
+  return <RunnerBelow version={device.runner_version} testId="platform-fleet.device.outdated" />;
+}
+
+/** The runner version of a device that is not outdated, in words (the page of one device): the running and the minimum
+ *  version of a device that meets the minimum, "not known" when the hub sent none. An outdated device shows both
+ *  numbers once, in its badge (`RunnerOutdated`), so the page renders no value for it (06-web.md section 12.3b). */
+function RunnerVersion({ version }: { readonly version: MeetsMinimum | null }) {
+  const { t } = useI18n();
+  if (version === null) return <>{t('platform-fleet.runner.version.not-reported')}</>;
+  return (
+    <>
+      {t('platform-fleet.runner.version.value', {
+        running: String(version.running),
+        expected: String(version.expected),
+      })}
+    </>
+  );
+}
+
+/** The runner version the value "Runner version" names: one that meets the minimum, null when the hub sent none;
+ *  undefined for an outdated device, whose badge names its versions (`RunnerOutdated`). */
+const versionValue = (device: FleetDevice): MeetsMinimum | null | undefined => {
+  const found = device.runner_version;
+  return found === null || found.state === 'ok' ? found : undefined;
+};
+
 /** The state of a device in words: online or offline, paused for new sessions (beside its presence: a paused device
- *  still runs what it has), and – unless it is active – its certification state. */
+ *  still runs what it has), outdated (its runner is below the minimum runner version) and – unless it is active – its
+ *  certification state. */
 function DeviceState({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   return (
@@ -401,6 +440,7 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
       {device.pause !== null && (
         <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
       )}
+      <RunnerOutdated device={device} />
       {device.state !== 'active' && (
         <StateLabel
           label={t(
@@ -484,6 +524,7 @@ const deviceAttributes = (item: DeviceItem) => ({
   'data-kind': item.device.kind,
   'data-online': String(item.device.online),
   'data-paused': String(item.device.pause !== null),
+  'data-outdated': String(runnerOutdated(item.device) !== null),
 });
 
 /** The devices of the overview with their shown names: computed over every listed device, so the same device reads the
@@ -811,6 +852,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             {item.device.pause !== null && (
               <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
             )}
+            <RunnerOutdated device={item.device} />
             {item.device.state !== 'active' && (
               <StateLabel
                 label={t(
@@ -1857,6 +1899,11 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
               {device.agent_version}
             </Metric>
+            {versionValue(device) !== undefined && (
+              <Metric label={t('platform-fleet.runner.version')} testId="platform-fleet.device.runner-version">
+                <RunnerVersion version={versionValue(device)!} />
+              </Metric>
+            )}
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
               <HostValue device={device} shown={latest?.uptime_seconds != null}>
                 {orNone(latest?.uptime_seconds ?? null, units.duration)}

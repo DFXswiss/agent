@@ -8,8 +8,8 @@ of the whole platform); `PEOPLE` people with their hours of 91 days in the four 
 kinds and days.
 
 Measured at the hub as ADR-1191 section 2 says (`Timer` around the app's whole ASGI stack), the slowest of `CALLS`
-calls each, after one warm call: `GET /v1/platform/fleet` (with `fleet.TEST_KIND_SQL`, and for the record with it
-replaced by NULL, the read from before the change) and `GET /v1/monitoring/runner-hours` of every range. The statements
+calls each, after one warm call: `GET /v1/platform/fleet` (with `fleet.KIND_SQL`, and for the record with it
+replaced by the CI rule alone, the read from before the change) and `GET /v1/monitoring/runner-hours` of every range. The statements
 of one rollup pass that read `hub.test_vm` (the hours it recomputes, `TOUCHED_HOURS` and `_HOUR_KIND`) are timed one by
 one through `psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and held to 100 ms; the tables are
 vacuumed and analyzed first (`tests.platform.hub.quiet`)."""
@@ -46,7 +46,7 @@ BOUND_SECONDS = 0.100
 """ADR-1191 section 1, for every single request and statement."""
 SLOWER_SECONDS = 0.010
 """How much slower the median of `GET /v1/platform/fleet` may be with the change than with the read from before it:
-the two key probes per listed work VM."""
+the key probe of `hub.test_vm` per listed work VM."""
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
 WVM = "'wvm-' || lpad(to_hex({0}), 8, '0')"
 SAMPLES_SQL = f"""
@@ -55,7 +55,10 @@ INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id
 SELECT 'workvm', {WVM.format("v")}, %(now)s - g * interval '15 seconds', %(device)s, %(session)s, 0.5, 1024,
   2147483648, 10, 16106127360, 60, true, CASE WHEN g = 0 AND v %% 10 = 0 THEN 'stopped' ELSE 'running' END,
   CASE WHEN v %% 3 = 0 THEN 4 ELSE 1 END
-FROM generate_series(1, %(vms)s) v CROSS JOIN generate_series(0, %(samples)s - 1) g
+FROM generate_series(1, %(vms)s) v CROSS JOIN generate_series(0, %(samples)s - 1) g;
+INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)
+SELECT DISTINCT ON (entity_id) entity_kind, entity_id, ts, device_id, session_id, state FROM hub.metric_sample
+WHERE entity_kind = 'workvm' ORDER BY entity_id, ts DESC
 """
 TEST_VMS_SQL = f"""
 INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)
@@ -100,6 +103,7 @@ FROM generate_series(1, %(vms)s) v
 as the rollup pass keeps them, which the hours a newly recorded test VM touches sum up."""
 SEEDED = (
     "hub.metric_sample",
+    "hub.metric_latest",
     "hub.test_vm",
     "hub.ci_vm",
     "hub.runner_usage_hour",
@@ -169,7 +173,7 @@ def test_the_test_vm_designation_holds_the_bound(seeded: tuple[Watch, str], monk
     assert found["summary"]["test_vms"]["ci"] > 0
     assert found["summary"]["test_vms"]["test_run"] > 0
     figures["GET /v1/platform/fleet"] = _slowest(timer, read_fleet)
-    monkeypatch.setattr(fleet, "TEST_KIND_SQL", "NULL::text")
+    monkeypatch.setattr(fleet, "KIND_SQL", "(CASE WHEN {ci} THEN 'ci' ELSE 'work' END)")
     figures["GET /v1/platform/fleet (before ADR-1836, for the record)"] = _slowest(timer, read_fleet)
     monkeypatch.undo()
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)

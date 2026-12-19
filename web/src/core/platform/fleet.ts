@@ -10,16 +10,17 @@
 // (`fleetNames`); anything else is its ID with "private" or "team".
 //
 // The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, the pool (reserve), work VMs, CI
-// VMs (reserved for 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed
-// restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
-// (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its shares of memory
-// and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
+// VMs (the work VMs the hub knows as CI VMs of 16-ci-runners.md, never also under work VMs), stopped VMs and the VMs
+// set aside after a failed restart (`broken`). The hub also counts them per device (`group_counts`), gives each device
+// its CPU share (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its
+// shares of memory and disk, and sums up the whole platform before any cap (`summary`); the client computes none of
+// them.
 //
 // Inventory and work are apart: `group_counts` and `summary.vms` count every VM the hub lists (pool, stopped and set
 // aside ones too); `active` of a device and `summary.active_vms` / `active_sessions` count only the VMs that carry work
 // now by the hub's rule (a fresh sample, neither set aside nor stopped, an agent VM with an occupying session or a
-// running work VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older hub
-// that sends none of them reads as null ("not known"), never as zero.
+// running work or CI VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older
+// hub that sends none of them reads as null ("not known"), never as zero.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import {
@@ -31,6 +32,7 @@ import {
   count,
   isCapacity,
 } from '../org/capacity';
+import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
@@ -82,7 +84,15 @@ export interface FleetDevice extends CapacityFigures {
   /** The central work starts that wait for the device (`work-starts.ts`, WORK-DISK): scheduling, not a value of the
    *  host; null when the hub did not report them (an older hub), never zero. */
   readonly work_starts: WorkStartsState;
+  /** The running and the minimum runner version as the hub judged them (KONZEPT E-89, ADR-1299): the state
+   *  `below_minimum_version` means the hub gives the device no new work ("outdated"); null when an older hub sent none
+   *  or the value is malformed (shown as "not known", never as current). The client judges nothing of its own. */
+  readonly runner_version: DeviceRunnerVersion | null;
 }
+
+/** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
+export const runnerOutdated = (device: FleetDevice): DeviceRunnerVersion | null =>
+  device.runner_version?.state === 'below_minimum_version' ? device.runner_version : null;
 
 /** The work a device carries now (the hub's `active`): occupying sessions of its active agent VMs, its active agent
  *  and ordinary work VMs, and apart its active test VMs (null from an older hub). */
@@ -248,6 +258,7 @@ function device(item: unknown): FleetDevice | null {
     active: activeOf(item.active),
     pause: pauseOf(item.pause),
     work_starts: parseWorkStarts(item.work_starts),
+    runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
   };
 }
 

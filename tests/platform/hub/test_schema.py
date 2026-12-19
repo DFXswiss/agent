@@ -1238,6 +1238,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claim_id", U),
         ("enqueued_at", TS),
         ("looked_at", TS),
+        ("blockers", A),  # hub migration 20261219171500_merge_request_blockers (ADR-1822)
     ],
     "merge_freeze": [
         ("org_id", U),
@@ -3706,11 +3707,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
-        # ADR-1517, migration 20261217203000_core_pull_orders
+        # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
-            "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
+            "(repo_id, number, head_sha, kind)"
+            " WHERE (kind = ANY (ARRAY['gave_up'::text, 'waits'::text, 'no_task'::text]))",
         ),
+        ("core_pull_order", "(repo_id, number, head_sha, kind, ordered_at DESC)"),
         ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
         # ADR-1661, migrations 20261218175158_pr_flow_intent and 20261218175406_core_pull_ended
         ("core_pull_intent", "(org_id, key)"),

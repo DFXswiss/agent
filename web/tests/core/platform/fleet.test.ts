@@ -16,6 +16,7 @@ import {
   orgName,
   parseFleet,
   readFleet,
+  runnerOutdated,
 } from '../../../src/core/platform/fleet';
 import { selectKnownNames } from '../../../src/core/platform/fleet-names';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -185,6 +186,46 @@ describe('parseFleet', () => {
       active_vms: null,
       active_sessions: null,
     });
+  });
+
+  it('reads the runner version the hub judged (KONZEPT E-89) and "not known" for none or a malformed one', () => {
+    const judged = (runner_version: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ runner_version })] }).devices[0]!;
+    const lower = { state: 'below_minimum_version', running: 4, expected: 5 };
+    const unknown = { state: 'below_minimum_version', running: null, expected: 5 };
+    const equal = { state: 'ok', running: 5, expected: 5 };
+    const greater = { state: 'ok', running: 6, expected: 5 };
+    expect(judged(lower).runner_version).toEqual(lower);
+    expect(runnerOutdated(judged(lower))).toEqual(lower);
+    expect(runnerOutdated(judged(unknown))).toEqual(unknown);
+    for (const meets of [equal, greater]) {
+      expect(judged(meets).runner_version).toEqual(meets);
+      expect(runnerOutdated(judged(meets))).toBeNull();
+    }
+    // the client follows the hub's state and compares no numbers of its own
+    const odd = { state: 'ok', running: 1, expected: 5 };
+    expect(runnerOutdated(judged(odd))).toBeNull();
+    // an older hub sends none, and a malformed value is dropped: "not known", the device stays and is not outdated
+    for (const bad of [
+      undefined,
+      null,
+      'below_minimum_version',
+      { state: 'unknown', running: 4, expected: 5 },
+      { state: 'ok', running: '5', expected: 5 },
+      // a runner that named no version is always below the minimum (ADR-1299 section 2): "ok" without one is malformed
+      { state: 'ok', running: null, expected: 5 },
+      { state: 'ok', running: 0, expected: 5 },
+      { state: 'ok', running: 4.5, expected: 5 },
+      { state: 'ok', running: 2 ** 31, expected: 5 },
+      { state: 'ok', running: 5 },
+      { state: 'ok', running: 5, expected: 0 },
+      { state: 'ok', running: 5, expected: '5' },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.runner_version, JSON.stringify(bad)).toBeNull();
+      expect(runnerOutdated(device)).toBeNull();
+    }
   });
 
   it('refuses a malformed body, also one without the hub’s summary', () => {

@@ -31,6 +31,49 @@ def test_work_vm_samples_are_stored_with_their_session(outbox: Outbox) -> None:
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE entity_kind = 'workvm'") == [(3,)]
 
 
+LATEST = "SELECT entity_kind, entity_id, ts, device_id::text, session_id::text, state FROM hub.metric_latest"
+
+
+def latest(outbox: Outbox) -> list[tuple[object, ...]]:
+    return list(outbox.desk.rows(LATEST + " ORDER BY entity_kind, entity_id"))
+
+
+def test_the_newest_sample_of_each_entity_is_kept(outbox: Outbox) -> None:
+    """`hub.metric_latest` (`handlers_metrics.LATEST`): the newest sample of each entity of an item, whatever their
+    order in it; an older sample, one sent twice and one dropped as foreign change nothing; a newer one replaces it."""
+    _task, session = outbox.session()
+    samples = [
+        sample("workvm", WVM, outbox.now(-15), session_id=session, state="starting"),
+        sample("workvm", WVM, outbox.now(), session_id=session, state="running"),
+        sample("workvm", WVM, outbox.now(-5), session_id=session, state="starting"),  # older, later in the item
+        sample("device", outbox.device.id, outbox.now()),
+    ]
+    assert outbox.statuses(item(1, "metrics", {"samples": samples})) == [(1, "ok", None)]
+    newest = outbox.desk.rows("SELECT max(ts) FROM hub.metric_sample WHERE entity_id = %s", WVM)[0][0]
+    kept = latest(outbox)
+    assert [row[:2] for row in kept] == [("device", outbox.device.id), ("workvm", WVM)]
+    assert kept[1][2:] == (newest, outbox.device.id, session, "running")
+    # an older item after the newer one, and the newest sample sent twice with another state
+    old = sample("workvm", WVM, outbox.now(-30), session_id=session, state="stopped")
+    twice = sample("workvm", WVM, samples[1]["ts"], session_id=session, state="stopping")
+    assert outbox.statuses(item(2, "metrics", {"samples": [old]}), item(3, "metrics", {"samples": [twice]})) == [
+        (2, "ok", None),
+        (3, "ok", None),
+    ]
+    assert latest(outbox) == kept
+    # a foreign device's sample of this work VM is dropped (`check_entity`): the row stays this device's
+    other = outbox.scene.other_device
+    _task, foreign = outbox.session(other)
+    stolen = sample("workvm", WVM, outbox.now(10), session_id=foreign, state="stopped")
+    assert outbox.statuses(item(1, "metrics", {"samples": [stolen]}), device=other) == [(1, "ok", None)]
+    assert latest(outbox) == kept
+    # a newer sample replaces it
+    later = sample("workvm", WVM, outbox.now(15), session_id=session, state="stopped")
+    assert outbox.statuses(item(4, "metrics", {"samples": [later]})) == [(4, "ok", None)]
+    assert latest(outbox)[1][5] == "stopped"
+    assert latest(outbox)[1][2] > newest
+
+
 def test_work_vm_sample_rights(outbox: Outbox) -> None:
     other, scene = outbox.scene.other_device, outbox.scene
     _task, mine = outbox.session()

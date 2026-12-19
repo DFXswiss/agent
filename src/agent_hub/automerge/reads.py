@@ -173,8 +173,3 @@ def rows(connection: Connection, keys: Iterable[Key]) -> dict[Key, Read]:
         },
     ).fetchall()
     return {(str(row[0]), int(row[1]), str(row[2])): Read(*row[3:]) if row[3] else NOT_TIED for row in found}
-
-
-def why(connection: Connection, key: Key) -> tuple[str, Detail]:
-    """The reason and detail of one candidate without facts (`reason_of` of its row)."""
-    return reason_of(rows(connection, [key]).get(key, NOT_TIED))

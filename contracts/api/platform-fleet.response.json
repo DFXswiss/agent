@@ -304,7 +304,7 @@
               "ci",
               "test_run"
             ],
-            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: an ordinary work VM of a session (KOR-29, sampled within the last 15 minutes); ci: a test VM of one CI check (Test-VM · CI) and test_run: the test VM of one test.run (Test-VM · Testlauf), both by the purpose their runner named (hub.test_vm, ADR-1836), whatever their state; a work VM without that record stays work"
+            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: an ordinary work VM of a session (KOR-29, sampled within the last 15 minutes); ci: a work VM the hub knows as a CI VM of 16-ci-runners.md (hub.ci_vm, or a runtime item of kind ci) or whose runner named the purpose ci (hub.test_vm, ADR-1836), the test VM of one CI check (Test-VM · CI); test_run: the test VM of one test.run (Test-VM · Testlauf) by the purpose its runner named (hub.test_vm, ADR-1836); ci and test_run whatever their state, with the fields of a work VM and never listed as work as well; a work VM without such a record stays work"
           },
           "state": {
             "type": "string",
@@ -498,7 +498,7 @@
     },
     "summary": {
       "type": "object",
-      "description": "counted by the hub over the whole platform before any cap: devices, those online, those paused, VMs (workgroup, pool and work VMs: the whole inventory), VMs whose fresh memory sample raised an alarm, and the active work by the rule of a device's active (active VMs, occupying sessions of the active agent VMs)",
+      "description": "counted by the hub over the whole platform before any cap: devices, those online, those paused, VMs (workgroup, pool, work, CI and test VMs: the whole inventory), VMs whose fresh memory sample raised an alarm, the active work by the rule of a device's active (active agent and ordinary work VMs, occupying sessions of the active agent VMs), the test VMs apart (ADR-1836), and the VMs per group",
       "properties": {
         "devices": {
           "$ref": "../common.json#/$defs/count"
@@ -529,6 +529,42 @@
         "active_test_vms": {
           "$ref": "#/$defs/test_counts",
           "description": "ADR-1836: the active test VMs per kind, apart from active_vms (the agent and ordinary work VMs); absent from an older hub"
+        },
+        "groups": {
+          "type": "object",
+          "description": "the VMs of the whole platform per group (the group of each VM), before any cap; they add up to vms, each VM in exactly one group, a CI or test VM never under work. Absent from an older hub; test_run absent from a hub before ADR-1836",
+          "properties": {
+            "agent": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "pool": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "work": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "ci": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "test_run": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "stopped": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "broken": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "agent",
+            "pool",
+            "work",
+            "ci",
+            "stopped",
+            "broken"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
