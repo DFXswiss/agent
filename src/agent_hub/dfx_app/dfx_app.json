@@ -1,0 +1,84 @@
+{
+  "schema": "dfx-app/v1",
+  "app": {
+    "id": 6080269,
+    "slug": "dfx-agent",
+    "owner": "DFXswiss"
+  },
+  "installation_account": "DFXswiss",
+  "approval_names": ["agent/approval"],
+  "operations": {
+    "pulls.read": {
+      "role": "reader",
+      "graphql": true,
+      "permissions": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "read",
+        "checks": "read",
+        "statuses": "read",
+        "actions": "read"
+      }
+    },
+    "merge": {
+      "role": "writer",
+      "graphql": true,
+      "protected": true,
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "pull_requests": "write"
+      }
+    },
+    "merge.workflows": {
+      "role": "writer",
+      "graphql": true,
+      "protected": true,
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "pull_requests": "write",
+        "workflows": "write"
+      }
+    },
+    "status.hub": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "statuses": "write"
+      }
+    },
+    "actions.dispatch": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read",
+        "actions": "write"
+      }
+    },
+    "actions.runs": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "actions": "write"
+      }
+    },
+    "pull.comment": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "pull_requests": "write"
+      }
+    },
+    "approval.check": {
+      "role": "approval",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "read",
+        "statuses": "read",
+        "checks": "write"
+      }
+    }
+  }
+}
