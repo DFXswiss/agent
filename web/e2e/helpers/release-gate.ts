@@ -294,6 +294,21 @@ export function pullState(target: string, org: string, state: 'open' | 'closed')
   );
 }
 
+/** The hub's `void` audit rows (`pr.release_approval`, ADR-1821 section 6) of the release request of the text with the
+ *  SHA-256 `requestId`, oldest first, each as `<reason> <count at the void>`: the history the API's count of a void
+ *  request (always 0) does not show. */
+export function voidAudits(target: string, requestId: string): string[] {
+  return sql(
+    target,
+    `SELECT (a.detail::jsonb ->> 'reason') || ' ' || (a.detail::jsonb ->> 'count') FROM hub.audit a JOIN ` +
+      `hub.release_request q ON a.target_id = q.id::text WHERE a.action = 'pr.release_approval' AND ` +
+      `a.target_kind = 'release_request' AND a.detail::jsonb ->> 'event' = 'void' AND q.request_id = ${q(requestId)} ` +
+      `ORDER BY a.seq`,
+  )
+    .split('\n')
+    .filter((line) => line !== '');
+}
+
 /** Makes the trusted configuration in `dir` unsafe (the allowlist writable by others): the hub then trusts nothing. */
 export function unsafeTrust(dir: string): void {
   chmodSync(`${dir}/allowed_signers`, 0o666);

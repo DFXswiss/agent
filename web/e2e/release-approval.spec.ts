@@ -36,6 +36,7 @@ import {
   releaseText,
   trust,
   unsafeTrust,
+  voidAudits,
 } from './helpers/release-gate.ts';
 import { sendPrompt } from './helpers/tasks.ts';
 import { PageUser } from './helpers/user.ts';
@@ -241,6 +242,8 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   const before = writes.length;
   releasePull(target, user.org, HEAD_2, TREE_2);
   await voided(old.request_id, 'stale_head', 1);
+  // the history apart from the API's count: one void audit row with the one approval that counted at the void
+  expect(voidAudits(target, old.request_id)).toEqual(['stale_head 1']);
   await shownVoid('stale_head');
   await expect(reason).toContainText('Staging has a new head');
   expect(writes).toHaveLength(before);
@@ -250,6 +253,7 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   await shownVoid('stale_head');
   expect(writes).toHaveLength(before);
   expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 0, 1]);
+  expect(voidAudits(target, old.request_id)).toEqual(['stale_head 1']);
 
   // a new head of staging: the device proposes anew; the page offers the new request at 0/2
   releasePull(target, user.org, HEAD_2, TREE_2);
@@ -290,6 +294,8 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   const closedBefore = writes.length;
   pullState(target, user.org, 'closed');
   await voided(withdrawn.request_id, 'not_open', 2);
+  // its history: one void audit row; at the void one of its two stored approvals counted (the other key withdrawn)
+  expect(voidAudits(target, withdrawn.request_id)).toEqual(['not_open 1']);
   await shownVoid('not_open');
   await expect(reason).toContainText('no longer open');
   expect(writes).toHaveLength(closedBefore);
@@ -303,6 +309,7 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   trust(trustDir, target, receiver.bareLine, [lineOf(first!), lineOf(second!)]);
   await page.waitForTimeout(TRUST_RELOAD_MS);
   expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 0, 2]);
+  expect(voidAudits(target, withdrawn.request_id)).toEqual(['not_open 1']);
   await shownVoid('not_open');
   await expect(count).not.toHaveText(/2\/2/);
   expect(writes).toHaveLength(closedBefore);
@@ -393,6 +400,8 @@ test('two allowlisted approval keys release once; a refused key, a new head and 
   // not count towards the new one
   expect(await stateOf(old.request_id)).toEqual(['void', 'stale_head', 0, 1]);
   expect(await stateOf(withdrawn.request_id)).toEqual(['void', 'not_open', 0, 2]);
+  expect(voidAudits(target, old.request_id)).toEqual(['stale_head 1']);
+  expect(voidAudits(target, withdrawn.request_id)).toEqual(['not_open 1']);
   expect(requests.filter((item) => item.state === 'ordered')).toHaveLength(1);
   expect(current.approvals).toHaveLength(2);
 });
