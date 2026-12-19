@@ -43,8 +43,10 @@ COMPARE_CAP = 300
 MAX_BASELINES = 100
 """More changed baselines than this are not carried (incomplete evidence): the reads per gate stay bounded."""
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BLOB_BYTES = 10 * 1024 * 1024
-"""A larger baseline is not carried: no screenshot baseline is that large, and every gate reads each blob whole."""
+MAX_BLOB_BYTES = 5 * 1024 * 1024
+"""A larger baseline is not carried: no screenshot baseline is that large, and every gate reads each blob whole. Its
+blob answer (base64 with line breaks, about 1.36 times the file, in JSON) stays under the smallest answer a reader
+takes, the hub's 8 MiB (`agent_hub.pulls.github_app.MAX_BODY_BYTES`), so guard, device and hub judge alike."""
 REGULAR = "100644"
 """The only git mode a carried baseline has, at both ends: no executable bit, no symlink, no submodule."""
 APP_LOGINS = frozenset({"dfx-agent[bot]"})
@@ -73,7 +75,8 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _ROOT = re.compile(r"^[a-z0-9_][a-z0-9._-]*(/[a-z0-9_][a-z0-9._-]*)*$")
 _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$")
 _FILE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,195}\.png$")
-_FENCE = re.compile(r"```json\n(.*?)\n```", re.DOTALL)
+_FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
+"""The fenced record, also with CRLF line ends (a comment posted through GitHub's web form), as `a38_review._FENCE`."""
 MAX_PATH = 1024
 RECORD_KEYS = frozenset({"schema", "head", "base", "result", "defects", "files"})
 FILE_KEYS = frozenset({"status", "path", "sha"})

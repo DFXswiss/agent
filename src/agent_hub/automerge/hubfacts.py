@@ -108,6 +108,8 @@ PROTECTED_KEY = "protected_paths"
 RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+BLOBS = "/git/blobs/"
+"""The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
 
 
 class Moved(Exception):
@@ -132,7 +134,9 @@ class AppRead:
         self.app = app
 
     async def get(self, path: str, params: Params | None = None) -> Any:
-        return (await self.app.rest(path, params)).data
+        """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
+        `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        return (await self.app.rest(path, params, keep=BLOBS not in path)).data
 
     async def items(
         self, path: str, *, key: str | None = None, params: Params | None = None, max_pages: int = 10

@@ -1066,6 +1066,49 @@ def test_a_record_with_unhashable_values_is_no_review_and_raises_nothing() -> No
     assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
 
 
+def test_a_visual_review_with_crlf_line_ends_counts() -> None:
+    """A comment posted through GitHub's web form is stored with CRLF; the record still counts (Review 2 of #1525)."""
+    answers, comments = scene()
+    comments[2] = comment(3, APPROVED.replace("\n", "\r\n"), VISUAL_AT)
+    assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
+    assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+    for module in MODULES:
+        assert module.parse_record(APPROVED.replace("\n", "\r\n")) is not None
+
+
+def test_the_largest_blob_answer_fits_every_reader() -> None:
+    """A baseline of `MAX_BLOB_BYTES` reads in the hub too: GitHub's blob answer (base64 with a line break every 60
+    characters, in JSON) stays under the hub's answer cap, the smallest of the readers (Review 2 of #1525)."""
+    from agent_hub.pulls import github_app  # noqa: PLC0415
+
+    raw = b"\x00" * visual.MAX_BLOB_BYTES
+    answer = json.dumps(
+        {"sha": SHA_A, "node_id": "x" * 64, "size": len(raw), "url": "u" * 200, "encoding": "base64",
+         "content": base64.encodebytes(raw).decode()}  # fmt: skip
+    ).encode()
+    assert len(answer) < github_app.MAX_BODY_BYTES
+    assert visual_copy.MAX_BLOB_BYTES == visual.MAX_BLOB_BYTES
+
+
+def test_the_hub_reads_a_blob_without_keeping_it() -> None:
+    """No file content stays in the reader's ETag cache (E-67, Review 2 of #1525); every other answer is kept."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+
+    class App:
+        def __init__(self) -> None:
+            self.kept: list[tuple[str, bool]] = []
+
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> Any:
+            self.kept.append((path, keep))
+            return type("Answer", (), {"data": {"path": path}})()
+
+    app = App()
+    read = hubfacts.AppRead(app)  # type: ignore[arg-type]
+    assert asyncio.run(read.get(f"/repos/{REPO}/git/blobs/{SHA_A}")) == {"path": f"/repos/{REPO}/git/blobs/{SHA_A}"}
+    asyncio.run(read.get(f"/repos/{REPO}/git/trees/{HEAD}"))
+    assert app.kept == [(f"/repos/{REPO}/git/blobs/{SHA_A}", False), (f"/repos/{REPO}/git/trees/{HEAD}", True)]
+
+
 def test_the_git_entries_of_copies_and_type_changes() -> None:
     copied = f":100644 100644 {SHA_A} {SHA_A} C100\0{ROOT}/a.png\0{ROOT}/d.png\0"
     typed = f":100644 120000 {SHA_A} {SHA_B} T\0{ROOT}/e.png\0"
