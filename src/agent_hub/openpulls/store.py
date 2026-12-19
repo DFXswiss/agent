@@ -30,7 +30,8 @@ Rules 1 to 4 hold for an open and a closed task alike.
    again unless the supervision woke or escalated that one too. With the switch off the rule reads nothing, whatever
    rows exist.
 
-Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`, unique):
+Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
+("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
 
 - **notice** - the newest main session of the open task has ended its turn (`idle`, `suspended`): the device hands
   the notice to it (`agent_hub.notices.pull`), which starts its next turn;

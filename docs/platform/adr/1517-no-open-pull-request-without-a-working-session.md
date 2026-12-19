@@ -7,7 +7,7 @@ Amended on 2026-12-19 (section 6): orders repeat hourly, blockers are counted, a
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: The hub guarantees for every open pull request of a core repository it links to a task that a session works on it, or that the pull request waits for a named person recorded on it.
-  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, at most once per pull request and head.
+  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, again every hour while nothing changes (section 6; before 2026-12-19 at most once per pull request and head).
   Behind the switch `open_pull_guard` (`src/agent_hub/features.json`).
   The hosted orchestrator reads which task answers for a pull request (`pr show`, `pr list`), and `task list --org` with a filter applied in the tool reads every task.
 
@@ -42,10 +42,10 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 - A pull request is left alone while it waits for a named person: one of its labels is `waits-for:<GitHub login>`, set by a person or by the task's session, and the reason is a comment on it.
 - It is left alone while the task is in the working mode `coordinator` (its hub drives it), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
 - These rules hold for an open and a closed task alike.
-- Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`):
+- Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`); since section 6 a notice and a start follow again an hour after the last one:
   - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.
   - `start`: the task is closed, or its newest main session ended, or it has none; the hub starts a new main session with the reason `platform_open_pull`, reopening a closed task as a person's prompt does, and the notice goes to that session.
-  - `gave_up`: a session the hub started for this head ended again without a new head; no second start, recorded once, and the task's attention shows the failed session to its owner.
+  - `gave_up`: a session the hub started for this head ended again without a new head; recorded once (no second start until section 6 made it hourly), and the task's attention shows the failed session to its owner.
 - A person's stop and the close of the task do not hold the guard back: a person who wants a pull request to stand still records that on it with the label.
 - Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's row of the pull request).
 - The device that hands the notice reports it delivered, audited `pr.unattended` with the step `delivered` and the device as actor.
