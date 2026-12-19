@@ -15,7 +15,7 @@ Status: Proposed (2026-12-19); a short-term, reversible rule behind the switch `
 The owner's order of 2026-12-19, in its words: "Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics."
 It asks for a short-term, reversible implementation owned centrally by the hub, without a change of the VM catalogue, of a device's `WORKVM_MAX_CPUS`, of the Claude session hosts, the provider logins, the dedicated Macs or the billing.
 "Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits."
-This is an amendment of [E-84](../KONZEPT.md#e-84) point 3 ("Alle Arten gleich"), which KONZEPT and REVIEW.md record with the owner's words; it holds only while the switch is on.
+This is an amendment of [E-84](../KONZEPT.md#e-84) point 3 ("Alle Arten gleich"), which [KONZEPT](../KONZEPT.md#e-84) and REVIEW.md record with the owner's words; it holds only while the switch is on.
 
 ## Decision
 
