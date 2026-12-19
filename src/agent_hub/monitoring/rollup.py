@@ -260,8 +260,9 @@ _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_t
 bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a
 deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
 rollup became final reached no rollup and is kept."""
-LOCK = "SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
-"""The cursor's lock: one pass at a time across hub processes."""
+LOCK = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
+"""The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `ROLLUP` takes as its
+parameter `since` (the pass moves the cursor only after `ROLLUP`)."""
 STARTED = "SELECT statement_timestamp()"
 """The start of a pass, read in a statement after `LOCK` returned: PostgreSQL does not hand the cursor row to waiting
 passes in the order their locking statements began, but a statement that begins once the lock is held begins after the
@@ -277,22 +278,27 @@ copied."""
 ROLLUP = (
     "WITH touched AS (SELECT DISTINCT n.entity_kind, n.entity_id,"
     " to_timestamp(floor(extract(epoch FROM n.ts) / 300) * 300) AS bucket"
-    " FROM hub.metric_sample n WHERE n.received_at > (SELECT received_through FROM hub.metric_rollup_cursor"
-    f" WHERE id = 1) - make_interval(secs => %(late)s) AND {ran('n')})"
+    f" FROM hub.metric_sample n WHERE n.received_at > %(since)s - make_interval(secs => %(late)s) AND {ran('n')})"
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
     " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1],"
     f" {TAKEN_IN_THROUGH}"
-    " FROM touched t JOIN hub.metric_sample s ON s.entity_kind = t.entity_kind AND s.entity_id = t.entity_id"
-    " AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
-    f" AND {RAN}"
+    " FROM touched t CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample s WHERE s.entity_kind = t.entity_kind"
+    " AND s.entity_id = t.entity_id AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
+    f" AND {RAN} OFFSET 0) s"
     " GROUP BY s.entity_kind, s.entity_id, t.bucket"
     f" ON CONFLICT (entity_kind, entity_id, ts) DO UPDATE SET"
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
     " WHERE hub.metric_rollup.ts >= %(complete)s"
 )
-"""Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
+"""ADR-1191 (#1865): the cursor comes as the parameter `since`, so the planner estimates the touched samples from
+`received_at`'s statistics - a subquery made it guess a third of the table (190,753 samples for some thousand, 55,815
+buckets for 800) - and each touched bucket reads its own five minutes of samples through the primary key (`LATERAL`;
+`OFFSET 0` keeps the planner from pulling it up into a plain join). At 400 work VMs over 568,000 raw samples the
+statement took 240-310 ms as one scan of every raw sample, the misestimate's JIT included, and takes 23-24 ms so.
+Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
+Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
 does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
 counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
 that cursor, which is the start of the pruning pass or later; so its `received_through` is later than that pruned
@@ -911,7 +917,7 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         started = connection.execute(STARTED).fetchone()
         assert started is not None  # a SELECT without FROM returns one row
         complete = now - RAW_RETENTION
-        bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0]}
+        bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0], "since": locked[0]}
         rolled = connection.execute(ROLLUP, bounds).rowcount
         coarse = connection.execute(
             COARSE_FILL,

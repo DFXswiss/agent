@@ -1,6 +1,7 @@
 -- 20261219200000_disk_series: the disk of every device and every VM beside its CPU and RAM (owner order of
 -- 2026-12-19, #1865; 08-monitoring.md section 1, 02-data-model.md section 2.8, contracts/changes/DISK-SERIES.md).
 -- requires: 20261219132049_wg_merge_constraints
+-- requires: 20261214164822_narrow_archives
 --
 -- 2026-12-19: no work VM sample since 2 December carried `disk_used_bytes` (2,037,845 samples of 44,935 work VMs). The
 -- runner read a work VM's disk only from the host (`stat` of its disk file), which lies in a slot account's home of

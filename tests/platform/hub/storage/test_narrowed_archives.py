@@ -277,7 +277,12 @@ def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase
         assert changed == set()
         owner.execute(narrowed_text(hub_db))
         assert catalog(owner) == NARROWED
-        assert sources(owner) == after
+        # the metric archives' functions are replaced again by `20261219200000_disk_series` (#1865), which requires
+        # this migration: a rerun of it alone gives them its own body, every other function stays as it was
+        later = {"metric_sample_removed", "metric_rollup_removed"}
+        assert {k: v for k, v in sources(owner).items() if k not in later} == {
+            k: v for k, v in after.items() if k not in later
+        }
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
