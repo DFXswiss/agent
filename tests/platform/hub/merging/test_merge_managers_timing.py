@@ -53,7 +53,7 @@ from psycopg import sql
 
 from agent_hub.audit import query
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -185,6 +185,9 @@ def prepare(
     audit = f"/v1/orgs/{org}/audit"
     ok(admin.post(path, json={"person_id": scene_.admin.id}))
     timed = {"person_id": scene_.writer.id}
+    # an ended manager whose end is repeated (#1762: answered from an unlocked read, no flush of the WAL)
+    ended_one = ok(admin.post(path, json={"person_id": scene_.reader.id}))["id"]
+    ok(admin.post(f"{path}/{ended_one}/end", json={}))
     fresh: list[str] = []
     limits_ = itertools.cycle(("50", "200"))
 
@@ -241,6 +244,9 @@ def prepare(
         "POST /v1/orgs/{org}/merge-managers (unchanged)": ticked(lambda: ok(admin.post(path, json=timed))),
         "POST /v1/orgs/{org}/merge-managers/{manager}/end": ticked(
             lambda: ok(admin.post(f"{path}/{fresh[-1]}/end", json={}))
+        ),
+        "POST /v1/orgs/{org}/merge-managers/{manager}/end (ended)": ticked(
+            lambda: ok(admin.post(f"{path}/{ended_one}/end", json={}))
         ),
     }
     for name, filters in combinations(org, wg, scene_.admin.id).items():
@@ -393,6 +399,22 @@ def executions(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> 
     return found
 
 
+def assert_manager_statements() -> None:
+    """The hub's own figures of every statement of the merge-manager writes in the bench, warm calls included
+    (`agent_hub.http.timing.TIMINGS`, #1762): each statement shape with its count and its slowest run, the `COMMIT` of
+    each write route among them, and none over 100 ms."""
+    found = [
+        item
+        for item in timing.TIMINGS.snapshot().statements
+        if "/merge-managers" in item.owner and item.owner.startswith("POST ")
+    ]
+    for item in found:
+        print(f"ms hub statement {item.owner} {item.shape.text[:48]!r} n {item.count} max {item.largest * 1000:.1f}")
+    commits = {item.owner for item in found if item.shape.text.strip().upper().startswith("COMMIT")}
+    assert len(commits) == 2, found  # the two write routes: appoint and end, each with its repeat
+    assert not [item for item in found if item.largest >= BOUND_SECONDS], found
+
+
 def _report(kind: str, measured: dict[str, tuple[float, float]]) -> None:
     for name, (first, warm) in measured.items():
         print(f"ms statement {kind} {name} first {first * 1000:.1f} warm {warm * 1000:.1f}")
@@ -442,9 +464,12 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
     _report("window", measured_statements)
     slow_unanalyzed = {name: pair for name, pair in unanalyzed.items() if max(pair) >= BOUND_SECONDS}
     assert not slow_unanalyzed, slow_unanalyzed
+    timing.TIMINGS.snapshot(interval=True)  # the hub's slowest statements count from the bench on (#1762)
+    timing.TIMINGS.written()
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    assert_manager_statements()
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
