@@ -31,7 +31,6 @@ import {
   iso,
   listedReading,
   preview,
-  storedWindow,
   SUMMARY,
   variant,
 } from '../core/subscriptions/answer';
@@ -97,14 +96,14 @@ const COUNTERS = {
   open_total: 45,
 };
 
-/** The course the hub stored for the range asked for (`storedWindow`, SUB-COURSE): every step, the newest two measured;
- *  without a figure (`null`, a subscription without a reading) every step without a value, as the hub keeps no sample
- *  without a reading. */
+/** The course the hub gives for the window asked for: every step, the newest two measured; without a figure (`null`, a
+ *  subscription without a reading) every step without a value, as the hub keeps no sample without a reading. */
 const course = (target: string, free: number | null) => {
   const query = new URLSearchParams(target.split('?')[1]);
-  if (!query.has('range')) return null;
-  const window = storedWindow(query.get('range')!, T0);
-  const [since, until, step] = [window.from, window.to, window.step * 1000];
+  if (!query.has('since')) return null;
+  const since = Date.parse(query.get('since')!);
+  const until = Date.parse(query.get('until')!);
+  const step = Number(query.get('step')) * 1000;
   const x = Array.from({ length: (until - since) / step }, (_, index) => since + index * step);
   return {
     since: iso(since),
@@ -331,7 +330,7 @@ describe('the start page of net free', () => {
     const trend = within(card).getByTestId('home.availability.trend');
     expect(within(trend).getAllByTestId('home.availability.trend.line')).toHaveLength(1);
     expect(trend.querySelector('svg')).toHaveAttribute('role', 'img');
-    expect(t.client.of(SUMMARY).some((call) => call.target.includes('range=24h'))).toBe(true);
+    expect(t.client.of(SUMMARY).some((call) => call.target.includes('step=300'))).toBe(true);
     // not the chart of "My subscriptions": no range, no preview switch, no uPlot, no data table
     for (const gone of ['home.netfree.chart', 'subscriptions.history', 'subscriptions.preview.switch', 'uplot'])
       expect(screen.queryByTestId(gone)).toBeNull();

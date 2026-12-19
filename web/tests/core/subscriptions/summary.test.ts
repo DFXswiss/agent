@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import {
@@ -14,6 +15,8 @@ import {
   entries,
   historyRange,
   HISTORY_RANGES,
+  historyWindow,
+  leadRange,
   lineOf,
   lineParts,
   loadSummary,
@@ -131,34 +134,14 @@ describe('the query', () => {
     expect(await summaryTarget(rows, null, false)).toBe(SUMMARY);
   });
 
-  it('asks for the stored course of the chosen range (SUB-COURSE)', async () => {
-    const query = new URLSearchParams((await summaryTarget([], historyRange('1h'), false)).split('?')[1]);
-    expect(Object.fromEntries(query)).toEqual({ range: '1h' });
-    const ahead = new URLSearchParams((await summaryTarget([], historyRange('7d'), false, 604_800)).split('?')[1]);
-    expect(Object.fromEntries(ahead)).toEqual({ range: '7d', ahead: '604800' });
-  });
-
-  it('reads the status of the stored course, and none from an older hub or a malformed one (SUB-COURSE)', () => {
-    const base = answer(NOW, variant(NOW, [])) as Record<string, unknown>;
-    const stored = { range: '24h', as_of: iso(NOW), current: true, failed: false };
-    expect(parseSummary({ ...base, course: stored }).course).toEqual({
-      range: '24h',
-      asOf: NOW,
-      current: true,
-      failed: false,
+  it('asks for the course of the window of the chosen range', async () => {
+    const window = historyWindow(historyRange('1h'), NOW);
+    const query = new URLSearchParams((await summaryTarget([], window, false)).split('?')[1]);
+    expect(Object.fromEntries(query)).toEqual({
+      since: formatTime(window.from),
+      until: formatTime(window.to),
+      step: '300',
     });
-    expect(
-      parseSummary({ ...base, course: { range: '1h', as_of: null, current: false, failed: true } }).course,
-    ).toEqual({ range: '1h', asOf: null, current: false, failed: true });
-    for (const course of [
-      undefined,
-      null,
-      { ...stored, as_of: 'yesterday' },
-      { ...stored, current: 'no' },
-      { ...stored, range: 1 },
-      { range: '24h', as_of: null, current: false },
-    ])
-      expect(parseSummary({ ...base, course }).course).toBeNull();
   });
 
   it('reads the summary with and without the course', async () => {
@@ -172,17 +155,19 @@ describe('the query', () => {
       }),
     });
     const context = { client, store: store(true) } as never;
-    const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null);
+    const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
     expect(found.at).toBe(NOW);
-    expect(found.course).toBeNull();
     expect(client.calls[0]!.target).toBe(`${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}`);
     // anybody else: no names
-    await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null);
+    await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
     expect(client.calls[1]!.target).toBe(SUMMARY);
-    await loadSummary(context, [], historyRange('24h'));
-    // the range, and the chart's preview as long as the range
+    await loadSummary(context, [], historyRange('24h'), NOW);
+    // the range with its lead step (`leadRange`), and the chart's preview as long as the range
+    const window = historyWindow(leadRange(historyRange('24h')), NOW);
     const query = new URLSearchParams(client.calls[2]!.target.split('?')[1]);
-    expect(Object.fromEntries(query)).toEqual({ range: '24h', ahead: '86400' });
+    expect(query.get('since')).toBe(formatTime(window.from));
+    expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
+    expect(query.get('ahead')).toBe('86400');
   });
 
   it('asks for one variant of the switch "Fable" and refuses an answer without it (SUB-VARIANT)', async () => {
@@ -191,13 +176,13 @@ describe('the query', () => {
     const one: Record<string, unknown> = { ...both, fable: null };
     client.on(`GET ${SUMMARY}`, () => one);
     const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
-    const found = await loadSummary(context, [], null, 'general');
+    const found = await loadSummary(context, [], null, NOW, 'general');
     expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general`);
     expect(found.fable).toBeNull();
     expect(found.general).not.toBeNull();
     // the variant asked for is missing, or both were asked for and one is missing: no figures
-    await expect(loadSummary(context, [], null, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
-    await expect(loadSummary(context, [], null)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, [], null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
     expect(parseSummary({ ...one, general: null, fable: one.general }).general).toBeNull();
   });
 });

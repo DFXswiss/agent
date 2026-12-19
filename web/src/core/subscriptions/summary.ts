@@ -5,8 +5,7 @@
 //
 // - the figures depend only on the database (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
 //   steht."): the hub decides itself which records verify; what the browser could open or load is never sent. The query
-//   (`summaryTarget`) brings the chart's range (`range`: the hub gives the course it stored for it, with its time and
-//   whether it is current, `course`, ADR-091 section 3c as amended 2026-12-19) and, for the holder of the role
+//   (`summaryTarget`) brings the window of the chart's range (`historyWindow`) and, for the holder of the role
 //   `operator`, `names` per opened record with a sealed name `<id>:<key>` (`nameKey`: the first 16 hex digits of the
 //   SHA-256 of the name in lower case) – so the hub matches a token file to the record of its name without learning
 //   the name (an open case of the rule: the name is stored sealed only);
@@ -24,6 +23,7 @@
 //
 // The parser is strict (`parseSummary`): an answer without its parts is `unavailable` (`HubError`, as the other parsers
 // of the hub's answers); a malformed subscription, factor, total, group, section or line is left out.
+import { formatTime } from '../encoding/time';
 import { toHex, utf8 } from '../encoding/bytes';
 import { sha256 } from '../crypto/subtle';
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
@@ -88,16 +88,19 @@ export const historyRange = (id: string): HistoryRange =>
   HISTORY_RANGES.find((range) => range.id === id) ??
   HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
 
-/** The status of the course of the range asked for (SUB-COURSE, ADR-091 section 3c as amended 2026-12-19): the hub
- *  computes the course outside the request and stores it; `asOf` the time of the stored course (null: none stored yet,
- *  the `history` of each variant is null), `current` whether it is the course of the window that holds the hub's now and
- *  of the rows of the answer (false: the read asked the hub for a newer one, which a later read gives). */
-export interface CourseStatus {
-  readonly range: string;
-  readonly asOf: number | null;
-  readonly current: boolean;
-  /** The computation of a newer course failed since the stored one; the hub tries again after a growing wait. */
-  readonly failed: boolean;
+export interface HistoryWindow {
+  /** Unix ms, inclusive. */
+  readonly from: number;
+  /** Unix ms, exclusive. */
+  readonly to: number;
+  readonly step: number;
+}
+
+/** The window of `range` that ends with the step holding `now`. */
+export function historyWindow(range: HistoryRange, now: number): HistoryWindow {
+  const stepMs = range.step * 1000;
+  const to = (Math.floor(now / stepMs) + 1) * stepMs;
+  return { from: to - range.seconds * 1000, to, step: range.step };
 }
 
 /** The one figure of a subscription: what is left (0 % while it is not usable), usable now, and when it is usable
@@ -254,9 +257,6 @@ export interface Summary {
    *  variants and in an answer of one variant); null from an older hub, which names none, or for a malformed
    *  `owner_requests`. */
   readonly asking: readonly string[] | null;
-  /** The status of the course of the range asked for (`CourseStatus`), the same in both variants; null without a range
-   *  asked for, from an older hub, or malformed. */
-  readonly course: CourseStatus | null;
   /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
   readonly general: Variant | null;
   readonly fable: Variant | null;
@@ -277,13 +277,13 @@ export async function nameKey(name: string): Promise<string> {
   return toHex(await sha256(utf8(name.toLowerCase()))).slice(0, 16);
 }
 
-/** The target of the read (module comment): the stored course of `range` (`range`, SUB-COURSE) with a preview of
- *  `ahead` seconds for the chart and, only with `withNames`, the keys of the sealed names (the hub matches token files by
- *  them, so they are sent only to the holder of the platform role `operator` with a granted organization,
- *  `operatorOrgs`). Never what the browser could open or load: that changes no figure (owner rule 2026-12-10). */
+/** The target of the read (module comment): the course of `window` with a preview of `ahead` seconds for the chart
+ *  and, only with `withNames`, the keys of the sealed names (the hub matches token files by them, so they are sent only
+ *  to the holder of the platform role `operator` with a granted organization, `operatorOrgs`). Never what the browser
+ *  could open or load: that changes no figure (owner rule 2026-12-10). */
 export async function summaryTarget(
   rows: readonly SubscriptionRow[],
-  range: HistoryRange | null,
+  window: HistoryWindow | null,
   withNames: boolean,
   ahead: number | null = null,
   only: VariantName | null = null,
@@ -293,8 +293,10 @@ export async function summaryTarget(
   const names = await Promise.all(named.map(async (row) => `${row.key}:${await nameKey(row.name!)}`));
   const query = new URLSearchParams();
   if (names.length > 0) query.set('names', names.join(','));
-  if (range !== null) {
-    query.set('range', range.id);
+  if (window !== null) {
+    query.set('since', formatTime(window.from));
+    query.set('until', formatTime(window.to));
+    query.set('step', String(window.step));
     if (ahead !== null) query.set('ahead', String(ahead));
   }
   if (only !== null) query.set('variant', only);
@@ -302,19 +304,24 @@ export async function summaryTarget(
   return text === '' ? SUMMARY : `${SUMMARY}?${text}`;
 }
 
-/** The figures of the page for `rows` (module comment), with the course the hub stored for `range` when one is given
- *  (its window ends with the step that held the hub's time of the course and holds the lead step before the range, so
- *  the course of a centred axis reaches its left end, `withPreview`) and the chart's preview as long as the range
- *  (`ahead`). */
+/** The range the chart reads: one step more than `range` at its start (the lead step). The read window ends with the
+ *  step that holds now (`historyWindow`), so its first step of the range starts up to one step after now minus the range;
+ *  the lead step is the one that holds now minus the range, so the course of a centred axis reaches its left end
+ *  (`withPreview`). */
+export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
+
+/** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
+ *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
   range: HistoryRange | null,
+  now: number,
   only: VariantName | null = null,
 ): Promise<Summary> {
   const target = await summaryTarget(
     rows,
-    range,
+    range === null ? null : historyWindow(leadRange(range), now),
     operatorOrgs(context).length > 0,
     range === null ? null : range.seconds,
     only,
@@ -603,15 +610,6 @@ function asking(value: unknown): string[] | null {
   return keys.every((key): key is string => typeof key === 'string') ? keys : null;
 }
 
-/** `course` of the answer (`CourseStatus`): null when it is absent (no range asked for, an older hub) or malformed. */
-function courseStatus(value: unknown): CourseStatus | null {
-  if (!isRecord(value) || typeof value.range !== 'string' || typeof value.current !== 'boolean') return null;
-  if (typeof value.failed !== 'boolean') return null;
-  const asOf = value.as_of === null ? null : time(value.as_of);
-  if (asOf === null && value.as_of !== null) return null;
-  return { range: value.range, asOf, current: value.current, failed: value.failed };
-}
-
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */
 export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
@@ -619,7 +617,6 @@ export function parseSummary(body: unknown): Summary {
   return {
     at,
     asking: asking(body.owner_requests),
-    course: courseStatus(body.course),
     general: body.general === null ? null : variant(body.general),
     fable: body.fable === null ? null : variant(body.fable),
     urgencyHolds: urgencyHolds(body.urgency_holds),
@@ -700,8 +697,7 @@ export const centred = (found: Preview): readonly [number, number] => [
   found.to / 1000,
 ];
 
-/** The course without its lead step (the first step of the stored course, before its range): the chart without a
- *  preview, exactly the steps of its range. */
+/** The course without its lead step (`leadRange`): the chart without a preview, exactly the steps of its range. */
 export const withoutLead = (chart: ChartData): ChartData => ({
   x: chart.x.slice(1),
   series: chart.series.map((series) => ({ metric: series.metric, values: series.values.slice(1) })),

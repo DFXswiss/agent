@@ -933,7 +933,7 @@ describe('the page', () => {
     await openedSections();
     let query = lastQuery(t);
     // the full list shows no chart: its figures are read without a course
-    expect(query.get('range')).toBeNull();
+    expect(query.get('since')).toBeNull();
     expect(query.get('ahead')).toBeNull();
     // the figures depend only on the database (owner rule 2026-12-10): no verdict of the browser goes to the hub
     expect(query.get('skip')).toBeNull();
@@ -952,10 +952,10 @@ describe('the page', () => {
     expect(names.map((found) => found.split(':')[0])).toEqual([id(4), id(6), id(5), id(3), id(1)]);
     expect(names.every((found) => /^[0-9a-f-]{36}:[0-9a-f]{16}$/.test(found))).toBe(true);
     expect(query.toString()).not.toContain('Team');
-    // the default range (24 hours in 5-minute steps: the hub's stored course of it), and the chart's preview as long as
-    // the range
-    expect(query.get('range')).toBe('24h');
-    expect(query.get('since')).toBeNull();
+    // the window of the default range (24 hours in 5-minute steps) with its lead step, and the chart's preview as long
+    // as the range
+    expect(query.get('step')).toBe('300');
+    expect(Date.parse(query.get('until')!) - Date.parse(query.get('since')!)).toBe(DAY + 300_000);
     expect(query.get('ahead')).toBe('86400');
   });
 

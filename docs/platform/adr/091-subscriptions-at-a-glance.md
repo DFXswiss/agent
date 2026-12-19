@@ -21,7 +21,6 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
-Amended 2026-12-19 (§3c, SUB-COURSE, by the Priority 1 owner rule; the owner's confirmation is pending): a hub job computes the course of each range outside the request and stores it; the summary gives the stored course with its time and whether it is current.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -335,24 +334,6 @@ subscriptions of the operator, records measured by the central executor, and end
      provider; the hub's course, §3e).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
-   - **The course is computed outside the request and stored** (amendment of 2026-12-19, SUB-COURSE; it needs the
-     owner's confirmation, named in the pull request that brings it).
-     Reason: the Priority 1 owner rule (CONTRIBUTING.md, "Every hub call within 100 ms", [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)) - every request and every statement within 100 ms, longer work out of the request path with its status shown through the Agent API.
-     Computed inside the request, the course of 200 subscriptions over 90 days read 72,000 raw samples with three jsonb values each: the statement took 312 to 361 ms on CI and 275 to 303 ms on a work VM with 4 cores (151 to 161 ms only to send those rows, whatever the plan), 1.6 to 2.6 s with samples every 15 minutes as the devices measure,
-     and the computation 0.45 to 0.53 s (violation V11 of `docs/platform/hub-call-inventory.md`).
-     Decision: the job `subscriptions.courses` computes the course of a range of the page (1, 5 and 24 hours, 7, 30 and 90 days, each with its lead step) with the rule above (`summary.course_charts`), from the samples of one subscription per statement in short transactions, and stores it per user and range (`hub.subscription_course`);
-     `GET /v1/me/subscriptions/summary` with `range` gives the stored course as it is with its time (`as_of`) and whether it is current - the window that holds now and the rows of the answer (their keys, sources, categories, providers, verdicts and the time of each newest reading).
-     The route writes nothing for the course, and every commit of the course is a normal, durable one: no durability setting changes.
-     The job decides from what the database holds: it keeps every range of each user with a read of the page in the last 15 minutes (the read log's row `read.me.subscriptions.summary`, which the request writes anyway; index `audit_summary_reads`), computing a range whose course is missing or whose window moved, and one whose rows changed once it is 5 minutes old.
-     So the first read of a user finds no course, and the job's next pass (every 10 seconds) computes every range; the page reads again after 15 seconds while it has none and says that the course is being computed, and below the chart names the time of the course it shows.
-     The keys of the names (§3e) are never stored: for a user shown token files the job stores beside the chart each row's and each token file's figure and measurement per step (`parts`), and a read whose keys fold a token file into a record builds its chart from them by the rule of §3e - the file leaves, the record takes the file's measurement where it has none of its own.
-     The job computes in the hub's process and leaves the interpreter to the requests now and then (`agent_hub.subscriptions.jobs.Pace`).
-     For the same rows, samples and time the stored course is the course the request computed before, also with the keys of the names (a test compares both for every range).
-     What changes: the course is that of the job's time (`as_of`), and the point of the step that holds now is the figure of that time, not of the answer's.
-     A course counts as current while its window holds now and no row of the answer got a newer reading since, so without new readings up to the end of that step (5 minutes for 1, 5 and 24 hours, 30 minutes for 7 days, 2 hours for 30 days, 6 hours for 90 days); a reset or release in that time shows in the list's figures at once and in the course from its next computation.
-     When a computation fails the answer says so (`failed`), the page names it, and the job tries again after a wait of a minute that doubles with each failure, at most an hour.
-     "No figure is stored" above now holds for the samples: the stored course is derived from them and computed again, so a change of the rule applies to every course at its next computation.
-     The preview (§3d), the list and every other figure stay computed at the request.
      3d.
      **Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
      2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich

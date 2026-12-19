@@ -257,7 +257,6 @@ async def get_subscriptions_summary(
     skip: str | None = None,
     unloaded: str | None = None,
     names: str | None = None,
-    range: str | None = None,
     since: str | None = None,
     until: str | None = None,
     step: str | None = None,
@@ -265,13 +264,11 @@ async def get_subscriptions_summary(
     variant: str | None = None,
 ) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
-    # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure);
-    # `since`, `until` and `step` of older clients name the range of the same step and length (`course.matching`)
+    # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
     del skip, unloaded
     user, now = user_id(principal), context.clock()
     params = {
         "names": names,
-        "range": range,
         "since": since,
         "until": until,
         "step": step,
@@ -287,8 +284,8 @@ async def get_subscriptions_summary(
         holds = urgency.summary_holds(connection, user, now) if held else None
         return summary.read(connection, user, query, platform, now, programs=programs), holds
 
-    # the reads in the transaction (the stored course of the range; the route writes nothing for it); the figures and
-    # their encoding after it, off the event loop
+    # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
+    # event loop
     inputs, holds = await _in_transaction(context, work)
     body = await asyncio.to_thread(summary.compute, inputs, query, now)
     if holds is not None:

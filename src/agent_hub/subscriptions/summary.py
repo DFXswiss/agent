@@ -61,21 +61,13 @@ span) the same preview as long as the chart's range comes as `ahead` (2026-12-04
 ich 24 Stunden links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the
 milestones keep the 7 days.
 
-**Course** (`history`, ADR-091 section 3c, only with `range`, one of `agent_hub.subscriptions.course.RANGES`; a client
-of an older release asks with `since`, `step` and optionally `until`, the span of
-`agent_hub.subscriptions.history.checked`, for the range of the same step and length, `course.matching`): per line and
-step the total of the rows as they were at the step's end (the time of the computation for the step that holds it)
-with their newest measurement then (`sources`: each row's samples looked up by bisection, `measured`; `course_charts`
-computes both variants from one lookup per step and a row's figure again only where its sample or one of its
-`thresholds` changes), null for a step in which no subscription of the line was measured in the step or at most
-`STALE_MS` before its end and for a step that starts after that time. Since 2026-12-19 (ADR-091 section 3c amended,
-Priority 1 owner rule: at 200 subscriptions over 90 days the course took about a second inside the request) the job
-`subscriptions.courses` computes it for every user who read the page lately (`rows_of` without the keys of the names,
-the samples of `history.record_rows` and `history.label_rows`, `course_of`, `course_charts`; for a caller shown token
-files also its parts, `course_parts`) and stores it (`agent_hub.subscriptions.course`); the route reads the stored
-course in its transaction (`read`, `course.status`), writes nothing, and gives it as it is with its time and whether it
-is current (`course`) - for a read whose keys of the names fold a token file into a record, as the parts fold it
-(`course.fold`). The route reads in its transaction (`read`) and computes the rest afterwards (`compute`).
+**Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
+`agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
+(now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
+bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
+where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
+in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
+transaction (`read`) and computes afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -101,9 +93,8 @@ import gc
 import hashlib
 import re
 import threading
-from array import array
 from bisect import bisect_left
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -119,7 +110,6 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import course as courses
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, released_in, usable_by
@@ -185,18 +175,15 @@ def when(at: int | None) -> str | None:
 
 @dataclass(frozen=True)
 class Query:
-    """The keys of the sealed names (module docstring) and the range of the course (None: no course)."""
+    """The keys of the sealed names (module docstring) and the span of the course (None: no course)."""
 
     names: dict[str, str]
-    range: courses.Range | None
+    span: history.Query | None
     ahead: int | None = None
-    """The length of the chart's preview in ms (`ahead`, only with a range), None: none."""
+    """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
-    spanned: bool = False
-    """The range came as the span of a client of an older release (`since`, `until`, `step`): while no course is
-    stored its answer has the steps of the window without a line (`course.empty`), as its tool refuses none."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -204,11 +191,11 @@ MAX_AHEAD_S = 92 * 86_400
 """The longest preview of the chart: as long as the longest span of the course (`history.checked`)."""
 
 
-def _ahead(value: str | None, found: courses.Range | None) -> int | None:
-    """`ahead` in seconds (the chart's preview as long as its range, 2026-12-04), as ms; only with a range."""
+def _ahead(value: str | None, span: history.Query | None) -> int | None:
+    """`ahead` in seconds (the chart's preview as long as its range, 2026-12-04), as ms; only with a span."""
     if value is None:
         return None
-    if found is None or AHEAD_RE.fullmatch(value) is None or int(value) > MAX_AHEAD_S:
+    if span is None or AHEAD_RE.fullmatch(value) is None or int(value) > MAX_AHEAD_S:
         raise HubError("request_invalid", detail={"pointers": ["/ahead"]})
     return int(value) * 1000
 
@@ -229,25 +216,9 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         if ID_RE.fullmatch(record) is None or KEY_RE.fullmatch(key) is None or record in names:
             raise HubError("request_invalid", detail={"pointers": ["/names"]})
         names[record] = key
-    found, spanned = _range(params, now)
-    ahead, variants = _ahead(params.get("ahead"), found), _variants(params.get("variant"))
-    return Query(names, found, ahead, variants, spanned)
-
-
-def _range(params: Mapping[str, str | None], now: datetime) -> tuple[courses.Range | None, bool]:
-    """The range of the course and whether it came as a span: `range`, or - from a client of an older release - the
-    range of the span `since`, `until`, `step` (`course.matching`); both at once is `400 request_invalid` at
-    `/range`."""
     since, until, step = params.get("since"), params.get("until"), params.get("step")
-    spanned = not (since is None and until is None and step is None)
-    value = params.get("range")
-    if value is not None:
-        if spanned:
-            raise HubError("request_invalid", detail={"pointers": ["/range"]})
-        return courses.by_id(value), False
-    if not spanned:
-        return None, False
-    return courses.matching(history.checked(since, until, step, now)), True
+    span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -1152,14 +1123,12 @@ def course_charts(
     now: int,
     *,
     variants: tuple[bool, ...] = (False, True),
-    pace: Callable[[], None] = lambda: None,
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
     (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
     Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
     its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
-    value. `pace` is called before every step (the job's `Pace`: it leaves the interpreter to the requests of the
-    process now and then); it changes no value."""
+    value."""
     found = sources(course, rows)
     figures = _Figures(rows, variants)
     members: dict[tuple[str, str], list[int]] = {}
@@ -1170,7 +1139,6 @@ def course_charts(
     values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
-        pace()
         at = min(start + step, now)
         samples = [source.before(at) for source in found]
         measuring = (
@@ -1206,15 +1174,12 @@ def course_charts(
     }
 
 
-def _record_rows(
-    rows: Iterable[tuple[Any, ...]], pace: Callable[[], None] = lambda: None
-) -> dict[str, list[RecordSample]]:
-    """Per record its samples from the rows of `history.record_rows` (its sample before the span first, then oldest
-    first), each with its reading and both states; the time of a sample is the database's, never formatted and parsed
-    again. `pace` is called before every row (`course_charts`)."""
+def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample]]:
+    """Per record its samples from the rows of `history.own_rows` and `history.shared_rows` (its sample before the
+    span first, then oldest first), each with its reading and both states; the time of a sample is the database's,
+    never formatted and parsed again."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
-        pace()
         found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
     return found
 
@@ -1235,17 +1200,13 @@ def _read_order(sample: FileSample) -> tuple[int, int]:
     return (-1 if read is None else read, sample.at)
 
 
-def _file_samples(
-    per_org: Iterable[list[dict[str, Any]]], since: int, step: int, pace: Callable[[], None] = lambda: None
-) -> dict[str, list[FileSample]]:
-    """Per label the newest sample of each step of the granted organizations, oldest first; `pace` is called before
-    every sample (`course_charts`)."""
+def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int) -> dict[str, list[FileSample]]:
+    """Per label the newest sample of each step of the granted organizations, oldest first."""
     newest: dict[str, dict[int, FileSample]] = {}
     for items in per_org:
         for item in items:
             steps = newest.setdefault(item["label"], {})
             for value in item["samples"]:
-                pace()
                 later = sorted(
                     ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
                     key=lambda pair: pair[0],
@@ -1269,7 +1230,7 @@ def _granted(connection: Connection, user: UUID, platform: PlatformState | None)
 
 
 def _records(
-    connection: Connection, user: UUID, names: Mapping[str, str], now: datetime, platform: PlatformState | None
+    connection: Connection, user: UUID, query: Query, now: datetime, platform: PlatformState | None
 ) -> list[Row]:
     shared = {
         str(row[0])
@@ -1299,7 +1260,7 @@ def _records(
                 fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
                 fable_windows=None,
                 # only an opened record has a name the client could send
-                name=names.get(record) if known else None,
+                name=query.names.get(record) if known else None,
                 entry=None,
                 blocked=_blocked(held.get(own if item["primary"] else record)),
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
@@ -1549,53 +1510,14 @@ def variant(
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the figures are computed from, read in one transaction (`read`): the rows and, with a range, the stored
-    course and its status (`course.status`)."""
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
+    database's rows of the samples of the course (`own`: `history.own_rows` and, of the subscriptions of other
+    owners, `history.shared_rows`; `files`: per organization `history.operator_rows`), which `compute` turns into
+    samples outside the transaction."""
 
     rows: list[Row]
-    course: courses.Status | None = None
-
-
-@dataclass(frozen=True)
-class Rows:
-    """The rows of a caller (`rows_of`): without the keys of the sealed names (`plain`, what the job computes the course
-    from and `course.digest` reads), with them (`named`, what the answer shows), and the organizations whose token files
-    the caller is shown."""
-
-    plain: list[Row]
-    named: list[Row]
-    orgs: list[UUID]
-
-
-def _named(records: Sequence[Row], names: Mapping[str, str]) -> list[Row]:
-    """The records with the keys of the sealed names the client sent (`names`): only a record that verifies has a name
-    the client could send."""
-    return [replace(row, name=names.get(row.key)) if row.verdict == VERIFIED else row for row in records]
-
-
-def rows_of(
-    connection: Connection,
-    user: UUID,
-    names: Mapping[str, str],
-    platform: PlatformState | None,
-    now: datetime,
-    *,
-    programs: bool = False,
-) -> Rows:
-    """The rows of the caller (module docstring) without and with the keys of the sealed names `names`, and the
-    organizations whose token files the caller is shown (`_granted`), from one read of each. `programs`: the switch
-    `multi_agent` is on, so the caller's own subscription logins of the second agent program are rows too
-    (`program_rows`); off, they are read not at all."""
-    orgs = _granted(connection, user, platform)
-    usable = usable_by(connection, user, platform)
-    records = _records(connection, user, {}, now, platform)
-    files = _files(connection, orgs, now)
-    shared = shared_rows(connection, usable, now, platform)
-    own = program_rows(connection, user, now, platform) if programs else []
-    # `subscription_rows` folds into the list it is given: each its own copy
-    plain = subscription_rows(list(records), files, shared, own)
-    named = subscription_rows(_named(records, names), files, shared, own) if names else plain
-    return Rows(plain, named, orgs)
+    own: list[tuple[Any, ...]] | None = None
+    files: list[list[tuple[Any, ...]]] | None = None
 
 
 def read(
@@ -1607,14 +1529,26 @@ def read(
     *,
     programs: bool = False,
 ) -> Inputs:
-    """The rows and, with a range, the stored course with its status (module docstring): the reads of the answer,
-    nothing computed yet (`compute` runs outside the transaction), nothing written (`course.status`); the parts of the
-    stored course only for a read that sends keys of names (`course.fold`)."""
-    found = rows_of(connection, user, query.names, platform, now, programs=programs)
-    if query.range is None:
-        return Inputs(found.named)
-    status = courses.status(connection, user, query.range, rows=found.plain, now=now, parts=bool(query.names))
-    return Inputs(found.named, status)
+    """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
+    nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
+    subscriptions over 90 days they are 72 000). `programs`: the switch `multi_agent` is on, so the caller's own
+    subscription logins of the second agent program are rows too (`program_rows`); off, they are read not at all."""
+    orgs = _granted(connection, user, platform)
+    usable = usable_by(connection, user, platform)
+    rows = subscription_rows(
+        _records(connection, user, query, now, platform),
+        _files(connection, orgs, now),
+        shared_rows(connection, usable, now, platform),
+        program_rows(connection, user, now, platform) if programs else (),
+    )
+    if query.span is None:
+        return Inputs(rows)
+    span = query.span
+    files = [history.operator_rows(connection, org, span) for org in orgs]
+    records = history.own_rows(connection, user, span, families=programs)
+    if usable:
+        records += history.shared_rows(connection, [shared.id for shared in usable], span)
+    return Inputs(rows, records, files)
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1637,22 +1571,18 @@ def owner_requests(
     granted organizations. Without the keys of the sealed names no token file is matched to a record - an unreadable
     token file named like one of the caller's records counts on its own here, while the page folds it into that record
     (`owner_keys`) - and the subscriptions of other owners are not read: they never ask the caller."""
-    records = _records(connection, user, {}, now, platform)
+    records = _records(connection, user, Query({}, None), now, platform)
     files = _files(connection, _granted(connection, user, platform), now)
     own = program_rows(connection, user, now, platform) if programs else ()
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
-def course_of(
-    records: Iterable[tuple[Any, ...]],
-    files: Iterable[list[tuple[Any, ...]]],
-    span: history.Query,
-    pace: Callable[[], None] = lambda: None,
-) -> Course:
-    """The samples of the course, built from the database's rows: of the records (`history.record_rows`) and per
-    granted organization of its token files (`history.label_rows`); `pace` as `course_charts`."""
-    per_org = (history.operator_grouped(rows, span.until, pace) for rows in files)
-    return Course(_record_rows(records, pace), _file_samples(per_org, ms_of(span.since), span.step * 1000, pace))
+def course_of(inputs: Inputs, span: history.Query) -> Course | None:
+    """The samples of the course, built from the database's rows (`Inputs`); None without them."""
+    if inputs.own is None:
+        return None
+    per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
+    return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
 
 
 @dataclass(frozen=True)
@@ -1728,131 +1658,19 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
 
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
-    status = inputs.course
-    # the stored course of each variant as the job computed it (`course.Stored`), none without one; an older client's
-    # span gets the steps of its window without a line while none is stored (`Query.spanned`)
-    stored = None if status is None else status.stored
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
-    if stored is not None:
-        charts = {False: stored.general, True: stored.fable}
-        # a read whose keys of the names fold a token file into a record builds its chart from the stored parts
-        folded = (
-            None
-            if stored.parts is None or not query.names
-            else courses.fold(courses.unpack(stored.parts), query.names, stored.general, CATEGORIES)
-        )
-        if folded is not None:
-            charts = {False: folded[False], True: folded[True]}
-    elif status is not None and query.spanned:
-        charts = {False: courses.empty(status.range, now), True: courses.empty(status.range, now)}
+    course = None if query.span is None else course_of(inputs, query.span)
+    if course is not None and query.span is not None:
+        countable = [row for row in rows if not unverifiable(row)]
+        charts = {
+            **charts,
+            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
+        }
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     return {
         "at": when(at),
         "owner_requests": {"count": len(asking), "subscriptions": asking},
-        "course": None if status is None else status.answer(),
         "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
         "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }
-
-
-def course_charts_of(
-    rows: Sequence[Row],
-    records: Iterable[tuple[Any, ...]],
-    files: Iterable[list[tuple[Any, ...]]],
-    span: history.Query,
-    now: datetime,
-    *,
-    pace: Callable[[], None] = lambda: None,
-    parts: bool = False,
-) -> tuple[dict[bool, dict[str, Any]], courses.Parts | None]:
-    """The course of both variants of the switch "Fable" from the rows of the caller (`rows_of`, without the keys of
-    the sealed names) and the database's rows of their samples in `span` (`course_of`), at `now` (module docstring):
-    what the job `subscriptions.courses` stores, computed with the collector of cycles paused (`_CollectorPause`);
-    `pace` as `course_charts`. With `parts` (a caller shown token files) also the parts a read with keys of names folds
-    (`course.fold`), and the charts are those of the parts without a fold (`course.combine`, the same values)."""
-    with _PAUSE:
-        at = ms_of(now)
-        countable = [row for row in rows if not unverifiable(row)]
-        found = course_of(records, files, span, pace)
-        if not parts:
-            return course_charts(found, countable, lines_of(rows, at), span, at, pace=pace), None
-        made = course_parts(found, countable, span, at, pace=pace)
-        steps = _steps(span)
-        return courses.combine(made, range(len(made.rows)), {}, steps, CATEGORIES), made
-
-
-def _steps(span: history.Query) -> dict[str, Any]:
-    """`since`, `until`, `step` and `x` of a chart of `span`, as `course_charts` gives them."""
-    step = span.step * 1000
-    return {
-        "since": format_time(span.since),
-        "until": format_time(span.until),
-        "step": span.step,
-        "x": [when(start) for start in range(ms_of(span.since), ms_of(span.until), step)],
-    }
-
-
-def _part_row(row: Row) -> courses.PartRow:
-    """What a fold needs of a row of the course (`course.PartRow`): a record by its ID, a token file by the key of its
-    label, another row by nothing."""
-    if row.source == "record":
-        return courses.PartRow(courses.RECORD, row.key, row.category, row.provider)
-    if row.source == "operator":
-        return courses.PartRow(courses.FILE, name_key(row.key.removeprefix("operator:")), row.category, row.provider)
-    return courses.PartRow(courses.OTHER, None, row.category, row.provider)
-
-
-def _label_row(label: str) -> Row:
-    """A record measured by the token file `label` as `measured` gives it: only its verdict counts beside the file's
-    measurement (`variant_free`), and a record with the key of a name verifies."""
-    return Row(
-        key=f"operator:{label}",
-        source="operator",
-        category=WORKSPACE,
-        verdict=VERIFIED,
-        reading=None,
-        usage=None,
-        fable_usage=None,
-        fable_windows=None,
-        name=None,
-        entry=None,
-    )
-
-
-def course_parts(
-    course: Course,
-    rows: Sequence[Row],
-    span: history.Query,
-    now: int,
-    *,
-    pace: Callable[[], None] = lambda: None,
-) -> courses.Parts:
-    """The parts of the course (`course.Parts`): per step, for every row (`rows` without the ones that do not verify)
-    and then every token file of `course` (a record measured by it), its figure of both variants at the step's end, as
-    `course_charts` takes it (`_Figures`), whether it was measured fresh in the step (`fresh`; never in a step that
-    starts after now) and whether it has a sample at all. `pace` is called before every step."""
-    labels = list(course.files)
-    found = sources(course, rows)
-    by_label = {label: FileSeries(samples) for label, samples in course.files.items()}
-    found += [Source(None, by_label[label]) for label in labels]
-    figures = _Figures([*rows, *(_label_row(label) for label in labels)])
-    values: dict[bool, array[float]] = {False: array("d"), True: array("d")}
-    flags = bytearray()
-    until, step = ms_of(span.until), span.step * 1000
-    start, steps = ms_of(span.since), 0
-    while start < until:
-        pace()
-        at = min(start + step, now)
-        for index, source in enumerate(found):
-            sample = source.before(at)
-            measuring = start <= now and fresh(_measurement(sample), start, at)
-            flags.append((courses.FRESH if measuring else 0) | (courses.SAMPLED if sample is not None else 0))
-            for fable, made in values.items():
-                free = figures.at(index, sample, at, fable)
-                made.append(courses.NONE if free is None else free)
-        start += step
-        steps += 1
-    return courses.Parts(
-        tuple(_part_row(row) for row in rows), tuple(name_key(label) for label in labels), steps, values, bytes(flags)
-    )

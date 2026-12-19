@@ -38,12 +38,8 @@ tool's.
   without one); from an older hub neither.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
-  min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that held the hub's time of the course), `null`
-  for a step without a measurement: the course the hub stored for the range, with its time `as_of`, whether it is
-  `current` and whether the computation of a newer one `failed` (since 2026-12-19 the hub computes it outside the
-  request, ADR-091 section 3c, for every user who read the summary lately, so a first read has `lines` empty until
-  the hub stored it); with `--preview` also the next 7 days without further
-  use and when each line is 50, 75 and 100 % free
+  min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
+  measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
   (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
   `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
@@ -63,6 +59,8 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -70,6 +68,15 @@ from agent_platform import urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
+from agent_runner.crypto.encoding import format_time
+
+
+def now_ms() -> int:
+    """The device's time in milliseconds. Defined here and not taken from `agent_platform.inbox`: that import closed
+    the cycle `inbox` -> `optimize` -> `tasks` -> `urgencyhold` -> `subsummary` -> `inbox`, so a process whose first
+    import was `inbox` (or a module that imports it first, such as `orgskills`) failed with an ImportError."""
+    return int(time.time() * 1000)
+
 
 ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
@@ -481,6 +488,10 @@ def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
 
 
+def _text(ms: int) -> str:
+    return format_time(datetime.fromtimestamp(ms / 1000, UTC))
+
+
 def _points(x: list[str], values: list[float | None]) -> list[dict[str, Any]]:
     return [{"at": at, "free_percent": value} for at, value in zip(x, values, strict=True)]
 
@@ -497,34 +508,18 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
         raise PlatformError("invalid_argument", reason="range")
-    _seconds, step = RANGES[range_id]
+    seconds, step = RANGES[range_id]
+    # the window ends with the step that holds now, as the web's `historyWindow`
+    until = (now_ms() // (step * 1000) + 1) * step * 1000
+    since = until - seconds * 1000
+    span = {"since": _text(since), "until": _text(until), "step": str(step)}
     entries = _listed(account)
-    answer = read(account, entries, {"range": range_id})
-    variant = _variant(answer, fable)
-    status = answer.get("course")
-    if not isinstance(status, dict) or status.get("range") != range_id:
-        raise unverified("response_invalid")
+    variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
-    # the course the hub stored (ADR-091 section 3c as amended 2026-12-19): with its time and whether it is current;
-    # none yet while the hub computes it after this first read of the range
-    result: dict[str, Any] = {
-        "range": range_id,
-        "since": None,
-        "until": None,
-        "step": step,
-        "as_of": status.get("as_of"),
-        "current": status.get("current") is True,
-        "failed": status.get("failed") is True,
-        "fable": fable,
-        "lines": [],
-    }
-    if isinstance(course, dict):
-        # the steps of the range, without the lead step the page draws cut at the left end of its chart
-        x = course["x"][1:]
-        result["since"], result["until"] = (x[0] if x else course["until"]), course["until"]
-        result["lines"] = [{**_line(line), "points": _points(x, line["values"][1:])} for line in course["lines"]]
-    elif course is not None:
+    if not isinstance(course, dict):
         raise unverified("response_invalid")
+    lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
+    result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
         items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _named(entries)
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart

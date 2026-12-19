@@ -29,7 +29,6 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
-from agent_hub.subscriptions import course, jobs
 from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
@@ -151,10 +150,12 @@ def _scene(keys: Keys) -> dict[str, str]:
         ),
     ]
     assert keys.status("operator_quota", {"at": fetched, "subscriptions": snapshot}) == ("ok", None)
+    since = bucket_start(clock) - timedelta(hours=1)
     return {
         "names": f"{NAMED}:{name_key('seat-a')},{VIEW}:{name_key('View')}",
-        # the course of the range of an hour, in 5-minute steps (ADR-091 section 3c)
-        "range": "1h",
+        "since": format_time(since),
+        "until": format_time(since + timedelta(hours=1, minutes=30)),
+        "step": "1800",
         # the chart's preview as long as its range (an hour; ADR-091 section 3d)
         "ahead": "3600",
     }
@@ -162,22 +163,6 @@ def _scene(keys: Keys) -> dict[str, str]:
 
 def _summary(actor: Actor, **query: str) -> Any:
     return actor.browser.get("/v1/me/subscriptions/summary", params=query)
-
-
-def _courses(keys: Keys) -> int:
-    """One pass of the job `subscriptions.courses`: it computes and stores the due courses of the recent readers."""
-    return jobs.courses(keys.hub)
-
-
-def _with_course(keys: Keys, actor: Actor, **query: str) -> Any:
-    """The summary with its course: after a read the job stores it, the next read gives it as current."""
-    asked = _summary(actor, **query)
-    assert asked.status_code == 200, asked.text
-    _courses(keys)
-    response = _summary(actor, **query)
-    assert response.status_code == 200, response.text
-    assert response.json()["course"]["current"] is True, response.json()["course"]
-    return response
 
 
 def percent(value: float | None) -> str | None:
@@ -231,14 +216,10 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     start = keys.hub.clock()
     query = _scene(keys)
     _operator(keys, writer.id)
-    # the first read has no stored course yet and says so; the job computes it after the read (its read log row)
-    first = _summary(writer, **query).json()
-    assert first["course"] == {"range": "1h", "as_of": None, "current": False, "failed": False}
-    assert (first["general"]["history"], first["fable"]["history"]) == (None, None)
-    response = _with_course(keys, writer, **query)
+    response = _summary(writer, **query)
+    assert response.status_code == 200, response.text
     answer = response.json()
     assert answer["at"] == format_time(keys.hub.clock())
-    assert answer["course"] == {"range": "1h", "as_of": answer["at"], "current": True, "failed": False}
     general = answer["general"]
     by_key = {item["key"]: item for item in general["subscriptions"]}
     # the records in the hub's order, then the token file that is no record (Seat-A is the record named seat-a)
@@ -284,9 +265,8 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert view["view_only"] == 2
     # both used up (0 %): one rank, first
     assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
-    # the hour in 5-minute steps and the lead step before it
-    assert general["history"]["step"] == 300
-    assert len(general["history"]["x"]) == 13
+    assert general["history"]["step"] == 1800
+    assert len(general["history"]["x"]) == 3
     # with Fable the week of Fable binds the primary record
     fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
     assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
@@ -525,22 +505,10 @@ def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys
     general = _summary(writer, **query, variant="general").json()
     fable = _summary(writer, **query, variant="fable").json()
     requests = both["owner_requests"]
-    # the holds by urgency (ADR-1148) and the course's status belong to no variant either: every answer names them,
-    # the same
-    common = {
-        "at": both["at"],
-        "owner_requests": requests,
-        "course": both["course"],
-        "urgency_holds": both["urgency_holds"],
-    }
-    assert general == {**common, "general": both["general"], "fable": None}
-    assert fable == {**common, "general": None, "fable": both["fable"]}
-    # with the stored course too: each variant's chart is the one of the answer with both
-    _courses(keys)
-    both = _summary(writer, **query).json()
-    assert both["course"]["current"] is True
-    assert _summary(writer, **query, variant="general").json()["general"] == both["general"]
-    assert _summary(writer, **query, variant="fable").json()["fable"] == both["fable"]
+    # the holds by urgency (ADR-1148) belong to no variant either: every answer names them, the same
+    holds = {"urgency_holds": both["urgency_holds"]}
+    assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None, **holds}
+    assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"], **holds}
     refused = writer.browser.get(
         "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
     )
@@ -558,15 +526,14 @@ def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys:
     assert not any(key.startswith("operator:") for key in keys_listed)
     assert {item["key"]: item for item in general["subscriptions"]}[NAMED]["measured_at"] is None
     # another person sees none of the writer's subscriptions, whatever its query names
-    stranger = _with_course(keys, meter.scene.stranger, **query).json()
+    stranger = _summary(meter.scene.stranger, **query).json()
     assert stranger["general"]["subscriptions"] == []
     assert stranger["general"]["sections"] == []
     assert stranger["general"]["history"]["lines"] == []
-    # no range: no course
+    # no span: no course
     plain = _summary(writer).json()
     assert plain["general"]["history"] is None
     assert plain["fable"]["history"] is None
-    assert plain["course"] is None
     refused = writer.browser.get(
         "/v1/me/subscriptions/summary", params={"names": "nope"}, extensions={"contract": False}
     )
@@ -629,13 +596,12 @@ def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(
     below that, with every subscription and every step of the course."""
     writer = keys.bill.meter.scene.writer
     ids, until = ninety_days
-    # the longest range of the page, whose window ends at `until` (the step that holds now): its stored course
-    assert course.window(course.RANGES["90d"], keys.hub.clock()).until == until
-    response = _with_course(keys, writer, range="90d")
+    step = NINETY_DAYS_STEP
+    since = until - timedelta(days=90)
+    response = _summary(writer, since=format_time(since), until=format_time(until), step=str(step))
+    assert response.status_code == 200, response.text
     assert len(response.content) < MAX_RESPONSE_BYTES
     general = response.json()["general"]
     assert sorted(item["key"] for item in general["subscriptions"]) == sorted(ids)
     [line] = general["history"]["lines"]
-    # the 360 steps of the range and the lead step before them
-    assert len(line["values"]) == 361
-    assert all(value is not None for value in line["values"][1:])
+    assert len(line["values"]) == 360

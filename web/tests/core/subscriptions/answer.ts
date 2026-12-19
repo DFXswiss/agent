@@ -10,22 +10,6 @@ export const SUMMARY = 'GET /v1/me/subscriptions/summary';
 export const iso = (at: number): string => new Date(at).toISOString();
 const maybe = (at: number | null): string | null => (at === null ? null : iso(at));
 
-/** The window of the course the hub stores for the range `id` at its time `at` (`agent_hub.subscriptions.course.window`,
- *  SUB-COURSE): it ends with the step that holds `at` and holds the lead step before the range; Unix ms. */
-export function storedWindow(id: string, at: number): { from: number; to: number; step: number } {
-  const ranges: Record<string, readonly [number, number]> = {
-    '1h': [3600, 300],
-    '5h': [18_000, 300],
-    '24h': [86_400, 300],
-    '7d': [604_800, 1800],
-    '30d': [2_592_000, 7200],
-    '90d': [7_776_000, 21_600],
-  };
-  const [seconds, step] = ranges[id]!;
-  const to = (Math.floor(at / (step * 1000)) + 1) * step * 1000;
-  return { from: to - (seconds + step) * 1000, to, step };
-}
-
 /** The one figure of a subscription. */
 export const figure = (free: number, usable: boolean, at: number | null = null): Json => ({
   free_percent: free,

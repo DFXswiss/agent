@@ -788,9 +788,6 @@
    "MAX_LIST_ITEMS": "page",
    "MAX_SAFE_INTEGER": "integer"
   },
-  "src/agent_hub/subscriptions/course.py": {
-   "RETRY_MAX_SECONDS": "time"
-  },
   "src/agent_hub/subscriptions/history.py": {
    "MAX_POINTS": "page"
   },

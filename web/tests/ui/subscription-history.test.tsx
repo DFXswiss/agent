@@ -9,13 +9,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { formatTime } from '../../src/core/encoding/time';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { PreviewHeld, PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
 import { TICK_MS } from '../../src/ui/subscriptions/texts';
-import { COURSE_WAIT_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import {
   account,
@@ -27,7 +28,6 @@ import {
   part,
   preview,
   section,
-  storedWindow,
   SUMMARY,
   variant,
 } from '../core/subscriptions/answer';
@@ -77,15 +77,16 @@ const H = 3600_000;
 const DAY_MS = 24 * H;
 const SUB = '0190f000-0000-7000-8000-000000000501';
 
-/** The window the stored course of 24 hours covers at the app's clock (`T0` in the test world), with its lead step
- *  (`storedWindow`, SUB-COURSE), and the 24 hours without it. */
-const READ = storedWindow('24h', T0);
-const DAY = { ...READ, from: READ.from + READ.step * 1000 };
+/** The window of 24 hours at the app's clock (`T0` in the test world) and the one the chart reads: with the lead step
+ *  before it (`leadRange`). */
+const DAY = historyWindow(historyRange('24h'), T0);
+const READ = historyWindow(leadRange(historyRange('24h')), T0);
 
-/** The course as the hub stored it for the range of the query: every step of its window, a gap but in the newest two. */
+/** The course as the hub gives it for the query: every step of the window, a gap but in the newest two. */
 const course = (query: URLSearchParams, free: number) => {
-  const window = storedWindow(query.get('range')!, T0);
-  const [since, until, step] = [window.from, window.to, window.step * 1000];
+  const since = Date.parse(query.get('since')!);
+  const until = Date.parse(query.get('until')!);
+  const step = Number(query.get('step')) * 1000;
   const x = Array.from({ length: (until - since) / step }, (_, index) => since + index * step);
   return {
     since: iso(since),
@@ -141,7 +142,7 @@ const figures = (free: number, query: URLSearchParams, milestones: unknown = MIL
       [NOW, NOW + 3 * H, NOW + 7 * DAY_MS],
     ),
     ahead: query.has('ahead') ? ahead(free, Number(query.get('ahead')) * 1000) : null,
-    history: query.has('range') ? course(query, free) : null,
+    history: query.has('since') ? course(query, free) : null,
   });
 
 const queryOf = (target: string) => new URLSearchParams(target.split('?')[1]);
@@ -216,9 +217,14 @@ describe('the course of "net free"', () => {
     expect(card).toBeVisible();
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
-    // the summary is read with the range of 24 hours (the hub's stored course of it) and a preview of 24 hours
-    expect(Object.fromEntries(lastQuery(t))).toMatchObject({ range: '24h', ahead: '86400' });
-    expect(lastQuery(t).has('since')).toBe(false);
+    // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
+    expect(READ.from).toBe(DAY.from - DAY.step * 1000);
+    expect(Object.fromEntries(lastQuery(t))).toMatchObject({
+      since: formatTime(READ.from),
+      until: formatTime(READ.to),
+      step: '300',
+      ahead: '86400',
+    });
     // the course alone (the switch "Preview" off): the 288 steps of the range without the lead
     // step, newest first, a gap as "–"
     fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
@@ -375,10 +381,12 @@ describe('the course of "net free"', () => {
     const first = Number(chart.getAttribute('data-first'));
     expect(first).toBeLessThanOrEqual(now - seconds);
     expect(first + step).toBeGreaterThan(now - seconds);
-    // the read asks for the range (its stored course holds the step that holds the left end) and the preview as long as
-    // the range
+    // the read asks for the range, the step that holds the left end, and the preview as long as the range
     const query = lastQuery(t);
-    expect(query.get('range')).toBe(id);
+    const since = Date.parse(query.get('since')!) / 1000;
+    const until = Date.parse(query.get('until')!) / 1000;
+    expect(until - since).toBe(seconds + step);
+    expect(query.get('step')).toBe(String(step));
     expect(query.get('ahead')).toBe(String(seconds));
     // the milestones keep the next 7 days (the hub's `preview`), whatever the range: both marks in 3 hours
     fireEvent.click(within(section_).getByTestId('subscriptions.preview.milestones.toggle'));
@@ -578,7 +586,9 @@ describe('the course of "net free"', () => {
     });
     fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
-    expect(lastQuery(t).get('range')).toBe('1h');
+    const hour = historyWindow(leadRange(historyRange('1h')), T0);
+    expect(lastQuery(t).get('since')).toBe(formatTime(hour.from));
+    expect(lastQuery(t).get('step')).toBe('300');
     // the course of the new range is not there yet: loading; the list keeps its figures
     expect(within(section_).getByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
     expect(screen.getByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/54% free$/);
@@ -589,11 +599,13 @@ describe('the course of "net free"', () => {
     fireEvent.keyDown(switcher, { key: 'ArrowRight' });
     expect(section_).toHaveAttribute('data-range', '5h');
     expect(screen.getByTestId('subscriptions.history.range.5h')).toHaveFocus();
-    await waitFor(() => expect(lastQuery(t).get('range')).toBe('5h'));
+    await waitFor(() =>
+      expect(lastQuery(t).get('since')).toBe(formatTime(historyWindow(leadRange(historyRange('5h')), T0).from)),
+    );
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
     expect(section_).toHaveAttribute('data-range', '90d');
-    await waitFor(() => expect(lastQuery(t).get('range')).toBe('90d'));
+    await waitFor(() => expect(lastQuery(t).get('step')).toBe('21600'));
   });
 
   it('drops answers that arrive after the page was left', async () => {
@@ -603,104 +615,12 @@ describe('the course of "net free"', () => {
     let resolve: (value: unknown) => void = () => undefined;
     t.client.on(SUMMARY, () => new Promise((done) => (resolve = done)));
     fireEvent.click(screen.getByTestId('subscriptions.history.range.30d'));
-    await waitFor(() => expect(lastQuery(t).get('range')).toBe('30d'));
+    await waitFor(() => expect(lastQuery(t).get('step')).toBe('7200'));
     const query = lastQuery(t);
     const errors = vi.spyOn(console, 'error');
     cleanup();
     await act(async () => resolve(answer(NOW, figures(54, query))));
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
     expect(errors).not.toHaveBeenCalled();
-  });
-});
-
-describe('the stored course (SUB-COURSE)', () => {
-  it('says while the hub computes the course, reads again soon, and names the time of the stored one', async () => {
-    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    const t = await world();
-    const served = t.client.routes.get(SUMMARY)!;
-    // the hub's status of the course of the range: none stored yet, then a stored one not current, then a current one
-    let status: { range: string; as_of: string | null; current: boolean; failed: boolean } = {
-      range: '24h',
-      as_of: null,
-      current: false,
-      failed: false,
-    };
-    const withoutCourse = (found: unknown) => (found === null ? null : { ...(found as object), history: null });
-    t.client.on(SUMMARY, async (body, target) => {
-      const found = (await served(body, target)) as Record<string, unknown>;
-      const stored =
-        status.as_of === null ? { general: withoutCourse(found.general), fable: withoutCourse(found.fable) } : {};
-      return { ...found, ...stored, course: status };
-    });
-    page(t);
-    const section_ = await screen.findByTestId('subscriptions.history');
-    expect(await within(section_).findByTestId('subscriptions.history.pending')).toHaveTextContent(
-      'The course of this range is being computed',
-    );
-    expect(within(section_).queryByTestId('uplot')).toBeNull();
-    // read again after `COURSE_WAIT_MS`, not only with the next minute
-    const reads = t.client.of(SUMMARY).length;
-    status = { range: '24h', as_of: iso(NOW - 60_000), current: false, failed: false };
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
-    });
-    await waitFor(() => expect(t.client.of(SUMMARY).length).toBeGreaterThan(reads));
-    const asOf = await within(section_).findByTestId('subscriptions.history.asof');
-    expect(within(section_).getByTestId('uplot')).toBeVisible();
-    expect(asOf).toHaveAttribute('data-current', 'false');
-    expect(asOf).toHaveTextContent(/^Course as of .+ – a newer one is being computed$/);
-    // a stored course that is not current is read again only with the minute of the page (the hub's job renews it
-    // within minutes), not every `COURSE_WAIT_MS`
-    const stale = t.client.of(SUMMARY).length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
-    });
-    expect(t.client.of(SUMMARY)).toHaveLength(stale);
-    status = { range: '24h', as_of: iso(NOW), current: true, failed: false };
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.24h'));
-    await waitFor(() =>
-      expect(within(section_).getByTestId('subscriptions.history.asof')).toHaveAttribute('data-current', 'true'),
-    );
-    expect(within(section_).getByTestId('subscriptions.history.asof')).toHaveTextContent(/^Course as of [^–]+$/);
-    // a current course is read again only with the minute of the page
-    const current = t.client.of(SUMMARY).length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
-    });
-    expect(t.client.of(SUMMARY)).toHaveLength(current);
-  });
-
-  it('says when the computation failed and leaves the next read to the minute of the page', async () => {
-    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    const t = await world();
-    const served = t.client.routes.get(SUMMARY)!;
-    let status = { range: '24h', as_of: null as string | null, current: false, failed: true };
-    t.client.on(SUMMARY, async (body, target) => {
-      const found = (await served(body, target)) as Record<string, unknown>;
-      const without = (value: unknown) => (value === null ? null : { ...(value as object), history: null });
-      const stored = status.as_of === null ? { general: without(found.general), fable: without(found.fable) } : {};
-      return { ...found, ...stored, course: status };
-    });
-    page(t);
-    const section_ = await screen.findByTestId('subscriptions.history');
-    const failed = await within(section_).findByTestId('subscriptions.history.pending');
-    expect(failed).toHaveAttribute('data-failed', 'true');
-    expect(failed).toHaveTextContent('The course of this range could not be computed – the hub tries again shortly.');
-    // no early read while the hub waits after the failure
-    const reads = t.client.of(SUMMARY).length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COURSE_WAIT_MS);
-    });
-    expect(t.client.of(SUMMARY)).toHaveLength(reads);
-    // an older stored course whose newer one failed: shown with its time and the failure
-    status = { range: '24h', as_of: iso(NOW - 3_600_000), current: false, failed: true };
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.24h'));
-    const asOf = await within(section_).findByTestId('subscriptions.history.asof');
-    expect(asOf).toHaveAttribute('data-failed', 'true');
-    expect(asOf).toHaveTextContent(
-      /^Course as of .+ – a newer one could not be computed, the hub tries again shortly$/,
-    );
   });
 });

@@ -723,17 +723,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
-        "subscription_course": (
-            "3c",
-            'the course of the chart "net free" of a user and range, replaced only by its recomputation; it is derived'
-            " from subscription_sample and operator_sample, which keep what it is computed from"
-            " (subscriptions.courses, ADR-091 section 3c)",
-        ),
-        "subscription_course_failure": (
-            "cursor",
-            "the count of the failures of the job's computation of the course of a user and range since its last"
-            " course, and the time of the newest; a course stored sets it back to 0 (subscriptions.courses)",
-        ),
         "metric_rollup_2h": (
             "3c",
             "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"

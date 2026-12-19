@@ -25,8 +25,6 @@ import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
 export const REFRESH_MS = 60_000;
-/** How soon a summary whose course the hub is still computing is read again (SUB-COURSE). */
-export const COURSE_WAIT_MS = 15_000;
 
 export interface SubscriptionsState {
   /** Null until the list is there; the rows the list names (`opening`) until the records of the first load are
@@ -106,7 +104,6 @@ export interface SummaryState {
 const merged = (shown: Summary, other: Summary): Summary => ({
   at: shown.at,
   asking: shown.asking,
-  course: shown.course ?? other.course,
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
   urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,
@@ -150,13 +147,13 @@ export function useSummary(
     // (the switch then reads it), never an answer of an earlier cycle
     const read = () => {
       const cycle = {};
-      return loadSummary(app.tasks, basis ?? [], range, only).then(
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
           if (only === null) return;
-          loadSummary(app.tasks, basis ?? [], range, only === 'fable' ? 'general' : 'fable').then(
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
             (other) =>
               live &&
               setFound((known) =>
@@ -175,16 +172,5 @@ export function useSummary(
       if (timer !== null) clearInterval(timer);
     };
   }, [app, basis, rangeId, round, trigger, only]);
-  // a range without a stored course yet (SUB-COURSE: `as_of` null) is read again soon, not only with the next
-  // `REFRESH_MS`: the hub's job computes every range of a reader within its next pass (10 s) after the read. A stored
-  // course that is not current is renewed by the job within minutes, and one whose computation failed waits for the
-  // hub's next try (a minute or more), so the page reads both with its minute
-  const course = found?.summary.course;
-  const waiting = course !== undefined && course !== null && course.asOf === null && !course.failed;
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(reload, COURSE_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [waiting, found, reload]);
   return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
 }

@@ -193,16 +193,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
             " (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
         ),
-        "subscription_course": (
-            "latest",
-            "one row per user and range of the chart: the newest course the job subscriptions.courses computed, derived"
-            " from subscription_sample and operator_sample (ADR-091 section 3c, amendment of 2026-12-19)",
-        ),
-        "subscription_course_failure": (
-            "latest",
-            "one row per user and range of the chart: the failures of the job's computation of its course since the"
-            " last course stored",
-        ),
         "operator_sample": (
             "retention",
             "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"

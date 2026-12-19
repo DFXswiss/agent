@@ -49,7 +49,9 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
-def announced(hub: HubFake) -> None:
+def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
+    assert subsummary.now_ms() > 1_700_000_000_000
+    monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
 
 
@@ -266,58 +268,22 @@ def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, 
     assert (found["error"], found["reason"]) == ("hub_refused", "response_invalid")
 
 
-def test_a_course_the_hub_has_not_stored_yet_has_no_lines_and_says_so(tool: Tool, hub: HubFake, account: User) -> None:
-    """The hub computes the course outside the request (ADR-091 section 3c as amended 2026-12-19): the first read of a
-    range asks for it, and until it is stored the history has its status and no line. A malformed status or course is
-    refused."""
-    seed(hub, account)
-    state_of(hub).summary = {
-        **ANSWER,
-        "course": {"range": "24h", "as_of": None, "current": False, "failed": True},
-        "general": {**ANSWER["general"], "history": None},
-    }
-    code, found = tool.run("subscriptions", "history")
-    assert code == 0, found
-    # its computation failed: the hub says so, and the tool too
-    assert (found["since"], found["until"], found["as_of"], found["current"], found["failed"], found["lines"]) == (
-        None,
-        None,
-        None,
-        False,
-        True,
-        [],
-    )
-    for broken in (
-        {**ANSWER, "course": None},
-        {**ANSWER, "general": {**ANSWER["general"], "history": []}},
-    ):
-        state_of(hub).summary = broken
-        code, failed = tool.run("subscriptions", "history")
-        assert code != 0
-        assert (failed["error"], failed["reason"]) == ("hub_refused", "response_invalid")
-
-
 def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     query = state_of(hub).summary_queries[-1]
-    # the range of the page (24 hours in 5-minute steps): the hub's stored course of it, with its time and status
-    assert query["range"] == "24h"
-    assert not {"since", "until", "step"} & set(query)
-    assert (found["as_of"], found["current"], found["failed"]) == (
-        ANSWER["course"]["as_of"],
-        ANSWER["course"]["current"],
-        False,
+    # the window of the web: 24 hours in 5-minute steps, ending with the step that holds now
+    assert (query["since"], query["until"], query["step"]) == (
+        "2026-12-01T12:10:00.000Z",
+        "2026-12-02T12:10:00.000Z",
+        "300",
     )
     course = ANSWER["general"]["history"]
-    # the steps of the range, without the lead step the page draws cut at its left end
-    assert (found["since"], found["until"], found["step"]) == (course["x"][1], course["until"], 300)
     [workspace, view] = found["lines"]
     assert (workspace["category"], workspace["provider"], workspace["name"]) == ("workspace", "claude", "Claude")
     assert workspace["points"] == [
-        {"at": at, "free_percent": value}
-        for at, value in zip(course["x"][1:], course["lines"][0]["values"][1:], strict=True)
+        {"at": at, "free_percent": value} for at, value in zip(course["x"], course["lines"][0]["values"], strict=True)
     ]
     assert view["category"] == "view"
     preview = ANSWER["general"]["preview"]
@@ -327,9 +293,8 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
     assert [line["held"] for line in found["preview"]["lines"]] == [line.get("held", []) for line in preview["lines"]]
     code, fable = tool.run("subscriptions", "history", "--range", "7d", "--fable")
     assert code == 0, fable
-    assert state_of(hub).summary_queries[-1]["range"] == "7d"
-    assert fable["step"] == 1800
-    assert fable["lines"][0]["points"][0]["free_percent"] == ANSWER["fable"]["history"]["lines"][0]["values"][1]
+    assert state_of(hub).summary_queries[-1]["step"] == "1800"
+    assert fable["lines"][0]["points"][0]["free_percent"] == ANSWER["fable"]["history"]["lines"][0]["values"][0]
     assert "preview" not in fable
 
 
@@ -709,11 +674,10 @@ def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
     assert subsummary._sentence(section, [], named).endswith(": 2 some_new_reason (a, b)")
 
 
-def test_a_course_is_refused_for_an_unknown_range(tool: Tool, hub: HubFake, account: User) -> None:
+def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:
     code, found = tool.run("subscriptions", "history", "--range", "2d")
     assert (code != 0, found["error"], found.get("reason")) == (True, "invalid_argument", "range")
-    # an answer without the status of the course asked for is no answer to it
-    state_of(hub).summary = {**ANSWER, "course": None}
+    state_of(hub).summary = {**ANSWER, "general": {**ANSWER["general"], "history": None}}
     code, found = tool.run("subscriptions", "history")
     assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
 
