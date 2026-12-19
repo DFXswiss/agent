@@ -6084,6 +6084,8 @@ covers that.
   - Items: none - reports own state
 - Module: `src/agent_runner/sessions/journal.py`
   - Items: SE-13, SE-18, SE-19, SE-20, SE-21
+- Module: `src/agent_runner/sessions/lifetime.py`
+  - Items: SE-12
 - Module: `src/agent_runner/sessions/lookahead.py`
   - Items: SE-24
 - Module: `src/agent_runner/sessions/moving.py`

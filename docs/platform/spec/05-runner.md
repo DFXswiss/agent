@@ -1865,6 +1865,12 @@ Per session (created by `agent-guest-control`):
   - Properties: `NoExecPaths=/`, `ExecPaths=/opt/claude/claude <python3 realpath> <lib-dynload dir> <exec_paths from build.json>`
 - Group: Resources
   - Properties: main sessions: `MemoryMax=4G`, `MemorySwapMax=512M` (a hard bound with zram in the VM, ADR-364 addendum 1), `CPUQuota=200%`, `TasksMax=256`, `IOAccounting=yes`, `RuntimeMaxSec=8h`; subagent sessions: same with `RuntimeMaxSec=30min`
+  - Exception (ADR-320 section 4, owner decision of 2026-12-19): the main session the hub marks `orchestrator_kept` -
+    the user's hosted orchestrator - gets `RuntimeMaxSec=infinity`: elapsed time never ends it, before or after its
+    pairing, after a reload, a resume or a move to another VM. The runner sends `limits.runtime_unbounded: true` only
+    for such a session and only to a guest with the change `ORCHESTRATOR-LIFETIME` (`agent_runner.sessions.lifetime`);
+    `runtime_max_sec` (8 h) still bounds a single turn. Every other session, an older guest and a session the hub lists
+    without the mark keep the limits above; stops, revocations, pauses and the other bounds are unchanged.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
   `python3 -I /opt/agent-guest/agent_guest/sandbox/landlock.py <args> -- /opt/claude/claude …`): requires ABI ≥ 4

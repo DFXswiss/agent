@@ -24,6 +24,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/harness.py` | SE-11
 - `src/agent_runner/sessions/heartbeat.py` | none - reports own state
 - `src/agent_runner/sessions/journal.py` | SE-13, SE-18, SE-19, SE-20, SE-21
+- `src/agent_runner/sessions/lifetime.py` | SE-12
 - `src/agent_runner/sessions/lookahead.py` | SE-24
 - `src/agent_runner/sessions/moving.py` | SE-33, SE-34
 - `src/agent_runner/sessions/profiles.py` | none - crypto and parsing

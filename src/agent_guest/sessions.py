@@ -207,6 +207,8 @@ PIPED_TOOLS_SECONDS = 25.0
 TOOLS_UNAVAILABLE = "tools_unavailable"
 TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
+UNBOUNDED_RUNTIME = "RuntimeMaxSec=infinity"
+"""The unit property of the hosted orchestrator's main session (`unit_runtime`): no lifetime, ADR-320 section 4."""
 SANDBOX_EXIT = 126
 BASE_MODE = 0o711
 DEFERRED_FILE = ".deferred-prompt"
@@ -641,6 +643,9 @@ class SessionManager:
     def _check(self, data: Mapping[str, Any]) -> None:
         if (data["depth"] == 0) != (data["parent_session_id"] is None):
             raise SessionError("request_invalid")
+        if runtime_unbounded(data["limits"]) and data["depth"] != 0:
+            # only the hosted orchestrator's main session runs without a lifetime (`runtime_unbounded`)
+            raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
         program_check(data)
@@ -680,6 +685,7 @@ class SessionManager:
             cpu_quota=limits["cpu_quota"],
             tasks_max=limits["tasks_max"],
             runtime_max_sec=limits["runtime_max_sec"],
+            runtime_unbounded=runtime_unbounded(limits),
             restarted=restarted,
             profile_name=None if profile is None else profile.get("name"),
             brief=None if profile is None else profile.get("brief"),
@@ -1010,7 +1016,7 @@ class SessionManager:
             unit.SWAP_MAX,
             f"CPUQuota={limits['cpu_quota']}%",
             f"TasksMax={limits['tasks_max']}",
-            f"RuntimeMaxSec={limits['runtime_max_sec']}",
+            unit_runtime(limits, start.kind),
             f"TimeoutStopSec={STOP_TIMEOUT}",
         ]
         mode: UnitMode
@@ -2283,6 +2289,23 @@ def further_limit(data: Mapping[str, Any]) -> str | None:
 def _identity(data: Mapping[str, Any]) -> dict[str, Any]:
     """What a session is and stays: a resume or retry with other values is ``id_conflict``."""
     return {key: data[key] for key in ("task_id", "parent_session_id", "depth")}
+
+
+def runtime_unbounded(limits: Mapping[str, Any]) -> bool:
+    """The start's limits name ``runtime_unbounded`` (guest change ORCHESTRATOR-LIFETIME): the runner sends it only for
+    the main session the hub marks ``orchestrator_kept``, the user's hosted orchestrator (ADR-320 section 4, owner
+    decision of 2026-12-19: elapsed time never ends it). ``_check`` refuses it for a subagent."""
+    return limits.get("runtime_unbounded") is True
+
+
+def unit_runtime(limits: Mapping[str, Any], kind: str) -> str:
+    """The ``RuntimeMaxSec`` property of a session's unit: ``infinity`` for a main session whose start names
+    ``runtime_unbounded`` - the last ``RuntimeMaxSec`` of the property list wins over the kind's default of
+    ``unit.properties`` -, else ``runtime_max_sec``. The turn bound of a piped program stays ``runtime_max_sec``
+    (``_run_codex_worker``), so no single turn runs without a bound."""
+    if kind == "main" and runtime_unbounded(limits):
+        return UNBOUNDED_RUNTIME
+    return f"RuntimeMaxSec={limits['runtime_max_sec']}"
 
 
 def _agent(data: Mapping[str, Any]) -> AgentRuntime:

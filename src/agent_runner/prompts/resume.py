@@ -81,7 +81,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
-from agent_runner.sessions import failure, harness, records
+from agent_runner.sessions import failure, lifetime, records
 from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -403,7 +403,9 @@ class Resumer:
                 "depth": session.depth,
                 "harness": {"context_markdown": await self.starter._context(desired)},
                 "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
-                "limits": harness.MAIN_LIMITS.body(),
+                # on the VM it resumes on: the hosted orchestrator's main session keeps no lifetime across a pause,
+                # a golden switch and a move (`sessions.lifetime`, ADR-320 section 4)
+                "limits": await lifetime.limits(env, session.id, session.depth, row.id),
                 **program_fields(desired),  # the pinned program on every resume (ADR-1027)
             }
             if amend is not None:

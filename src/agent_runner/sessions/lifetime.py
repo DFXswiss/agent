@@ -1,0 +1,66 @@
+"""The resource limits of a main session's start, and the one main session without a lifetime (ADR-320 section 4,
+change of 2026-12-19; 05-runner.md section 4.3).
+
+Owner decision of 2026-12-19: the user's hosted orchestrator is never ended because time passed. Before, every main
+session's unit had `RuntimeMaxSec=8h` (`harness.MAIN_LIMITS`): in production the hosted orchestrator's unit ended after
+the pairing reload with "Service reached runtime time limit", the hub revoked its agent (`session_ended`), a monitor
+started another, unpaired session and Telegram answered `orchestrator_not_connected`.
+
+`limits(env, session_id, depth, vm_id)` is the `limits` of `POST /v1/sessions` of every start of a main session - a new
+start (also the start of the hosted orchestrator before its pairing, a start set up again and a failover successor,
+`sessions.start`) and a resume on its own or another VM (a pause, a golden switch, a moved session, `prompts.resume`).
+The pairing reload in the guest relaunches the agent with the limits of that start (`agent_guest.sessions.reload`), so
+it keeps them.
+
+- `runtime_unbounded: true` only when all of these hold: the session is a main session (`depth` 0); the hub marks its
+  entry of the device state `orchestrator_kept` (`agent_hub.agents.hosted.kept_on_suspend`: a main session of the
+  user's hosted orchestrator task, ADR-320 - the hub's decision, rule E-76; never a user's, model's, task text's or
+  profile's choice, and no other orchestrator role); and the guest of its VM has the change `ORCHESTRATOR-LIFETIME`
+  (`LIFETIME`; no VM yet: a new VM is cloned from the current golden). The guest then gives the unit
+  `RuntimeMaxSec=infinity`.
+- `runtime_max_sec` stays the main session's 8 h in every case: it is the guest's bound of a single turn of a piped
+  program (`agent_guest.sessions._run_codex_worker`), which keeps its bound.
+- Every other main session, every subagent (`subagents.rules.child_limits`), a session the hub lists without the mark
+  (also a device state not read yet) and an older guest keep `RuntimeMaxSec` as before. An older guest's contract
+  refuses the field, so it never gets it (logged as `lifetime_unsupported`): such a hosted orchestrator still ends after
+  8 h until its VM runs a golden with the change (the golden switch moves it, ADR-320 section 4).
+
+Nothing else changes: a stop, a revocation, the idle suspend's exceptions, the billing, model and golden pauses, the
+memory, CPU and task bounds and the runtime of children all stay as they are.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from agent_runner.sessions import harness
+from agent_runner.subagents import guest_features
+
+LIFETIME = guest_features.Change("ORCHESTRATOR-LIFETIME")
+"""The guest change that starts a main session whose limits name `runtime_unbounded` without `RuntimeMaxSec`."""
+UNBOUNDED = "runtime_unbounded"
+
+
+def orchestrator_kept(desired: Mapping[str, Any] | None, session_id: str) -> bool:
+    """The hub lists the session with `orchestrator_kept: true` in the device state `desired` (the hosted orchestrator's
+    main session, `agent_hub.sessions.device_state`); an entry without it, of another value, a missing entry or no
+    device state is not marked."""
+    if desired is None:
+        return False
+    for item in desired.get("sessions") or ():
+        if isinstance(item, Mapping) and item.get("session_id") == session_id:
+            return item.get("orchestrator_kept") is True and item.get("depth") == 0
+    return False
+
+
+async def limits(env: Any, session_id: str, depth: int, vm_id: str | None) -> dict[str, Any]:
+    """`limits` of the guest start of a main session (module docstring)."""
+    body: dict[str, Any] = dict(harness.MAIN_LIMITS.body())
+    if depth != 0 or not orchestrator_kept(env.desired, session_id):
+        return body
+    if not await guest_features.current_guest(env.db, vm_id, LIFETIME):
+        env.line(f"lifetime_unsupported session_id={session_id} vm_id={vm_id}")
+        return body
+    body[UNBOUNDED] = True
+    return body
