@@ -24,6 +24,8 @@ export const NOTIFICATION_KINDS = [
   'operator.request',
   'device.needed',
   'model.switched',
+  // a prompt waits for the device of its session (ADR-083 section 3)
+  'prompt.waiting_for_device',
   // DFX support (ADR-096 section 5): a release, a person's first access, a person joining or leaving support
   'support.release',
   'support.access',
