@@ -41,5 +41,6 @@ A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk
 ## Roll-out
 
 The hub first: an older hub refuses a heartbeat that carries these counters.
-Hub migrations `20261219213156_work_start_granted_at` (a nullable column) and
-`20261219213157_work_start_granted_at_index` (an index built concurrently).
+Hub migrations `20261219213156_work_start_granted_at` (a nullable column),
+`20261219213157_work_start_granted_at_index` and `20261219230541_vm_device_created_index` (two indexes built
+concurrently).

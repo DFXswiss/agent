@@ -43,9 +43,10 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
   0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_DATA` and `SEEK_HOLE` find
   the data ranges of a file. Assumed: whether `ditto` keeps holes on APFS (not documented): `resparse` makes it
   irrelevant, and the check by allocated blocks refuses a copy that lost them.
-- assumed: the keys `ContainerReference`, `CapacityFree`, `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and
-  `CapacityInUse` of `diskutil apfs list -plist`, and `VolumeName` and `MountPoint` of `diskutil info -plist` (a
-  missing key refuses: `workvm_unquota unreadable`).
+- verified read-only on macOS 27.3 (2026-12-19, 12 of 12 volumes): the keys `ContainerReference`, `CapacityFree`,
+  `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and `CapacityInUse` of `diskutil apfs list -plist`, and
+  `VolumeName` and `MountPoint` of `diskutil info -plist` by a volume's UUID (a missing key still refuses:
+  `workvm_unquota unreadable`). Not run on a device: the migration itself (`addVolume`, `rename`, `mount`, the copy).
 """
 
 from __future__ import annotations
