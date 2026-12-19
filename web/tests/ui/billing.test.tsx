@@ -59,6 +59,12 @@ describe('credit and usage', () => {
     const price = (id: string) => screen.getByTestId('billing.prices').querySelector(`[data-price="${id}"]`);
     expect(price('tokens-deepseek/flash')).toHaveTextContent('deepseek/flash$0.60 per million input tokens');
     expect(price('hour-large')).toHaveTextContent('Virtual computer (large)$0.72 per hour');
+    // the price list's version in words behind the card's (i), never a bare number in its count slot (rows only)
+    expect(screen.queryByTestId('billing.prices.count')).toBeNull();
+    expect(screen.getByTestId('billing.prices.head')).not.toHaveTextContent('1');
+    fireEvent.click(screen.getByTestId('billing.prices.info'));
+    expect(screen.getByTestId('billing.prices.info.text')).toHaveTextContent(/^Price list version 1$/);
+    fireEvent.click(screen.getByTestId('billing.prices.info.close'));
     const grant = screen
       .getAllByTestId('billing.credits.row')
       .find((row) => row.textContent!.includes('Credit added by DFX'));

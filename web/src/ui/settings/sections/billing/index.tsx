@@ -48,6 +48,7 @@ import { StateLabel } from '../../../calm/StateLabel';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
 import { Card } from '../../../calm/Card';
+import { Info } from '../../../calm/Info';
 import { ShortId } from '../../../calm/ShortId';
 import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';
@@ -348,7 +349,19 @@ function Prices({ billing }: { readonly billing: OrgBilling }) {
   );
   const sorted = useTableSort(columns, lines, { locale });
   return (
-    <Card title={t('billing.prices')} count={String(billing.version ?? '')} testId="billing.prices">
+    <Card
+      title={t('billing.prices')}
+      // the version of the price list in words behind the card's (i): a calm card shows no sentence under its title,
+      // and its count slot holds the number of rows only
+      info={
+        billing.version === null ? undefined : (
+          <Info topic={t('billing.prices')} testId="billing.prices.info">
+            {t('billing.prices.version', { version: billing.version })}
+          </Info>
+        )
+      }
+      testId="billing.prices"
+    >
       <ResponsiveTable
         label={t('billing.prices')}
         columns={columns}

@@ -6,6 +6,7 @@
   "exhausted": "The credit of this organization is used up. Paid resources (DFX devices and DFX model access) are paused until DFX adds credit; paused tasks continue then. Own devices with own model access keep working.",
   "inactive": "Usage is not billed yet.",
   "prices": "Service prices",
+  "prices.version": "Price list version {version}",
   "prices.item": "Item",
   "prices.price": "Price",
   "prices.tokens.price": "{input} per million input tokens · {output} per million output tokens",

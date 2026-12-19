@@ -6,6 +6,7 @@
   "exhausted": "Das Guthaben dieser Organisation ist aufgebraucht. Kostenpflichtige Ressourcen (DFX-Geräte und DFX-Modellzugang) sind angehalten, bis DFX Guthaben gutschreibt; angehaltene Aufgaben laufen dann weiter. Eigene Geräte mit eigenem Modellzugang laufen weiter.",
   "inactive": "Der Verbrauch wird noch nicht berechnet.",
   "prices": "Preise der Dienste",
+  "prices.version": "Preislisten-Version {version}",
   "prices.item": "Posten",
   "prices.price": "Preis",
   "prices.tokens.price": "{input} je Million Eingabe-Tokens · {output} je Million Ausgabe-Tokens",
