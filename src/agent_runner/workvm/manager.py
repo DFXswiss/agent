@@ -177,6 +177,7 @@ from agent_runner.subagents.guest_features import RESOURCES, START_ANSWER, curre
 from agent_runner.taskwipe import folders
 from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
+from agent_runner.vm import diskfit
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError, blocking
 from agent_runner.workvm import (
@@ -441,8 +442,6 @@ class Settings:
     ssh_port_base: int
     test_mode: bool
     pool_size: int = 0
-    disk_quota_gib: int = 0
-    """Allocated disk of all work VMs and pool entries may not exceed it (0: not checked, spec 13 section 7)."""
     keep_stopped_seconds: int = 86_400
     """How long a stopped VM keeps its disk before it is deleted (`WORKVM_KEEP_STOPPED_SECONDS`, ADR-059 addendum 4)."""
     retired: frozenset[int] = frozenset()
@@ -690,6 +689,9 @@ class Deps:
     disk_max_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_max)
     """The most disk one VM can ever be promised on this device (`service.disk_max_of`: the VM volume less its host
     reserve); None: unknown or not held to the sum. Only reported (`WorkVms.disk_figures`)."""
+    disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
+    """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
+    per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
     agent_pool_gib: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_agent_pool_gib)
     """The disk of the device's ready agent pool VMs (`vm.pool.Pool.ready_disk_gib`); only reported."""
     claim_agent_pool: Callable[[], Awaitable[Callable[[], Awaitable[None]] | None]] = field(
@@ -952,6 +954,10 @@ async def _no_name(_org_id: str) -> str | None:
 
 
 async def _no_disk_room(_pool_gib: int) -> int | None:
+    return None
+
+
+async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
     return None
 
 
@@ -2548,25 +2554,22 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
     async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int) -> bool:
-        """The disk of `count` new VMs of `cpus` cores (`disk_gib` together) fits the device (the disks of every VM that
-        is not deleted, of every kind, stay within the VM volume less its host reserve: `Deps.disk_room_gib`, ADR-1085
-        D3 - only on a device of the sold class) and the work VMs' own quota (`WORKVM_DISK_QUOTA_GIB`, when configured).
-        Both count each pool entry with `pool_gib`, the disk a pool clone of the current image's base holds
-        (`_clone_disks`, asked by the caller before `slot_lock`; entries of another image go in `pool_pass`). On a
-        device of a class that is not sold (M5) the quota counts every VM with the disk of its former size
-        (`vm_size.former_disk_gib`, `records.former_disk_in_use`): the disks follow the cores now, and the quota must
-        not hold back a VM it let through before the packages."""
-        room = await self.deps.disk_room_gib(pool_gib)
-        if room is not None and room < disk_gib:
-            return False
-        settings = self.deps.settings
-        if settings.disk_quota_gib == 0:
+        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together; `cpus` and `count`
+        only name them): the measured free space of every volume the new disks land on - the container, and the work
+        volume while it has a limit of its own - holds them beside what every disk that is not deleted may still take
+        (`Deps.disk_measured`, `agent_runner.vm.diskfit`, #1855). The hub judges every grant by the same figures and
+        also by its reservations, so it never asks more than this lets through; no quota, reserve or nominal sum of
+        the device's own (owner order of 2026-12-19). Each pool entry counts with `pool_gib`. Unknown figures: the
+        hub's judgement stands."""
+        del cpus, count
+        found = await self.deps.disk_measured(pool_gib)
+        if found is None:
             return True
-        if not vm_size.overcommit(settings.vm_class):
-            used, need = await records.disk_in_use(self.deps.db, pool_gib), disk_gib
-        else:
-            used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
-        return used + need <= settings.disk_quota_gib
+        need_mib = disk_gib * 1024
+        rooms = [found.container_free_mib - found.container_growth_mib]
+        if found.work_free_mib is not None:
+            rooms.append(found.work_free_mib - found.work_growth_mib)
+        return need_mib <= min(rooms)
 
     async def _yield_agent_pool(
         self, yielded: list[Callable[[], Awaitable[None]]], disk_gib: int, cpus: int, pool_gib: int
@@ -2599,40 +2602,15 @@ class WorkVms:
                 self.deps.log(f"runner.workvm pool_yield_delete_failed {self._unexpected(error)}")
 
     async def disk_figures(self) -> dict[str, int]:
-        """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `VmManager.report`),
-        measured as `_disk_fits` counts them and judged only by the hub (rule E-76): `workvm_disk_room_mib` the disk a
-        new work VM may still be promised now (`Deps.disk_room_gib`, at most what `WORKVM_DISK_QUOTA_GIB` leaves when it
-        is set), `workvm_disk_reclaim_mib` the disk of the ready pool entries and of the stopped work VMs, which a start
-        gives back when its disk is short (`_drop_one_pooled`, `_drop_one_stopped`), `workvm_disk_base_mib` the disk of
-        the current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked),
-        `workvm_disk_pool_mib` the room the ready agent pool VMs would add (their disk, at most what the quota leaves;
-        given only on the hub's order, `Waiter.yield_pool`), and `workvm_disk_max_mib` the most one work VM can ever
-        get (`Deps.disk_max_gib`, at most the quota). None of them on a device of a class that is not sold or with a
-        volume of unknown size: such a device is not held to the sum, and the hub leaves the disk to its own check."""
-        settings = self.deps.settings
-        if vm_size.overcommit(settings.vm_class):
+        """The disk figures of the heartbeat's capacity, measured only and judged only by the hub (rule E-76;
+        contracts/changes/DISK-MEASURED.md, #1855): the free space per volume and what the disks there may still take
+        (`Deps.disk_measured`, `agent_runner.vm.diskfit`), and `workvm_disk_base_mib`, the disk of the current image's
+        clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not known:
+        the hub then judges the device as a runner before these figures."""
+        found = await self.deps.disk_measured(self.pool_gib)
+        if found is None:
             return {}
-        room = await self.deps.disk_room_gib(self.pool_gib)
-        most = await self.deps.disk_max_gib()
-        if room is None or most is None:
-            return {}
-        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
-        # a start that is short of disk drops a ready pool entry or the oldest stopped work VM (`attempt`, spec 13)
-        stopped = sum(vm.disk_gib or 0 for vm in await records.live(self.deps.db, "stopped"))
-        agent_pool = await self.deps.agent_pool_gib()
-        # the ready agent pool VMs free the volume, never the work VMs' quota: what they add is bounded by it
-        with_pool = room + agent_pool
-        if settings.disk_quota_gib:
-            left = settings.disk_quota_gib - await records.disk_in_use(self.deps.db, self.pool_gib)
-            room, with_pool = min(room, left), min(with_pool, left)
-            most = min(most, settings.disk_quota_gib)
-        return {
-            "workvm_disk_room_mib": max(room, 0) * 1024,
-            "workvm_disk_reclaim_mib": (len(ready) * self.pool_gib + stopped) * 1024,
-            "workvm_disk_pool_mib": (max(with_pool, 0) - max(room, 0)) * 1024,
-            "workvm_disk_max_mib": max(most, 0) * 1024,
-            "workvm_disk_base_mib": self.base_gib * 1024,
-        }
+        return {**found.heartbeat(), "workvm_disk_base_mib": self.base_gib * 1024}
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running

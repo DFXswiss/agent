@@ -269,6 +269,17 @@ async def disk_promised(db: Any, allocated: Callable[[str], Awaitable[int | None
     return total
 
 
+async def disks(db: Any) -> list[dict[str, Any]]:
+    """`lima_name` and nominal `gib` of every workgroup VM that is not deleted (a row from before the packages with
+    `LEGACY_VM_DISK_GIB`): the session VMs' disks of the device's measured figures (`workvm.service.disk_measured_of`,
+    #1855)."""
+    return await _rows(
+        db,
+        "SELECT lima_name, coalesce(disk_gib, %s) AS gib FROM runner.vm WHERE state <> 'deleted' ORDER BY lima_name",
+        (LEGACY_VM_DISK_GIB,),
+    )
+
+
 async def disk_of(db: Any, vm_id: str) -> int:
     """The disk of an existing VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); the caller read
     the row under the slot lock (`VmManager._restart_disk`), and the store deletes no row."""

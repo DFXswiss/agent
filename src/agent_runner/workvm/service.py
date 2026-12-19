@@ -37,7 +37,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import math
+import os
 import pwd
+import shutil
 import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -55,10 +57,12 @@ from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
+from agent_runner.vm import diskfit
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import (
     HOST_DISK_RESERVE_GIB,
     Usage,
+    allocated_bytes,
     allocated_gib,
     compute,
     disk_room_gib,
@@ -775,6 +779,92 @@ def disk_room_of(
     return disk_room_gib_now
 
 
+GIB_BYTES = 1024**3
+
+
+def volume_bytes(path: str, usage: Callable[[str], Any] = shutil.disk_usage) -> tuple[int, int] | None:
+    """`(total, free)` bytes of the volume holding `path`, None when it cannot be read."""
+    try:
+        found = usage(path)
+    except OSError:
+        return None
+    return int(found.total), int(found.free)
+
+
+def work_volume_limited(container: tuple[int, int] | None, work: tuple[int, int] | None) -> bool:
+    """The work volume has a limit of its own (a legacy APFS quota, #1855): it is a volume whose size is below that of
+    the container the VMs share. An APFS volume without a quota reports the container's size."""
+    return container is not None and work is not None and work[0] < container[0]
+
+
+def disk_measured_of(
+    db: Any,
+    home: Callable[[], str],
+    work_home: Callable[[int], str | None],
+    *,
+    work_root: str = accounts.HOME_ROOT,
+    allocated: Callable[[str, str], int | None] | None = None,
+    usage: Callable[[str], Any] = shutil.disk_usage,
+    mounted: Callable[[str], bool] = os.path.ismount,
+) -> Callable[[int], Awaitable[diskfit.Figures | None]]:
+    """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
+    session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
+    VM disk that is not deleted with its nominal size and its allocated blocks - the session VMs in the container, the
+    work VMs and the pool entries (each with `pool_gib`) in their slot's Lima home `work_home(slot)` (None: the
+    runner's own home in self mode), on the work volume when that is where their homes lie. Measured only; the hub
+    computes the room (rule E-76)."""
+    measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
+
+    def read(
+        pool_gib: int, vms: list[dict[str, Any]], works: list[dict[str, Any]], pool: list[Any]
+    ) -> diskfit.Figures | None:
+        container = volume_bytes(home(), usage)
+        work = volume_bytes(work_root, usage) if mounted(work_root) else None
+        limited = work_volume_limited(container, work)
+        disks = [
+            diskfit.Disk(int(row["gib"]) * GIB_BYTES, measure(home(), str(row["lima_name"])), work_volume=False)
+            for row in vms
+        ]
+        for slot, name, gib in [
+            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"])) for w in works),
+            *((entry.slot, entry.lima_name, pool_gib) for entry in pool),
+        ]:
+            where = work_home(slot)
+            on_work = where is not None and where.startswith(work_root + "/")
+            found = None if where is None else measure(where, name)
+            disks.append(diskfit.Disk(gib * GIB_BYTES, found, work_volume=on_work))
+        return diskfit.figures(
+            None if container is None else container[1], work[1] if limited and work is not None else None, disks
+        )
+
+    async def disk_measured_now(pool_gib: int) -> diskfit.Figures | None:
+        vms = await vm_records.disks(db)
+        works = await records.disks(db)
+        pool = await records.pool(db)
+        return await asyncio.to_thread(read, pool_gib, vms, works, pool)
+
+    return disk_measured_now
+
+
+def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode: bool) -> Callable[[int], str | None]:
+    """The Lima home of a slot's work VMs: `<HOME_ROOT>/<account>/lima` of the slot account on the work volume
+    (`accounts.slot_home`), the runner's own Lima home `home()` in self mode; None for a slot that is not installed."""
+    accounts_of = {int(slot[0]): str(slot[1]) for slot in slots}
+
+    def lima_home_of(slot: int) -> str | None:
+        if self_mode:
+            return home()
+        account = accounts_of.get(slot)
+        return None if account is None else f"{accounts.HOME_ROOT}/{account}/lima"
+
+    return lima_home_of
+
+
+def allocated_bytes_of(path: Path) -> int | None:
+    """The allocated bytes below an instance directory (`vm.capacity.allocated_bytes`), None when unreadable."""
+    return allocated_bytes(path)
+
+
 async def agent_pool_gib(context: Any) -> int:
     """`Deps.agent_pool_gib`: the disk of the ready agent pool VMs of this daemon (`vm.pool.Pool.ready_disk_gib`)."""
     from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
@@ -949,6 +1039,11 @@ def workvms_for(context: Any) -> WorkVms | None:
         real_free_memory_mib=real_free_memory_mib,
         disk_room_gib=device_disk_room_gib,
         disk_max_gib=disk_max_of(config.vm_class, lambda: str(lima_home(context.host.env))),
+        disk_measured=disk_measured_of(
+            db,
+            lambda: str(lima_home(context.host.env)),
+            slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
+        ),
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),
         admission=device_admission,

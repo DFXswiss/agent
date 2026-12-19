@@ -206,6 +206,14 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
     return int(rows[0]["gib"])
 
 
+async def disks(db: Any) -> list[dict[str, Any]]:
+    """`slot`, `lima_name` and `disk_gib` of every work VM that is not deleted: the work VMs' disks of the device's
+    measured figures (`service.disk_measured_of`, #1855)."""
+    return await _rows(
+        db, "SELECT slot, lima_name, disk_gib FROM runner.workvm WHERE state <> 'deleted' ORDER BY lima_name"
+    )
+
+
 async def former_disk_in_use(db: Any, pool_cpus: int = 4) -> int:
     """GiB of disk the live work VMs and the pool entries held before the packages: each VM with the disk of its former
     size (a stored size name, else the smallest former size with its cores, `vm_size.former_disk_gib`) - the work VM
