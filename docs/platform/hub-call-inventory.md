@@ -25,10 +25,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1729), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 105 rows (recounted by #1734 from the route table) - 69 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 36 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 106 rows (recounted by #1734 from the route table after its merge of `develop` 23f7b0c) - 69 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 37 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
-- Not measured: 326 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 325 rows besides the 115 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1733: `GET /v1/platform/ui-health` holds, since #1734 as [M53](#m53) (#1733 had put it into M50 with `POST /v1/telemetry/ui`, the violation [V35](#v35) since #1734, whose reports at once had requests over 100 ms on GitHub's runners on develop e326b1f2).
 - Since #1663: `PUT /v1/me/settings`, `PUT /v1/tasks/{task}/model` and `PUT /v1/subscriptions/{id}` (also an open call) held as M51 from #1663 until #1734, since then the violation [V25](#v25) (#1663 named it M49, which #1660 had taken first; #1678 renumbered it).
 - Since #1734: `PUT /v1/me/settings` and `PUT /v1/subscriptions/{id}` are the violation [V25](#v25) and `POST /v1/device/notices/{id}` (until then partly measured as P4) the violation [V24](#v24), because GitHub's runners measured requests over 100 ms on develop 82805c81; since then `PUT /v1/tasks/{task}/model` is part of [V25](#v25) too (101.4 ms on a work VM before #1663).
 - A call with a request or statement over 100 ms measured on CI or a work VM is a violation with its figures, never held, until a run of CI measures it within the bound, also when a repair is merged.
@@ -460,6 +461,23 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Unchanged by #1679, one necessary durable commit each: the first `handed` (slow disk 33.1, 32.9, 20.1 before, 30.7, 30.7, 19.0 after).
 - Likewise a `PUT .../auto-fix` that changes the setting (95.9, 37.6, 19.1 before, 32.8, 30.0, 19.3 after; the 95.9 ms request's COMMIT took 90.7 ms, a flush of the disk).
 - Likewise `POST /v1/device/pr-watch`, which writes the time of every report it receives (`checked_at`, `polled_at`; 32.6, 30.8, 18.9 before, 29.7, 20.5, 18.1 after).
+- On develop 82805c81 (platform-runner run 50408601991, job 155529333298, GitHub's runners) one of the five reports of `tests/platform/hub/contexts/test_untold_pass_timing.py` took 121.9 ms beside the pass.
+- Cause: every pass after the first still took each of the 401 links past the bound `FOR UPDATE` in a transaction of its own, found its reason audited and committed: 403 durable commits per pass that wrote nothing but row locks, and a report of a link waited for the flush of such a commit beside the flushes of all the others.
+- #1725 leaves the links whose reason is audited already out of the scan (`watch.untold_scan`), so such a pass locks no link; a link not found audited is decided under the audit lock and its row's lock as before.
+- The scan's check is one grouped read of the newest `untold` audit per link and reason of the scanned links (`watch._LAST_AUDITED`), matched with each candidate's time in the hub.
+- For each scanned pair of task and link it looks up both columns in the partial index `audit_untold` of migration `20261219012054_audit_untold` (only `pr.conflict` rows of the event `untold`).
+- The lookup is a lateral subquery that `OFFSET 0` keeps from being pulled up, so the plan stays one lookup per pair whatever the planner estimates, in a custom and in a generic plan alike.
+- `task_id = ANY(...) AND target_id = ANY(...)` instead left the links to a filter that a generic plan (from the eleventh execution on a connection) compares element by element (Review 2 of #1725 measured 153.5 to 157.4 and 408.6 to 413.4 ms).
+- That form took 14.2 to 15.2 ms in executions 1 to 10 and 81.8 to 83.7 ms from the eleventh on over 2,001 links with six untold audits each, 35.9 to 38.2 and 482.6 to 496.6 ms over 5,000 links.
+- A join of the pairs with the index scanned the whole index once its estimate was off: 1.9 to 6.0 s with 1,500,000 untold audits of other tasks.
+- The lookups per pair, on the same data and connection: 12.9 to 15.5 ms over 2,001 links and 32.4 to 36.9 ms over 5,000 links in all 16 executions, about 1,000,000 other audit rows beside them.
+- Without that index the reviews of #1725 measured every shape of the check over the bound: `_AUDITED` for all candidates at once (a nested loop of candidates times audits) 100.1 and 103.8 ms over 2,001 links.
+- A read by task, which no index of the action serves, took 164.8 to 176.6 ms with 741,202 audit rows on the scanned task.
+- A read by organization and target (`audit_org_target`), which the planner took with the organization alone, took 880 to 1,563 ms with 3,000,000 audit rows of other tasks of the same organization.
+- The lookups per pair, 401 links, five passes each, one 4-core work VM, `_audited` with its match: 2.4 to 2.5 ms; with 740,000 other audit rows on the scanned task 2.2 to 2.7 ms; then with 3,000,000 rows of other tasks of the same organization (200,000 targets, half of them untold audits) 2.5 to 5.5 ms; then with 2,000,000 rows of other organizations 2.1 to 6.2 ms.
+- Every one of these plans looked up `audit_untold` once per pair, 0.07 to 0.09 ms in the database.
+- Before and after #1725 on one 4-core work VM with PostgreSQL 16 (WAL read with `pg_walinspect`), per pass after the first over 401 links: durable commits 403 → 0, WAL about 39,300 B → 0 B (the about 700 B left in the window are the report's own commit), links re-read and locked 401 → 0.
+  The first pass is unchanged (it audits each of the 401 links in a commit of its own, 807 commits in its window); the report keeps its one commit (`checked_at`); its slowest, p99 and median 16.3, 22.3, 7.5 → 16.2, 24.9, 5.8 ms (the slowest is the first pass's in both).
 
 ### V18
 
@@ -886,8 +904,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/telemetry/ui` (until #1734 M50).
 - Cells over 100 ms: #1656 measured its `pg_advisory_xact_lock` at 502.8 ms behind a lock held for 0.5 s, and a report beside a lock held for 5 s still waited when the test gave up.
-- Repair: #1668 (no lock of the day; slowest 17.9 ms with 8 clients on a work VM); CI has not measured it, so the call stays a violation.
-- Measured: by #1656 and #1668; until #1734 held as M50.
+- Cells over 100 ms after #1668: on GitHub's runners in the timing job of develop e326b1f2 (run 50420114762, part 13/20) 16 of the 80 reports at once took 169.3 to 215.4 ms; on a work VM with a delayed disk up to 246.6 ms (17 of 80 over 100 ms) and one upsert 235.9 ms; in a run of #1733 with the pool of 4, single reports of the first test up to 169.1 ms.
+- Repair: #1668 (no lock of the day), then #1733 (8 slots per day, version and view; slowest 51.0 ms on a work VM with a delayed disk); CI has not measured #1733 within the bound, so the call stays a violation.
+- Measured: by #1656, #1668 and #1733; until #1734 held as M50.
 - Until #1734 this entry was M50 (held); its record follows.
 - Call: the anonymous UI health report `POST /v1/telemetry/ui` (`agent_hub.telemetry.store.record`).
 - Before #1668 (`develop` ae979f4): every report of a day took the advisory lock of that day before its upserts, so it waited for every other holder until its commit.
@@ -897,6 +916,22 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Beside a held lock of the former key, the day's first report (insert) and the next (update): slowest 3.7, 3.9 and 4.3 ms in three runs; `develop` ae979f4 waits for the whole hold (the test fails, two of two runs).
 - 8 clients at once, 10 reports each of the same three views, half in the reverse order: slowest 15.4, 17.2 and 17.9 ms in three runs, median 10.6 to 11.2 ms, 0 of 240 over 100 ms and no `hub.statement` line; `develop` ae979f4 in the same test: slowest 18.5 and 18.7 ms.
 - Measured: 2026-12-18 by #1668 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 on 127.0.0.1:55432, on a work VM with 4 cores; the ID is M50 since #1660 took M49 first.
+- Over the bound on GitHub's runners after #1668: in the timing job of develop e326b1f2 (run 50420114762, part 13/20) 16 of the 80 reports at once took 169.3 to 215.4 ms.
+- The cause: each report waited for the row locks of every report before it until that one's commit had flushed, and with the 4 connections of the test hub's pool the others waited for a connection meanwhile.
+- A work VM reproduces it on a disk that delays each write by 5 ms (dm-delay under PostgreSQL 16's data directory): with the test hub's pool of 4 slowest 150.9 ms, median 78.4 ms, one upsert 235.9 ms in the statement log (`hub.statement`).
+- With a pool of the hub's own size (10, `open_pool`) the same code took up to 246.6 ms, median 59.3 ms, 17 of 80 requests over 100 ms.
+- Since #1733: a report adds to one of 8 slots of its day, version and view (`hub.ui_health_slot`, migration `20261219013056_ui_health_slot`), the first whose transaction-scoped advisory lock it gets without waiting; the read [M53](#m53) sums the slots with the rows of `hub.ui_health_daily`.
+- So up to 8 reports at once never touch the same row; a report beyond them adds to the slot of its backend's process ID and waits for that slot's holders until their commits.
+- Every report still waits for the flush of its own commit, which no change of this entry removes (every durability setting stays).
+- Volume of #1733 in the same test: `hub.ui_health_slot` seeded with every slot of every view of the 1,095 days beside `hub.ui_health_daily` (928,560 and 116,070 rows).
+- The figures of #1733 are the slowest and the median request in ms; a p99 of these samples would be extrapolated.
+- The telemetry tests of #1733 run the hub with a pool of the hub's own size, 10 connections (`tests/platform/hub/telemetry/conftest.py`), so all 8 slots and the slot of the process are reached through the route.
+- #1733 on the delayed disk, two runs of the whole file: 8 reporters at once (80 requests) 35.9 and 39.1, median 22.2 and 20.4 (before 246.6, median 59.3).
+- #1733 on the delayed disk: 10 reporters at once, as many as the pool has connections (100 requests) 50.7 and 51.0, median 26.6 and 26.5; 8 reporters at once while a session holds every slot's lock, so each report takes the slot of its process (80 requests) 44.0 and 41.0, median 18.1 and 18.2.
+- #1733 on the delayed disk, 2 requests each: beside the former lock 24.5 and 24.3, median 18.7 and 17.9; beside another report's open transaction 25.1 and 24.1, median 18.5 and 17.7.
+- #1733 on the same VM without the delay: 8 at once 17.2, median 9.2; 10 at once 16.6, median 9.8; every slot taken 16.3, median 8.5; beside the former lock 5.0, median 3.4; beside an open report 4.5, median 3.2.
+- In an earlier run with the pool of 4, single requests of the first test of a pytest session (a report beside the former lock) took up to 169.1 ms (median 20.0) while autovacuum worked on the catalog of the fresh template database: the sampled backends waited for the WAL flush (`WALSync`, `WALWrite`), none for a row or an advisory lock.
+- Measured by #1733: 2026-12-19 at the hub with the same timer, PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk, `fdatasync` 10.0 ms in `pg_test_fsync`), on a work VM with 4 cores.
 
 ### V36
 
@@ -1234,6 +1269,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The plan reads the target's own rows through `audit_org_target`, so the time does not grow with the organization's audit; a target with very many rows combined with a rare `action` keeps the open point [A8](#a8).
 - Volume: 21,099 merge managers (20,000 of other organizations) and 1,000,000 audit rows of the measured organization over 50,001 targets.
 - Measured: 2026-12-18 by #1687 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 2 cores and PostgreSQL 16.
+
+### M53
+
+- Call: the read of the UI health counters by platform operators, `GET /v1/platform/ui-health` (`agent_hub.telemetry.store.rows`), since #1733; the reports it sums are the violation [V35](#v35).
+- #1733 added it to M50 beside `POST /v1/telemetry/ui`; since #1734 the report is the violation V35 and the read holds here, because no request or statement of the read over 100 ms is recorded.
+- It sums the 8 slots of every day, version and view (`hub.ui_health_slot`) with the rows of `hub.ui_health_daily`.
+- Volume: `hub.ui_health_slot` with every slot of every view of the 1,095 days beside `hub.ui_health_daily` (928,560 and 116,070 rows), `tests/platform/hub/telemetry/test_ui_report_timing.py`.
+- On a disk that delays each write by 5 ms, 20 requests each, two runs: 7 days slowest 14.9 and 15.6 ms, median 3.8 and 3.9; 90 days slowest 39.6 and 42.6 ms, median 28.1 and 28.8; no `hub.statement` line.
+- On the same VM without the delay: 7 days slowest 5.6 ms, median 3.9; 90 days slowest 30.1 ms, median 28.0.
+- 16 slots instead of 8 read 90 days in up to 69.7 ms, so the table has 8.
+- Measured: 2026-12-19 by #1733 at the hub with the timer of the auto-fix timing test around the app's whole ASGI stack (ADR-1191 section 2), PostgreSQL 16 in Docker on 127.0.0.1:55432 (and 55433 for the delayed disk), on a work VM with 4 cores; CI has not reported a figure of it.
 
 ## Partly measured
 
@@ -1850,7 +1896,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/log` | browser | plain | not measured |
 | POST | `/v1/platform/log` | root | plain | violation [V26](#v26) |
 | PUT | `/v1/platform/support/{user}` | root | plain | not measured |
-| GET | `/v1/platform/ui-health` | browser | plain | not measured |
+| GET | `/v1/platform/ui-health` | browser | plain | holds [M53](#m53) |
 | GET | `/v1/platform/users/{user}` | root | plain | not measured |
 | GET | `/v1/platform/waiting` | root | plain | not measured |
 | GET | `/v1/public/vm-offers` | anon | plain | not measured |

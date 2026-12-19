@@ -1566,6 +1566,14 @@ board).
   - Notes: anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66;
     the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every org export carries all rows.
     In the split form of a backup the hub-wide file carries them once.
+    Since `20261219013056_ui_health_slot` the hub adds no row here (the previous hub code does); its rows count with those of `ui_health_slot`.
+- Table: `ui_health_slot`
+  - Columns: (`day` date,`version`,`view`,`slot` smallint 0..7) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
+  - Notes: the counters of `ui_health_daily` in 8 slots per day, version and view (hub migration `20261219013056_ui_health_slot`, ADR-1191).
+    A report adds to the first slot whose transaction-scoped advisory lock (`0x75695F73`, the slot) it gets without waiting, so up to 8 reports at once never wait for another report's commit.
+    With all 8 taken a report adds to the slot of its backend's process ID and waits for the reports that hold that slot's rows until their commits.
+    The read sums the slots and the rows of `ui_health_daily`.
+    Kept like `ui_health_daily` (E-66, the trigger `ui_health_slot_kept`), hub-wide, and in every org export complete.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
 a work VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM
@@ -1794,7 +1802,8 @@ Live and archived nonces are exported by the owner of its key (`NONCE_ROWS`): a 
 a key without any owner or of no known form (a `device.` key without 32 hex digits) gets `owner_kind` `none` and goes into no export.
 
 **`ui_health_daily`**: the purge job is gone; the trigger `ui_health_daily_kept` (BEFORE DELETE, `hub.keep_in_place()`)
-turns a delete of the previous hub code into nothing.
+turns a delete of the previous hub code into nothing; `ui_health_slot` has the same trigger (`ui_health_slot_kept`,
+`20261219013056_ui_health_slot`).
 
 **`EXEMPT`** – tables without a copy, each with its class and reason in `agent_hub.storage.history` (the classes
 `CLASSES`; the reasons for the owner are recorded under [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)):
@@ -1828,7 +1837,7 @@ turns a delete of the previous hub code into nothing.
   - Meaning: an update only adds
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
     `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
-    `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
+    `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
