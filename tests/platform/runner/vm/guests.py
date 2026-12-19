@@ -247,6 +247,9 @@ class Harness:
     """The MiB a workgroup VM asked the other areas for (`VmEnv.reclaim`); answered by letting them go."""
     measured: int | None = None
     """The memory the host really uses (`VmEnv.measured_used_mib`, ADR-364); None: unmeasured, the promise counts."""
+    warm: bool | None = True
+    """The hub's `warm_pool` of the device state (`VmEnv.warm_pool`, ADR-1824): on by default, so the pool tests keep
+    their warm VM; a test of the switch sets it (False: VMs only on demand, None: no device state yet)."""
 
     def __post_init__(self) -> None:
         # The token store creates its missing parents with the process umask; created while a guest of this process
@@ -283,6 +286,7 @@ class Harness:
             clock=self.clock,
             sleep=self.clock.sleep,
             measured_used_mib=lambda: self.measured,
+            warm_pool=lambda: self.warm,
         )
 
     def run(self, body: Callable[[VmManager], Awaitable[T]], *, reconcile: bool = True) -> T:

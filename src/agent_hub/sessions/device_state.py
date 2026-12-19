@@ -1,5 +1,5 @@
-"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
-`prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `test_rule`, `warm_pool`, `sessions`, `pending_prompts`,
+`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
@@ -10,6 +10,11 @@
 - `test_rule` (ADR-1594): the commands that run tests (`agent_hub.sessions.test_rule.rule`), which the runner sends to
   a test VM of `test.run` instead of running them in the development VM of `workvm_exec`; null while the switch
   `tests_in_run_vm` is off.
+
+- `warm_pool` (ADR-1824): whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs -
+  before any demand: the switch `warm_vm_pool` of the hub's environment (`src/agent_hub/features.json`). False: the
+  device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
+  field as false. A constant of the configuration: no statement reads it.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -131,6 +136,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
@@ -415,6 +421,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "default_cpus": vm_size.default_cpus(device_class[0]),
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
+        # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
+        "warm_pool": request.config.features.enabled(WARM_VM_POOL),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -431,6 +439,7 @@ SECTION = Section(
         "vm_class",
         "default_cpus",
         "test_rule",
+        "warm_pool",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

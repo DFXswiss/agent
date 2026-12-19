@@ -1069,6 +1069,10 @@ machine-id at first boot (cloud-init new instance-id).
   Boundary failure and restart delete the pool.
   Every other number of cores is always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
+  The pool keeps entries only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`, [ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)).
+  False, and a device state without the field, means no entry: none is started or handed out, every entry is deleted by the next pass while the volume of the slot homes is in place, and an entry whose start ends after the switch went off is deleted instead of becoming ready.
+  Before the first device state after a start nothing is started or deleted.
+  Log line `runner.workvm warm_pool state=on|off|unknown`, once per change.
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
   scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
   entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl

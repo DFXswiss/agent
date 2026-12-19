@@ -376,7 +376,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
-            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
+            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM this test hands to its session
+            manager.env.lima, manager.env.warm_pool = Lima(harness.fake, prefix=PREFIX), lambda: True
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
 
             async def idle() -> float:  # the test machine's own load and disk do not decide here

@@ -290,6 +290,10 @@
         "merge_criteria_hub": {
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "warm_vm_pool": {
+          "type": "boolean",
+          "description": "ADR-1824: on, the devices keep their warm reserve VMs (the warm session VM and the warm work VMs) before any demand; off, the device state names warm_pool false and a device creates a VM only for a request and gives back its ready reserve VMs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

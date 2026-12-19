@@ -608,6 +608,9 @@ class World:
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
     """Organizations whose credit is used up (`Deps.exhausted`)."""
+    warm: bool | None = True
+    """`Deps.warm_pool`: the hub's `warm_pool` of the device state (ADR-1824); on by default, so a test that sets a
+    `pool_size` keeps its pool; a test of the switch sets it (False: only on demand, None: no device state yet)."""
     dead: set[str] = field(default_factory=set)
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
@@ -801,4 +804,5 @@ class World:
             report_memory=world.report_memory,
             image_tag=world.image_tag,
             base_disk_gib=base_disk_gib,
+            warm_pool=lambda: world.warm,
         )

@@ -153,10 +153,11 @@ Further rules:
   deleted (one that Lima cannot delete is logged, `vm.unknown_delete_failed`, and does not stop the
   reconciliation); token files without a live row are removed.
 - `refill()` (task `vm-pool`, after every assignment and every 60 s): pool VMs of a retired golden or of an older
-  size are deleted (a pool VM is free), then
-  the pool is filled (`Pool.refill`); then `golden_switch.run_pass()` moves outdated workgroup VMs whose sessions are
-  all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it uses
-  `restart_for_switch`, `stop_for_switch` and `replacement`, which never stop another workgroup's VM for a slot).
+  size are deleted (a pool VM is free) - every ready one while the hub's device state names no warm reserve VMs
+  (`warm_pool` false, ADR-1824; logged once per change as `vm.warm_pool state=on|off|unknown`) -, then the pool is
+  filled (`Pool.refill`, nothing while the pool keeps no VM); then `golden_switch.run_pass()` moves outdated workgroup
+  VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
+  uses `restart_for_switch`, `stop_for_switch` and `replacement`, which never stop another workgroup's VM for a slot).
 """
 
 from __future__ import annotations
@@ -378,6 +379,9 @@ class VmManager:
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
         # an own device's golden only on demand (`vm.on_demand`, HOT-50 rule); None on a platform device
         self.on_demand: OnDemand | None = None
+        self.warm_seen: str | None = None
+        """The state of the hub's `warm_pool` (`on`, `off`, `unknown`) the last `refill` saw (ADR-1824), so each change
+        is logged once; None before the first `refill`."""
 
     # -- coordination ------------------------------------------------------------------------------------------
 
@@ -1688,7 +1692,13 @@ class VmManager:
     # -- periodic passes ---------------------------------------------------------------------------------------
 
     async def refill(self) -> int:
-        """Delete pool VMs of a retired golden, then fill the pool (section 3.2)."""
+        """Delete pool VMs of a retired golden (every one while the hub names no warm reserve VMs, ADR-1824), then fill
+        the pool (section 3.2)."""
+        warm = self.env.warm_pool()
+        state = "on" if warm is True else "off" if warm is False else "unknown"
+        if state != self.warm_seen:
+            self.warm_seen = state
+            self.env.log("vm.warm_pool", {"state": state})
         golden = await records.ready_golden(self.env.db)
         await self.pool.purge(golden)
         if self.env.pool_size() == 0:
