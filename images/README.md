@@ -210,16 +210,18 @@ A job chooses a runtime explicitly with `workvm-node`:
 - `exec` runs npm on the chosen runtime, because npm starts with `env node`.
 
 The pins are part of the work image's source tag (`agent_runner.workvm.image.SOURCE_PINS`), so a changed pin builds a new image, and the smoke test runs `workvm-node selftest`.
-The consumers are the Node.js step of `scripts/agent_ci_check.py` for `web/.nvmrc` and the backend's CI script for its exact pin.
+The consumer in this repository is the Node.js step of `scripts/agent_ci_check.py` for `web/.nvmrc`.
+A consumer elsewhere that pins the same version and tarball digest compares them with `.workvm-tarball.sha256` before it uses the runtime.
 
 ## CI toolchains
 
 The work image carries the toolchains the CI of this repository installed in every run before, so a job only checks and uses them; every job is still its own VM from the image, and nothing of one job reaches another.
 
 - PostgreSQL (`versions.json` `postgresql`, today 16) with contrib from Ubuntu's archive, without any cluster and with its service disabled: no server runs in an idle VM, and a job creates its own fresh cluster (`PG_CLUSTER_SCRIPT` of `scripts/agent_ci_check.py`).
-- Rust (`versions.json` `rust`) from `rustup-init` after its SHA-256 check (`rustup_init_url`, `rustup_init_sha256`); rustup checks every component against the signed release manifest.
+- Rust (`versions.json` `rust`) from `rustup-init` after its SHA-256 check (`rustup_init_url`, `rustup_init_sha256`).
+- rustup checks each toolchain component against the SHA-256 in the release manifest it fetches over TLS from static.rust-lang.org; it checks no signature of that manifest (removed in rustup 1.26.0), so unlike Node.js and the Python wheels the toolchain's components are not pinned by a hash of this repository.
 - The toolchain lies in `/opt/rust/toolchain`, root's and read-only; a job puts its `bin` on `PATH`, keeps its own `CARGO_HOME` and builds the OPAQUE binding from its checked-out sources as before.
-- Python: `workvm/python-ci.txt` is a lock of the CI's extras of `pyproject.toml` and of the build backend (`workvm/python-ci-build.in`) with SHA-256 hashes; the build downloads only wheels, checks each against the lock and keeps them in `/opt/workvm-python/wheels`.
+- Python: `workvm/python-ci.txt` is a lock of the CI's extras of `pyproject.toml` and of the build backend (`workvm/python-ci-build.in`) with SHA-256 hashes; the build checks every download against the lock, builds the one source distribution (pyaes) offline with the locked setuptools and keeps the wheels in `/opt/workvm-python/wheels`.
 - A job installs from these wheels into its own virtual environment without the network and falls back to the index when the head needs other versions.
 - `scripts/agent_ci_check.py` uses each toolchain only when it is complete, root's and writable by nobody else: PostgreSQL only with its server binaries, the cluster tools and a server of the pinned major; Rust only when `rustc` and `cargo` name the head's pin; otherwise, as on an older image, it installs as before.
 - The pins and `python-ci.txt` are part of the source tag, and the smoke test checks the toolchains (`image.TOOLCHAINS_CHECK`).

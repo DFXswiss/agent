@@ -459,6 +459,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   image builds of ADR-865), Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755).
+  Further pinned Node.js runtimes lie side by side in `/opt/node-v<version>` (today `node24`), never on `PATH`, and a job chooses one with `/usr/local/bin/workvm-node` (`images/README.md`, "Node.js runtimes").
+  The CI toolchains are PostgreSQL 16 with contrib (no cluster, service disabled, the step fails closed on existing PostgreSQL data and never drops a cluster), the pinned Rust in `/opt/rust` and the hash-checked Python wheels in `/opt/workvm-python/wheels` (`images/README.md`, "CI toolchains").
   Nothing is restricted for root.
   No automatic package update (HOT-60): `apt-daily*` and
   `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
@@ -501,7 +503,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   Do not carry the rule over to the golden "for uniformity".
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
   start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
-  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `python3 --version`, `node --version`, `workvm-node selftest` (`image.NODE_RUNTIMES_CHECK`), the CI toolchains
+  (`image.TOOLCHAINS_CHECK`), every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
   `workvm-job selftest`, `workvm-job version` = the runner's `HELPER_VERSION` and `workvm-job list` = `[]`,
   `images/no-auto-updates-check.sh`, installed by the provisioning as `/usr/local/sbin/no-auto-updates-check`: the
   reboot empties `/tmp` with the bundle) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record

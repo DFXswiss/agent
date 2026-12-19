@@ -257,8 +257,8 @@ def test_the_image_installs_and_checks_the_pinned_runtime_side_by_side() -> None
     assert {"node24", "node24_tarball_url", "node24_tarball_sha256"} <= set(image.SOURCE_PINS)
 
 
-def test_the_backend_pin_and_the_web_client_are_served_by_the_image() -> None:
-    """The consumers: web/.nvmrc names a major the image carries."""
+def test_the_web_clients_nvmrc_is_served_by_the_image() -> None:
+    """The consumer in this repository: web/.nvmrc names a major the image carries."""
     nvmrc = (ROOT / "web" / ".nvmrc").read_text(encoding="utf-8").strip()
     assert VERSIONS["node24"] == nvmrc or VERSIONS["node24"].startswith(f"{nvmrc}.")
 

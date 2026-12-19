@@ -76,7 +76,7 @@ NODE_SCRIPT = (
     '[[ $spec =~ ^[0-9]+$ ]] || { echo "agent-ci: web/.nvmrc names no major: $spec" >&2; exit 2; }; '
     'arch=$(uname -m | sed "s/aarch64/arm64/;s/x86_64/x64/"); base="https://nodejs.org/dist/latest-v$spec.x"; '
     'tmp=$(mktemp -d); sums=$(curl -fsSL --retry 3 "$base/SHASUMS256.txt"); '
-    'line=$(grep -E "^[0-9a-f]{64}  node-v[0-9.]+-linux-$arch\\.tar\\.xz$" <<<"$sums" | head -n 1); '
+    'line=$(grep -E "^[0-9a-f]{64}  node-v[0-9.]+-linux-$arch\\.tar\\.xz$" <<<"$sums" | head -n 1 || true); '
     '[ -n "$line" ] || { echo "agent-ci: no Node.js $spec for $arch" >&2; exit 1; }; file=${line##* }; '
     'curl -fsSL --retry 3 -o "$tmp/$file" "$base/$file"; (cd "$tmp" && sha256sum -c --quiet <<<"$line"); '
     'rm -rf "$dir"; mkdir -p "$dir"; tar -xJf "$tmp/$file" --strip-components=1 --no-same-owner -C "$dir"; '
@@ -391,6 +391,10 @@ def _install(steps: Steps, suite: str) -> None:
                 {"DEBIAN_FRONTEND": "noninteractive"},
                 what="PostgreSQL",
             )
+            # On an older image the package created `main` itself; on a work image whose PostgreSQL did not pass
+            # image_pg the package is configured already and cluster creation is off (images/README.md), so apt
+            # creates none: the job's own cluster comes from the script, which leaves an existing `main` alone.
+            steps(["bash", "-c", PG_CLUSTER_SCRIPT, "pg", pg_version()], what="PostgreSQL cluster of this job")
     if suite in ("platform", "web"):
         version = (ROOT / "web/.nvmrc").read_text(encoding="utf-8").strip()
         steps(["bash", "-c", NODE_SCRIPT, "node", NODE_DIR, version], what=f"Node.js {version}")

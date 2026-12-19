@@ -105,6 +105,24 @@ def vm(tmp_path: Path) -> Vm:
     return Vm(tmp_path)
 
 
+def test_every_place_that_names_the_major_follows_the_pin() -> None:
+    """The smoke test and scripts/agent_ci_check.py name the major literally; a changed pin must change them too."""
+    import ast
+
+    from agent_runner.workvm import image
+
+    pin = json.loads((ROOT / "images" / "versions.json").read_text(encoding="utf-8"))["postgresql"]
+    assert f"/usr/lib/postgresql/{pin}/bin/initdb --version" in image.TOOLCHAINS_CHECK
+    assert re.findall(r"/usr/lib/postgresql/(\d+)/", image.TOOLCHAINS_CHECK) == [pin, pin]
+    tree = ast.parse((ROOT / "scripts" / "agent_ci_check.py").read_text(encoding="utf-8"))
+    found = [
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["PG_VERSION"]
+    ]
+    assert found == [pin]
+
+
 def test_the_block_never_drops_a_cluster() -> None:
     assert "pg_dropcluster" not in block()
     assert "rm " not in block()

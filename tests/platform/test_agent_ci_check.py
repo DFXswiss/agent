@@ -571,8 +571,14 @@ def test_an_incomplete_or_other_postgresql_takes_apt(root: Path, monkeypatch: py
     else:
         monkeypatch.setattr(ci, "image_owned", lambda path: path.name != broken)
     assert ci.main(["platform"], ENV, recorder.steps) == 0
-    assert "PostgreSQL of the work image" not in recorder.done
-    assert [s for s in recorder.done if s in ("apt-get update", "PostgreSQL")] == ["apt-get update", "PostgreSQL"]
+    done = recorder.done
+    assert "PostgreSQL of the work image" not in done
+    assert [s for s in done if s in ("apt-get update", "PostgreSQL")] == ["apt-get update", "PostgreSQL"]
+    # Review 1 of agent#1854: on this image apt creates no cluster (the package is configured already, creation is
+    # off), so the job's own `main` comes from the cluster script before the server is restarted.
+    cluster = recorder.ran[done.index("PostgreSQL cluster of this job")][0]
+    assert cluster == ["bash", "-c", ci.PG_CLUSTER_SCRIPT, "pg", "16"]
+    assert done.index("PostgreSQL") < done.index("PostgreSQL cluster of this job") < done.index("PostgreSQL 5432")
 
 
 def test_the_legacy_suite_takes_the_images_postgresql_and_wheels(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

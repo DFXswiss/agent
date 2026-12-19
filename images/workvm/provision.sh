@@ -160,8 +160,9 @@ for tool in initdb postgres pg_ctl; do
 done
 # END postgresql
 
-# Rust: the pinned toolchain from rustup-init after its SHA-256 check (rustup checks every component against the
-# signed release manifest). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
+# Rust: the pinned toolchain from rustup-init after its SHA-256 check. rustup checks each component against the
+# SHA-256 of the release manifest it fetches over TLS, without a signature of that manifest (images/README.md, "CI
+# toolchains"). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
 # its own CARGO_HOME, so the build of the checked-out sources and its downloaded crates stay with the job.
 log "Rust $(version rust)"
 rust_version=$(version rust)
@@ -213,7 +214,8 @@ done
 
 # Further pinned runtimes side by side, never on PATH: a job chooses one with `workvm-node` (images/README.md,
 # "Node.js runtimes"). The directory is named by the exact version, so a consumer that pins the same version and
-# digest (the backend's CI, scripts/agent_ci_check.py for web/.nvmrc) finds it instead of downloading it again.
+# digest (scripts/agent_ci_check.py for web/.nvmrc, or a consumer elsewhere that compares `.workvm-tarball.sha256`)
+# finds it instead of downloading it again.
 log "Node $(version node24) side by side"
 node24_version=$(version node24)
 node24_sha256=$(version node24_tarball_sha256)
