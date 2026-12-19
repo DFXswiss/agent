@@ -517,8 +517,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "core_pull_order": (
             "record",
-            "at most one per pull request, head, kind and session the guard of open pull requests ordered, and one"
-            " `gave_up` per pull request and head (ADR-1517)",
+            "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
+            " per `REPEAT_AFTER` (an hour, about 24 a day), and one `gave_up`, `waits` and `no_task` each; a new head"
+            " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
             "record",

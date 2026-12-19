@@ -4065,7 +4065,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
     a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
-    `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again (a re-run takes the row of its check suite, and only the newest run of a name counts),
+    `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
     each change a row of `hub.core_pull_change` with cause `delivery`;
     the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet only the stored `merge_ready` stays where the waiver alone would decide it, the class derived without the waiver (`waiting` as `merge_ready` when the kept flag is true), each class change a row;
@@ -5024,11 +5024,12 @@ that obeys the orders sends neither the model-quota `session_wait` nor an audit 
 quota wait, `cause:"github_quota"`, and the continuation after a model error, `cause:"model_retry"`, stay the
 runner's).
 The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
-`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`).
+`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`, `open_pull`).
 `figure` is the figure at the threshold of the task's current urgency after the minimum hold; `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent` (ADR-1148 §3).
+`open_pull` is a session whose task works on an open pull request that waits for no person while the switch `open_pull_guard` is on (ADR-1517 §6).
 `switch_off` is written by the job `urgency.sweep` for every open hold of a live session while the switch `urgency_quota_pause` is off, or by a decision that meets an order still held then (ADR-1148 §9).
 The audit chain holds no fractions: `threshold` is an integer, `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999, so a figure below its threshold never reads as the threshold), null in a release where the hub read no figure, and `held_seconds` an integer.
-No figure is read for the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and for `urgency` of a task that is `urgent` now; a raise to `low`, `normal` or `high` carries the figure, as `figure` does.
+No figure is read for the causes `no_figure`, `switch_off`, `access`, `quota_wait` and `ended`, and for `urgency` of a task that is `urgent` now; a raise to `low`, `normal` or `high` carries the figure, as `figure` and `open_pull` do.
 The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
 
 **Accepted for compatibility, no longer current** (ADR-818 §7 and §14 step 5: an old runner towards a new hub).

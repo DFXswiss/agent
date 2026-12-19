@@ -26,9 +26,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 562 rows (route and method, recounted by #1745 from the route table on `develop` d5b9c6cc), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 112 rows - 77 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 113 rows - 78 with a violation (three of them, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 35 held (three of them, `GET /v1/device/pull`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 16 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2) and [P5](#p5) without a request over 100 ms).
-- Not measured: 320 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 319 rows besides the 114 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
 - Since #1734 every route with a request over 100 ms measured on CI or a work VM is a violation, also where a later repair was measured within the bound on a work VM only, and every route of a test whose bounded call went over 100 ms on CI where the log does not name the call: [V24](#v24) to [V43](#v43) (39 rows that were held or partly measured until then).
 - Since #1673: `GET /v1/me` and `POST /v1/tasks/{task}/model-consent` hold as [M58](#m58), measured in the tests of [V25](#v25) (two rows more held and two fewer not measured than the counts above say); #1673 repairs V25 on a work VM, and V25 stays a violation until a run of CI measures it within the bound.
@@ -46,7 +46,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
-- Since #1776: of its two new routes `POST /v1/device/run-placements/report` holds as [M61](#m61) and `POST /v1/device/run-placements/cancel` is the violation [V50](#v50) (one request of 111.2 ms on a work VM); the counts above leave both out, and its kind `run` of `POST /v1/device/work-start` is measured in M61 next to [V23](#v23).
+- Since #1776: of its two new routes `POST /v1/device/run-placements/report` holds as [M61](#m61) and `POST /v1/device/run-placements/cancel` is the violation [V51](#v51) (one request of 111.2 ms on a work VM); the counts above leave both out, and its kind `run` of `POST /v1/device/work-start` is measured in M61 next to [V23](#v23).
+- Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -752,6 +753,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured 2026-12-18 with the same test on one 2-core work VM with PostgreSQL 16, three runs, slowest, p99 and median in ms.
 - Rule 5 of the guard: 1.9, 1.8, 1.2; 1.5, 1.4, 0.9; 5.3, 4.8, 1.1; `facts.read` with the guard's orders 5.7, 5.6, 4.2; 3.8, 3.6, 2.9; 4.3, 4.2, 3.1, without them 5.2, 5.2, 4.0; 3.9, 3.8, 3.1; 4.4, 4.0, 2.5.
 - `facts.lock_pulls` of the woken task: 1.3, 1.2, 0.5; 0.7, 0.6, 0.3; 0.6, 0.6, 0.3; `_CANDIDATES` in the same runs 2.2, 2.1, 1.2; 1.5, 1.5, 1.1; 1.5, 1.5, 1.0, so this VM was again somewhat slower for the unchanged statement, and every statement stays far below 100 ms.
+- The amendment of ADR-1517 of 2026-12-19 (#1857) changes no route of the notices.
+  The guard's sweep reads the newest order of a head by the new index `core_pull_order_head` instead of `core_pull_order_once`, and writes a `waits` or `no_task` order once per head; the supervision's `EXISTS` over the guard's orders uses the same index.
+  The access decision asks `openpulls.store.works_on_open_pull` (one `EXISTS` over the task's links by the index of `hub.core_pull_task` on the task) only for a session the urgency rule would hold, after the hosted orchestrator's lookup.
+- Measured 2026-12-19 at the code of #1857 on one 2-core work VM with PostgreSQL 16, one run, slowest, p99 and median in ms: the kind `pull` GET 7.8, 7.6, 4.3, held 4.5, 4.3, 2.6, delivered 5.0, 4.7, 2.6, delivered again 4.2, 4.1, 2.6.
+- The same run, the kind `supervision`: GET 11.6, 10.5, 7.1, delivered 6.6, 6.6, 4.6; `facts.read` with the guard's orders 3.4, 3.4, 2.0; rule 5 of the guard 1.5, 1.3, 0.9; `tests/platform/hub/urgency/test_timing_held.py` passed within its bound.
+- The bulk seed of 20,000 ended orders in `test_openpulls_timing.py` now runs on the owner's connection: with the second index it took 209 ms through the hub's measured pool, a statement of the test, not of the hub.
 - On develop 82805c81 (platform-runner run 50408601991, job 155529333199, GitHub's runners) one of 200 requests of the coordinator's repeated `delivered` took 114.0 ms, its `COMMIT` 105.2 ms: the repetition locked the mode's row `FOR UPDATE` before it found the job delivered, so a report that changes nothing wrote a row lock and waited for the flush of a commit of its own.
 - #1724 answers a repeated `delivered` from the route's read when the job's `delivered_at` is set (it is set once and never cleared), without the lock; a first report still decides under the lock.
 - Before and after #1724 on one 4-core work VM with PostgreSQL 16 (`tests/platform/hub/coordinator/test_coordinator_timing.py`, WAL read with `pg_walinspect`), per repeated `delivered`: durable commits 1 → 0, WAL median 520 B (one `Heap LOCK` record and the commit) → 0 B, statements 13 to 14 → 11 to 12; slowest, p99 and median 27.5, 5.7, 4.0 → 5.7, 4.8, 3.2 ms.
@@ -1347,13 +1354,28 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V50
 
+- Call: `POST /v1/github/webhooks` (GitHub's deliveries, ADR-798 A1), measured as ADR-1191 section 2 defines it, in the hub's process from uvicorn's hand-over to the last body sent; the record and its scripts are [measurements/github-webhooks.md](measurements/github-webhooks.md).
+- Volume: 20 active hooks of 400 (the signing one compared last), 2,000,000 deliveries, 10,000,000 audit rows, the core pull tables of the read timing seed (50 repositories, 50,000 pull requests), 5 platform devices, a certified platform key; bodies of 4 KiB to 1 MiB and bursts of 16 x 4 KiB and 4 x 1 MiB.
+- Cells over 100 ms, a first run on develop 6be68415 with the read timing seed unchanged (all 1,000 pull requests of a repository on one head, so a check recomputes 1,000) and the app built without the frozen start heap.
+  It had 77 of 160 requests of the 4 KiB burst over 100 ms (slowest 180.0 ms), 7 of 40 of the 1 MiB burst (133.1 ms), and two single requests of 117.0 ms (push 4 KiB) and 362.4 ms (check_run 4 KiB).
+- Cause: every stored delivery holds the advisory lock `hub.github_delivery` (`webhooks.store.LOCK`) until its commit, and the hand-off to the pull reader runs in that transaction, so deliveries that arrive together wait for each other's hand-off.
+  Over a burst of that run `pg_advisory_xact_lock` took 30.5 ms on average and up to 70.4 ms per request, and most of the lock's holding was `handoff.recompute_head`.
+- With a head of its own per pull request and the hub started as `agent-hub serve` starts it, two runs of 2,160 requests: 0 over 100 ms, slowest 96.7 ms and 81.3 ms (both in a burst), every request sent one at a time at most 49.3 ms.
+- Measured: 2026-12-19 by #1844 on a work VM with 1 CPU and 2 GiB and PostgreSQL 16.
+- Repair: #1866, `handoff.recompute_head` reads and locks only the pull requests whose rollup changes, so a check that leaves the rollup as it is holds the delivery lock no longer for a read of every pull request of its head.
+  Before (develop 6be68415) and after (#1866), the hub started as `agent-hub serve`, all pull requests of a repository on one head, 2,160 requests each: 78 and 0 over 100 ms, slowest 291.2 and 97.4 ms, the 4 KiB burst at a median of 97.0 and 63.6 ms.
+  After, with a head of its own per pull request: 0 of 2,160 over 100 ms, slowest 90.0 ms (2026-12-19, the same work VM).
+- The repair is measured on a work VM only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
+### V51
+
 - Call: `POST /v1/device/run-placements/cancel` (#1776, ADR-1776): the source ends its attempt of a placed test run; the route locks the ticket, then the attempt, ends the attempt `cancelled` and closes the ticket, in one transaction whose end commits (`agent_hub/runplace/routes.py:68`).
 - Cells over 100 ms: warm, one request of 111.2 ms, its `COMMIT` 107.9 ms, the ninth of 20 measured cancels (median 2.7 ms) in one of 65 runs of `tests/platform/hub/capacity/test_run_placement_timing.py` at production volume, the second run at 29210dc on a 1-core work VM (2026-12-19).
 - The next slowest cancel of that run took 15.9 ms, the slowest of each of the five other runs on that VM 3.1 to 5.7 ms; in the other runs whose cancel figures were kept (the six on the second VM and the passing runs at 8ee456e and 8fbe69f) the slowest cancel was under 6 ms, and the cancel figures of the other runs were not kept; details and the run order in [M61](#m61).
 - Evidence kept: the statement budget's line and the request's time at the hub; the run's WAL fsync mean 0.00 ms over 868 syncs; no lock wait, wait event or statement log of it was recorded.
 - Cause: not known; not shown to lie in the route's writes or outside them; a `COMMIT` of 294.9 ms of the work-start of kind `run` ([V23](#v23), [M61](#m61)) and one of 126.2 ms under [V1](#v1) are the same kind of finding.
 - Repair: none yet; the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
-- Measured: 2026-12-19 by #1776 at the hub on a work VM.
+- Measured: 2026-12-19 by #1776 at the hub on a work VM; #1776 named it V50, which #1844 took on develop first.
 
 ## Held
 
@@ -1608,7 +1630,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - P1 finding, over the bound and not explained: in one of the 65 runs (the second at 29210dc on the third VM), one measured `POST /v1/device/run-placements/cancel` took 111.2 ms (the ninth of its 20, median 2.7 ms), of which its `COMMIT` took 107.9 ms (`agent_hub/runplace/routes.py:68`), and the statement budget failed that run.
   - The cancel is #1776's route and unchanged since 8fbe69f (it locks the ticket, then the attempt, ends the attempt and closes the ticket); the next slowest cancel of that run took 15.9 ms, and the slowest cancel of each of the five other runs of that VM 3.1 to 5.7 ms.
   - Evidence kept: only the statement budget's line and the request's time at the hub; the run's I/O figures name a WAL fsync mean of 0.00 ms over 868 syncs, and no lock wait, wait event or statement log of it was recorded.
-  - The cancel route is therefore the violation [V50](#v50).
+  - The cancel route is therefore the violation [V51](#v51).
   - It is the second `COMMIT` over 100 ms on a route of #1776 in these runs (with the 294.9 ms above), and a `COMMIT` of 126.2 ms is recorded under [V1](#v1) before #1776; unknown: the cause, which is not shown to lie in #1776's writes or outside them.
 - The source gone (14133a3 and 29210dc, logic-b at bfc7414 and logic-a at 7513538): every report of a live attempt reads one statement more, `store.source_gone` (the ticket, its session, its task by their primary keys and the operation by its own); a report that finds the source gone writes the attempt's end and its ticket (`_gone`) and answers `cancelled`.
   - Every report event before (bfc7414) and after (29210dc), six runs of this test on one work VM, the two codes in turn three times, slowest and median of each run in ms:
@@ -2155,7 +2177,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/requests/{id}` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/picture` | device | plain | not measured |
 | POST | `/v1/device/requests/{id}/responses` | device | plain | not measured |
-| POST | `/v1/device/run-placements/cancel` | device | plain | violation [V50](#v50) |
+| POST | `/v1/device/run-placements/cancel` | device | plain | violation [V51](#v51) |
 | POST | `/v1/device/run-placements/report` | device | plain | holds [M61](#m61) |
 | POST | `/v1/device/sessions/{session}/browser/live` | device | plain | not measured |
 | GET | `/v1/device/sessions/{session}/orchestrator` | device | plain | not measured |
@@ -2201,7 +2223,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/github-identities/{id}/installation` | browser | plain | holds [M59](#m59) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
-| POST | `/v1/github/webhooks` | anon | plain | not measured |
+| POST | `/v1/github/webhooks` | anon | plain | violation [V50](#v50) |
 | GET | `/v1/health` | anon | plain | not measured |
 | GET | `/v1/health/backup` | anon | plain | not measured |
 | GET | `/v1/health/subscriptions` | anon | plain | holds [M46](#m46) |
