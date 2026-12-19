@@ -27,6 +27,7 @@ is no other way to a token: no variable of a separate App, no installation-wide 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any, cast
 
 from agent_hub import github_access
@@ -86,6 +87,21 @@ def source_of(context: Any, config: Any) -> tuple[str | None, str]:
         return None, "no_token_source"
     # only the record's `writer=yes` makes this installation the executor's token source
     return (INSTALLATION, INSTALLATION) if installation.writer else (None, "not_writer")
+
+
+def writable_of(context: Any, config: Any) -> Callable[[], frozenset[str]] | None:
+    """The organizations the token source `source_of` chooses can give a writer's token for now, read from memory
+    (`merging.policy.set_hand_over`, #1751): the shared provider's own `organizations` (none while it is not ready),
+    the organization of its own installation with `writer=yes`; None without a token source."""
+    source, _reason = source_of(context, config)
+    if source == SHARED:
+        return cast(Callable[[], frozenset[str]] | None, getattr(tokens_of(context), "organizations", None))
+    if source == INSTALLATION:
+        installation = github_access.installation_of(config)
+        if installation is not None:
+            org = installation.org_id
+            return lambda: frozenset({org})
+    return None
 
 
 def not_wired(context: Any, config: Any) -> str | None:

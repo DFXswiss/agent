@@ -801,6 +801,18 @@ def test_the_fields_of_a_mount_spec() -> None:
         f"FROM rust{PIN}\nRUN env -S cargo\\\\_build\n",
         f"FROM rust{PIN}\nRUN env -S cargo\\\\_b\n",
         f"FROM rust{PIN}\nRUN env --split-string cargo\\\\_install\\\\_x\n",
+        # Review 2 of #1798: the shell puts the subcommand together after a literal cargo
+        f"FROM rust{PIN}\nRUN cargo bu''ild --release\n",
+        f"FROM rust{PIN}\nRUN cargo bu\\ild\n",
+        f'FROM rust{PIN}\nRUN cargo bui"l"d\n',
+        f"FROM rust{PIN}\nRUN cargo ${{X:-build}}\n",
+        f"FROM rust{PIN}\nRUN cargo ${{X-b}}\n",
+        f"FROM rust{PIN}\nARG SUB=build\nRUN cargo $SUB\n",
+        f"FROM rust{PIN}\nRUN cargo i''nstall foo\n",
+        f'FROM rust{PIN}\nRUN ["sh","-c","cargo bu\'\'ild"]\n',
+        # ... and so, fail closed, any non-literal character after cargo in its command, also without a build
+        f'FROM rust{PIN}\nRUN cargo fetch --manifest-path "$D/Cargo.toml"\n',
+        f'FROM rust{PIN}\nRUN echo "installing cargo"\n',
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -846,24 +858,31 @@ def test_a_cargo_build_after_global_options_needs_locked(command: str, locked: s
     external.check_dockerfile(f"FROM rust{PIN}\nRUN {locked or command + ' --locked'}\n".encode())
 
 
-@pytest.mark.parametrize("form", ["shell", "exec", "locked"])
+@pytest.mark.parametrize("form", ["shell", "exec", "locked", "late"])
 def test_a_dockerfile_of_cargo_words_at_its_bound_is_checked_in_linear_time(form: str) -> None:
     """Review 2 of #1771: the check runs in the executor's event loop, so a Dockerfile of `cargo ` words at the full
     `DOCKERFILE_BYTES` must not take quadratic time (on 4 cores the lazy `cargo.*?build` of 1d9930ea took
     76.4 s on the shell form and 43.4 s on the exec form, `cargo_build` 0.011 and 0.008 s: the bound leaves a margin of
-    about 90 times). One literal command of locked builds at the same size is read in linear time as well."""
+    about 90 times). One literal command of locked builds at the same size is read in linear time as well, and so is a
+    command whose only character the literal contract excludes stands at its end (Review 2 of #1798: refused)."""
     head = f"FROM rust{PIN}\nRUN "
     room = external.DOCKERFILE_BYTES - len(head) - 1
     if form == "shell":
         text = head + "cargo " * (room // 6) + "\n"
     elif form == "exec":
         text = head + "[" + ",".join(['"cargo"'] * ((room - 2) // 8)) + "]\n"
-    else:
+    elif form == "locked":
         text = head + "cargo build --locked " * (room // 21) + "\n"
+    else:
+        text = head + "cargo " * (room // 6 - 1) + "'\n"
     raw = text.encode()
     assert external.DOCKERFILE_BYTES - 32 <= len(raw) <= external.DOCKERFILE_BYTES
     start = time.perf_counter()
-    external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
+    if form == "late":
+        with pytest.raises(Refused, match=external.CARGO_UNLOCKED):
+            external.check_dockerfile(raw)
+    else:
+        external.check_dockerfile(raw)  # no build after any `cargo`, or a locked one
     assert time.perf_counter() - start < 1.0
 
 

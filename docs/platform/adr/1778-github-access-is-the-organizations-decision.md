@@ -105,6 +105,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 - The writer reads the acting installation's repositories in the executor's job, outside every request and transaction, at most every 300 seconds (30 after a failed read), and the organization's list once per pass (section 1).
 - PRD's record of its read-only reader App says `writer=no`, so PRD's executor writes only through the shared provider, as before.
 - The auto-merge hand-over (`app._merging_started`) follows the same decision: it hands auto-merge orders to the executor exactly when `source_of` names a token source (and the switches and the workgroups' kept constraints hold, ADR-1316 D-7); otherwise they stay with the device.
+  Per #1751 it hands over only the organizations that same source can give a writer's token for now (`merging.jobs.writable_of`): the shared provider's own `organizations`, or the organization of the installation with `writer=yes`.
 - While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves the reader's settings unread, so the installation on the double is not loaded there yet; lifting or narrowing the containment is a reviewed change of its own once the isolation is verified (ADR-1759 section 0), and then the provisioning record of section 3 decides.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
 

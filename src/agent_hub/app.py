@@ -159,7 +159,10 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         and merging_jobs.source_of(context, config)[0] is not None
         # without the workgroups' own constraints kept the executor refuses every request (ADR-1316 D-7): the device
         # keeps carrying auto-merge out instead
-        and merge_engine.keeps_criteria()
+        and merge_engine.keeps_criteria(),
+        # only the organizations that token source can give a writer's token for now are handed over, read per report
+        # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
+        writable=merging_jobs.writable_of(context, config),
     )
     return run_jobs and merge_engine.install(context)
 

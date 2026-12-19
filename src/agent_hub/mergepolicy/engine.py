@@ -21,7 +21,10 @@
   they are, never replaced by weaker ones. While the owner's switch `merge_criteria_hub` is off, every request fails on
   `merge_criteria`, of every stage. With it on, the request passes only when the workgroup's own constraints, as the
   hub keeps them, hold (`HubAssessor.criteria`); without kept constraints (`no_kept_criteria`, the default) it still
-  fails on `merge_criteria`: the hub's own conditions never stand for them.
+  fails on `merge_criteria`: the hub's own conditions never stand for them. The hub's check is
+  `agent_hub.mergepolicy.constraints.KeptCriteria` (`WORKGROUP_CRITERIA`), the constraints that holders of the
+  workgroup key published for the newest settings event (ADR-1660 amendment of 2026-12-19); `install` binds it to the
+  hub's clock, and the executor runs it in `HubAssessor.assess` right before every write under its lease.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
+from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Assessment, Pinned
@@ -61,8 +65,9 @@ def no_kept_criteria(connection: Any, request: Pinned) -> str | None:
     return CRITERIA
 
 
-WORKGROUP_CRITERIA: Criteria = no_kept_criteria
-"""The check `install` gives the hub's assessor: the default until the hub keeps the workgroups' own constraints."""
+WORKGROUP_CRITERIA: Criteria = KeptCriteria()
+"""The check `install` gives the hub's assessor: the constraints the hub keeps of every workgroup (`KeptCriteria`,
+bound to the hub's clock by `install`); `no_kept_criteria` stays the fail-closed default of `HubAssessor`."""
 
 
 def keeps_criteria() -> bool:
@@ -185,11 +190,14 @@ def install(context: Any) -> bool:
     features = context.config.features
     if not features.enabled(MERGE_EXECUTOR):
         return False
+    criteria = WORKGROUP_CRITERIA
+    if isinstance(criteria, KeptCriteria):
+        criteria = criteria.on(context.clock)  # the freshness of the kept facts on the hub's own clock
     assessor = HubAssessor(
         context.pool,
         context.clock,
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
-        criteria=WORKGROUP_CRITERIA,
+        criteria=criteria,
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True
