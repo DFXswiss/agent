@@ -651,6 +651,9 @@
    "MAX_SHAPES": "answer",
    "MAX_STATEMENT_KEYS": "answer"
   },
+  "src/agent_hub/db/pool.py": {
+   "GENERAL_POOL_MAX": "rate"
+  },
   "src/agent_hub/invites/orgs.py": {
    "MAX_LISTED": "page"
   },
