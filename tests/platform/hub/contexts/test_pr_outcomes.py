@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import context
+from agent_hub.db import unlocked
 from agent_hub.device.access import device_view
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -250,6 +251,52 @@ def test_a_report_that_changes_nothing_takes_no_row_lock(checkpoints: Checkpoint
     assert report(checkpoints, item(session)) == waiting
     held = "SELECT 1 FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id WHERE t.id = %s FOR UPDATE OF t, a"
     assert while_held(checkpoints, held, (task,), lambda: report(checkpoints, item(session))) == waiting
+
+
+def test_a_missing_attention_record_is_a_change(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task without its attention record: the unlocked read ends there (its insert is a change), and the report's run
+    with the locks inserts the record and answers as before."""
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    waiting = (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert report(checkpoints, item(session)) == waiting
+    desk.execute("DELETE FROM hub.task_attention WHERE task_id = %s", task)
+    ended: list[bool] = []  # per `report` that answered: whether it was the unlocked read
+    reported = completion.report
+
+    def watched(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        found = reported(connection, *args, **kwargs)
+        ended.append(unlocked.active())
+        return found
+
+    monkeypatch.setattr(completion, "report", watched)
+    assert report(checkpoints, item(session)) == waiting
+    assert ended == [False]  # the read ended at the missing record; the run with the locks answered
+    assert desk.rows("SELECT count(*) FROM hub.task_attention WHERE task_id = %s", task) == [(1,)]
+    assert report(checkpoints, item(session)) == waiting  # the record is back: the read answers again
+    assert ended == [False, True]
+
+
+def test_an_error_of_the_unlocked_read_is_the_requests_error(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error of the unlocked read that is no change (`unlocked.would_change`) is the request's own: the route fails
+    with it and runs no second time with the locks."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    runs: list[bool] = []
+
+    def failing(*_args: Any, **_kwargs: Any) -> Any:
+        runs.append(unlocked.active())
+        raise RuntimeError("a defect of the report")
+
+    monkeypatch.setattr(completion, "report", failing)
+    status, _body = report(checkpoints, item(session))
+    assert status == 503
+    assert runs == [True]  # the unlocked read alone
+    assert audit_rows(checkpoints.outbox.desk, "pr.outcome") == []
+    assert UUID(task)
 
 
 def test_a_change_after_the_unlocked_read_is_decided_again_under_the_locks(

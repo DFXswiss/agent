@@ -490,6 +490,7 @@
   "hub/db/test_migrated_copy.py": 3.5,
   "hub/db/test_pool.py": 4.5,
   "hub/db/test_pool_check.py": 0.5,
+  "hub/db/test_unlocked.py": 0.5,
   "hub/deploy/test_mailbox.py": 0.1,
   "hub/deploy/test_passkey.py": 0.1,
   "hub/deploy/test_refusals.py": 0.0,
