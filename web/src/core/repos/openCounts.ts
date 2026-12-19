@@ -50,9 +50,15 @@ function count(value: unknown): OpenCount {
   return { repo: value.repo, open: value.open };
 }
 
-/** The open pull requests of the setting's repositories (module comment). */
-export async function loadOpenCounts(context: TasksContext, org: string): Promise<OpenCounts> {
-  const body = await context.client.request('GET', `${path(org)}/pulls/open-counts`);
+/** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
+ *  responsible task, in a workgroup the reader reads, is that person's (ADR-1516 section 6). */
+export async function loadOpenCounts(
+  context: TasksContext,
+  org: string,
+  person: string | null = null,
+): Promise<OpenCounts> {
+  const query = person === null ? '' : `?${new URLSearchParams({ person }).toString()}`;
+  const body = await context.client.request('GET', `${path(org)}/pulls/open-counts${query}`);
   if (
     !isRecord(body) ||
     !Array.isArray(body.repos) ||
@@ -125,9 +131,11 @@ export async function loadOpenList(
   org: string,
   repo: string,
   after: number | null,
+  person: string | null = null,
 ): Promise<OpenList> {
   const query = new URLSearchParams({ repo });
   if (after !== null) query.set('after', String(after));
+  if (person !== null) query.set('person', person);
   const body = await context.client.request('GET', `${path(org)}/pulls/open-list?${query.toString()}`);
   if (
     !isRecord(body) ||

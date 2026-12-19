@@ -117,5 +117,10 @@
   "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
   "open.repo.pages": "Seiten",
   "open.repo.first": "Erste Seite",
-  "open.repo.next": "Nächste Seite"
+  "open.repo.next": "Nächste Seite",
+  "open.person": "Verantwortliche Person",
+  "open.person.all": "Alle",
+  "open.person.mine": "Meine",
+  "open.person.hint.all": "Alle offenen Pull Requests der Repositories.",
+  "open.person.hint": "Nur die offenen Pull Requests, deren verantwortliche Aufgabe in einer Arbeitsgruppe, die du lesen kannst, dieser Person gehört."
 }

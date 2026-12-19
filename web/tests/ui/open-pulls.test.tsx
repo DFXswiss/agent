@@ -829,3 +829,112 @@ describe('one entry "Pull Requests"', () => {
     await expect(loadOpenList(t.context, t.org, 'example-org/app', null)).rejects.toThrow();
   });
 });
+
+describe('the filter by responsible person', () => {
+  /** The hub's counts per person: Ada's, Bob's and every open pull request (two repositories). */
+  function servePeople(t: TaskWorld, ada: string, bob: string) {
+    const reads: (string | null)[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
+      const person = new URL(target, 'https://hub.example').searchParams.get('person');
+      reads.push(person);
+      const [app, lib] = person === ada ? [2, 0] : person === bob ? [1, 3] : [5, 3];
+      return {
+        repos: [
+          { repo: 'example-org/app', open: app },
+          { repo: 'example-org/lib', open: lib },
+        ],
+        total: app + lib,
+        uncounted: 0,
+      };
+    });
+    return reads;
+  }
+
+  it('shows every pull request by default, then a chosen person by ID in the address, kept across live reads', async () => {
+    const t = await taskWorld({ member: true });
+    const ada = t.ada.id;
+    const bob = t.me.id;
+    const reads = servePeople(t, ada, bob);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(2));
+    const select = screen.getByRole('combobox', { name: 'Responsible person' });
+    // "All" by default: the unfiltered counts, read without a person
+    expect(select).toHaveValue('');
+    expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('8');
+    expect(reads).toEqual([null]);
+    // the options: All, Mine and the people of the organization by name, never an ID
+    const options = within(select).getAllByRole('option');
+    expect(options.map((option) => option.getAttribute('value'))).toEqual(
+      expect.arrayContaining(['', 'mine', ada, bob]),
+    );
+    expect(options.every((option) => !option.textContent!.includes(ada.slice(0, 8)))).toBe(true);
+    // a person: the opaque ID in the address, the counts and the total the hub's for that person
+    fireEvent.change(select, { target: { value: ada } });
+    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('2'));
+    expect(router.state.location.search).toBe(`?person=${ada}`);
+    expect(reads.at(-1)).toBe(ada);
+    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('responsible task');
+    // the repository links and "Show all" keep the choice
+    expect(within(screen.getByTestId('open-pulls.table')).getAllByRole('link')[0]).toHaveAttribute(
+      'href',
+      `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`,
+    );
+    // a live frame reads the same person again
+    const before = reads.length;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(reads.length).toBe(before + 1));
+    expect(reads.at(-1)).toBe(ada);
+    expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
+    // another person, then "Mine" (the signed-in user), then back to All
+    fireEvent.change(select, { target: { value: 'mine' } });
+    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('4'));
+    expect(router.state.location.search).toBe('?person=mine');
+    expect(reads.at(-1)).toBe(bob);
+    // the choice is a step of the history: back returns to Ada
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('2'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('8'));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it("filters a repository's page by the person of the address and keeps it in its pages and the way back", async () => {
+    const t = await taskWorld({ member: true });
+    const ada = t.ada.id;
+    const reads: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      reads.push(query.toString());
+      const after = query.get('after');
+      if (after === null) {
+        return {
+          repo: 'example-org/app',
+          open: 51,
+          pulls: Array.from({ length: 50 }, (_, index) => openPull(60 - index)),
+          more: true,
+          next: 11,
+        };
+      }
+      return { repo: 'example-org/app', open: 51, pulls: [openPull(3)], more: false, next: null };
+    });
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
+    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}`]);
+    expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
+    expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
+    fireEvent.click(screen.getByTestId('open-pulls.repo.next'));
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(1));
+    expect(router.state.location.search).toBe(`?person=${ada}&after=11`);
+    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);
+    expect(screen.getByTestId('open-pulls.repo.first')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`,
+    );
+    // another choice starts again at the first page
+    fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
+    expect(router.state.location.search).toBe('');
+  });
+});

@@ -117,5 +117,10 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.repo.pages": "Pages",
   "open.repo.first": "First page",
-  "open.repo.next": "Next page"
+  "open.repo.next": "Next page",
+  "open.person": "Responsible person",
+  "open.person.all": "All",
+  "open.person.mine": "Mine",
+  "open.person.hint.all": "Every open pull request of the repositories.",
+  "open.person.hint": "Only the open pull requests whose responsible task, in a workgroup you can read, is this person's."
 }

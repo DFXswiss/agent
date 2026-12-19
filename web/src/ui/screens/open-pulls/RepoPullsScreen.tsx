@@ -22,7 +22,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
-import { openPullsPath, useOrgRead } from './OpenPullsScreen';
+import { openPullsPath, PERSON_KEY, PersonFilter, usePersonChoice, useOrgRead } from './OpenPullsScreen';
 
 const AFTER_KEY = 'after';
 const PAGER_LINK =
@@ -85,12 +85,35 @@ function OpenPullRow({ repo, pull }: { readonly repo: string; readonly pull: Ope
   );
 }
 
-function Body({ org, repo, after }: { readonly org: string; readonly repo: string; readonly after: number | null }) {
+function Body({
+  org,
+  repo,
+  after,
+  choice,
+  person,
+}: {
+  readonly org: string;
+  readonly repo: string;
+  readonly after: number | null;
+  readonly choice: string;
+  readonly person: string | null;
+}) {
   const { t, locale } = useI18n();
-  const load = useCallback((tasks: TasksContext) => loadOpenList(tasks, org, repo, after), [org, repo, after]);
-  const read = useOrgRead<OpenList>(org, `${repo}\n${after ?? ''}`, load);
-  const answer = read.answer;
+  const load = useCallback(
+    (tasks: TasksContext) => loadOpenList(tasks, org, repo, after, person),
+    [org, repo, after, person],
+  );
+  const read = useOrgRead<OpenList>(org, `${repo}\n${after ?? ''}\n${person ?? ''}`, load);
   const here = useLocation().pathname;
+  // the page's own address keeps the chosen person in "First page" and "Next page"
+  const pageTo = (next: number | null): string => {
+    const query = new URLSearchParams();
+    if (choice !== '') query.set(PERSON_KEY, choice);
+    if (next !== null) query.set(AFTER_KEY, String(next));
+    const text = query.toString();
+    return text === '' ? here : `${here}?${text}`;
+  };
+  const answer = read.answer;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls.repo" />
@@ -123,16 +146,12 @@ function Body({ org, repo, after }: { readonly org: string; readonly repo: strin
             data-testid="open-pulls.repo.pager"
           >
             {after !== null && (
-              <Link className={PAGER_LINK} to={here} data-testid="open-pulls.repo.first">
+              <Link className={PAGER_LINK} to={pageTo(null)} data-testid="open-pulls.repo.first">
                 {t('repos.open.repo.first')}
               </Link>
             )}
             {answer.next !== null && (
-              <Link
-                className={PAGER_LINK}
-                to={`${here}?${new URLSearchParams({ [AFTER_KEY]: String(answer.next) }).toString()}`}
-                data-testid="open-pulls.repo.next"
-              >
+              <Link className={PAGER_LINK} to={pageTo(answer.next)} data-testid="open-pulls.repo.next">
                 {t('repos.open.repo.next')}
               </Link>
             )}
@@ -148,11 +167,16 @@ export function RepoPullsScreen() {
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const after = pageAfter(useLocation().search);
   const repo = `${owner}/${name}`;
-  const body = useCallback(() => <Body org={org} repo={repo} after={after} />, [org, repo, after]);
+  const { choice, person } = usePersonChoice();
+  const body = useCallback(
+    () => <Body org={org} repo={repo} after={after} choice={choice} person={person} />,
+    [org, repo, after, choice, person],
+  );
   return (
     <FullListPage
       title={t('repos.open.repo.title', { repo })}
-      back={{ to: openPullsPath(org), label: t('repos.open.back') }}
+      back={{ to: openPullsPath(org, choice), label: t('repos.open.back') }}
+      intro={<PersonFilter org={org} />}
       body={body}
       testId="open-pulls.repo"
     />
