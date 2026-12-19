@@ -5688,6 +5688,7 @@ A **sub-page** is a route below it that a person opens on purpose.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
+    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
     Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only.
@@ -5711,6 +5712,7 @@ A **sub-page** is a route below it that a person opens on purpose.
   - Criterion: A destructive action (remove, sign out, revoke) never stands side by side with harmless ones: it is in a separated group at the end (a divider, the danger tone) and asks for confirmation as today.
 - #: C14
   - Criterion: A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list.
+    Exception by the owner's order of 2026-12-19: the open pull request overview opens with its chart "Open pull requests over time", and its summary follows directly (ADR-796 §10, ADR-1516 §8).
 
 The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-796 §3): the overview, the sub-page
 shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive

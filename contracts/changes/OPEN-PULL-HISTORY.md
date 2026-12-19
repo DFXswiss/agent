@@ -17,7 +17,7 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
 
 ## Fixtures
 
-- `api/pulls-open-history.request/valid/empty.json`, `valid/person.json`, `invalid/days.json`, `invalid/extra-field.json`.
+- `api/pulls-open-history.request/valid/empty.json`, `valid/person.json`, `valid/mine.json`, `invalid/days.json`, `invalid/extra-field.json`.
 - `api/pulls-open-history.response/valid/basic.json`, `valid/empty.json`, `invalid/negative.json`, `invalid/unknown-state.json`.
 - `audit/read.org.pull_open_history/valid/basic.json`, `invalid/extra-field.json`.
 
