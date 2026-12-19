@@ -40,7 +40,7 @@ class TestE93NetworkDenied:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "evaluation", "__init__.py",
         )
         src_dir = os.path.normpath(src_dir)
@@ -61,7 +61,7 @@ class TestE93NetworkDenied:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "e93_guard.py",
         )
         src_dir = os.path.normpath(src_dir)
@@ -82,7 +82,7 @@ class TestE93NetworkDenied:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "e93_db_read.py",
         )
         src_dir = os.path.normpath(src_dir)
@@ -103,7 +103,7 @@ class TestE93NetworkDenied:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "e93_merge_confirm.py",
         )
         src_dir = os.path.normpath(src_dir)
@@ -124,7 +124,7 @@ class TestE93NetworkDenied:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "evaluation", "routes.py",
         )
         src_dir = os.path.normpath(src_dir)
@@ -151,7 +151,7 @@ class TestE93MergeConfirmationNoGitHub:
         import os
 
         src_dir = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "e93_merge_confirm.py",
         )
         src_dir = os.path.normpath(src_dir)

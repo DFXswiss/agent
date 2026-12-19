@@ -19,7 +19,7 @@ def _source_path(module_dotted: str) -> str:
     parts[-1] += ".py"
     return os.path.normpath(
         os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..", "src", *parts
+            os.path.dirname(__file__), "..", "..", "..", "src", *parts
         )
     )
 

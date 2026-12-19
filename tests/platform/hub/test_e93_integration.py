@@ -371,7 +371,7 @@ class TestE93ClauseByClause:
         import os
 
         migration_path = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "db", "migrations",
             "20261219205754_e93_agent_db_authority.sql",
         )
@@ -405,7 +405,7 @@ class TestE93ClauseByClause:
         import os
 
         features_path = os.path.join(
-            os.path.dirname(__file__), "..", "..", "..", "..",
+            os.path.dirname(__file__), "..", "..", "..",
             "src", "agent_hub", "features.json",
         )
         features_path = os.path.normpath(features_path)

@@ -43,17 +43,17 @@ class TestE93SocketDenial:
     _original_connect = socket.socket.connect
     _connections: list[tuple[str, int]] = []
 
-    @classmethod
-    def _blocking_connect(cls, sock, address):
+    @staticmethod
+    def _blocking_connect(sock, address):
         """Monkeypatched connect that records GitHub connections and blocks them."""
         host, port = address[0], address[1]
-        cls._connections.append((host, port))
+        TestE93SocketDenial._connections.append((host, port))
         if _github_blocked(host):
             raise OSError(
                 f"E-93: network denied to {host}:{port}. "
                 f"Only the central synchronizer may read GitHub."
             )
-        return cls._original_connect(sock, address)
+        return TestE93SocketDenial._original_connect(sock, address)
 
     @classmethod
     def setup_class(cls):
@@ -63,7 +63,7 @@ class TestE93SocketDenial:
     @classmethod
     def teardown_class(cls):
         """Remove the monkeypatch."""
-        socket.socket.connect = cls._original_connect
+        socket.socket.connect = TestE93SocketDenial._original_connect
 
     def test_guard_module_imports_without_network(self):
         """Importing the E-93 guard must not trigger any network connection."""

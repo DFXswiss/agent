@@ -15,12 +15,11 @@ Usage in hubfacts.py:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
 from psycopg import AsyncCursor
-from psycopg.types.json import Jsonb
 
 Params = Mapping[str, str | int]
 

@@ -109,7 +109,6 @@ class TestE93NoGitHubImports:
             os.path.dirname(__file__),
             "..",
             "..",
-            "..",
             "src",
             "agent_hub",
             "evaluation",
@@ -146,7 +145,6 @@ class TestE93NoGitHubImports:
 
         src_dir = os.path.join(
             os.path.dirname(__file__),
-            "..",
             "..",
             "..",
             "src",
@@ -214,7 +212,6 @@ class TestE93FeatureSwitch:
             os.path.dirname(__file__),
             "..",
             "..",
-            "..",
             "src",
             "agent_hub",
             "features.json",
@@ -234,7 +231,6 @@ class TestE93FeatureSwitch:
 
         features_path = os.path.join(
             os.path.dirname(__file__),
-            "..",
             "..",
             "..",
             "src",
@@ -260,7 +256,6 @@ class TestE93FeatureSwitch:
 
         features_path = os.path.join(
             os.path.dirname(__file__),
-            "..",
             "..",
             "..",
             "src",

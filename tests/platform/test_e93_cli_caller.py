@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import os
 
-REPO = os.path.join(os.path.dirname(__file__), "..", "..", "..")
+REPO = os.path.join(os.path.dirname(__file__), "..", "..")
 
 
 class TestE93CLIAgentAPI:
