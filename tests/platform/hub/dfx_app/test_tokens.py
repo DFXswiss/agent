@@ -1,0 +1,139 @@
+"""U-HUB-dfx-app (ADR-1759 section 7): `context.github_tokens`, the merge writer's tokens of the one GitHub App of DFX
+Agent - the integration contract of `merging.policy.TokenSource` (`token`, `drop`, `TokenUnavailable`).
+
+Only the writer role's exact permission sets on a core repository give a token; a reader's, a coordination write's,
+the approval check's, a wider and a narrower set are refused before any request, so there is no installation-wide
+token, no reader bypass and no token that writes checks or statuses.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.dfx_app import shared, tokens
+from agent_hub.dfx_app.identity import load
+from agent_hub.dfx_app.provider import DfxAppProvider
+from agent_hub.dfx_app.tokens import HubTokens, TokenUnavailable
+from tests.platform.hub.dfx_app.support import FULL, GitHub, provider
+
+READ = {"metadata": "read", "pull_requests": "read"}
+WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
+"""The two scopes of the merge writer of #1682 (`github_writer.READ`, `github_writer.WRITE`)."""
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def github() -> GitHub:
+    return GitHub()
+
+
+@pytest.fixture
+def made(github: GitHub, key: rsa.RSAPrivateKey) -> DfxAppProvider:
+    return provider(github, key)
+
+
+@pytest.fixture
+def hub_tokens(made: DfxAppProvider) -> HubTokens:
+    return HubTokens(lambda: made)
+
+
+@pytest.mark.parametrize("scope", [READ, WRITE, {**WRITE, "workflows": "write"}])
+def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
+    hub_tokens: HubTokens, github: GitHub, scope: dict[str, str]
+) -> None:
+    token = hub_tokens.token("dfxswiss/APP", scope)
+    assert token.startswith("ghs_")
+    (mint,) = github.mints()
+    assert mint.body == {"repositories": ["app"], "permissions": scope}
+    assert hub_tokens.token("DFXswiss/app", scope) == token
+    assert len(github.mints()) == 1
+
+
+@pytest.mark.parametrize(
+    "operation", ["pulls.read", "status.hub", "actions.dispatch", "actions.runs", "pull.comment", "approval.check"]
+)
+def test_no_other_roles_scope_gives_a_raw_token(hub_tokens: HubTokens, github: GitHub, operation: str) -> None:
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", dict(load().operations[operation].permissions))
+    assert raised.value.code == "scope_refused"
+    assert not github.calls
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        FULL,
+        {"metadata": "read"},
+        {"pull_requests": "write"},
+        {**WRITE, "checks": "write"},
+        {**WRITE, "statuses": "write"},
+    ],
+)
+def test_a_wider_or_narrower_scope_is_refused_never_adjusted(
+    hub_tokens: HubTokens, github: GitHub, scope: dict[str, str]
+) -> None:
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", scope)
+    assert raised.value.code == "scope_refused"
+    assert not github.calls
+
+
+def test_a_repository_outside_the_core_repositories_is_refused(hub_tokens: HubTokens, github: GitHub) -> None:
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/not-a-core-repository", WRITE)
+    assert raised.value.code == "repo_outside_scope"
+    assert not github.calls
+
+
+def test_an_unexpected_identity_gives_no_token(hub_tokens: HubTokens, github: GitHub) -> None:
+    github.app["id"] = 1
+    with pytest.raises(TokenUnavailable) as raised:
+        hub_tokens.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "identity_mismatch"
+    assert not github.mints()
+
+
+def test_drop_forgets_only_the_refused_token(hub_tokens: HubTokens, github: GitHub) -> None:
+    first = hub_tokens.token("DFXswiss/agent", WRITE)
+    hub_tokens.drop("DFXswiss/agent", WRITE, "ghs_" + "y" * 40)
+    assert hub_tokens.token("DFXswiss/agent", WRITE) == first
+    hub_tokens.drop("DFXswiss/agent", WRITE, first)
+    second = hub_tokens.token("DFXswiss/agent", WRITE)
+    assert second != first
+    assert len(github.mints()) == 2
+
+
+def test_the_writers_tokens_never_share_a_key_with_the_reader(hub_tokens: HubTokens, made: DfxAppProvider) -> None:
+    hub_tokens.token("DFXswiss/agent", READ)
+    made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=made.tenant)
+    assert {key.role for key in made.kept_keys()} == {"writer", "reader"}
+    assert "token" not in repr(hub_tokens)
+
+
+def test_install_reads_nothing_and_takes_the_processs_provider_at_each_call(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    shared.configure(None)
+    assert tokens.install(SimpleNamespace(dfx_app=None, core_repos_org=None)) is None
+    installed = tokens.install(SimpleNamespace(dfx_app=object(), core_repos_org="org"))
+    assert isinstance(installed, HubTokens)
+    with pytest.raises(TokenUnavailable) as raised:
+        installed.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "not_configured"
+    shared.configure(None, "delivery_unavailable")
+    with pytest.raises(TokenUnavailable) as raised:
+        installed.token("DFXswiss/agent", WRITE)
+    assert raised.value.code == "delivery_unavailable"
+    assert not github.calls
+    shared.configure(provider(github, key))
+    try:
+        assert installed.token("DFXswiss/agent", WRITE).startswith("ghs_")
+    finally:
+        shared.configure(None)

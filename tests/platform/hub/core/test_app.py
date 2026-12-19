@@ -138,6 +138,51 @@ def test_the_lifespan_installs_the_merge_assessment_while_the_executor_runs(
         merging_policy.configure()
 
 
+@pytest.mark.parametrize("configured", [True, False])
+def test_the_one_apps_tokens_are_in_place_before_merging_starts(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    configured: bool,
+) -> None:
+    """ADR-1759 section 7: the hub's start puts `context.github_tokens` (the merge writer's tokens of the one App of
+    DFX Agent, `agent_hub.dfx_app.tokens.HubTokens`) on the context before the merge assessment is installed and before
+    any job runs, so the merge job's first pass finds it; the start reads no socket and calls no GitHub for it, and
+    without the App's settings the context holds None and the writer stays fail-closed."""
+    from agent_hub.dfx_app.tokens import HubTokens  # noqa: PLC0415
+
+    config = dataclasses.replace(hub_config, features=hub_config.features)
+    if configured:
+        delivery = dataclasses.make_dataclass("Delivery", ["installation_id", "socket"])(4242, "/nonexistent/s.sock")
+        config = dataclasses.replace(config, dfx_app=delivery, core_repos_org="01a20964-2442-7c23-b94c-000000000001")
+    seen: list[tuple[str, object]] = []
+    original = merge_engine.install
+
+    def install(context: Any) -> bool:
+        seen.append(("merge_assessment", context.github_tokens))
+        return original(context)
+
+    def first_job(context: Any) -> None:
+        seen.append(("job", context.github_tokens))
+
+    monkeypatch.setattr(merge_engine, "install", install)
+    merging_policy.configure()
+    try:
+        job = Job("test.first", 3600, first_job)
+        app = create_app(config, pool=hub_pool, clock=clock, jobs=[job], run_jobs=True)
+        with TestClient(app, base_url=config.public.origin):
+            deadline = time.monotonic() + 5
+            while len(seen) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            tokens = app.state.hub.github_tokens
+    finally:
+        merging_policy.configure()
+    assert [name for name, _ in seen] == ["merge_assessment", "job"]
+    assert all(found is tokens for _, found in seen)
+    assert isinstance(tokens, HubTokens) if configured else tokens is None
+
+
 def test_a_failing_at_start_job_stops_the_start_and_closes_the_own_pool(
     hub_config: HubConfig, clock: FixedClock, hub_pool: ConnectionPool[psycopg.Connection[Any]]
 ) -> None:

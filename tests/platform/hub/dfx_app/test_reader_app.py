@@ -59,6 +59,27 @@ def test_the_reader_reads_with_the_one_app_when_the_hub_holds_its_key(github: Gi
     assert reader.app_of(SimpleNamespace(dfx_app=None, github_app=None)) is None
 
 
+def test_until_the_key_arrives_the_reader_has_no_client_and_asks_again_each_pass(
+    github: GitHub, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader never waits for the secrets socket: without the process's provider it is `not_configured`, takes no
+    other credential, and gets the one App's client at the first pass after the job `dfx_app.verify` built it."""
+    monkeypatch.setitem(reader._state, "reader", None)
+    shared.configure(None, "delivery_unavailable")
+    context = SimpleNamespace(config=SimpleNamespace(dfx_app=object(), github_app=SimpleNamespace(app_id=42)))
+    try:
+        first = reader.reader_of(context)
+        assert first.app is None
+        assert reader._state["reader"] is None
+        shared.configure(provider(github, key))
+        second = reader.reader_of(context)
+        assert isinstance(second.app, ReaderApp)
+        assert reader.reader_of(context) is second
+        assert not github.calls
+    finally:
+        shared.configure(None)
+
+
 def test_without_the_one_app_the_reader_keeps_its_own_app() -> None:
     credentials = SimpleNamespace(app_id=42, installation_id=77)
     found = reader.app_of(SimpleNamespace(dfx_app=None, github_app=credentials))

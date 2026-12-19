@@ -18,8 +18,9 @@ checks, statuses and actions at read, nothing else.
 - Every refusal of the provider becomes the `GitHubAppError` the reader knows: its code where the reader has it
   (`throttled`, `rate_limited`, `unauthorized`, `timeout`, `unreachable`, `unavailable`, `invalid_answer`, `forbidden`,
   `not_found`), else `forbidden` with `dfx_app <code>` as the message; never a key or a token.
-- The provider's calls are synchronous; each runs in a worker thread of the reader's own event loop, so no read blocks
-  the loop, and none runs inside an Agent API request (ADR-1191).
+- The provider's calls are synchronous and run on the reader's own event loop, which serves only the job `pulls.read`
+  in its own worker thread, one pass at a time; so no other loop waits for them, no extra thread is started, and none
+  runs inside an Agent API request (ADR-1191).
 
 The reader App of ADR-1137 and this client are never configured together: the hub refuses to start with both
 (`agent_hub.dfx_app.credentials`, no parallel credentials).
@@ -108,7 +109,8 @@ class ReaderApp(GitHubApp):
             return use(client)
 
         try:
-            return await asyncio.to_thread(run)
+            await asyncio.sleep(0)
+            return run()
         except DfxAppError as error:
             raise _mapped(error) from None
 

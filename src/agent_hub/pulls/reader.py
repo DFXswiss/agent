@@ -443,28 +443,30 @@ _state: dict[str, Reader | None] = {"reader": None}
 
 
 def app_of(config: Any) -> GitHubApp | None:
-    """The reader's client from the configuration: with the hub's key of the one App of DFX Agent
-    (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7), else the
-    reader App of ADR-1137 section 2, else None (`not_configured`). The hub never starts with both (no parallel
+    """The reader's client from the configuration: with the settings of the one App of DFX Agent
+    (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7) once the
+    job `dfx_app.verify` received the key from the secrets socket - None (`not_configured`) until then, never a wait for
+    the socket here -, else the reader App of ADR-1137 section 2, else None. The hub never starts with both (no parallel
     credentials)."""
-    if config.dfx_app is not None:
+    if getattr(config, "dfx_app", None) is not None:
         from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this package's client
         from agent_hub.dfx_app.reader_app import ReaderApp  # noqa: PLC0415
 
         provider = shared.current()
-        if provider is None:
-            provider = shared.build(config)
-            shared.configure(provider)
         return None if provider is None else ReaderApp(provider)
     credentials = config.github_app
     return None if credentials is None else GitHubApp(credentials)
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made on the first pass from the configuration (`app_of`)."""
+    """The reader of this hub process, made from the configuration (`app_of`) and kept once it has a client; while the
+    one App's key has not arrived, each pass gets a reader without a client (`not_configured`) and asks again."""
     found = _state["reader"]
     if found is None:
-        found = Reader(app_of(context.config))
+        app = app_of(context.config)
+        if app is None and getattr(context.config, "dfx_app", None) is not None:
+            return Reader(None)
+        found = Reader(app)
         _state["reader"] = found
     return found
 
