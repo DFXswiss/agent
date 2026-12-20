@@ -39,7 +39,11 @@ def _user(principal: Any) -> UUID:
 
 
 def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    """A report from one snapshot, as the cost monitoring reads its overview (`agent_hub.costs.routes._overview`): the
+    workgroups of the scope and the rows summed over them are read in one REPEATABLE READ transaction, so a step of
+    the job that commits between the two statements is in neither or in both (invariant 2)."""
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         return work(connection, *args, **options)
 
 
@@ -133,6 +137,7 @@ async def velocity(
         view.board_id(board),
         before=number,
         limit=count,
+        now=context.clock(),
     )
 
 
