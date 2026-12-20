@@ -386,8 +386,11 @@ describe('the topics in the sidebar', () => {
 
   it('names no organization at the foot and lists no topic without an active organization', async () => {
     const { t } = await world();
+    putSealed(t.store, t.org, [sealed(t.org, 950, 'org.profile', t.org, { name: 'Acme' })]);
     await sidebar(t, `/settings`);
-    setActiveOrg(t.store, null);
+    // with the active organization its name stands at the foot
+    expect(await screen.findByTestId('shell.sidebar.person.org')).toHaveTextContent('Acme');
+    act(() => setActiveOrg(t.store, null));
     await waitFor(() => expect(screen.queryByTestId('shell.sidebar.person.org')).toBeNull());
     expect(screen.queryByTestId('shell.sidebar.topics')).toBeNull();
     expect(screen.getByTestId('shell.sidebar.person')).toBeInTheDocument();
