@@ -66,12 +66,18 @@ def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -
     same on class M5, which reported nothing before and was granted blindly."""
     found = figures(world, 110, ready=1, agent_pool=60, vm_class=vm_class)
     pool_disk = vm_size.disk_gib(4, vm_class)
+    measured_s = found.pop("disk_measured_s")
     assert found == {
         "disk_container_free_mib": 110 * GIB,
         "disk_container_growth_mib": 2 * pool_disk * GIB,
+        # review 2 of #1855: what a start takes back by itself - the ready pool entry, which a start of its cores
+        # takes and any other start drops when its disk is short
+        "workvm_disk_reclaim_mib": pool_disk * GIB,
         "workvm_disk_base_mib": 0,
         "workvm_disk_pool_mib": 60 * GIB,
     }
+    # when it was measured, on the runner's clock, before the measurement (`diskroom.RESERVED_SQL`)
+    assert measured_s == int(START.timestamp())
 
 
 def test_a_stopped_work_vm_counts_with_its_whole_disk_and_the_base_bounds_the_need(world: World) -> None:
@@ -91,6 +97,8 @@ def test_a_stopped_work_vm_counts_with_its_whole_disk_and_the_base_bounds_the_ne
 
     found = world.run(body)
     assert (found["disk_container_growth_mib"], found["workvm_disk_base_mib"]) == (50 * GIB, 50 * GIB)
+    # the stopped work VM is what a start takes back by itself when its disk is short (`_drop_one_stopped`)
+    assert found["workvm_disk_reclaim_mib"] == 50 * GIB
 
 
 def test_an_unknown_free_space_reports_nothing(world: World) -> None:

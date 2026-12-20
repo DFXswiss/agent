@@ -822,10 +822,13 @@ def disk_measured_of(
             *((entry.slot, entry.lima_name, pool_gib, entry.image) for entry in pool),
         ]:
             by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
-        for slot, entries in sorted(by_slot.items()):
+        for slot, entries in by_slot.items():
             where = work_home(slot)
             on_work = where is not None and where.startswith(work_root + "/")
-            names = sorted({name for name, _, _ in entries} | {base for _, _, base in entries if base is not None})
+            # each instance and base once, in the order the rows came (a slot's call names them all at once)
+            names = list(
+                dict.fromkeys([*(name for name, _, _ in entries), *(b for _, _, b in entries if b is not None)])
+            )
             if slot_allocated is not None:
                 found = dict(slot_allocated(slot, names))
             else:
@@ -894,8 +897,8 @@ class SlotAllocations:
                 answered = self.seen.get((slot, name))
                 if answered is None or now - answered[0] >= self.ttl:
                     due.setdefault(slot, []).append(name)
-        for slot, names in sorted(due.items()):
-            answers = self.command.allocated(slot, sorted(names))  # no lock held: a slow wrapper holds nobody
+        for slot, names in due.items():
+            answers = self.command.allocated(slot, names)  # no lock held: a slow wrapper holds nobody
             with self.lock:
                 at = self.clock()
                 for name, value in answers.items():

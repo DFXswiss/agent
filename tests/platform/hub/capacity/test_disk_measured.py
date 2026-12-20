@@ -149,3 +149,17 @@ def test_no_device_asks_no_statement() -> None:
     from datetime import UTC, datetime  # noqa: PLC0415 - only this test
 
     assert disk.reservations(None, [], datetime(2026, 12, 19, tzinfo=UTC)) == {}
+
+
+def test_a_work_start_counts_what_it_takes_back_by_itself() -> None:
+    """Review 2 of #1855: a ready work VM pool entry and a stopped work VM (`RECLAIM`) are dropped by the start itself
+    when its disk is short, so they count as its room - never as a session VM's, which they cannot make room for."""
+    from agent_hub.scheduler.core import _disk_strained  # noqa: PLC0415 - only this test
+
+    full = measured(100, 90)
+    reclaimable = full | {disk.RECLAIM: 15 * GIB}
+    assert disk.judge_measured(full, 15 * GIB, work=True) == disk.LATER
+    assert disk.judge_measured(reclaimable, 15 * GIB, work=True) == disk.FITS
+    assert disk.judge_measured(reclaimable, 15 * GIB, work=False) == disk.LATER
+    assert _disk_strained(full, 15 * GIB)
+    assert not _disk_strained(reclaimable, 15 * GIB)

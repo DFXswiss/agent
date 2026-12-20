@@ -2685,14 +2685,26 @@ class WorkVms:
     async def disk_figures(self) -> dict[str, int]:
         """The disk figures of the heartbeat's capacity, measured only and judged only by the hub (rule E-76;
         contracts/changes/DISK-MEASURED.md, #1855): the free space per volume and what the disks there may still take
-        (`Deps.disk_measured`, `agent_runner.vm.diskfit`), and `workvm_disk_base_mib`, the disk of the current image's
-        clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not known:
-        the hub then judges the device as a runner before these figures."""
+        (`Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the runner's
+        wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes back by
+        itself (the ready pool entries and the stopped work VMs), and `workvm_disk_base_mib`, the disk of the current
+        image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while the free space is not
+        known: the hub then judges the device as a runner before these figures."""
+        # the time first, then the measurement: every row it reads is at least as new as this time, so the hub counts
+        # every grant and VM after it (less a margin) as not held yet (`diskroom.RESERVED_SQL`, review 2 of #1855)
+        measured_s = int(self.deps.now().timestamp())
         found = await self.deps.disk_measured(self.pool_gib)
         if found is None:
             return {}
+        # what a start takes back by itself when its disk is short: a ready pool entry (`_drop_one_pooled`, or taken
+        # by a start of its cores) and the oldest stopped work VM (`_drop_one_stopped`); deleting a disk frees at least
+        # its nominal size (what it may still take and what it wrote on its own), as the base reported it
+        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
+        stopped = sum(vm.disk_gib or 0 for vm in await records.live(self.deps.db, "stopped"))
         return {
             **found.heartbeat(),
+            "disk_measured_s": measured_s,
+            "workvm_disk_reclaim_mib": (len(ready) * self.pool_gib + stopped) * 1024,
             "workvm_disk_base_mib": self.base_gib * 1024,
             # what the ready agent pool VMs (session VMs in the container) would give back on the hub's order of a
             # `grant_yield`: their whole disks, which the container's growth counts (`Waiter.yield_pool`)

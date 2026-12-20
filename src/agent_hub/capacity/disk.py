@@ -101,7 +101,9 @@ def judge_measured(
     reserved_container_mib: int = 0,
     reserved_work_mib: int = 0,
 ) -> Fit | None:
-    """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now; `YIELD` when it fits every
+    """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now - a work start with what
+    it takes back by itself (`RECLAIM`: the ready pool entries and the stopped work VMs, which the runner drops first,
+    review 2 of #1855); `YIELD` when it fits every
     one of them only once the device's ready agent pool VMs give back what they hold in the container (`POOL`, the
     hub's order of a `grant_yield`): they lie in the container, never on a legacy work volume, so that volume must hold
     the need without them - a tie of both rooms below the need (10 and 10 GiB, a pool of 15, a need of 15) waits; else
@@ -115,6 +117,11 @@ def judge_measured(
     )
     if rooms is None:
         return None
+    if (
+        work
+    ):  # what the start takes back by itself - a ready pool entry, a stopped work VM - lies on every volume it uses
+        reclaim = figures.get(RECLAIM, 0)
+        rooms = {volume: room + reclaim for volume, room in rooms.items()}
     if work:  # the work image's clone base never binds a session VM
         need = max(need, figures.get(BASE, 0))
     if all(need <= room for room in rooms.values()):

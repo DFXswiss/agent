@@ -84,4 +84,43 @@ def test_a_reservation_ends_with_its_window(scene: Moves) -> None:
     _task, session = scene.task()
     grant(scene, session, 1, gib=15, granted=now - diskroom.WINDOW - timedelta(seconds=1), closed=now)
     grant(scene, session, 2, gib=30, granted=now - diskroom.WINDOW + timedelta(seconds=10), closed=now)
-    assert reserved(scene) == diskroom.Reserved(work_mib=30 * GIB)
+    found = reserved(scene)
+    assert (found.work_mib, found.session_mib) == (30 * GIB, 0)
+
+
+def test_a_heartbeat_measured_before_a_grant_never_ends_its_reservation(scene: Moves) -> None:
+    """Review 2 of #1855: the hub receives a heartbeat after a grant whose disk it was measured without. A device that
+    says when it measured (`disk_measured_s`) keeps every grant after that time less `SKEW`; one that does not keeps
+    those after the receive time, as before."""
+    now = scene.now()
+    _task, session = scene.task()
+    grant(scene, session, 1, gib=15, granted=now - timedelta(seconds=10), closed=now)
+    grant(scene, session, 2, gib=30, granted=now - timedelta(seconds=200), closed=now)  # long in the measurement
+    scene.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", now, scene.short.id)
+    assert reserved(scene).work_mib == 0  # an older runner: its receive time ends both
+    measured = int((now - timedelta(seconds=40)).timestamp())
+    scene.desk.execute(
+        "UPDATE hub.device SET capacity = capacity || jsonb_build_object('disk_measured_s', %s::bigint) WHERE id = %s",
+        measured,
+        scene.short.id,
+    )
+    assert reserved(scene).work_mib == 15 * GIB
+
+
+def test_placed_sessions_without_a_vm_reserve_their_session_vm(scene: Moves) -> None:
+    """Review 2 of #1855: a workgroup with sessions placed on the device but no VM there yet reserves the disk of its
+    session VM until the VM's row exists; its own placement counts that VM itself (`Reserved.without`)."""
+    _task, _session = scene.task()
+    found = reserved(scene)
+    [(wg, mib)] = found.pending
+    assert mib > 0
+    assert found.container_mib == mib
+    assert found.without(wg) == diskroom.Reserved()
+    assert found.without("another") == found
+    scene.desk.vm(scene.short, "running")
+    assert reserved(scene).pending == ()
+
+
+def test_a_device_without_a_class_reserves_no_session_vm() -> None:
+    assert diskroom._pending(["wg:4"], None) == ()
+    assert diskroom._pending(["wg:4"], "M6") == (("wg", 60 * GIB),)

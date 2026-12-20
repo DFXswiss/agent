@@ -128,7 +128,7 @@ class Fake:
                 self.free -= source.bytes_
         elif args[0] in ("/bin/mkdir", "/usr/sbin/chown", "/bin/chmod"):
             pass
-        else:  # pragma: no cover - a command the module must not run
+        else:  # a command the module must not run
             raise AssertionError(args)
         assert not any(word in args for word in ("deleteVolume", "eraseVolume", "rm"))
         return subprocess.CompletedProcess(list(argv), code, out, "")
@@ -290,7 +290,7 @@ def test_a_dense_copy_is_written_again_with_its_holes_on_a_real_file_system(tmp_
     (copy_root / "lima" / "disk").write_bytes(disk.read_bytes())  # a copy that wrote every hole as zeros
     source_before = disk.read_bytes()
     source = unquota.allocated(str(source_root))
-    if source["lima/disk"] >= 16 * 2**20:  # pragma: no cover - a file system without holes
+    if source["lima/disk"] >= 16 * 2**20:  # a file system without holes
         pytest.skip("this file system keeps no holes")
     assert unquota.inflated(source, unquota.allocated(str(copy_root))) == ["lima/disk"]
     unquota.resparse(str(source_root), str(copy_root), ["lima/disk"])

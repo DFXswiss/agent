@@ -17,23 +17,30 @@ the last physical check of a clone.
 - `disk_work_free_mib` and `disk_work_growth_mib`: the same for a legacy work volume while it has a limit of its own (a
   former APFS quota); absent once the volume has none.
 - `vm_pool_cpus`: the cores of the device's ready agent pool VMs (`pool_ready`).
+- `disk_measured_s`: when the device measured these figures, its wall clock in whole seconds since 1970, taken before
+  the measurement.
+- `workvm_disk_reclaim_mib` (an existing counter, again with these figures): what a work start takes back by itself
+  when its disk is short - the ready work VM pool entries and the stopped work VMs, each with its nominal disk.
 
 A volume's free space comes with its growth or not at all; incomplete figures are never read with a growth of 0.
 
 ## The hub's decision
 
-The hub computes the room per volume: its free space less the growth of its disks less what the hub granted on the
-device since its capacity last changed (`agent_hub.scheduler.diskroom.reservations`: the work starts granted since then,
-`hub.work_start.granted_at`, and the session VMs created since then with their disk, `hub.vm.disk_gib`).
+The hub computes the room per volume: its free space less the growth of its disks less what the hub promised on the
+device that the measurement does not hold (`agent_hub.scheduler.diskroom.reservations`): the work starts granted
+(`hub.work_start.granted_at`) and the session VMs created (`hub.vm.disk_gib`) after `disk_measured_s` less a margin of
+60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
+capacity -, and for every workgroup with sessions placed on the device but no VM there yet the disk of its session VM.
 The smaller room of the volumes a disk lands on binds: a work VM on a legacy work volume needs both, a session VM only
 the container.
 No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is already out of the measured free space.
 
-- A work start (`capacity.starts`) gets its grant only where its disk fits now; the clone base of the work image is
-  the least a work VM needs (`workvm_disk_base_mib`).
+- A work start (`capacity.starts`) gets its grant only where its disk fits now, with what it takes back by itself
+  (`workvm_disk_reclaim_mib`); the clone base of the work image is the least a work VM needs (`workvm_disk_base_mib`).
 - A session placement (`scheduler.core.Candidate.fit`) needs the disk of the new session VMs it adds - the pending
   sessions' and its own, 15 GiB per core of the workgroup's session VM on the device's class -, of which a ready agent
-  pool VM of the same cores needs none; the work image's base never binds it.
+  pool VM of the same cores needs none; the work image's base never binds it, and its own workgroup's pending session
+  VM is not reserved a second time.
 - A device's strain `disk` (`Capacity.strain`) comes from the measured room when the device reports it.
 
 A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk_free_mib` against the exact need).

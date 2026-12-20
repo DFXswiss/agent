@@ -4,16 +4,20 @@ granted on a device since it measured (ADR-1191: one statement over the devices 
 The runner measures, the hub decides (rule E-76): the device reports per volume its free space and what its VM disks
 may still take (`agent_runner.vm.diskfit`); the hub subtracts what it promised since that measurement (`reservations`)
 and compares the room with the need of a new VM. Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and
-the session placement (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; nothing here
-imports another module of the hub, so the scheduler's core and the capacity package both depend on it.
+the session placement (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only
+the leaf modules `agent_hub.vm_size` and `scheduler.occupancy`, so the scheduler's core and the capacity package both
+depend on it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
+
+from agent_hub import vm_size
+from agent_hub.scheduler import occupancy
 
 CONTAINER_FREE = "disk_container_free_mib"
 CONTAINER_GROWTH = "disk_container_growth_mib"
@@ -71,33 +75,61 @@ def volume_rooms(
 
 @dataclass(frozen=True)
 class Reserved:
-    """The disk the hub granted on a device since its capacity last changed (`reservations`), in MiB: the work starts
-    granted there (they land on the work volume and in the container) and the session VMs created there (the
-    container alone)."""
+    """The disk the hub promised on a device that its last measurement does not hold (`reservations`), in MiB: the
+    work starts granted there (they land on the work volume and in the container), the session VMs created there and
+    the session VMs its placed sessions still need (`pending`: per workgroup without a VM there, the disk of its session
+    VM; both the container alone)."""
 
     work_mib: int = 0
     session_mib: int = 0
+    pending: tuple[tuple[str, int], ...] = ()
 
     @property
     def container_mib(self) -> int:
-        return self.work_mib + self.session_mib
+        return self.work_mib + self.session_mib + sum(mib for _, mib in self.pending)
+
+    def without(self, wg_id: object) -> Reserved:
+        """The same less the pending session VM of the workgroup `wg_id`: its placement counts that one itself
+        (`Candidate.disk_fits`, the pending sessions' new VMs)."""
+        return replace(self, pending=tuple(item for item in self.pending if item[0] != str(wg_id)))
 
 
 NONE = Reserved()
 
+MEASURED_AT = "disk_measured_s"
+SKEW = timedelta(seconds=60)
+"""The margin below a device's measurement time (`MEASURED_AT`) after which a grant or a new VM counts as not held by
+it: the devices' clocks and the time from a grant to the runner's row of its VM."""
+_PENDING = ", ".join(f"'{state}'" for state in occupancy.OCCUPYING)
+_SINCE = (
+    f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{MEASURED_AT}'"
+    f" THEN to_timestamp((d.capacity->>'{MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
+    " ELSE d.updated_at END)"
+)
 RESERVED_SQL = (
     "SELECT d.id::text,"
     " (SELECT coalesce(sum(w.disk_mib), 0) FROM hub.work_start w WHERE w.caller = d.id"
-    " AND w.granted_at > d.updated_at AND w.granted_at > %(floor)s),"
+    f" AND w.granted_at > {_SINCE} AND w.granted_at > %(floor)s),"
     " (SELECT coalesce(sum(coalesce(v.disk_gib, 0)), 0) * 1024 FROM hub.vm v WHERE v.device_id = d.id"
-    " AND v.created_at > d.updated_at AND v.created_at > %(floor)s AND v.state <> 'deleted')"
+    f" AND v.created_at > {_SINCE} AND v.created_at > %(floor)s AND v.state <> 'deleted'),"
+    # the workgroups whose sessions are placed on the device without a VM there yet: the session VM each still needs
+    " (SELECT coalesce(array_agg(g.id::text || ':' || g.session_vm_cpus), '{}') FROM hub.wg g WHERE g.id IN"
+    " (SELECT s.wg_id FROM hub.session s WHERE s.device_id = d.id AND s.vm_id IS NULL"
+    f" AND s.state IN ({_PENDING}))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.vm v WHERE v.device_id = d.id AND v.wg_id = g.id AND v.state <> 'deleted')),"
+    f" {vm_size.class_sql('d')}"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
 `work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it) and of its session VMs
 created since then with the disk they hold (`hub.vm.disk_gib`, index `vm_device_created` of the live rows).
-`hub.device.updated_at` moves with every changed capacity (`agent_hub.stream.presence.heartbeat`), and every new VM
-changes the measured growth: a VM is counted here until the first measurement that holds it, never twice. A grant whose
+A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what was granted or created before that
+time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
+moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
+received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
+and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device but no
+VM there yet (index `session_device_pending`) reserves the disk of its session VM on the device's class until the
+VM's row exists. A grant whose
 start never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor
 `%(floor)s` is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner
 guessed a thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of
@@ -113,8 +145,19 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
     ids = sorted(set(devices))
     if not ids:
         return {}
-    rows = connection.execute(RESERVED_SQL, {"ids": ids, "floor": now - WINDOW}).fetchall()
-    return {str(row[0]): Reserved(int(row[1]), int(row[2])) for row in rows}
+    params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
+    rows = connection.execute(RESERVED_SQL, params).fetchall()
+    return {str(row[0]): Reserved(int(row[1]), int(row[2]), _pending(row[3], row[4])) for row in rows}
+
+
+def _pending(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
+    """`Reserved.pending` from `wg:cores` of the statement on a device of `vm_class`: the disk of each session VM
+    (`vm_size.disk_gib`); none on a device without a class, which takes no placement."""
+    if vm_class not in vm_size.CLASSES:
+        return ()
+    return tuple(
+        (wg, vm_size.disk_gib(int(cpus), str(vm_class)) * 1024) for wg, cpus in (item.split(":", 1) for item in found)
+    )
 
 
 def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | None:

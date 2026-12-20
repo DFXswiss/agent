@@ -82,6 +82,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "disk_work_free_mib",
         "disk_work_growth_mib",
         "vm_pool_cpus",
+        "disk_measured_s",
         *LOAD_KEYS,
     }
 )

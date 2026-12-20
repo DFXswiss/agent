@@ -191,6 +191,7 @@ OPTIONAL_KEYS = (
     "disk_work_free_mib",
     "disk_work_growth_mib",
     "vm_pool_cpus",
+    "disk_measured_s",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
 `agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
@@ -468,7 +469,8 @@ def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
     strained by its disk."""
     if any(key in figures for key in diskroom.MEASURED):
         measured = diskroom.binding_room_mib(figures, work=True)
-        return measured is None or measured < smallest
+        # what a start takes back by itself counts as room, as for an older runner (review 2 of #1855)
+        return measured is None or measured + figures.get("workvm_disk_reclaim_mib", 0) < smallest
     room = figures.get("workvm_disk_room_mib")
     return room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest
 

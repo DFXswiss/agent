@@ -331,7 +331,8 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[13] or 0),
             session_disk_mib=_session_disk_mib(row[13], row[14]),
-            reserved=reserved.get(str(row[0]), diskroom.NONE),
+            # its own workgroup's pending session VMs count in its placement itself (`pending_new`)
+            reserved=reserved.get(str(row[0]), diskroom.NONE).without(wg_id),
         )
         for row in found
     ]

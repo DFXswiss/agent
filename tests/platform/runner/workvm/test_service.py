@@ -1622,10 +1622,7 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
     found = asyncio.run(run())
     # 50 - (26 - 4) + 15 - (5 - 4) + 50 (slot 1: its base unknown)
     assert found.heartbeat() == {"disk_container_free_mib": 300 * 1024, "disk_container_growth_mib": 92 * 1024}
-    assert asked == [
-        (0, tuple(sorted(("agent-pool", "agent-wvm-0000000a", base)))),
-        (1, tuple(sorted(("agent-wvm-0000000b", base)))),
-    ]
+    assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
 
 
 def test_a_read_of_the_slot_answers_never_starts_a_process_and_the_refresh_does() -> None:
