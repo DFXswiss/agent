@@ -83,9 +83,13 @@ def test_check_answers_the_reference_fingerprints_and_stores_nothing(tool: Tool,
     assert code == 0, checked
     assert checked["stored"] is False
     found = checked["fingerprints"]
-    assert found["device_sig"] == sshsig.fingerprint(sshsig.ed25519_key_blob(ed25519_public_raw(sig)))
-    assert found["device_kem"] == sshsig.raw_fingerprint(x25519_public_raw(kem))
-    assert found["reader"].startswith("SHA256:")
+    assert found == {
+        "device_sig": sshsig.fingerprint(sshsig.ed25519_key_blob(ed25519_public_raw(sig))),
+        "device_kem": sshsig.raw_fingerprint(x25519_public_raw(kem)),
+    }
+    # no claim about a reader key: none is made before the target is stored
+    assert "SHA256:" not in checked["reader"]
+    assert "reader_kem" not in json.dumps(checked)
     assert state_of(hub).bodies == []
 
 
@@ -174,6 +178,22 @@ def test_ask_and_retire(tool: Tool, hub: HubFake, account: User) -> None:
     for retire_answer in ({"retired": True}, {}):
         state_of(hub).answers["retire"] = (200, retire_answer)
         assert tool.run("deploy", "target-retire", f"--wg={wg}", f"--id={fresh}")[1]["reason"] == "response_invalid"
+
+
+def test_retire_and_ask_refuse_a_target_of_another_workgroup_before_sending(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The target is read first: when the hub keeps it in another workgroup than `--wg`, nothing is sent."""
+    wg = default_wg(hub, account)
+    target = add(tool, hub, account)[0]["target"]["id"]
+    row = state_of(hub).targets[target]
+    state_of(hub).answers["get"] = (200, {"target": {**row, "wg": uuid7()}})
+    state_of(hub).bodies.clear()
+    for argv in (("target-retire",), ("target-ask", "--nobody")):
+        code, refused = tool.run("deploy", *argv, f"--wg={wg}", f"--id={target}")
+        assert (code != 0, refused["error"], refused["reason"]) == (True, "not_found", "target"), argv
+    assert state_of(hub).bodies == []
+    assert row["retired_at"] is None
 
 
 def test_add_refuses_a_draft_before_anything_is_stored(

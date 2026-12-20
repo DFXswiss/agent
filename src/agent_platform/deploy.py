@@ -8,10 +8,13 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   its sealed record opened with the workgroup key: label, repository, target string and whether it is the release
   target. The reader's private key stays in the record and on this computer; no output carries it.
 - `deploy target-add --wg --label --repository --target --device-sig --device-kem [--ask]... [--check]`: checks the
-  draft as the web client does and makes the reader's key pair here; `--check` answers the fingerprints and stores
-  nothing (compare them with the installer's output first), else the record is sealed under the workgroup key's newest
-  epoch, signed by the actor, and stored (`POST /v1/workgroups/{wg}/deploy-targets`).
-- `deploy target-retire --wg --id`: `POST /v1/deploy-targets/{id}/retire` (kept, never deleted, E-66).
+  draft as the web client does; `--check` answers the two device fingerprints and stores nothing and makes no reader
+  key (compare them with the installer's output first); without it the reader's key pair is made here, the record is
+  sealed under the workgroup key's newest epoch, signed by the actor, and stored
+  (`POST /v1/workgroups/{wg}/deploy-targets`), and the stored target answers all three fingerprints and the reader
+  line.
+- `deploy target-retire --wg --id`: the target is read first (one of another workgroup is refused before anything is
+  sent), then `POST /v1/deploy-targets/{id}/retire` (kept, never deleted, E-66).
 - `deploy target-ask --wg --id [--ask]... | --nobody`: the people to ask, at the version read
   (`PUT /v1/deploy-targets/{id}/ask`; `version_conflict` when somebody changed them meanwhile).
 - `release request --wg --pull`: the workgroup's release target, its newest proposal for the pull request (read from
@@ -531,9 +534,13 @@ def _targets(account: Account, org: str, wg: str) -> list[Target]:
 
 
 def _target(account: Account, org: str, wg: str, target: str) -> Target:
+    """One target of `wg`; a target the hub keeps in another workgroup is `not_found` (`target`), before any write."""
     answer = account.call("GET", f"/v1/deploy-targets/{segment(target)}")
     if set(answer) != {"target"}:
         raise unverified("response_invalid")
+    row = answer["target"]
+    if isinstance(row, dict) and row.get("wg") != wg and is_uuid7(row.get("wg")):
+        raise PlatformError("not_found", reason="target")
     opened = _open(account, org, wg, answer["target"])
     if opened.shown["id"] != target:
         raise unverified("response_invalid")
@@ -574,11 +581,16 @@ def target_add(account: Account, args: Any) -> dict[str, Any]:
         device_kem = b64u_decode(args.device_kem.strip(), 32)
     except CryptoError:
         raise PlatformError("invalid_argument", reason="draft") from None
+    if args.check:
+        # no reader key yet: the stored target's own reader key and its fingerprint come with the stored target
+        found = fingerprints(device_key, device_kem, bytes(32))
+        return {
+            "stored": False,
+            "fingerprints": {"device_sig": found["device_sig"], "device_kem": found["device_kem"]},
+            "reader": "made when the target is stored; its fingerprint and line come with the stored target",
+        }
     reader = X25519PrivateKey.generate()
     reader_kem = x25519_public_raw(reader)
-    found = fingerprints(device_key, device_kem, reader_kem)
-    if args.check:
-        return {"stored": False, "fingerprints": found}
     epoch = seal_epoch(account.org_log(org).state, WG, wg)
     key = account.keys(org).get((WG, wg, epoch))
     if key is None:
@@ -620,8 +632,10 @@ def target_add(account: Account, args: Any) -> dict[str, Any]:
 
 
 def target_retire(account: Account, wg: str, target: str) -> dict[str, Any]:
-    """`deploy target-retire`: the hub keeps it readable and takes no entry for it any more."""
+    """`deploy target-retire`: the hub keeps it readable and takes no entry for it any more. The target is read first:
+    one of another workgroup is refused before anything is sent."""
     org = _org_of(account, wg)
+    _target(account, org, wg, target)
     answer = account.call("POST", f"/v1/deploy-targets/{segment(target)}/retire", {})
     if answer != {}:
         raise unverified("response_invalid")
@@ -835,8 +849,8 @@ def register(tree: Tree) -> None:
         group,
         "target-add",
         _target_add,
-        "a new deploy target from the gate installer's lines; --check shows the three fingerprints first and stores"
-        " nothing",
+        "a new deploy target from the gate installer's lines; --check shows the two device fingerprints first and"
+        " stores nothing; the stored target shows all three, the reader's made when it is stored",
         writes=True,
         example="agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name>"
         ' --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check',
@@ -850,7 +864,9 @@ def register(tree: Tree) -> None:
     sub.add_argument("--device-sig", required=True, help="the device's ssh-ed25519 line as the installer printed it")
     sub.add_argument("--device-kem", required=True, help="the device's X25519 receive key (b64u)")
     sub.add_argument("--ask", action="append", help="a person to ask (repeatable, at most 20)")
-    sub.add_argument("--check", action="store_true", help="only show the fingerprints, store nothing")
+    sub.add_argument(
+        "--check", action="store_true", help="only show the two device fingerprints; store nothing, make no reader key"
+    )
     sub = tree.command(
         group,
         "target-retire",

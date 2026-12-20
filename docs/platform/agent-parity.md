@@ -480,7 +480,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: deploy-target-add
   - Screen: screens/wg-settings (a new target from the lines of the gate's installer, its fingerprints compared before it is stored, ADR-849 sections 3.1 and 4)
-  - Command: `deploy target-add --wg --label --repository --target --device-sig --device-kem --ask --check` (the reader key made on this computer and sealed into the record under the workgroup key)
+  - Command: `deploy target-add --wg --label --repository --target --device-sig --device-kem --ask --check` (with --check it shows the two device fingerprints before anything is stored and makes no reader key; the stored target's own reader key is made on this computer, sealed into the record under the workgroup key, and its fingerprint and line come with the stored target)
   - State: done
 - Action: deploy-target-ask
   - Screen: screens/wg-settings (the people a target asks, changed at the version read, ADR-849 section 4)
