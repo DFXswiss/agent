@@ -1075,8 +1075,9 @@ class WorkVms:
         self.pool_wanted = asyncio.Event()
         """Set when a pool entry was assigned: the daemon task refills the pool at once (`tasks.py`)."""
         self.warm_seen: str | None = None
-        """The state of the hub's `warm_pool` (`on`, `off`, `unknown`) the last `pool_pass` saw (ADR-1824), so each
-        change is logged once as `runner.workvm warm_pool state=<state>`; None before the first pass."""
+        """The state of the hub's `warm_pool` (`on`, `off`, `unknown` or `unreadable`, `vm.pool.warm_pool_state`) the
+        last `pool_pass` saw (ADR-1824), so each change is logged once as `runner.workvm warm_pool state=<state>`
+        (`unreadable` with `cause=decision_missing`); None before the first pass."""
         self.captures: dict[str, set[asyncio.Task[None]]] = {}
         """The memory-timeline sends of ended jobs per work VM (its teardown waits for them)."""
         self.mirror_locks: dict[tuple[str, str], asyncio.Lock] = {}
