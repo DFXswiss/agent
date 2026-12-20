@@ -2,8 +2,10 @@
 // second form) in the one dialog of the client (`Sheet`), preset from where the person is when it opens
 // (`capturePreset` of `core/work/capture.ts`: the workgroup and the topic of the page). The form offers the workgroups
 // the person may write, the preset one first. After the capture the dialog says so, links the new task and offers
-// "Create another"; the focus moves to the link, never to the page's body. "Cancel" closes the dialog, and so does
-// Escape while nothing is sent.
+// "Create another" (its first field takes the focus); the focus moves to the link, never to the page's body. "Cancel"
+// closes the dialog, and so does Escape - except while the form holds work a close would lose: a capture on its way, a
+// sealed request kept for its retry after a lost answer, a captured task whose type, parent or fields wait for "Save"
+// (`onHolding`); then only the form's buttons close it, so no second task can follow a lost answer.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
@@ -32,13 +34,22 @@ export default function CreateDialog({ org, onClose }: { readonly org: string; r
   const [done, setDone] = useState<string | null>(null);
   // a new form after "Create another" (its state starts empty)
   const [round, setRound] = useState(0);
+  // the form holds work a close would lose (a request on its way, a request kept for its retry, a captured task whose
+  // fields wait): Escape is ignored then, the form's own buttons close the dialog
+  const [holding, setHolding] = useState(false);
   const shown = useRef<HTMLAnchorElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (done !== null) shown.current?.focus();
   }, [done]);
+  // "Create another": the new form's first field takes the focus the button had, never the page's body
+  useEffect(() => {
+    if (round > 0) body.current?.querySelector<HTMLElement>('[data-testid="tickets.capture.title"]')?.focus();
+  }, [round]);
   const name = (wg: string) => names.get(wg) || t('shell.sidebar.unnamed');
   return (
-    <Sheet title={t('worknav.create.title')} testId="work.create.dialog" onClose={onClose}>
+    <Sheet title={t('worknav.create.title')} testId="work.create.dialog" onClose={onClose} busy={holding}>
+      <div ref={body} className="contents" data-testid="work.create.body">
       {done !== null ? (
         <>
           <p role="status" data-testid="work.create.done">
@@ -92,9 +103,15 @@ export default function CreateDialog({ org, onClose }: { readonly org: string; r
           open
           onOpenChange={() => undefined}
           preset={preset}
-          onClosed={(task) => (task === null ? onClose() : setDone(task))}
+          onClosed={(task) => {
+            setHolding(false);
+            if (task === null) onClose();
+            else setDone(task);
+          }}
+          onHolding={setHolding}
         />
       )}
+      </div>
     </Sheet>
   );
 }

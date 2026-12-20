@@ -17,6 +17,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { sendErrorCode } from '../../core/tasks/send';
+import { orgScope } from '../../core/work/names';
 import { classifySearch, findByNumber, heldByNumber, overviewSearchPath, SEARCH_MAX } from '../../core/work/search';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useStore } from '../hooks/useStore';
@@ -34,21 +35,31 @@ import CreateDialog from './CreateDialog';
 /** How long the typing rests before a number is looked up and a search's state is said. */
 export const SEARCH_REST_MS = 250;
 
-/** A number's lookup: the task found (null: none the reader reads), or the failure. */
+/** A number's lookup: the task found (null: none the reader reads), the failure, or `unavailable` for a reader
+ *  without the organization's scope whose rows hold no such task. */
 type Numbered = { readonly number: number } & (
-  { readonly status: 'found'; readonly task: string | null } | { readonly status: 'error'; readonly code: string }
+  | { readonly status: 'found'; readonly task: string | null }
+  | { readonly status: 'error'; readonly code: string }
+  | { readonly status: 'unavailable' }
 );
 
 /** The task with the number `number` (null for no number): the store's row, else the hub's answer (two requests at
- *  most, `findByNumber`). */
+ *  most, `findByNumber`). The hub's count of the numbers is a route of the organization's members: a reader without
+ *  the organization's scope - a support person of a released workgroup (invariant 16) - asks it nothing and finds a
+ *  number only among the rows already read; else the lookup is `unavailable`, said calmly with the title search. */
 function useNumberLookup(org: string, number: number | null): Numbered | null {
   const { app } = useAppEnv();
+  const scope = useStore(orgScope(org), app.store);
   const [found, setFound] = useState<Numbered | null>(null);
   useEffect(() => {
-    if (number === null) return;
+    if (number === null || scope === 'unknown') return;
     const held = heldByNumber(app.store.getState(), org, number);
     let live = true;
     const timer = setTimeout(() => {
+      if (held === null && scope === 'none') {
+        setFound({ number, status: 'unavailable' });
+        return;
+      }
       (held !== null ? Promise.resolve(held.task_id) : findByNumber(app.tasks, org, number)).then(
         (task) => live && setFound({ number, status: 'found', task }),
         // a failed read is said as a failure, never as "no task"
@@ -59,7 +70,7 @@ function useNumberLookup(org: string, number: number | null): Numbered | null {
       live = false;
       clearTimeout(timer);
     };
-  }, [app, org, number]);
+  }, [app, org, number, scope]);
   return number !== null && found?.number === number ? found : null;
 }
 
@@ -108,7 +119,8 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
     (kind.kind === 'key' && lookup.status === 'resolving') || (kind.kind === 'number' && numbered === null);
   const missed =
     (kind.kind === 'key' && lookup.status === 'missed') ||
-    (kind.kind === 'number' && numbered?.status === 'found' && numbered.task === null);
+    (kind.kind === 'number' && numbered?.status === 'found' && numbered.task === null) ||
+    (kind.kind === 'number' && numbered?.status === 'unavailable');
   const options: SearchOption[] = [];
   if (foundRow !== null) {
     options.push({
@@ -134,7 +146,9 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
           ? t(`work.key.${lookup.reason}`, { key: lookup.key })
           : kind.kind === 'number' && numbered?.status === 'error'
             ? t('worknav.search.failed', { reason: error(numbered.code).title })
-            : kind.kind === 'number' && missed
+            : kind.kind === 'number' && numbered?.status === 'unavailable'
+              ? t('worknav.search.number-unavailable')
+              : kind.kind === 'number' && missed
               ? t('worknav.search.no-number', { number: kind.number })
               : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
                 ? t('worknav.search.former', { key: lookup.key })

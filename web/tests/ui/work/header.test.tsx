@@ -261,6 +261,25 @@ describe('the header search', () => {
     expect(t.client.calls.filter((call) => call.target.includes('/keys/'))).toEqual([]);
   });
 
+  it("asks the hub no count of a number for a reader without the organization's scope, and says so calmly", async () => {
+    const { t } = await world();
+    // a support person of a released workgroup: no principal of the organization's log
+    t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('#5');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        'Looking up a task by its number is open to the members of the organization.',
+      ),
+    );
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "#5"']);
+    // a row it read already is still found by its number
+    type('#21');
+    await waitFor(() => expect(options()[0]).toHaveTextContent('Open'));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+  });
+
   it('opens the search in the dialog below sm and closes it after the jump', async () => {
     const { t } = await world();
     const router = mount(t, `/o/${t.org}/x`, <WorkActions />, true);
@@ -300,7 +319,13 @@ describe('"Create"', () => {
     });
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
     t.client.on(`GET /v1/orgs/${t.org}/topics/${OTHER}/types`, () => ({
-      topic: { listed: true, types: [{ issue_type: 'bug', type_id: null, hidden: false }] },
+      topic: {
+        listed: true,
+        types: [
+          { issue_type: 'bug', type_id: null, hidden: false },
+          { issue_type: 'subtask', type_id: null, hidden: false },
+        ],
+      },
     }));
   }
 
@@ -350,6 +375,9 @@ describe('"Create"', () => {
     fireEvent.click(screen.getByTestId('work.create.another'));
     expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
     expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    // the focus goes to the first field of the new form, never to the body
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.title')).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     expect(screen.queryByTestId('work.create.dialog')).toBeNull();
     void router;
@@ -451,6 +479,15 @@ describe('"Create"', () => {
       'The types of the topic could not be loaded',
     );
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Plain' } });
+    // a type the topic's list was not read for is not captured: "Capture task" waits for "Try again"
+    expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await act(async () => undefined);
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
+    fireEvent.click(screen.getByTestId('tickets.capture.type.retry'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    expect(screen.queryByTestId('tickets.capture.type.retry')).toBeNull();
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
     expect(t.client.calls.filter((call) => call.method === 'PUT')).toEqual([]);
@@ -572,6 +609,89 @@ describe('"Create"', () => {
     const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
     expect(ids).toHaveLength(2);
     expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('keeps the dialog open on Escape while the capture is on its way, and closes it after', async () => {
+    const { t } = await world();
+    const answer = held<unknown>();
+    t.client.on('POST /v1/tasks', () => answer.promise);
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Held' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    // the answer is lost: the form keeps the prepared request, so Escape still does not drop it
+    await act(async () => answer.reject(new HubError('unavailable', 503)));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    // "Cancel" lets it go; then Escape closes a new dialog at once
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.queryByTestId('work.create.dialog')).toBeNull();
+    await open();
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+  });
+
+  it("drops a type the chosen topic does not offer once its list is read, with a parent that no longer fits", async () => {
+    const { t } = await world();
+    capture(t);
+    const THIRD = '0190f000-0000-7000-8000-00000000c0c3';
+    putSealed(t.store, t.org, [sealed(t.org, 602, 'topic.profile', THIRD, { name: 'Platform' })]);
+    const list = held<unknown>();
+    // the topic Onboarding offers only Task and Story; Platform only Epic, read slowly
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${OTHER}/types`, () => ({
+      topic: {
+        listed: true,
+        types: [
+          { issue_type: 'task', type_id: null, hidden: false },
+          { issue_type: 'story', type_id: null, hidden: false },
+        ],
+      },
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${THIRD}/types`, () => list.promise);
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Mixed' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'bug ' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: OTHER } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    expect(screen.getByTestId('tickets.capture.type.dropped')).toHaveTextContent(
+      'This topic does not offer the type Bug: the type is now Task.',
+    );
+    expect(within(screen.getByTestId('tickets.capture.type')).getAllByRole('option').map((o) => o.textContent)).toEqual(
+      ['Task', 'Story'],
+    );
+    // a choice of the person ends the note
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    expect(screen.queryByTestId('tickets.capture.type.dropped')).toBeNull();
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.parent.name')).toHaveAttribute('data-task', E1);
+    // another topic: nothing is captured while its list is read
+    fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: THIRD } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    await act(async () => undefined);
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
+    await act(async () =>
+      list.resolve({ topic: { listed: true, types: [{ issue_type: 'epic', type_id: null, hidden: false }] } }),
+    );
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('epic '));
+    expect(screen.getByTestId('tickets.capture.type.dropped')).toHaveTextContent(
+      'This topic does not offer the type Story: the type is now Epic, and the parent was removed because it does not fit Epic.',
+    );
+    expect(screen.queryByTestId('tickets.capture.parent.name')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    // the combination sent is one the topic offers
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { issue_type: 'epic' },
+    ]);
   });
 
   it('leaves the capture form as before while work management is off', async () => {

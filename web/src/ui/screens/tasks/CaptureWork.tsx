@@ -6,12 +6,16 @@
 //   default, as the hub's. A person who cannot open the organization's sealed events is offered the five built-in types
 //   only (invariant 16; the route of a topic's list is org:member). Choosing is no write: the form writes on "Capture
 //   task", so a native select fits here (WM-08's rule against a select is for a field that writes on every step).
+//   Once the chosen topic's list is read, a chosen type it does not offer is dropped - for the Task where it offers
+//   one, else its first type - and the field says so; the form captures only a type of the read list (`onChecked`),
+//   never while the list is read or after a failed read (which says so, with "Try again").
 // - **Parent.** A task of the chosen workgroup one level above the chosen type (`ParentPicker` of the task page, which
 //   asks the hub for exactly those, never a task the reader cannot read); none for an epic; required for a sub-task,
 //   which takes its parent's topic - the topic field then shows the parent's topic and cannot change (`lockTopic`).
-//   Another type of another level, or another workgroup, clears the parent.
+//   Another type of another level - also one the topic's list put in place of a dropped type, said with it -, or
+//   another workgroup, clears the parent.
 // The hub judges both again when they follow the capture (`PUT /v1/tasks/{task}/fields`, `core/work/capture.ts`).
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { OrgTypes } from '../../../core/store/slices/work';
 import type { StoreState } from '../../../core/store/store';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -37,9 +41,12 @@ import '../../../core/i18n/lazy/worknav';
 export interface WorkValues {
   readonly type: Offered;
   readonly parent: TaskRow | null;
+  /** The type the chosen topic's list dropped (and whether a parent went with it), said until the next choice. */
+  readonly dropped?: { readonly type: Offered; readonly parent: boolean };
 }
 
 export const EMPTY_WORK: WorkValues = { type: TASK_TYPE, parent: null };
+const NO_OFFER: readonly Offered[] = [];
 
 const NO_TYPES: OrgTypes = { status: 'loading', types: {} };
 const BUILT_INS: readonly Offered[] = defaultOffer({});
@@ -68,7 +75,10 @@ export function CaptureWork({
   values,
   onChange,
   disabled,
+  onChecked,
 }: {
+  /** Told whether the chosen type is one the chosen topic's list holds, that list read (the form captures only then). */
+  readonly onChecked?: (checked: boolean) => void;
   readonly org: string;
   /** The workgroup the task is captured in: the parent's. */
   readonly wg: string;
@@ -89,29 +99,60 @@ export function CaptureWork({
   }, [app, member, org]);
   const known = !member || types.status !== 'loading';
   const [read, setOffer] = useState<
-    { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | readonly Offered[]
-  >({ status: 'loading' });
-  // a reader who cannot open the organization's sealed events is offered the five built-in types, without a request
-  const offer = member ? read : BUILT_INS;
+    | { readonly status: 'loading'; readonly topic: string }
+    | { readonly status: 'error'; readonly code: string; readonly topic: string }
+    | { readonly status: 'ready'; readonly list: readonly Offered[]; readonly topic: string }
+  >({ status: 'loading', topic });
+  const [round, setRound] = useState(0);
+  // a reader who cannot open the organization's sealed events is offered the five built-in types, without a request;
+  // a list read for another topic than the chosen one is no answer yet
+  const offer = useMemo(
+    () =>
+      !member
+        ? BUILT_INS
+        : read.topic !== topic
+          ? ({ status: 'loading' } as const)
+          : read.status === 'ready'
+            ? read.list
+            : read,
+    [member, read, topic],
+  );
   useEffect(() => {
     if (!known || !member) return;
     let live = true;
     loadOffer(app.tasks, org, topic === '' ? null : topic, types.types).then(
-      (found) => live && setOffer(found),
-      (failure: unknown) => live && setOffer({ status: 'error', code: sendErrorCode(failure) }),
+      (found) => live && setOffer({ status: 'ready', list: found, topic }),
+      (failure: unknown) => live && setOffer({ status: 'error', code: sendErrorCode(failure), topic }),
     );
     return () => {
       live = false;
     };
-  }, [app, known, member, org, topic, types.types]);
+  }, [app, known, member, org, topic, types.types, round]);
   const own = types.types;
   const level = offeredLevel(values.type, own);
   const above = PARENT_LEVEL[level];
   const [picking, setPicking] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const list = useMemo(() => (Array.isArray(offer) ? (offer as readonly Offered[]) : NO_OFFER), [offer]);
+  const offered = list.some((item) => offeredKey(item) === offeredKey(values.type));
   // the type chosen stays offered while a new topic's list is read, so the field never jumps to another value
-  const list = Array.isArray(offer) ? (offer as readonly Offered[]) : [];
-  const choices = list.some((item) => offeredKey(item) === offeredKey(values.type)) ? list : [values.type, ...list];
+  const choices = offered ? list : [values.type, ...list];
+  // the form captures only a type the chosen topic's list holds (`onChecked`): never while that list is not read
+  const checked = Array.isArray(offer) && offered;
+  useEffect(() => onChecked?.(checked), [onChecked, checked]);
+  // a type the chosen topic does not offer is dropped once its list is read - for the Task where the topic offers it,
+  // else its first type - and a parent of another level with it; the form says so (`dropped`, until the next choice)
+  useEffect(() => {
+    if (!Array.isArray(offer) || offered || list.length === 0) return;
+    const type = list.find((item) => offeredKey(item) === offeredKey(TASK_TYPE)) ?? list[0]!;
+    const fits = PARENT_LEVEL[offeredLevel(type, own)] === above;
+    onChange({
+      type,
+      parent: fits ? values.parent : null,
+      dropped: { type: values.type, parent: !fits && values.parent !== null },
+    });
+  }, [offer, offered, list, own, above, values, onChange]);
+  const dropped = values.dropped ?? null;
   const nameOf = (item: Offered): string => {
     // only the type of the row is read
     const row = { issue_type: item.issue_type, type_id: item.type_id } as unknown as WorkRow;
@@ -157,6 +198,24 @@ export function CaptureWork({
               ? t('worknav.capture.types-failed', { reason: error(offer.code).title })
               : t('worknav.capture.types-loading')}
         </span>
+        {!Array.isArray(offer) && 'code' in offer && (
+          <button
+            type="button"
+            className="min-h-11 self-start rounded border border-theme-border px-4 text-sm text-theme-text"
+            onClick={() => setRound((value) => value + 1)}
+            data-testid="tickets.capture.type.retry"
+          >
+            {t('worknav.retry')}
+          </button>
+        )}
+        {dropped !== null && (
+          <p className="text-xs text-theme-text-muted" role="status" data-testid="tickets.capture.type.dropped">
+            {t(dropped.parent ? 'worknav.capture.type-dropped-parent' : 'worknav.capture.type-dropped', {
+              type: nameOf(dropped.type),
+              now: nameOf(values.type),
+            })}
+          </p>
+        )}
       </div>
       <div className="flex flex-col gap-1" data-testid="tickets.capture.parent">
         <span className="text-sm font-medium" id={`${id}-parent`}>

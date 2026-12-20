@@ -16,7 +16,7 @@
 // refusal is said in words and "Save" writes them again, as for the custom values. It is the one capture form "Create" of
 // the header opens (`ui/work/CreateDialog.tsx`), preset with the topic of the page (`preset`) and told when it closes
 // (`onClosed`). Off, the form is as before.
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   EMPTY_SET,
@@ -66,6 +66,7 @@ export function CaptureForm({
   id,
   preset = NO_PRESET,
   onClosed,
+  onHolding,
 }: {
   readonly org: string;
   /** The workgroups the user may capture in (`wg:write`), the preselected one first. */
@@ -81,6 +82,10 @@ export function CaptureForm({
   readonly preset?: CapturePreset;
   /** Called when the form closes: with the task it captured (shown as done), null after a plain "Cancel". */
   readonly onClosed?: (task: string | null) => void;
+  /** Told whether the form holds work that a close would lose (`true`): a request on its way, a sealed request kept
+   *  for its retry after a lost answer, or a captured task whose fields wait for "Save". The dialog of "Create" then
+   *  ignores Escape (WM-18); only the form's own buttons close it. */
+  readonly onHolding?: (holding: boolean) => void;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -100,6 +105,8 @@ export function CaptureForm({
   const [work, setWork] = useState<WorkValues>(EMPTY_WORK);
   const [workWritten, setWorkWritten] = useState(false);
   const [workLater, setWorkLater] = useState<string | null>(null);
+  // the chosen type is one the chosen topic's list holds, that list read (`CaptureWork.tsx`)
+  const [workChecked, setWorkChecked] = useState(false);
   const ownTypes = useStore((state) => state.work.types[org]?.types ?? NO_OWN, app.store);
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
@@ -112,12 +119,16 @@ export function CaptureForm({
   const [later, setLater] = useState<string | null>(null);
   // the task captured while its custom values and labels are not written yet
   const [captured, setCaptured] = useState<TaskRow | null>(null);
+  const holding = busy || kept !== null || captured !== null;
+  useEffect(() => onHolding?.(holding), [onHolding, holding]);
   // a sub-task takes its parent's topic (WM-03): with a parent chosen the topic field shows it and cannot change
   const level = offeredLevel(work.type, ownTypes);
   const lockTopic = workOn && level === 'subtask' && work.parent !== null;
   const shown: TicketValues = lockTopic ? { ...values, topic: work.parent!.topic_id ?? '' } : values;
   // a sub-task always has a parent: it is not captured without one
   const parentMissing = workOn && level === 'subtask' && work.parent === null;
+  // type and parent go only as a combination the topic's list allows: not while it is read or after a failed read
+  const workUnchecked = workOn && !workWritten && !workChecked;
   const defs = useFieldDefs(org, shown.topic === '' ? null : shown.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
@@ -142,7 +153,7 @@ export function CaptureForm({
   const submit = async () => {
     // a second submit while one is on its way (a double click, Enter twice) starts nothing: `busy` disables the button
     // only after the next render, the ref at once
-    if (sending.current) return;
+    if (sending.current || workUnchecked || parentMissing) return;
     sending.current = true;
     setBusy(true);
     setCode(null);
@@ -337,6 +348,7 @@ export function CaptureForm({
             values={work}
             onChange={setWork}
             disabled={busy || workWritten}
+            onChecked={setWorkChecked}
           />
         )}
         {captured !== null && (
@@ -412,7 +424,7 @@ export function CaptureForm({
           <button
             type="submit"
             className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy || values.title.trim() === '' || parentMissing}
+            disabled={busy || values.title.trim() === '' || parentMissing || workUnchecked}
             data-testid="tickets.capture.submit"
           >
             {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
