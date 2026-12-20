@@ -1576,3 +1576,89 @@ def test_the_hub_link_posts_signed_and_reads_the_current_key(monkeypatch: pytest
     assert asyncio.run(link.post("/t", {"frame": 1})) == {"kbps": 1000}
     assert posted == [("POST", "/t", {"frame": 1})]
     assert asyncio.run(link.key("wg")) == (2, b"wg")
+
+
+def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot_base(store_dsn: str) -> None:
+    """Review 1 of #1855: each work VM - also a stopped one - and each pool entry counts its nominal disk less what it
+    provably wrote on its own beside its slot's clone base (allocated less the base's allocated), measured through the
+    slot's wrapper (`slot_allocated`, the runner may not read the 0700 home); a slot whose base is unknown counts its
+    disk in full."""
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    gib = 1024**3
+    base = "agent-" + base_suffix("agent-wimg-1")
+    sizes = {
+        (0, "agent-wvm-0000000a"): 26 * gib,
+        (0, "agent-pool"): 5 * gib,
+        (0, base): 4 * gib,
+        (1, "agent-wvm-0000000b"): 14 * gib,
+    }
+    asked: list[tuple[int, tuple[str, ...]]] = []
+
+    def slot_allocated(slot: int, names: Sequence[str]) -> dict[str, int | None]:
+        asked.append((slot, tuple(names)))
+        return {name: sizes.get((slot, name)) for name in names}
+
+    async def run() -> Any:
+        db = await open_pool(store_dsn)
+        try:
+            await insert_workvm(db, workvm_row("wvm-0000000a", slot=0, state="running", memory_mib=8192))
+            await insert_workvm(db, workvm_row("wvm-0000000b", slot=1, state="stopped", memory_mib=8192))
+            await records.pool_add(db, records.Pooled("agent-pool", 0, "agent-wimg-1", 8192, "ready", AT))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=slot_allocated,
+                base_of=service.base_names("agent-", self_mode=False),
+            )
+            return await measured(15)
+        finally:
+            await db.close()
+
+    found = asyncio.run(run())
+    # 50 - (26 - 4) + 15 - (5 - 4) + 50 (slot 1: its base unknown)
+    assert found.heartbeat() == {"disk_container_free_mib": 300 * 1024, "disk_container_growth_mib": 92 * 1024}
+    assert asked == [
+        (0, tuple(sorted(("agent-pool", "agent-wvm-0000000a", base)))),
+        (1, tuple(sorted(("agent-wvm-0000000b", base)))),
+    ]
+
+
+def test_the_slot_answers_are_kept_a_while_and_forgotten_with_their_vm() -> None:
+    """`SlotAllocations` asks a slot's wrapper at most once per `ttl` for a name and forgets a name nobody asked for in
+    ten times that."""
+    calls: list[tuple[int, tuple[str, ...]]] = []
+
+    class Command:
+        def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            calls.append((slot, tuple(names)))
+            return dict.fromkeys(names, 7)
+
+    now = [0.0]
+    cache = service.SlotAllocations(Command(), ttl=30.0, clock=lambda: now[0])  # type: ignore[arg-type]
+    assert cache(0, ["a", "b"]) == {"a": 7, "b": 7}
+    assert cache(0, ["a", "b"]) == {"a": 7, "b": 7}
+    now[0] = 31.0
+    assert cache(0, ["a"]) == {"a": 7}
+    assert calls == [(0, ("a", "b")), (0, ("a",))]
+    now[0] = 1000.0
+    assert cache(0, ["a"]) == {"a": 7}
+    assert (0, "b") not in cache.seen
+
+
+def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    assert service.base_names("agent-", self_mode=False)("img") == "agent-" + base_suffix("img")
+    assert service.base_names("agent-", self_mode=True)("img") == "img"
+    homes = service.slot_lima_homes([(0, "agent-wvm00", 2200)], lambda: "/own", self_mode=False)
+    assert (homes(0), homes(5)) == (f"{accounts.HOME_ROOT}/agent-wvm00/lima", None)
+    assert service.slot_lima_homes([], lambda: "/own", self_mode=True)(3) == "/own"
+    (tmp_path / "vm" / "diffdisk").parent.mkdir()
+    (tmp_path / "vm" / "diffdisk").write_bytes(b"x" * 8192)
+    assert (service.allocated_bytes_of(tmp_path / "vm") or 0) >= 8192
+    assert service.allocated_bytes_of(tmp_path / "missing") is None

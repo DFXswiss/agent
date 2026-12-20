@@ -208,6 +208,9 @@ def format_time(value: datetime) -> str:
 
 
 GIB_BYTES = 1024**3
+CONTAINER_FREE = "disk_container_free_mib"
+CONTAINER_GROWTH = "disk_container_growth_mib"
+"""The measured container figures of the heartbeat (`diskfit.Figures.heartbeat`, DISK-MEASURED.md)."""
 
 
 @dataclass(frozen=True)
@@ -342,7 +345,9 @@ class VmEnv:
 
     async def emit(self, row: VmRow, **extra: Any) -> None:
         """Report the row's state to the `vm_state` sink (outbox item, 03-api.md section 6.1); `extra` adds the
-        optional `upgrade` or `replaced_by` (ADR-093 section 3)."""
+        optional `upgrade` or `replaced_by` (ADR-093 section 3). `disk_gib` is the row's own disk (`records.disk_of`:
+        the disk of its cores, or of a larger golden its clone got), never the pool size's: the hub reserves a new
+        session VM's disk by it until the device measured it (`agent_hub.scheduler.diskroom`, review 1 of #1855)."""
         await self.sink(
             {
                 "vm_id": row.id,
@@ -351,7 +356,7 @@ class VmEnv:
                 "golden_version": row.golden_version,
                 "cpus": row.cpus,
                 "memory_mib": row.memory_mib,
-                "disk_gib": self.settings.disk_gib,
+                "disk_gib": await records.disk_of(self.db, row.id),
                 "at": format_time(self.now()),
                 **extra,
             }
@@ -742,9 +747,15 @@ class Pool:
         nominal disk less what it provably wrote on its own (`diskfit.session_disks`: its allocated blocks less its
         golden's, so a written block counts once), the other areas' VMs (`Usage.disk_gib`) and those in flight without
         a row (the clones and restarts of `disk_reserved`, the pool VMs being filled) with their whole nominal disk.
-        The same on
+        A device with work VMs reports the container's figures itself (`VmEnv.figures`, the work VM area's
+        `disk_container_free_mib` and `disk_container_growth_mib`, which hold every disk of the device - each work VM
+        less what it wrote on its own beside its slot's base - and the disk in flight): then exactly those, as the hub
+        reads them, so a work VM's written blocks never count twice here either (review 1 of #1855). The same on
         every device class: no reserve, no volume total and no class exception of the device's own; the hub judges by
         the same figures. None: the free space is not known (the hub's judgement stands). Call it under `slot_lock`."""
+        measured = await self.env.figures()
+        if CONTAINER_FREE in measured and CONTAINER_GROWTH in measured:
+            return (measured[CONTAINER_FREE] - measured[CONTAINER_GROWTH]) // 1024
         free = self.env.disk_free_mib()
         if free is None:
             return None

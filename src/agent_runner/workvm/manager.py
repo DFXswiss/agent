@@ -584,7 +584,8 @@ class SlotState:
     cpu_load: float = 0.0
     """The host's CPU load per core."""
     disk_used_gib: int = 0
-    """Disk allocated to work VMs and pool entries (`WORKVM_DISK_QUOTA_GIB` bounds it when set)."""
+    """The nominal disk of work VMs and pool entries, shown only: no quota bounds it (#1855), the device's measured
+    figures decide (`Deps.disk_measured`)."""
     kinds: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     """The device's admission: `{kind: (active instances, waiting requests)}` (05-runner.md section 3.8)."""
     unresponsive: int = 0
@@ -1029,7 +1030,7 @@ class WorkVms:
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
         """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
         pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
-        (`_disk_fits`, `Deps.disk_room_gib`, `slot_state`, `capacity.usage`)."""
+        (`_disk_fits`, `Deps.disk_measured`, `slot_state`, `capacity.usage`)."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
         # Cancellation handles only. No ordering or memory is reserved while the hub holds a ticket.

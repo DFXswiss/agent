@@ -120,3 +120,32 @@ def test_a_12_core_vm_never_lands_blindly_on_a_measured_m6(free: int, fits: int)
     figures = measured(free, 20)
     assert disk.judge_measured(figures, 180 * GIB, work=True) == disk.LATER
     assert (disk.judge_measured(figures, 60 * GIB, work=True) == disk.FITS) is bool(fits)
+
+
+def test_judge_reads_the_measured_figures_of_a_device_that_reports_them() -> None:
+    """Review 1 of #1855: `judge` decides by the measured figures when the device reports them (`judge_measured`),
+    less what the hub granted there since (`reserved`)."""
+    from agent_hub.scheduler.core import Capacity  # noqa: PLC0415 - only this test
+
+    capacity = Capacity(optional=measured(100, 20))
+    assert disk.judge(capacity, 60 * GIB) == disk.FITS
+    assert disk.judge(capacity, 81 * GIB) == disk.LATER
+    assert disk.judge(capacity, 60 * GIB, reserved=disk.Reserved(work_mib=30 * GIB)) == disk.LATER
+
+
+def test_a_session_vm_of_an_unknown_size_or_class_has_no_disk_need() -> None:
+    """`load._session_disk_mib`: 15 GiB per core of the device's class; 0 when the cores or the class are unknown (a
+    device without a class takes no placement anyway)."""
+    from agent_hub import vm_size  # noqa: PLC0415 - only this test
+    from agent_hub.scheduler import load  # noqa: PLC0415 - only this test
+
+    assert load._session_disk_mib(4, "M6") == vm_size.disk_gib(4, "M6") * 1024
+    assert load._session_disk_mib(None, "M6") == 0
+    assert load._session_disk_mib(4, "Z9") == 0
+
+
+def test_no_device_asks_no_statement() -> None:
+    """`reservations` of no device answers at once, without a statement (the connection is never used)."""
+    from datetime import UTC, datetime  # noqa: PLC0415 - only this test
+
+    assert disk.reservations(None, [], datetime(2026, 12, 19, tzinfo=UTC)) == {}

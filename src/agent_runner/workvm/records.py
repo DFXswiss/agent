@@ -227,10 +227,10 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
 
 
 async def disks(db: Any) -> list[dict[str, Any]]:
-    """`slot`, `lima_name` and `disk_gib` of every work VM that is not deleted: the work VMs' disks of the device's
-    measured figures (`service.disk_measured_of`, #1855)."""
+    """`slot`, `lima_name`, `disk_gib` and `image` of every work VM that is not deleted: the work VMs' disks of the
+    device's measured figures, each beside its slot's clone base of its image (`service.disk_measured_of`, #1855)."""
     return await _rows(
-        db, "SELECT slot, lima_name, disk_gib FROM runner.workvm WHERE state <> 'deleted' ORDER BY lima_name"
+        db, "SELECT slot, lima_name, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' ORDER BY lima_name"
     )
 
 

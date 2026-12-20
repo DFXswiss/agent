@@ -351,3 +351,17 @@ def test_the_hubs_impossible_ends_the_start_with_its_message() -> None:
     assert (waited.value.retryable, waited.value.retry_after) == (True, manager_module.ASK_AGAIN_S)
     assert asyncio.run(link({"state": "waiting"}).start_request({})) == "waiting"
     assert asyncio.run(link({"state": "grant_yield"}).start_request({})) == manager_module.GRANT_YIELD
+
+
+def test_the_last_check_of_a_clone_holds_a_legacy_work_volume_as_well(world: World) -> None:
+    """Review 1 of #1855: while the work volume still has a limit of its own, the runner's last check of a clone needs
+    room there as well as in the container (`WorkVms._disk_fits`)."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        async def measured(_pool_gib: int) -> diskfit.Figures:
+            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)
+
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
+        return [await vms._disk_fits(9, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
+
+    assert world.run(body) == [True, False]

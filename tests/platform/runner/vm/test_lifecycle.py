@@ -1637,3 +1637,36 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
 
     assert harness.run(body) == (["capacity_exhausted", "ok"], 0, 0)
     assert len(harness.live()) == 2
+
+
+def test_the_vm_state_item_names_the_row_s_own_disk(harness: Harness) -> None:
+    """Review 1 of #1855: the hub reserves a new session VM's disk by `hub.vm.disk_gib` until the device measured it,
+    so the `vm_state` item names the row's own disk - a VM of other cores than the pool's included -, never the pool
+    size's."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+
+    async def body(manager: VmManager) -> Any:
+        await manager.wait_reconciled()
+        row = await manager.ensure_vm(ORG, WG_A, cpus=1)
+        return await records.disk_of(manager.env.db, row.id)
+
+    disk = harness.run(body)
+    assert disk != SETTINGS.disk_gib
+    assert {event["disk_gib"] for event in harness.events} == {disk}
+
+
+def test_the_pool_reads_the_container_figures_the_work_vm_area_measured(harness: Harness) -> None:
+    """Review 1 of #1855: a device with work VMs reports the container's figures itself - every disk less what it
+    wrote on its own, the disk in flight included -, and the session pool's last check reads exactly those, as the hub
+    does, so a work VM's written blocks never count twice there either."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        async def measured() -> dict[str, int]:
+            return {"disk_container_free_mib": 100 * 1024, "disk_container_growth_mib": 40 * 1024 + 1}
+
+        manager.env.figures = measured
+        return await manager.pool.disk_room_gib()
+
+    assert harness.run(body) == 59

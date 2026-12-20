@@ -728,11 +728,15 @@ state file while it waits and asks systemd once, for its answer.
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
   …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself.
-  Its one
-  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  Its
+  verb `--agent-remove-partial NAME` removes the leftover of an interrupted clone (an instance directory
   without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
   only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
-  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59).
+  Its read-only verb `--agent-allocated NAME…` answers `NAME KiB` (`du -skx`, block counts only, no file content) for
+  each named instance directory of that home by the same rules, so the device's measured disk counts what a work VM
+  and its slot's clone base really hold (#1855, `shell.SlotCommand.allocated`); an older wrapper passes the word to
+  `limactl`, which refuses it, and the disks of that slot then count in full;
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check and the two `diskutil` commands that mount the volume of the slot
   homes back by its UUID (HOT-25 addendum 2026-12-04).

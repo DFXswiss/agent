@@ -43,6 +43,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -776,6 +777,8 @@ def disk_measured_of(
     usage: Callable[[str], Any] = shutil.disk_usage,
     mounted: Callable[[str], bool] = os.path.ismount,
     in_flight: Callable[[], int] = lambda: 0,
+    slot_allocated: Callable[[int, Sequence[str]], Mapping[str, int | None]] | None = None,
+    base_of: Callable[[str], str | None] = lambda _image: None,
 ) -> Callable[[int], Awaitable[diskfit.Figures | None]]:
     """`Deps.disk_measured` of the device (`agent_runner.vm.diskfit`, #1855): the free bytes of the container of the
     session VMs' Lima home `home()` and, while it has a limit of its own, of the work volume at `work_root`; and every
@@ -783,7 +786,14 @@ def disk_measured_of(
     work VMs and the pool entries (each with `pool_gib`) in their slot's Lima home `work_home(slot)` (None: the
     runner's own home in self mode), on the work volume when that is where their homes lie; and the session VMs' disk
     in flight without a row (`in_flight`, `Admission.disk_in_flight`). Measured only; the hub computes the room (rule
-    E-76)."""
+    E-76).
+
+    Each disk counts its nominal size less what it provably wrote on its own - its allocated blocks less those of the
+    base it was cloned from, which bound what it shares (`diskfit.Disk.shared_bytes`) - so a written block counts once
+    (review 1 of #1855): a session VM beside its golden, a work VM or pool entry beside its slot's clone base of its
+    image (`base_of`, the base's Lima name). A slot home is the slot account's (0700): `slot_allocated(slot, names)`
+    asks the slot's wrapper for the allocated bytes of those instance directories (`SlotAllocations`); without it
+    (self mode) they are measured in `work_home(slot)`. Whatever is unknown counts in full."""
     measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
 
     def read(
@@ -801,17 +811,25 @@ def disk_measured_of(
         disks = diskfit.session_disks(vms, goldens, lambda name: measure(home(), name), GIB_BYTES)
         # the session VMs' disk in flight that no row shows yet (a clone, a restart): a transient reservation
         disks.append(diskfit.Disk(in_flight() * GIB_BYTES, None, work_volume=False))
-        for slot, name, gib in [
-            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"])) for w in works),
-            *((entry.slot, entry.lima_name, pool_gib) for entry in pool),
+        # the work VMs - also a stopped one, whose resume is judged by nobody else (`_resume_queued`), so what it
+        # may still take stays reserved for it - and the pool entries, each beside its slot's base of its image
+        by_slot: dict[int, list[tuple[str, int, str | None]]] = {}
+        for slot, name, gib, of_image in [
+            *((int(w["slot"]), str(w["lima_name"]), int(w["disk_gib"]), w.get("image")) for w in works),
+            *((entry.slot, entry.lima_name, pool_gib, entry.image) for entry in pool),
         ]:
-            # a work VM's or pool entry's base lies in its slot's home, which the runner may not read (0700): what
-            # it shares is unknown, so its whole nominal size counts - also while it is stopped, since its resume is
-            # judged by nobody else (`_resume_queued`): its remaining growth stays reserved for it
+            by_slot.setdefault(slot, []).append((name, gib, None if of_image is None else base_of(str(of_image))))
+        for slot, entries in sorted(by_slot.items()):
             where = work_home(slot)
             on_work = where is not None and where.startswith(work_root + "/")
-            found = None if where is None else measure(where, name)
-            disks.append(diskfit.Disk(gib * GIB_BYTES, found, work_volume=on_work))
+            names = sorted({name for name, _, _ in entries} | {base for _, _, base in entries if base is not None})
+            if slot_allocated is not None:
+                found = dict(slot_allocated(slot, names))
+            else:
+                found = {name: None if where is None else measure(where, name) for name in names}
+            for name, gib, base in entries:
+                shared = None if base is None else found.get(base)
+                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
         return diskfit.figures(
             None if container is None else container[1], work[1] if limited and work is not None else None, disks
         )
@@ -826,6 +844,34 @@ def disk_measured_of(
     return disk_measured_now
 
 
+ALLOCATED_TTL_S = 30.0
+"""How long `SlotAllocations` keeps an answer of a slot's wrapper: a heartbeat every 15 seconds asks each slot at
+most every other time. A running disk only grows, so an older answer deducts less and counts more growth - the safe
+side; a disk that gave blocks back (a trim in the guest) is read again within this time."""
+
+
+@dataclass
+class SlotAllocations:
+    """`slot_allocated` of `disk_measured_of` with slot accounts: the allocated bytes of instance directories by the
+    slot's wrapper (`SlotCommand.allocated`), each answer kept `ttl` seconds, so the figures of a heartbeat start no
+    process per disk and slot each time."""
+
+    command: SlotCommand
+    ttl: float = ALLOCATED_TTL_S
+    clock: Callable[[], float] = time.monotonic
+    seen: dict[tuple[int, str], tuple[float, int | None]] = field(default_factory=dict)
+
+    def __call__(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+        now = self.clock()
+        stale = [name for name in names if now - self.seen.get((slot, name), (-self.ttl - 1.0, None))[0] > self.ttl]
+        if stale:
+            for name, value in self.command.allocated(slot, stale).items():
+                self.seen[(slot, name)] = (now, value)
+        for key in [key for key, (at, _) in self.seen.items() if now - at > 10 * self.ttl]:
+            del self.seen[key]  # a VM that is gone
+        return {name: self.seen[(slot, name)][1] for name in names}
+
+
 def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode: bool) -> Callable[[int], str | None]:
     """The Lima home of a slot's work VMs: `<HOME_ROOT>/<account>/lima` of the slot account on the work volume
     (`accounts.slot_home`), the runner's own Lima home `home()` in self mode; None for a slot that is not installed."""
@@ -838,6 +884,16 @@ def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode:
         return None if account is None else f"{accounts.HOME_ROOT}/{account}/lima"
 
     return lima_home_of
+
+
+def base_names(prefix: str, *, self_mode: bool) -> Callable[[str], str]:
+    """The Lima name of a slot's clone base of an image (`Bases`): `<prefix>wbase-<hash>` in a slot account's home,
+    the image instance itself in self mode."""
+
+    def base_of(image: str) -> str:
+        return image if self_mode else prefix + base_suffix(image)
+
+    return base_of
 
 
 def allocated_bytes_of(path: Path) -> int | None:
@@ -1004,6 +1060,8 @@ def workvms_for(context: Any) -> WorkVms | None:
             lambda: str(lima_home(context.host.env)),
             slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
             in_flight=device_admission.disk_in_flight,
+            slot_allocated=None if config.workvm_slots_self else SlotAllocations(command),
+            base_of=base_names(config.vm_prefix, self_mode=config.workvm_slots_self),
         ),
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),

@@ -1189,14 +1189,12 @@ high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
 the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
-**Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
-On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
-Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
-A stopped workgroup VM cannot grow and counts only with the GiB its instance really allocated, at most its disk (`vm.capacity.booked_disk_gib`, ADR-1085 D3 addendum of 2026-12-15); its restart books the rest of its disk against the same room (`VmManager._restart_disk`), and an instance that cannot be measured counts with its whole disk.
-Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended, in the room of every area (`Admission.pending_disk`, which the work VMs' `disk_room_of` counts as well).
-The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
-The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
-With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
+**Disk (#1855, `contracts/changes/DISK-MEASURED.md`, ADR-1085 addendum of 2026-12-19 to D3):** the device measures and the hub decides (rule E-76), the same on every class: no host reserve, no class exception and no quota of the device's own.
+The runner reports per volume the free space of the APFS container of the VM storage (the one of `$LIMA_HOME`, which the volume of the work VM slot homes shares); what the host holds (macOS, the images, the store) is already out of it.
+It reports as well what every VM disk that is not deleted may still take: its nominal size less what it provably wrote on its own - its allocated blocks less those of the base it was cloned from, its golden or its slot's clone base (`agent_runner.vm.diskfit`) -, so a written block counts once.
+Every VM counts: workgroup VMs in the pool, assigning, running or stopping, work, test, browser, login and CI VMs (a stopped one too: its resume is judged by nobody else) and work VM pool entries; a stopped workgroup VM cannot grow and counts nothing more until its restart books its disk (`VmManager._restart_disk`).
+Clones and pool VMs in flight count until their row exists, and the growth a restart books counts until the restart ended (`Admission.pending_disk`).
+The hub grants a work start or places a session only where its disk fits by these figures less what it granted on the device since they were measured (`agent_hub.scheduler.diskroom`); the runner's last physical check before a clone (`Pool.disk_room_gib`, `WorkVms._disk_fits`) reads the same figures.
 A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
@@ -1465,8 +1463,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (or of the same count and older) need, enough cores are idle (§3.8: the host's reserve and 1 core for a session's
   start above the 1 core the VM's boot takes) - for a request waiting in the queue the CPU holds it back only while
   another start boots (`Demand.booting`: on a busy host the starts go one after the other at its pace; the pool
-  refill, a look and a CI VM keep the hard bound) -, the disk quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account
-  is free or an idle VM gives one back.
+  refill, a look and a CI VM keep the hard bound) -, its disk fits by the device's measured figures (`_disk_fits`,
+  #1855; no quota), and a slot account is free or an idle VM gives one back.
   Otherwise the request waits in the queue (below).
   A workgroup VM reserves its
   slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its

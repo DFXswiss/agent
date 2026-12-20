@@ -10,6 +10,7 @@ source's data ranges alone, and a copy that stays larger never swaps; the space 
 
 from __future__ import annotations
 
+import errno
 import os
 import plistlib
 import subprocess
@@ -63,6 +64,12 @@ class Fake:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     repairs: int = 0
     repair_fails: bool = False
+    replies: dict[tuple[str, ...], tuple[int, str]] = field(default_factory=dict)
+    """Command prefixes answered with (exit code, stdout) instead of the simulation."""
+    new_quota: int = 0
+    """The quota a new volume gets (a diskutil that ignored the missing `-quota`)."""
+    misplace: set[str] = field(default_factory=set)
+    """Mount points a `mount -mountPoint` puts the volume elsewhere for."""
 
     def by_uuid(self, uuid: str) -> Vol:
         return next(v for v in self.volumes if v.uuid == uuid)
@@ -75,6 +82,9 @@ class Fake:
         self.calls.append(args)
         if any(args[: len(prefix)] == prefix for prefix in self.fail):
             return subprocess.CompletedProcess(list(argv), 1, "", "")
+        for prefix, (code_, out_) in self.replies.items():
+            if args[: len(prefix)] == prefix:
+                return subprocess.CompletedProcess(list(argv), code_, out_, "")
         out, code = "", 0
         if args[:3] == (D, "apfs", "list"):
             vols = [
@@ -92,7 +102,7 @@ class Fake:
             out = plistlib.dumps(data).decode()
         elif args[:3] == (D, "apfs", "addVolume"):
             assert "-quota" not in args
-            self.volumes.append(Vol(args[5], f"NEW-{len(self.volumes)}", 0, args[-1]))
+            self.volumes.append(Vol(args[5], f"NEW-{len(self.volumes)}", self.new_quota, args[-1]))
         elif args[:2] == (D, "unmount"):
             self.by_uuid(args[2]).mount = None
         elif args[:2] == (D, "rename"):
@@ -100,7 +110,7 @@ class Fake:
             self.by_uuid(args[2]).name = args[3]
         elif args[:3] == (D, "mount", "-mountPoint"):
             assert self.at(args[3]) is None, "two volumes on one mount point"
-            self.by_uuid(args[4]).mount = args[3]
+            self.by_uuid(args[4]).mount = "/Volumes/elsewhere" if args[3] in self.misplace else args[3]
         elif args[0] == unquota.PGREP:
             code = self.pgrep_code if self.pgrep_code is not None else (0 if args[2] in self.running else 1)
         elif args[0] == unquota.DU:
@@ -402,3 +412,128 @@ def test_the_manifest_reads_kind_size_mode_owner_link_and_content(tmp_path: obje
     assert first["home/link"][:2] == ("link", "disk")
     (root / "home" / "disk").write_bytes(b"b" * 10)  # same size, other content
     assert unquota.manifest(str(root)) != first
+
+
+def _listing(*containers: list[dict[str, object]], reference: object = "disk3", free: object = 500) -> str:
+    return plistlib.dumps(
+        {"Containers": [{"ContainerReference": reference, "CapacityFree": free, "Volumes": v} for v in containers]}
+    ).decode()
+
+
+OWN = {"Name": accounts.VOLUME_NAME, "APFSVolumeUUID": "OLD", "CapacityQuota": 1, "CapacityInUse": 1}
+
+
+@pytest.mark.parametrize(
+    ("prefix", "reply", "name"),
+    [
+        ((D, "apfs", "list"), (1, ""), "diskutil"),
+        ((D, "apfs", "list"), (0, "not a plist"), "unreadable"),
+        ((D, "apfs", "list"), (0, plistlib.dumps([1]).decode()), "unreadable"),
+        ((D, "apfs", "list"), (0, plistlib.dumps({"Containers": 1}).decode()), "unreadable"),
+        ((D, "apfs", "list"), (0, plistlib.dumps({"Containers": [1]}).decode()), "unreadable"),
+        ((D, "apfs", "list"), (0, _listing([1])), "unreadable"),  # type: ignore[list-item]
+        ((D, "apfs", "list"), (0, _listing([{"Name": accounts.VOLUME_NAME}])), "unreadable"),
+        ((D, "apfs", "list"), (0, _listing([{**OWN, "CapacityInUse": -1}])), "unreadable"),
+        ((D, "apfs", "list"), (0, _listing([OWN], [OWN])), "ambiguous"),
+        ((D, "apfs", "list"), (0, _listing([OWN], reference="")), "unreadable"),
+        ((D, "apfs", "list"), (0, _listing([{"Name": "Data"}])), "missing"),
+        ((D, "info", "-plist"), (0, plistlib.dumps({"MountPoint": "/x"}).decode()), "unreadable"),
+        ((unquota.DU,), (1, ""), "du"),
+        ((unquota.DU,), (0, "x\t/var/agent-workvm\n"), "du"),
+    ],
+)
+def test_an_unreadable_or_failing_answer_refuses_before_anything_changes(
+    prefix: tuple[str, ...], reply: tuple[int, str], name: str
+) -> None:
+    """Review 1 of #1855: a diskutil, du or plist answer that is missing, malformed or failed refuses with its name -
+    never a guess, never a step that changes a volume."""
+    fake = device()
+    fake.replies[prefix] = reply
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert caught.value.name == name
+    assert not any(call[:3] == (D, "apfs", "addVolume") for call in fake.calls)
+
+
+def test_a_foreign_volume_beside_the_source_is_left_alone() -> None:
+    fake = device()
+    fake.volumes.append(Vol("Data", "DATA", 0, "/"))
+    assert unquota.plan(fake.host(), SLOTS).action == "ready"
+
+
+def test_a_new_volume_that_is_not_what_was_asked_for_stops_before_the_copy() -> None:
+    """The new volume must hang at the stage without a quota; otherwise nothing is copied and the source serves."""
+    fake = device()
+    fake.new_quota = 5 * GIB
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "stage"
+    assert not any(call[0] == unquota.DITTO for call in fake.calls)
+    assert serving(fake).uuid == "OLD"
+
+
+def test_a_step_whose_check_fails_restores_the_source() -> None:
+    """A mount that does not land where it was asked to (the check after each step) is a failure of the swap: the
+    source is restored and serves again."""
+    fake = device()
+    fake.misplace = {unquota.KEPT}
+    with pytest.raises(RunnerError) as caught:
+        unquota.migrate(fake.host(), SLOTS)
+    assert caught.value.name == "restored"
+    assert (serving(fake).uuid, serving(fake).name) == ("OLD", accounts.VOLUME_NAME)
+
+
+@pytest.mark.parametrize("text", ["not json", '{"old": 1, "new": "NEW"}', "[1]"])
+def test_an_unreadable_journal_refuses_the_rollback(text: str) -> None:
+    fake = device()
+    fake.files[unquota.JOURNAL] = text
+    with pytest.raises(RunnerError) as caught:
+        unquota.rollback(fake.host(), SLOTS)
+    assert caught.value.name == "unreadable"
+
+
+def test_only_a_leftover_volume_is_no_source() -> None:
+    fake = device()
+    fake.volumes[0].name = unquota.OLD_NAME
+    with pytest.raises(RunnerError) as caught:
+        unquota.plan(fake.host(), SLOTS)
+    assert (caught.value.code, caught.value.name) == ("workvm_volume", "missing")
+
+
+def test_a_rollback_mounts_a_rightly_named_source_back_where_it_belongs() -> None:
+    """The source carries its name again but hangs elsewhere (a step of an interrupted restore): it is unmounted and
+    mounted at the home root, and the copy goes back to the stage."""
+    fake = device()
+    fake.volumes[0].mount = "/Volumes/AgentWorkVM"
+    fake.volumes.append(Vol(unquota.NEW_NAME, "NEW", 0, unquota.STAGE))
+    fake.files[unquota.JOURNAL] = '{"old": "OLD", "new": "NEW"}'
+    assert unquota.rollback(fake.host(), SLOTS) == "OLD"
+    assert (serving(fake).uuid, (fake.at(unquota.STAGE) or Vol("", "", 0, None)).uuid) == ("OLD", "NEW")
+    assert (D, "unmount", "OLD") in fake.calls
+
+
+def test_the_real_file_helpers_skip_what_is_no_regular_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`manifest` names a FIFO as `other`, `allocated` counts regular files only, `resparse` writes an empty file as
+    empty and lets any error of `lseek` but the end of the data through."""
+    root = tmp_path / "homes"
+    root.mkdir()
+    os.mkfifo(root / "pipe")
+    (root / "empty").write_bytes(b"")
+    (root / "link").symlink_to(root / "empty")
+    found = unquota.manifest(str(root))
+    assert found["pipe"][0] == "other"
+    assert set(unquota.allocated(str(root))) == {"empty"}
+    copy = tmp_path / "stage"
+    copy.mkdir()
+    (copy / "empty").write_bytes(b"zz")
+    unquota.resparse(str(root), str(copy), ["empty"])
+    assert (copy / "empty").read_bytes() == b""
+    (root / "data").write_bytes(b"x" * 4096)
+    (copy / "data").write_bytes(b"x" * 4096)
+
+    def refused(*_args: object) -> int:
+        raise OSError(errno.EINVAL, "no")
+
+    monkeypatch.setattr("agent_runner.workvm.unquota.os.lseek", refused)
+    with pytest.raises(OSError, match="no"):
+        unquota.resparse(str(root), str(copy), ["data"])

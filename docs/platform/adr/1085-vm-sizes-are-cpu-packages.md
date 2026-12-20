@@ -120,6 +120,7 @@ A VM whose instance cannot be measured books its whole disk.
 The check that the volume really has the new VM's disk free (`disk_free_mib`) stays as it is.
 Work VMs, which the work VM area stops and starts itself, keep booking their whole disk.
 Reason: the device measures what it really holds (ADR-820), and a disk nobody can ever use again no longer refuses a new VM.
+D3 and this addendum are replaced on every class by the addendum of 2026-12-19 on the measured disk (#1855).
 
 ### D4 - Old names only for history and device configuration
 
@@ -478,3 +479,21 @@ Decision, for every guest:
 - A guest without the contract change `ADR-1085-vm-cpus` knows no error code `vm_size_invalid`: the runner gives it `params_invalid` with the same message, in the operation answer, `get_operation`, `list_operations` and `list_workgroup_operations` (`guest_features.without_size_codes`, `code_for`), so every refusal reaches it at once and nothing hangs.
   Its `size` is refused like every size name; it asks again without a size and gets 1 core.
   A session whose VM or golden the runner does not know counts as such an older guest, as for every gate of `guest_features`.
+
+## Addendum 2026-12-19: the disk is measured, the hub alone allocates (#1855)
+
+The owner's order of 2026-12-19: no aggregate disk quota of the work VMs, the runners report every usable disk to the
+hub as measured, and the hub alone allocates (rule E-76).
+Production showed why: on the six M6 devices (APFS container 228.225 GiB) only 110.2 to 133.4 GiB were really free, while
+the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disks) promised 188 GiB.
+
+1. D3 and its addendum of 2026-12-15 are replaced on every class: no `HOST_DISK_RESERVE_GIB`, no class exception of M5,
+   no `WORKVM_DISK_QUOTA_GIB` and no APFS quota of the work volume.
+2. The runner reports per volume the measured free space and what every VM disk that is not deleted may still take:
+   its nominal size less what it provably wrote on its own (its allocated blocks less those of its base), so a written
+   block counts once (`agent_runner.vm.diskfit`, `contracts/changes/DISK-MEASURED.md`).
+3. The hub grants a work start or places a session only where the disk fits by those figures less what it granted on the
+   device since they were measured (`agent_hub.scheduler.diskroom`); the runner keeps only the last physical check of a
+   clone, by the same figures.
+4. A work volume made with a quota keeps it until `workvm unquota` moves its content to a volume without one; nothing
+   deletes the old volume (runbook work-vms.md).

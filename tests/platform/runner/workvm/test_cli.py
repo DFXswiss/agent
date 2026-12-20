@@ -1126,3 +1126,64 @@ def test_uninstall_removes_the_fstab_entry_and_reports_one_that_stays(
     code, out, _ = cli("uninstall")
     assert code == 1
     assert "runner.workvm.uninstall.problem code=fstab" in out.splitlines()
+
+
+def test_unquota_plans_runs_and_rolls_back_as_root(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`workvm unquota` (#1855): the plan by default (exit 1 when blocked), `--run` and `--rollback`, one fact each;
+    the host it hands over reads a missing file as None and repairs the `fstab` entry of the serving volume only."""
+    from agent_runner.workvm import unquota  # noqa: PLC0415 - only this test
+
+    seen: list[Any] = []
+    serving = unquota.Volume(accounts.VOLUME_NAME, "OLD", 100, 5)
+
+    def plan(host: Any, names: Sequence[str]) -> Any:
+        seen.append((host.read_file("/var/db/none"), list(names)))
+        with pytest.raises(RunnerError) as caught:
+            host.repair()
+        seen.append(caught.value.name)
+        return unquota.Plan("blocked", ("busy:agent-wvm00",), serving, 7, 9)
+
+    monkeypatch.setattr(unquota, "plan", plan)
+    monkeypatch.setattr(unquota, "migrate", lambda host, names: (unquota.Plan("ready", (), serving, 7, 9), "NEW"))
+    monkeypatch.setattr(unquota, "rollback", lambda host, names: "OLD")
+    code, out, _ = cli("unquota")
+    assert code == 1
+    assert "action=blocked" in out
+    assert "allocated_bytes=7" in out
+    assert "reasons=busy:agent-wvm00" in out
+    assert seen[1] == "fstab"
+    code, out, _ = cli("unquota", "--run")
+    assert code == 0
+    assert "action=moved" in out
+    assert "serving=NEW" in out
+    assert "copied_bytes=7" in out
+    code, out, _ = cli("unquota", "--rollback")
+    assert code == 0
+    assert "action=rolled_back" in out
+    code, _, _ = cli("unquota", euid=501)
+    assert code != 0
+
+
+def test_unquota_reads_a_missing_file_as_none(fake: FakeMachine) -> None:
+    machine = fake.machine()
+    assert workvm_cli._read_or_none(machine, volume.FSTAB) is None
+    fake.fstab = FSTAB_ENTRY
+    assert workvm_cli._read_or_none(machine, volume.FSTAB) == FSTAB_ENTRY
+
+
+def test_unquota_ready_plan_exits_0_and_a_volume_is_repaired(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_runner.workvm import unquota  # noqa: PLC0415 - only this test
+
+    serving = unquota.Volume(accounts.VOLUME_NAME, "OLD", 0, 5)
+    monkeypatch.setattr(unquota, "plan", lambda host, names: unquota.Plan("none", (), serving, 0, 9))
+    code, out, _ = cli("unquota")
+    assert code == 0
+    assert "action=none" in out
+    assert "reasons=" not in out
+    installed(fake)
+    found = workvm_cli._repaired(fake.machine())
+    assert found.uuid == VOLUME_UUID

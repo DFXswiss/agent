@@ -239,14 +239,22 @@ an older installation passes the word to `limactl`, which refuses it: the deleti
 next `workvm install`."""
 PARTIAL_REMOVED = "removed"
 PARTIAL_ABSENT = "absent"
+ALLOCATED_VERB = "--agent-allocated"
+"""First argument of the wrapper that reports the allocated KiB of instance directories in the slot's own Lima home
+(`wrapper_script`, #1855): `du -skx` of each named directory, run as the slot account, so the runner learns what a work
+VM and its clone base hold without reading the 0700 home itself and without reading any file's content. It prints one
+line `<name> <KiB>` per named directory that exists (a name outside Lima's rule, a missing directory, a symbolic link
+or a failed `du` prints nothing) and exits 0. A wrapper of an older installation passes the word to `limactl`, which
+refuses it: the runner then knows nothing of that slot and counts its disks in full (`shell.SlotCommand.allocated`)."""
 
 
 def wrapper_script(
     accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
-    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, and removes
+    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes
     the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
-    remove nothing the account could not remove itself)."""
+    remove nothing the account could not remove itself), and reports the allocated KiB of instance directories there
+    (`ALLOCATED_VERB`, read-only, the directories' block counts alone)."""
     if not accounts:
         raise _invalid("accounts")
     names = "|".join(_account(a) for a in accounts)
@@ -283,6 +291,26 @@ if [ "${{1-}}" = '{PARTIAL_VERB}' ]; then
   if [ -e "$dir/lima.yaml" ] || [ -L "$dir/lima.yaml" ]; then refuse has_lima_yaml; fi
   /bin/rm -rf -- "$dir"
   echo {PARTIAL_REMOVED}
+  exit 0
+fi
+if [ "${{1-}}" = '{ALLOCATED_VERB}' ]; then
+  shift
+  for name in "$@"; do
+    case "$name" in
+      [a-z0-9]*) ;;
+      *) continue ;;
+    esac
+    case "$name" in
+      *[!a-z0-9._-]*|*[._-]|*[._-][._-]*) continue ;;
+    esac
+    dir="$home/lima/$name"
+    if [ -L "$dir" ] || [ ! -d "$dir" ]; then continue; fi
+    kib=$(/usr/bin/du -skx "$dir" 2>/dev/null | /usr/bin/awk '{{print $1}}') || kib=
+    case "$kib" in
+      ''|*[!0-9]*) ;;
+      *) echo "$name $kib" ;;
+    esac
+  done
   exit 0
 fi
 exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin:/bin' '{limactl}' "$@"
