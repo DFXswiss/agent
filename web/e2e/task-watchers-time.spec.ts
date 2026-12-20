@@ -168,21 +168,32 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   });
 
   // a correction: a new log replaces the old one, which stays, marked as replaced
+  await item.getByTestId('task.time.log.menu.more').click();
   await item.getByTestId('task.time.log.correct').click();
+  // the correction starts from the log and its note
+  await expect(time.getByTestId('task.time.correct.form.note')).toHaveValue('Reproduced on Safari 18');
   await time.getByTestId('task.time.correct.form.duration').fill('2h');
   await time.getByTestId('task.time.correct.form.save').click();
   await expect(time.getByTestId('task.time.log.item')).toHaveCount(2);
   await expect(time.locator('[data-state="replaced"]')).toHaveCount(1);
   await expect(time.getByTestId('task.time.spent')).toContainText('2h');
 
-  // a void: the log stays, marked as voided, and counts nowhere
+  // a void, by keyboard: the row's menu, "Void" last and in red, then the confirmation; the log stays, marked as
+  // voided, and counts nowhere
   const live = time.locator('[data-testid="task.time.log.item"][data-state="live"]');
-  await live.getByTestId('task.time.log.void').focus();
+  await live.getByTestId('task.time.log.menu.more').focus();
   await page.keyboard.press('Enter');
+  await page.keyboard.press('End');
+  expect(await focused(page)).toBe('task.time.log.void');
+  await page.keyboard.press('Enter');
+  const dialog = page.getByTestId('task.time.void');
+  await expect(dialog.getByTestId('task.time.void.question')).toContainText('This cannot be undone.');
+  await picture(page, info, '14-void-confirm', dialog);
+  await dialog.getByTestId('task.time.void.confirm').click();
   await expect(time.locator('[data-state="voided"]')).toHaveCount(1);
   await expect(time.getByTestId('task.time.log.item')).toHaveCount(2);
   await expect(time.getByTestId('task.time.spent')).toContainText('0m');
-  await expect.poll(() => focused(page)).not.toBe('body');
+  await expect.poll(() => focused(page)).toBe('task.time.log.item');
   expect(clear).toEqual([]);
   expect(await axeViolations(page)).toEqual([]);
   await picture(page, info, '07-time-with-logs', time);

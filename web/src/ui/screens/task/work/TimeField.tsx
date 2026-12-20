@@ -13,12 +13,15 @@
 //   form and give the focus back to its opener.
 // - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
 //   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
-//   "Correct" opens the form for a new log that replaces it, "Void" voids it (own logs; another person's for an admin).
+//   The start is the calm time label, a state the calm state label. The row's menu (`RowMenu`) holds "Correct", which
+//   opens the form for a new log that replaces it, and - last, below a line, in red - "Void", which cannot be undone and
+//   is asked in the shared confirmation dialog first (calm pages C13; own logs, another person's for an admin).
 //   The hub's answer to a log, a correction or a void is applied to the list in place (`useLogPages`): no list is read
 //   again, and a changed row keeps the focus. "Show all work logs" leads to the full list (`WorkLogsScreen.tsx`).
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatClock, localTimeZone } from '../../../../core/i18n';
+import { exactTime } from '../../../../core/calm/time';
+import { localTimeZone } from '../../../../core/i18n';
 import { putFields } from '../../../../core/tasks/tickets';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { pageRefusal } from '../../../../core/work/transitions';
@@ -48,12 +51,16 @@ import {
 } from '../../../../core/work/worklogs';
 import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LiveRegion } from '../../../a11y/LiveRegion';
+import { RowMenu } from '../../../calm/RowMenu';
+import { StateLabel } from '../../../calm/StateLabel';
+import { TimeLabel } from '../../../calm/TimeLabel';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { personName } from '../../../names/names';
 import { useAppEnv } from '../../../shell/context';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useReader } from '../../../work/hooks';
+import { ActionDialog } from '../../members/ActionDialog';
 import { useOrgView } from '../../tasks/hooks';
 import type { DetailSectionProps } from './DetailColumn';
 import { DetailItem, focusBack, refusedText, useSaid, useTaskWords } from './parts';
@@ -834,40 +841,33 @@ export function LogRow({
   const task = useTaskWords(row);
   const state = logState(log, logs);
   const person = personName(t, directory, log.user_id);
-  const when = formatClock(startedAt(log), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
+  const at = startedAt(log);
+  const when = exactTime(at, { locale, timeZone: localTimeZone() });
   const duration = formatDuration(log.seconds);
-  const correct = useRef<HTMLButtonElement>(null);
-  const voidButton = useRef<HTMLButtonElement>(null);
   const item = useRef<HTMLLIElement>(null);
   const focusAfter = useFocusAfter();
   const [editing, setEditing] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const refusal = useRef('');
   const [said, say] = useSaid();
   const replacement = log.replaces_id === null ? null : logs.find((other) => other.worklog_id === log.replaces_id);
+  /** The row's menu button: where the focus goes back after a closed correction form. */
+  const menuButton = () => item.current?.querySelector<HTMLElement>('[data-testid="task.time.log.menu.more"]') ?? null;
+  // voiding cannot be undone (calm pages C13): asked in the shared confirmation dialog of destructive changes, whose
+  // only confirm button acts; a refusal is said there in the page's words
   const voidIt = async () => {
-    if (pending) return;
-    setRefused(null);
-    setPending(true);
     say(t('watching.void.pending', { duration, task }));
-    let accepted = false;
     try {
       const answer = await voidWorkLog(app.tasks, row, log.worklog_id);
-      accepted = true;
       say(t('watching.void.accepted', { duration, task }));
       // the hub's voided log takes the place of the live one: no list is read again, none is dropped
       onChanged(answer.log!);
     } catch (failure) {
-      const found = pageRefusal(failure);
-      const text = refusedText(t, found, task, '', 'field', { conflict: 'watching.log.refused.voided' });
-      setRefused({ reason: found.reason, text });
-      say(text);
-    } finally {
-      setPending(false);
-      // the row stays (a voided log is never removed) but loses its controls: the row itself takes the focus; after a
-      // refusal the "Void" button keeps it
-      if (accepted) item.current?.focus();
-      else focusBack(voidButton.current, item.current);
+      refusal.current = refusedText(t, pageRefusal(failure), task, '', 'field', {
+        conflict: 'watching.log.refused.voided',
+      });
+      say(refusal.current);
+      throw failure;
     }
   };
   const noteText =
@@ -896,12 +896,16 @@ export function LogRow({
           {duration}
         </span>
         <span data-testid="task.time.log.person">{person}</span>
-        <span data-testid="task.time.log.when">{when}</span>
+        <TimeLabel at={at} variant="exact" testId="task.time.log.when" />
       </span>
       {state !== 'live' && (
-        <span className="text-xs text-theme-text-muted" data-testid="task.time.log.state">
-          {t(`watching.log.state.${state}`)}
-        </span>
+        <StateLabel
+          label={t(`watching.log.state.${state}`)}
+          tone="neutral"
+          code={state}
+          wrap
+          testId="task.time.log.state"
+        />
       )}
       {replacement !== undefined && replacement !== null && (
         <span className="text-xs text-theme-text-muted" data-testid="task.time.log.replaces">
@@ -917,30 +921,50 @@ export function LogRow({
         </span>
       )}
       {correctable && !editing && (
+        // the row's menu (`RowMenu`): "Correct", and "Void" last, below a line, in red - never side by side (C13)
         <span className="flex flex-wrap items-center gap-2">
-          <button
-            ref={correct}
-            type="button"
-            className={BUTTON}
-            aria-label={t('watching.log.correct.label', { duration, when })}
-            onClick={() => setEditing(true)}
-            data-testid="task.time.log.correct"
-          >
-            {t('watching.log.correct')}
-          </button>
-          <button
-            ref={voidButton}
-            type="button"
-            className={BUTTON}
-            aria-label={t('watching.void.label', { duration, when })}
-            aria-disabled={pending || undefined}
-            onClick={() => void voidIt()}
-            data-testid="task.time.log.void"
-          >
-            {t('watching.void')}
-          </button>
-          {pending && <PendingMark testId="task.time.log.void.pending" />}
+          <RowMenu
+            name={t('watching.log.name', { duration, person, when })}
+            items={[
+              {
+                id: 'correct',
+                label: t('watching.log.correct'),
+                title: t('watching.log.correct.label', { duration, when }),
+                onSelect: () => setEditing(true),
+                testId: 'task.time.log.correct',
+              },
+              {
+                id: 'void',
+                label: t('watching.void'),
+                title: t('watching.void.label', { duration, when }),
+                onSelect: () => setAsking(true),
+                danger: true,
+                testId: 'task.time.log.void',
+              },
+            ]}
+            testId="task.time.log.menu"
+          />
         </span>
+      )}
+      {asking && (
+        <ActionDialog
+          title={t('watching.void.confirm')}
+          testId="task.time.void"
+          confirmLabel={t('watching.void.confirm')}
+          danger
+          run={voidIt}
+          errorText={() => refusal.current}
+          onDone={() => {
+            setAsking(false);
+            // the row stays (a voided log is never removed) but loses its menu: the row itself takes the focus
+            focusAfter(() => item.current);
+          }}
+          onClose={() => setAsking(false)}
+        >
+          <p className="text-sm" data-testid="task.time.void.question">
+            {t('watching.void.question', { duration, person, when })}
+          </p>
+        </ActionDialog>
       )}
       {editing && (
         <LogForm
@@ -957,20 +981,9 @@ export function LogRow({
           }}
           onCancel={() => {
             setEditing(false);
-            focusAfter(() => correct.current);
+            focusAfter(menuButton);
           }}
           testId="task.time.correct.form"
-        />
-      )}
-      {refused !== null && (
-        <RefusalBox
-          text={refused.text}
-          reason={refused.reason}
-          onDismiss={() => {
-            setRefused(null);
-            focusBack(voidButton.current, item.current);
-          }}
-          testId="task.time.log.refused"
         />
       )}
       <LiveRegion text={said.text} round={said.round} testId="task.time.log.item.live" />

@@ -14,7 +14,7 @@ import { WorkLogsScreen } from '../../../src/ui/screens/task/work/WorkLogsScreen
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { type WorkWorld, workWorld } from '../work/world';
 import { putSealed, sealed } from '../../core/work/fixtures';
-import { named, stored, TASK } from './kit';
+import { chooseLogAction, named, stored, TASK } from './kit';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -149,13 +149,12 @@ describe('the full list of the work logs', () => {
       expect(found).not.toBeNull();
       return found!;
     });
-    const button = within(last).getByTestId('task.time.log.void');
-    button.focus();
-    fireEvent.click(button);
+    chooseLogAction(last, 'void');
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
     await waitFor(() =>
       expect(document.querySelector(`[data-worklog="${id(249)}"]`)).toHaveAttribute('data-state', 'voided'),
     );
-    expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(249)}"]`));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(249)}"]`)));
     // no list was read again: both pages stay
     expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2);
     expect(screen.getByTestId('task.worklogs.page.rows')).toBeInTheDocument();

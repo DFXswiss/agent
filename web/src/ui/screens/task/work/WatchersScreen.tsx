@@ -6,12 +6,13 @@
 // (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { formatClock, localTimeZone } from '../../../../core/i18n';
 import { parseTime } from '../../../../core/encoding/time';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { loadWatchers, type Watcher, WATCHERS_MAX } from '../../../../core/work/watchers';
 import { FullListPage } from '../../../calm/FullListPage';
+import { StateLabel } from '../../../calm/StateLabel';
+import { TimeLabel } from '../../../calm/TimeLabel';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
@@ -26,18 +27,21 @@ import '../../../../core/i18n/lazy/watching';
 function Row({ item }: RowProps<Watcher>) {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const name = personName(t, directory, item.user_id);
-  const since = formatClock(parseTime(item.since), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm" data-testid="task.watchers.page.row">
       <Avatar userId={item.user_id} name={name} testId="task.watchers.page.avatar" />
       <span className="font-medium text-theme-text [overflow-wrap:anywhere]">{name}</span>
-      <span className="text-theme-text-muted">
-        {t('watching.page.since', { time: since, source: t(`watching.source.${item.source}`) })}
-      </span>
+      <StateLabel
+        label={t(`watching.source.${item.source}`)}
+        code={item.source}
+        wrap
+        testId="task.watchers.page.source"
+      />
+      <TimeLabel at={parseTime(item.since)} now={app.tasks.now()} testId="task.watchers.page.since" />
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { WorkNotificationsSection } from '../../../src/ui/settings/sections/work
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld } from '../work/world';
-import { heard, held, named, stored, TASK } from './kit';
+import { chooseLogAction, heard, held, named, stored, TASK } from './kit';
 
 afterEach(() => {
   cleanup();
@@ -163,8 +163,14 @@ describe('the time of the task', () => {
       'replaced',
       'voided',
     ]);
-    // only the live log is offered for a correction or a void
-    expect(screen.getAllByTestId('task.time.log.void')).toHaveLength(1);
+    // only the live log has a menu to correct or void it; the others say their state with the calm state label
+    expect(screen.getAllByTestId('task.time.log.menu.more')).toHaveLength(1);
+    expect(screen.getAllByTestId('task.time.log.state').map((label) => label.dataset.state)).toEqual([
+      'replaced',
+      'voided',
+    ]);
+    // the start of each log with the calm time label: its exact local time
+    expect(screen.getAllByTestId('task.time.log.when')[0]).toHaveAttribute('data-variant', 'exact');
   });
 
   it('says a failed read of the logs as a failure, never as no time logged', async () => {
@@ -248,7 +254,8 @@ describe('the time of the task', () => {
       };
     });
     mountWork(t, <TimeSection row={row} writer directory={EMPTY_DIRECTORY} />);
-    fireEvent.click(await screen.findByTestId('task.time.log.void'));
+    chooseLogAction(await screen.findByTestId('task.time.log.item'), 'void');
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
     await waitFor(() => expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'voided'));
     expect(within(screen.getByTestId('task.time.log.item')).getByTestId('task.time.log.state')).toHaveTextContent(
       'Voided – counts nowhere',

@@ -15,7 +15,7 @@ import { putSealed, sealed, setSwitch, TOPIC } from '../../core/work/fixtures';
 import { taskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
 import { mountWork, type WorkWorld, workWorld as workWorldOf } from '../work/world';
-import { held, named, stored, TASK } from './kit';
+import { chooseLogAction, held, logMenu, named, stored, TASK } from './kit';
 
 afterEach(() => {
   cleanup();
@@ -209,7 +209,7 @@ describe('the edges of the forms and the logs', () => {
     expect(Date.parse(sent[1]!.started_at)).toBe(new Date('2026-12-10T09:30').getTime());
   });
 
-  it('says a refused void in words, keeps the log live with the focus on Void, and voids once while it waits', async () => {
+  it('asks before a void, says a refusal in words in the dialog, keeps the log live, and voids once', async () => {
     const { t, row } = await world({ time });
     putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
@@ -222,20 +222,36 @@ describe('the edges of the forms and the logs', () => {
     });
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     expect(await screen.findByTestId('task.time.log.note')).toHaveTextContent('Paired with Bob');
-    const button = screen.getByTestId('task.time.log.void');
-    button.focus();
-    fireEvent.click(button);
-    const refused = await screen.findByTestId('task.time.log.refused');
-    expect(refused).toHaveTextContent('#9 Fix the login: this log was voided or corrected meanwhile');
-    expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'live');
-    expect(button).toHaveFocus();
-    fireEvent.click(within(refused).getByTestId('task.time.log.refused.dismiss'));
-    expect(button).toHaveFocus();
+    const item = screen.getByTestId('task.time.log.item');
+    // "Void" stands in the row's menu, last, in the destructive group, never beside "Correct"
+    fireEvent.click(logMenu(item));
+    const destructive = within(item).getByTestId('task.time.log.menu.destructive');
+    expect(within(destructive).getByTestId('task.time.log.void')).toHaveAttribute('data-destructive', 'true');
+    expect(within(destructive).queryByTestId('task.time.log.correct')).toBeNull();
+    fireEvent.click(within(item).getByTestId('task.time.log.void'));
+    // nothing is sent before the confirmation; Cancel sends nothing and gives the focus back to the menu button
+    const dialog = screen.getByTestId('task.time.void');
+    expect(within(dialog).getByTestId('task.time.void.question')).toHaveTextContent(
+      /Void the log of 1h by .* This cannot be undone\./,
+    );
+    fireEvent.click(within(dialog).getByTestId('task.time.void.cancel'));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs/${id(1)}/void`)).toHaveLength(0);
+    await waitFor(() => expect(logMenu(item)).toHaveFocus());
+    chooseLogAction(item, 'void');
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
+    const error = await screen.findByTestId('task.time.void.error');
+    expect(error).toHaveTextContent('#9 Fix the login: this log was voided or corrected meanwhile');
+    expect(item).toHaveAttribute('data-state', 'live');
     refuse = false;
-    fireEvent.click(button);
-    fireEvent.click(button);
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
+    // the confirm button waits for the hub: a second click sends nothing
+    fireEvent.click(screen.getByTestId('task.time.void.confirm'));
     await act(async () => answer.resolve(null));
     await waitFor(() => expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'voided'));
+    expect(screen.queryByTestId('task.time.void')).toBeNull();
+    // the row stays without its menu and takes the focus
+    expect(within(screen.getByTestId('task.time.log.item')).queryByTestId('task.time.log.menu.more')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('task.time.log.item')).toHaveFocus());
     expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs/${id(1)}/void`)).toHaveLength(2);
   });
 
@@ -428,7 +444,7 @@ describe('logs, corrections and notes', () => {
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(5));
     const third = document.querySelector<HTMLElement>(`[data-worklog="${id(3)}"]`)!;
-    fireEvent.click(within(third).getByTestId('task.time.log.correct'));
+    chooseLogAction(third, 'correct');
     fireEvent.change(screen.getByTestId('task.time.correct.form.duration'), { target: { value: '45m' } });
     fireEvent.click(screen.getByTestId('task.time.correct.form.save'));
     await waitFor(() =>
@@ -455,11 +471,11 @@ describe('logs, corrections and notes', () => {
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(5));
     const fifth = document.querySelector<HTMLElement>(`[data-worklog="${id(5)}"]`)!;
-    fireEvent.click(within(fifth).getByTestId('task.time.log.correct'));
-    // Escape and the form's Cancel give the focus back to "Correct"
+    chooseLogAction(fifth, 'correct');
+    // Escape and the form's Cancel give the focus back to the row's menu button
     fireEvent.click(screen.getByTestId('task.time.correct.form.cancel'));
-    await waitFor(() => expect(within(fifth).getByTestId('task.time.log.correct')).toHaveFocus());
-    fireEvent.click(within(fifth).getByTestId('task.time.log.correct'));
+    await waitFor(() => expect(logMenu(fifth)).toHaveFocus());
+    chooseLogAction(fifth, 'correct');
     fireEvent.click(screen.getByTestId('task.time.correct.form.save'));
     await waitFor(() => expect(document.querySelector(`[data-worklog="${id(5)}"]`)).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId('task.time.log.item')[0]));
@@ -599,7 +615,7 @@ describe('logs, corrections and notes', () => {
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     await waitFor(() => expect(screen.getByTestId('task.time.log.note')).toHaveTextContent('Paired with Bob'));
-    fireEvent.click(screen.getByTestId('task.time.log.correct'));
+    chooseLogAction(screen.getByTestId('task.time.log.item'), 'correct');
     expect(screen.getByTestId('task.time.correct.form.note')).toHaveValue('Paired with Bob');
     expect(screen.getByTestId('task.time.correct.form.duration')).toHaveValue('1h');
   });
