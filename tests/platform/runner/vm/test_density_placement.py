@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_runner.errors import RunnerError
+from agent_runner.vm import records
 from agent_runner.vm.lifecycle import Bond, VmManager, hub_vm_order
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.room import Room
@@ -224,6 +225,45 @@ def test_a_withheld_vm_without_room_leaves_the_eviction_as_on_develop(harness: H
     assert asked == [False, True]
     assert ("vm.lru_stop", {"vm_id": idle.id}) in harness.logs
     assert placements(harness)[-1]["reason"] == "new_vm"
+
+
+def test_a_workgroup_with_a_vm_set_aside_evicts_nothing_while_a_withheld_vm_has_room(harness: Harness) -> None:
+    """Review 2: a VM set aside in the workgroup makes step 4 a replacement of the lost VM (HOT-34); it, too, stops no
+    idle VM of another workgroup while the hub withheld a VM - the withheld VM with room takes the session, as the
+    order by ID would have placed it there."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    other = new_session(harness)
+    harness.sql("UPDATE runner.session SET wg_id = %s WHERE id = %s", (WG_B, other))
+    idle = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B, session_id=other))
+    set_state(harness, other, "stopped")
+    first, second = new_session(harness), new_session(harness)
+
+    async def made(manager: VmManager) -> tuple[VmRow, VmRow]:
+        rooms: dict[str, Room] = {}
+        measured(manager, rooms)
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        rooms[vm.id] = FULL
+        aside = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        await manager.stop_vm(aside.id)
+        await records.mark_broken(manager.env.db, aside.id, "lima_timeout", harness.now)
+        return vm, aside
+
+    vm, aside = harness.run(made)
+    set_state(harness, second, "stopped")
+    harness.physical_mib = 32768 + 2 * 8400  # two slots, held by the idle VM and the withheld one
+    harness.now = harness.now + timedelta(hours=2)  # the VM of the other workgroup is idle by now
+
+    async def body(manager: VmManager) -> VmRow:
+        measured(manager, {vm.id: ROOM, idle.id: ROOM})
+        manager.env.desired = lambda: instruction([], [vm.id])
+        return await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
+
+    chosen = harness.run(body)
+    assert chosen.id == vm.id
+    assert not [fields for name, fields in harness.logs if name == "vm.lru_stop"]
+    assert {row["id"]: row["state"] for row in harness.live()}[idle.id] == "running"
+    assert aside.id != chosen.id
 
 
 def test_a_withheld_vm_the_runner_does_not_run_is_left_out(harness: Harness) -> None:

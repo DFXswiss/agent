@@ -975,7 +975,7 @@ class VmManager:
         placement.reason = "new_vm"
         if not lost:
             return await self._new_vm(golden, org_id, wg_id, cpus=placement.cpus, evict=evict)
-        return await self._replacement_of_lost(golden, org_id, wg_id, cpus=placement.cpus)
+        return await self._replacement_of_lost(golden, org_id, wg_id, cpus=placement.cpus, evict=evict)
 
     async def _preferred(
         self,
@@ -1118,12 +1118,15 @@ class VmManager:
         if not gone and not await records.is_broken(self.env.db, row.id):
             raise exc
 
-    async def _replacement_of_lost(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int) -> VmRow:
+    async def _replacement_of_lost(
+        self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True
+    ) -> VmRow:
         """A new VM of `cpus` cores for a workgroup whose VM was set aside (or gone); a failure is `vm_set_aside`
-        (HOT-34)."""
+        (HOT-34). `evict` False: no VM of another workgroup is stopped for its slot (a VM the hub withheld is still
+        there, ADR-1872); the refusal then stays `capacity_exhausted`, so the withheld VM can take the session."""
         env = self.env
         try:
-            new = await self._new_vm(golden, org_id, wg_id, cpus=cpus)
+            new = await self._new_vm(golden, org_id, wg_id, cpus=cpus, evict=evict)
         except RunnerError as exc:
             if exc.code != "vm_start_failed":
                 raise
