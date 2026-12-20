@@ -94,8 +94,10 @@ export function MentionPicker({
     const mention = mentionText(person.name, person.user);
     const before = text.slice(0, at);
     const spaced = before === '' || /\s$/.test(before) ? mention : ` ${mention}`;
-    const next = `${before}${spaced} ${text.slice(at)}`;
-    setText(next);
+    const after = text.slice(at);
+    // one space after the mention: the one the text has there, else a new one
+    const gap = /^\s/.test(after) ? '' : ' ';
+    setText(`${before}${spaced}${gap}${after}`);
     const end = before.length + spaced.length + 1;
     setSaid((was) => ({ text: t('watching.mention.inserted', { person: person.name }), round: was.round + 1 }));
     setOpen(false);

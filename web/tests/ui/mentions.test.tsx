@@ -1,0 +1,215 @@
+// U-WEB-mentions (ADR-906 section 9; WM-17): the mention picker of the chat's prompt - the people who read the
+// workgroup without the writer (invariant 2), the keyboard, the caret and the focus -; the people named to the hub
+// after it stored the prompt, its answer said truthfully ("Mentioned", "Not mentioned"), a failure with "Try again"
+// that keeps its place and the focus, and an answer for an earlier prompt never over a later notice; a mention in a
+// prompt and in Markdown read as `@<name>`, and with the switch off everything as before.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { mentionText } from '../../src/core/work/watchers';
+import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
+import Markdown from '../../src/ui/task-tabs/chat/Markdown';
+import { MentionText } from '../../src/ui/task-tabs/chat/MentionText';
+import { names, putSealed, setSwitch } from '../core/work/fixtures';
+import { taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
+import { held, named, stored, TASK } from './task-page/kit';
+import { mountWork, type WorkWorld } from './work/world';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function world(on = true) {
+  const base = await taskWorld({ member: true });
+  setSwitch(base.store, on);
+  const t: WorkWorld = { ...base, app: appStandIn({ store: base.store, tasks: base.context }) };
+  named(t);
+  const row = stored(t);
+  const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id)!;
+  let seq = 10;
+  t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => ({ scope_seq: (seq += 1), session_id: 's1' }));
+  return { t, row, admin };
+}
+
+const prompt = () => screen.getByTestId('chat.composer.prompt') as HTMLTextAreaElement;
+
+describe('the mention picker', () => {
+  it('offers the people who read the workgroup without the writer, by keyboard, and inserts at the caret', async () => {
+    const { t, row, admin } = await world();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), { target: { value: 'Please look' } });
+    prompt().setSelectionRange(6, 6);
+    fireEvent.click(screen.getByTestId('chat.mention.open'));
+    const search = await screen.findByTestId('chat.mention.search');
+    await waitFor(() => expect(search).toHaveFocus());
+    const people = screen.getAllByTestId('chat.mention.person');
+    expect(people.map((person) => person.dataset.user)).toEqual([admin]);
+    expect(people[0]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await waitFor(() => expect(prompt()).toHaveFocus());
+    const mention = mentionText(people[0]!.textContent!, admin);
+    expect(prompt().value).toBe(`Please ${mention} look`);
+    expect(prompt().selectionStart).toBe(`Please ${mention} `.length);
+    expect(screen.getByTestId('chat.mention.live')).toHaveTextContent(/is mentioned in your prompt\./);
+  });
+
+  it('closes by Escape with the focus on its button, says when nobody matches, and chooses by pointer', async () => {
+    const { t, row, admin } = await world();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    const opener = screen.getByTestId('chat.mention.open');
+    fireEvent.click(opener);
+    const search = await screen.findByTestId('chat.mention.search');
+    fireEvent.change(search, { target: { value: 'nobody of that name' } });
+    expect(screen.getByTestId('chat.mention.none')).toHaveTextContent('No person matches.');
+    // Enter with nobody to choose inserts nothing
+    fireEvent.keyDown(search, { key: 'Enter' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(screen.queryByTestId('chat.mention.panel')).toBeNull();
+    expect(prompt().value).toBe('');
+    fireEvent.click(opener);
+    const person = await screen.findByTestId('chat.mention.person');
+    fireEvent.mouseDown(person);
+    fireEvent.click(person);
+    expect(prompt().value).toContain(`(user:${admin})`);
+    // leaving the panel closes it
+    fireEvent.click(opener);
+    const again = await screen.findByTestId('chat.mention.search');
+    fireEvent.blur(again, { relatedTarget: prompt() });
+    expect(screen.queryByTestId('chat.mention.panel')).toBeNull();
+    fireEvent.click(opener);
+    const inside = await screen.findByTestId('chat.mention.search');
+    fireEvent.blur(inside, { relatedTarget: screen.getByTestId('chat.mention.person') });
+    expect(screen.getByTestId('chat.mention.panel')).toBeInTheDocument();
+  });
+});
+
+describe('the mentions of a sent prompt', () => {
+  it('names the people to the hub by the stored prompt, and says whom the hub mentioned and skipped', async () => {
+    const { t, row, admin } = await world();
+    const stranger = '0190f000-0000-7000-8000-0000000000ff';
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => ({ mentioned: [admin], skipped: [stranger] }));
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), {
+      target: { value: `Ask ${mentionText('Ada', admin)} and ${mentionText('X', stranger)}` },
+    });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    const answered = await screen.findByTestId('chat.mention.answered');
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/prompts`)[0]!.body as { event: { header: { id: string } } };
+    expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)[0]!.body).toEqual({
+      event_id: sent.event.header.id,
+      user_ids: [admin, stranger],
+    });
+    expect(within(answered).getByTestId('chat.mention.mentioned')).toHaveTextContent(/^Mentioned: .+\.$/);
+    expect(within(answered).getByTestId('chat.mention.skipped')).toHaveTextContent(
+      /^Not mentioned, they do not read this task: .+\.$/,
+    );
+  });
+
+  it('says a failure with Try again, keeps its place and the focus while it waits, then gives the focus to the prompt', async () => {
+    const { t, row, admin } = await world();
+    let fail = true;
+    const answer = held<unknown>();
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, async () => {
+      if (fail) throw new HubError('unavailable', 503);
+      await answer.promise;
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    const failed = await screen.findByTestId('chat.mention.failed');
+    expect(failed).toHaveTextContent('The prompt was sent, but the mentions could not be named to the hub');
+    const retry = within(failed).getByTestId('chat.mention.retry');
+    retry.focus();
+    fail = false;
+    fireEvent.click(retry);
+    // waiting: the same button, disabled, with the focus; a second click sends nothing more
+    expect(screen.getByTestId('chat.mention.retry')).toBe(retry);
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+    expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(2);
+    await act(async () => answer.resolve(null));
+    await screen.findByTestId('chat.mention.answered');
+    await waitFor(() => expect(prompt()).toHaveFocus());
+  });
+
+  it('keeps the focus on Try again after another failure', async () => {
+    const { t, row, admin } = await world();
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    const retry = await screen.findByTestId('chat.mention.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('chat.mention.retry')).not.toHaveAttribute('aria-disabled'));
+    expect(screen.getByTestId('chat.mention.retry')).toHaveFocus();
+  });
+
+  it('never shows the answer for an earlier prompt over the notice of a later one', async () => {
+    const { t, row, admin } = await world();
+    const first = held<unknown>();
+    let calls = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, async () => {
+      calls += 1;
+      if (calls === 1) {
+        await first.promise;
+        return { mentioned: [], skipped: [admin] };
+      }
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    for (const text of ['first', 'second']) {
+      fireEvent.change(prompt(), { target: { value: `${text} ${mentionText('Ada', admin)}` } });
+      fireEvent.click(screen.getByTestId('chat.composer.send'));
+      await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`).length).toBeGreaterThan(0));
+      await waitFor(() => expect(prompt().value).toBe(''));
+    }
+    await screen.findByTestId('chat.mention.mentioned');
+    await act(async () => first.resolve(null));
+    expect(screen.queryByTestId('chat.mention.skipped')).toBeNull();
+    expect(screen.getByTestId('chat.mention.mentioned')).toBeInTheDocument();
+  });
+
+  it('sends no mention and offers no picker while the switch is off, and reads the prompt as plain text', async () => {
+    const { t, row, admin } = await world(false);
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    expect(screen.queryByTestId('chat.mention.open')).toBeNull();
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(0);
+    cleanup();
+    mountWork(t, <MentionText text={`Ask ${mentionText('Ada', admin)}`} />);
+    expect(screen.queryByTestId('chat.mention.inline')).toBeNull();
+    expect(document.body).toHaveTextContent(`Ask @[Ada](user:${admin})`);
+  });
+});
+
+describe('a mention in a text', () => {
+  it('reads as @<name> in a prompt and in Markdown while the switch is on, the rest as before', async () => {
+    const { t, admin } = await world();
+    putSealed(t.store, t.org, names(t.org));
+    mountWork(t, <MentionText text={`Ask ${mentionText('Ada', admin)} at https://example.com now`} />);
+    const inline = screen.getByTestId('chat.mention.inline');
+    expect(inline).toHaveTextContent('@Ada');
+    expect(inline).toHaveAttribute('data-user', admin);
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com');
+    cleanup();
+    mountWork(t, <Markdown text={`Ask ${mentionText('Ada', admin)} and see SEC-1.`} />);
+    expect(screen.getByTestId('markdown.mention')).toHaveTextContent('Ada');
+    expect(screen.getByTestId('markdown.mention')).toHaveAttribute('data-user', admin);
+    expect(screen.queryByTestId('markdown.link-removed')).toBeNull();
+    render(<p />);
+  });
+});

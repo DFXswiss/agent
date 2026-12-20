@@ -13,6 +13,39 @@ import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/stor
 const ROOT = join(import.meta.dirname, '../../../..');
 const HUB = join(ROOT, 'src/agent_hub');
 
+/**
+ * The kinds of one `notification_kinds.py` and their preference keys: the entries of its `KINDS`, each keyed by a
+ * constant of the module (`NAME = "a.b"`, or a tuple assignment) or by a string literal. Every `NotificationKind(` of
+ * the block must be read, so an entry of a form this parser does not know fails instead of being left out.
+ */
+function parseKinds(text: string, area: string): Map<string, string> {
+  const constants = new Map<string, string>();
+  for (const [, name, value] of text.matchAll(/^([A-Z][A-Z0-9_]*) = "([a-z_]+\.[a-z_]+)"$/gm)) {
+    constants.set(name!, value!);
+  }
+  for (const [, names, values] of text.matchAll(/^([A-Z][A-Z0-9_, ]*) = \(([^)]*)\)/gm)) {
+    const left = names!
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const right = [...values!.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
+    if (left.length === right.length) left.forEach((name, index) => constants.set(name, right[index]!));
+  }
+  const at = text.search(/^KINDS = \{/m);
+  if (at < 0) throw new Error(`${area}/notification_kinds.py names no KINDS`);
+  const block = text.slice(at);
+  const found = new Map<string, string>();
+  const entries = /(?:(\w+)|"([a-z_]+\.[a-z_]+)"|'([a-z_]+\.[a-z_]+)'): NotificationKind\(\s*preference="([a-z0-9_]+)"/g;
+  for (const [, key, double, single, preference] of block.matchAll(entries)) {
+    const kind = key === undefined ? (double ?? single)! : constants.get(key);
+    if (kind === undefined) throw new Error(`${area}: the constant ${key} names no kind`);
+    found.set(kind, preference!);
+  }
+  const written = block.split('NotificationKind(').length - 1;
+  if (found.size !== written) throw new Error(`${area}: ${written} entries, ${found.size} read`);
+  return found;
+}
+
 /** The kinds of the hub's registry and their preference keys, read from the Python sources (module comment). */
 function hubKinds(): Map<string, string> {
   const found = new Map<string, string>();
@@ -24,25 +57,7 @@ function hubKinds(): Map<string, string> {
     } catch {
       continue;
     }
-    const constants = new Map<string, string>();
-    for (const [, name, value] of text.matchAll(/^([A-Z][A-Z0-9_]*) = "([a-z_]+\.[a-z_]+)"$/gm)) {
-      constants.set(name!, value!);
-    }
-    for (const [, names, values] of text.matchAll(/^([A-Z][A-Z0-9_, ]*) = \(([^)]*)\)/gm)) {
-      const left = names!
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean);
-      const right = [...values!.matchAll(/"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
-      if (left.length === right.length) left.forEach((name, index) => constants.set(name, right[index]!));
-    }
-    const block = text.slice(text.indexOf('KINDS = {'));
-    expect(block.length, `${area.name}/notification_kinds.py names KINDS`).toBeGreaterThan(0);
-    for (const [, key, preference] of block.matchAll(/(\w+): NotificationKind\(\s*preference="([a-z0-9_]+)"/g)) {
-      const kind = constants.get(key!);
-      expect(kind, `${area.name}: the constant ${key}`).toBeDefined();
-      found.set(kind!, preference!);
-    }
+    for (const [kind, preference] of parseKinds(text, area.name)) found.set(kind, preference);
   }
   return found;
 }
@@ -71,6 +86,35 @@ function row(kind: string, detail: Record<string, unknown> | null): Notification
 
 describe('the notification kinds of the hub in the web client', () => {
   const hub = hubKinds();
+
+  it('reads every form of a registry entry, and fails on one it cannot read', () => {
+    const module = [
+      'A = "task.one"',
+      'B, C = (',
+      '    "task.two",',
+      '    "task.three",',
+      ')',
+      'KINDS = {',
+      '    A: NotificationKind(preference="one", detail=_d),',
+      '    B: NotificationKind(preference="two", detail=_d),',
+      '    "task.four": NotificationKind(preference="four", detail=_d),',
+      "    'task.five': NotificationKind(preference=\"five\", detail=_d),",
+      '}',
+    ].join('\n');
+    expect([...parseKinds(module, 'x')]).toEqual([
+      ['task.one', 'one'],
+      ['task.two', 'two'],
+      ['task.four', 'four'],
+      ['task.five', 'five'],
+    ]);
+    expect(() => parseKinds('X = 1', 'x')).toThrow('names no KINDS');
+    expect(() => parseKinds('KINDS = {\n    D: NotificationKind(preference="d", detail=_d),\n}', 'x')).toThrow(
+      'the constant D names no kind',
+    );
+    expect(() => parseKinds('KINDS = {\n    **OTHER, "a.b": NotificationKind(preference=PREF, detail=_d),\n}', 'x')).toThrow(
+      '1 entries, 0 read',
+    );
+  });
 
   it('reads the registry of the hub (not an empty set)', () => {
     expect([...hub.keys()].sort()).toEqual(
