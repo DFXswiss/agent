@@ -12,6 +12,7 @@ volume tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_vo
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import timedelta
 from typing import Any
@@ -83,10 +84,10 @@ def _seed(desk: Desk, topic: str, saved: str, template: str) -> list[str]:
     with psycopg.connect(dsn) as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.automation_rule (id, org_id, topic_id, trigger, condition, actions, state, version,"
-            " saved_by, saved_at, created_by, created_at, archived_by, archived_at)"
+            " saved_by, saved_at, created_by, created_at, archived_by, archived_at, since_seq)"
             " SELECT public.uuid_v7(), %s, NULL, 'task_created', '{}'::jsonb, '[{\"kind\": \"offer\"}]'::jsonb,"
             " CASE WHEN g <= %s THEN 'disabled' ELSE 'archived' END, 1, %s, %s, %s, %s,"
-            " CASE WHEN g <= %s THEN NULL ELSE %s::uuid END, CASE WHEN g <= %s THEN NULL ELSE %s::timestamptz END"
+            " CASE WHEN g <= %s THEN NULL ELSE %s::uuid END, CASE WHEN g <= %s THEN NULL ELSE %s::timestamptz END, 0"
             " FROM generate_series(1, %s) g",
             (desk.org, LIVE - 2, scene.admin.id, now, scene.admin.id, now, LIVE - 2, scene.admin.id, LIVE - 2, now,
              RULES - 2),
@@ -354,3 +355,161 @@ def test_the_runs_of_a_rule_hold_the_bound_over_many_workgroups(desk: Desk, coun
             count=200,
         )
     assert {label: over for label, (_longest, over, _lines) in results.items() if over} == {}
+
+
+WATCHERS = 200
+SUBTASKS = 49
+FIRES = 200
+OTHER_WRITES = 1000
+
+
+def _watchers(desk: Desk, task: str, count: int) -> list[str]:
+    """`count` further people of the organization who read the scene's workgroup as the reader does and watch `task`
+    (copies of the reader's membership rows, as the superuser with the triggers off)."""
+    with desk.hub.pool.connection() as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+    dsn = psycopg.conninfo.make_conninfo(os.environ["AGENT_HUB_TEST_POSTGRES"], dbname=database)
+    people = [new_id() for _ in range(count)]
+    reader = desk.scene.reader.id
+    with psycopg.connect(dsn) as owner, owner.transaction():
+        owner.execute("SET LOCAL session_replication_role = replica")
+        owner.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, removed_seq) SELECT org_id, p,"
+            " kind, role, joined_seq, NULL FROM hub.org_member, unnest(%s::uuid[]) p WHERE org_id = %s AND"
+            " principal_id = %s",
+            (people, desk.org, reader),
+        )
+        owner.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, revoked_seq) SELECT wg_id, p, access,"
+            " granted_seq, NULL FROM hub.wg_access, unnest(%s::uuid[]) p WHERE wg_id = %s AND user_id = %s",
+            (people, desk.wg, reader),
+        )
+        owner.execute(
+            "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source) SELECT gen_random_uuid(), t.id,"
+            " t.org_id, p, now(), 'manual' FROM hub.task t, unnest(%s::uuid[]) p WHERE t.id = %s",
+            (people, task),
+        )
+    return people
+
+
+def _ten(sprint: str | None, person: str, urgency: str, points: int, watcher: str) -> list[dict[str, Any]]:
+    """Ten distinct actions, the catalog's most: a sprint (the story's sub-tasks follow it), three fields, an
+    assignment, a watch, three notices (the assignee, the reporter, every watcher) and an offer."""
+    return [
+        {"kind": "field", "field": "sprint_id", "value": sprint},
+        {"kind": "field", "field": "urgency", "value": urgency},
+        {"kind": "field", "field": "points", "value": points},
+        {"kind": "field", "field": "estimate_seconds", "value": points * 3600},
+        {"kind": "assign", "to": person},
+        {"kind": "watch", "who": watcher},
+        {"kind": "notify", "to": "assignee"},
+        {"kind": "notify", "to": "reporter"},
+        {"kind": "notify", "to": "watchers"},
+        {"kind": "offer"},
+    ]
+
+
+def _maxima(desk: Desk) -> tuple[str, str]:
+    """`(story, other)`: a story in a Scrum topic with `SUBTASKS` sub-tasks and `WATCHERS` more watchers, two rules of
+    ten actions on it that fire in turn on its start and its due day, and another member's task."""
+    from tests.platform.hub.sprints.support import scrum, sprint_of, task_of  # noqa: PLC0415
+
+    scene = desk.scene
+    board, topic_id = scrum(desk)
+    sprint = sprint_of(desk, board)
+    story = task_of(desk, "story")
+    ok(fields(desk, story, {"topic_id": topic_id}))
+    for _ in range(SUBTASKS):
+        task_of(desk, "subtask", story)
+    other = capture(desk, scene.admin)
+    _watchers(desk, story, WATCHERS)
+    rule(desk, spec("field_changed", *_ten(sprint, scene.admin.id, "high", 3, scene.reader.id), field="start_date"))
+    rule(desk, spec("field_changed", *_ten(None, scene.writer.id, "low", 5, scene.admin.id), field="due_date"))
+    return story, other
+
+
+def test_a_run_at_the_catalogs_maxima_holds_the_locks_briefly(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two rules of ten actions each fire in turn on a story with `SUBTASKS` sub-tasks (the most a sprint takes along
+    with its parent) and `WATCHERS` watchers who all read it: each run moves the story and its sub-tasks into a sprint
+    or out of it, sets three fields, assigns, adds a watch, tells every watcher, the assignee and the reporter, and
+    offers an agent. Meanwhile another member changes another task `OTHER_WRITES` times. Measured: each run's
+    transaction, the time it holds the audit lock and the task's row lock (from the end of its reads, `engine._plan`,
+    before its first write, to its commit, an upper bound), and the other member's requests - none over 100 ms."""
+    scene = desk.scene
+    story, other = _maxima(desk)
+    freeze_start_heap()
+    holds: list[float] = []
+    totals: list[float] = []
+    planned: dict[str, float] = {}
+    original_plan, original_try = engine._plan, engine._try
+
+    def plan(*args: Any) -> Any:
+        found = original_plan(*args)
+        planned["at"] = time.perf_counter()
+        return found
+
+    def attempt(*args: Any, **kwargs: Any) -> Any:
+        planned.clear()
+        started = time.perf_counter()
+        found = original_try(*args, **kwargs)
+        ended = time.perf_counter()
+        totals.append(ended - started)
+        if "at" in planned:
+            holds.append(ended - planned["at"])
+        return found
+
+    monkeypatch.setattr(engine, "_plan", plan)
+    monkeypatch.setattr(engine, "_try", attempt)
+    others: list[float] = []
+    failures: list[BaseException] = []
+
+    def write_other() -> None:
+        try:
+            for index in range(OTHER_WRITES):
+                desk.hub.clock._now += timedelta(milliseconds=100)
+                started = time.perf_counter()
+                response = scene.admin.browser.put(f"/v1/tasks/{other}/fields", json={"points": index % 50})
+                others.append(time.perf_counter() - started)
+                assert response.status_code == 200, response.text
+        except BaseException as error:
+            failures.append(error)
+
+    timing.TIMINGS = timing.Timings()
+    thread = threading.Thread(target=write_other)
+    thread.start()
+    days = {"start_date": ("2026-12-01", "2026-12-02"), "due_date": ("2026-12-10", "2026-12-11")}
+    fired = 0
+    while thread.is_alive() or fired < FIRES:
+        desk.hub.clock._now += timedelta(milliseconds=100)
+        name = ("start_date", "due_date")[fired % 2]
+        ok(fields(desk, story, {name: days[name][(fired // 2) % 2]}))
+        engine.run(context(desk))
+        fired += 1
+    thread.join(600)
+    assert failures == []
+    over, done = _report(desk, story, fired, (totals, holds, others))
+    assert done >= FIRES - 1
+    assert all(max(times) < BOUND for times in (totals, holds, others))
+    assert over == 0
+
+
+Figures = tuple[list[float], list[float], list[float]]
+
+
+def _report(desk: Desk, story: str, fired: int, figures: Figures) -> tuple[int, int]:
+    """Print the figures of the maxima's measurement; the requests and statements over 100 ms by the hub's own figures,
+    and the runs that acted."""
+    totals, holds, others = (sorted(times) for times in figures)
+    found = timing.TIMINGS.snapshot()
+    over = sum(item.over for item in found.routes) + sum(item.over for item in found.statements)
+    longest_statement = max(item.largest for item in found.statements)
+    done = desk.rows("SELECT count(*) FROM hub.automation_run WHERE task_id = %s AND outcome = 'done'", story)[0][0]
+    told = desk.rows("SELECT count(*) FROM hub.notification WHERE task_id = %s AND kind = 'automation.notice'", story)
+    print(
+        f"maxima: {fired} fires, {done} runs done, {told[0][0]} notices; run transaction longest"
+        f" {totals[-1] * 1000:.1f} ms, locks held longest {holds[-1] * 1000:.1f} ms (median"
+        f" {holds[len(holds) // 2] * 1000:.1f}); other member's PUT fields {len(others)}: median"
+        f" {others[len(others) // 2] * 1000:.1f}, p99 {others[int(len(others) * 0.99) - 1] * 1000:.1f}, slowest"
+        f" {others[-1] * 1000:.1f} ms; hub longest statement {longest_statement * 1000:.1f} ms, over 100 ms {over}"
+    )
+    return over, int(done)

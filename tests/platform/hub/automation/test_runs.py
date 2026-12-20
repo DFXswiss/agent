@@ -410,8 +410,21 @@ def test_a_deadlock_every_time_fails_the_run_after_its_tries(desk: Desk, monkeyp
         refuse(connection)
 
     monkeypatch.setattr(task_fields, "write_checked", write)
+    held_passes(desk, task)
+    assert (len(calls), runs(desk, task)) == (engine.RETRIES * engine.PASS_TRIES, [(saved, "failed", 0)])
+
+
+def held_passes(desk: Desk, task: str) -> None:
+    """The passes of a transient error every time: each ends at the event and leaves the cursor before it, nothing
+    recorded; the `PASS_TRIES`-th records the run `failed` and moves the cursor past it."""
+    (seq,) = _seqs(desk, task, "task.create")
+    for tries in range(1, engine.PASS_TRIES):
+        run(desk)
+        held = desk.rows("SELECT seq, held_seq, held_tries FROM hub.automation_cursor WHERE id = 1")
+        assert (runs(desk, task), held) == ([], [(seq - 1, seq, tries)])
     run(desk)
-    assert (len(calls), runs(desk, task)) == (engine.RETRIES, [(saved, "failed", 0)])
+    assert desk.rows("SELECT held_seq, held_tries FROM hub.automation_cursor WHERE id = 1") == [(None, 0)]
+    assert cursor(desk) == desk.rows("SELECT max(seq) FROM hub.audit")[0][0]
 
 
 def test_a_busy_workflow_is_tried_again_and_then_fails(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -424,8 +437,29 @@ def test_a_busy_workflow_is_tried_again_and_then_fails(desk: Desk, monkeypatch: 
         raise HubError("unavailable")
 
     monkeypatch.setattr(task_fields, "write_checked", write)
+    held_passes(desk, task)
+    assert (len(calls), runs(desk, task)) == (engine.RETRIES * engine.PASS_TRIES, [(saved, "failed", 0)])
+
+
+def test_a_transient_error_that_passes_is_run_by_a_later_pass(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A deadlock through every try of one pass, none in the next: the event is run once, and the hold ends."""
+    saved = rule(desk, spec("task_created", HIGH))
+    task = capture(desk)
+    original, calls = task_fields.write_checked, []
+    refuse = _raise("40P01", "deadlock")
+
+    def write(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) <= engine.RETRIES:
+            return refuse(connection)
+        return original(connection, *args, **kwargs)
+
+    monkeypatch.setattr(task_fields, "write_checked", write)
     run(desk)
-    assert (len(calls), runs(desk, task)) == (engine.RETRIES, [(saved, "failed", 0)])
+    assert runs(desk, task) == []
+    run(desk)
+    assert (runs(desk, task), task_row(desk, task)["urgency"]) == ([(saved, "done", 0)], "high")
+    assert desk.rows("SELECT held_seq, held_tries FROM hub.automation_cursor WHERE id = 1") == [(None, 0)]
 
 
 def test_another_refusal_of_the_hub_fails_the_run(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

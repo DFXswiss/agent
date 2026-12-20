@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.automation import engine
 from tests.platform.hub.automation.support import capture, cursor, rule, run, runs, spec, task_row
+from tests.platform.hub.automation.test_runs import held_passes
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
@@ -107,8 +108,8 @@ def test_a_transient_error_every_time_fails_the_run_after_its_tries(
         return None
 
     monkeypatch.setattr(engine, "_stopped", stopped)
-    run(desk)
-    assert (len(calls), runs(desk, task), cursor(desk)) == (engine.RETRIES, [(saved, "failed", 0)], _newest(desk))
+    held_passes(desk, task)
+    assert (len(calls), runs(desk, task)) == (engine.RETRIES * engine.PASS_TRIES, [(saved, "failed", 0)])
 
 
 def test_the_failed_record_keeps_the_terms_of_a_run(desk: Desk) -> None:

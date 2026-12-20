@@ -614,8 +614,8 @@ class Estate:
             (
                 # an admin's automation rule, a run of it on the task and the offer it made (ADR-906 section 8)
                 "INSERT INTO hub.automation_rule (id, org_id, trigger, condition, actions, state, version, saved_by,"
-                " saved_at, created_by, created_at) VALUES (%s, %s, 'task_created', '{}', '[{\"kind\": \"offer\"}]',"
-                " 'enabled', 1, %s, %s, %s, %s)",
+                " saved_at, created_by, created_at, since_seq) VALUES (%s, %s, 'task_created', '{}',"
+                " '[{\"kind\": \"offer\"}]', 'enabled', 1, %s, %s, %s, %s, 0)",
                 (automation_rule, org, writer.id, now, writer.id, now),
             ),
             (

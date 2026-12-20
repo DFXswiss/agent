@@ -12086,7 +12086,8 @@
           "enum": [
             "open",
             "taken",
-            "dismissed"
+            "dismissed",
+            "lapsed"
           ]
         },
         "answered_by": {
@@ -12122,7 +12123,7 @@
         "answered_at"
       ],
       "additionalProperties": false,
-      "description": "an offer to start an agent on a task, recorded by a rule's action (ADR-906 section 8, hub.automation_offer): offered_to the person who may start it (null: nobody of the task may write it); answered once, taken or dismissed; the hub starts nothing"
+      "description": "an offer to start an agent on a task, recorded by a rule's action (ADR-906 section 8, hub.automation_offer): offered_to the person who may start it (null: nobody of the task may write it); answered once, taken or dismissed, by the person it was made to; lapsed (answered_at the time, answered_by null) when its person may no longer write the task and a rule makes the next offer on it; never deleted; the hub starts nothing"
     },
     "automation_catalog": {
       "type": "object",

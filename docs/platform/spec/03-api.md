@@ -2733,10 +2733,11 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: `?before=&limit=` → `{offers:[automation_offer], next_before}`: the offers to start an agent on the task, newest first (default 20)
 - Endpoint: `POST /v1/tasks/{task}/offers/{offer}/answer`
   - Right: task:write
-  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered offer), by the person the offer was made to (`403 forbidden` for anybody else; an offer made to nobody by whoever may write the task); the hub starts nothing
+  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered or lapsed offer), by the person the offer was made to (`403 forbidden` for anybody else; an offer made to nobody by whoever may write the task); the hub starts nothing
 
 A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
-`task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`, and a close of a rule has `by` `hub`.
+`task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`, and a close of a rule has `by`
+`hub`.
 The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
 `rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
 one line and a description of 1-2000 characters; the hub never reads it.

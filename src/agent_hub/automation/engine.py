@@ -32,16 +32,25 @@ is (`_closed_by_fields`).
 
 **One run never holds up the others.** A transient error of the database (`psycopg.errors.OperationalError`: a
 deadlock, a serialization failure, a lock or a statement that timed out) or a busy workflow rolls the run back and
-tries it again, at most `RETRIES` times, the last try records it `failed`; every other refusal of the database or the
-hub in an action, and a stored condition the catalog no longer takes, records the run `failed` at once, in the run's
-transaction. Any other error - of an action (a stored `field` action naming a field no longer registered), of the loop
-protection, the rights, the condition, the task's read or the record - aborts that transaction, and the run is
-recorded `failed` in a fresh one, after at most `RETRIES` tries of a transient error (`run_one`, `_fail`). So the
-cursor always moves past an event.
+tries it again, at most `RETRIES` times; after the last try the pass ends at the event and the cursor stays before it,
+so a passing fault never consumes an event - only the `PASS_TRIES`-th pass that ends at the same event records the run
+`failed` and moves on. Every other refusal of the database or the hub in an action, and a stored condition the catalog
+no longer takes, records the run `failed` at once, in the run's transaction. Any other error - of an action (a stored
+`field` action naming a field no longer registered), of the loop protection, the rights, the condition, the task's read
+or the record - is deterministic: it aborts that transaction, and the run is recorded `failed` in a fresh one
+(`run_one`, `_fail`). So no event stops the job.
+
+**Short under the locks.** A run reads everything its actions need before its first write (`_plan`): the audit lock
+(`agent_hub.audit.chain.AUDIT_LOCK`) and the task's row lock it takes then are held for a fixed number of statements -
+the fields, the watches, the offer, one set-based write of every notice to every recipient once - whatever the number
+of `notify` actions and recipients; the catalog refuses an action named twice.
 
 **Children done** fires once per transition "the last open child was completed"; only a completion fires, a move never
-does: the completing row of a child, under the parent the child had at that row, after which no child of that parent is
-open and no child came, went, or was completed later (`_children`).
+does: the completing row of a child after which no child of its parent is open and no child came, went, or was
+completed later (`_children`).
+
+**A saved rule starts at its save.** A rule runs on events after the audit row of its last save (`since_seq`): a rule
+saved, changed or enabled never acts on a change made before.
 
 **One at a time.** Every run's transaction takes the cursor's row `FOR UPDATE` first (before any lock of
 `agent_hub.workitems.store.LOCK_ORDER`; no request takes it) and checks that the cursor has not passed the event: two
@@ -104,7 +113,8 @@ EVENTS_MAX = 20
 PASS_STEPS = 20
 """The steps of one pass."""
 DEPTH_MAX = 5
-"""The deepest run of a chain of rules that acts: a run caused by a change of the fifth run of its chain is stopped."""
+"""The deepest run of a chain of rules that acts: the first run has depth 0, so the sixth run of a chain (depth 5) is
+the last that acts, and a run caused by a change of it (depth 6) is stopped."""
 THROTTLE = 100
 THROTTLE_WINDOW = timedelta(hours=1)
 """A rule that ran `THROTTLE` times within `THROTTLE_WINDOW` acts no more until the window has moved on."""
@@ -120,7 +130,10 @@ DONE, UNCHANGED, NOT_MATCHED, SKIPPED, NO_ACCESS, FAILED = (
 )
 DEPTH, LOOP, THROTTLED = "depth", "loop", "throttled"
 OUTCOMES = (DONE, UNCHANGED, NOT_MATCHED, SKIPPED, NO_ACCESS, FAILED, DEPTH, LOOP, THROTTLED)
-_RULE = "id, org_id, topic_id, trigger, trigger_field, condition, actions, version, saved_by"
+_RULE = "id, org_id, topic_id, trigger, trigger_field, condition, actions, version, saved_by, since_seq"
+PASS_TRIES = 5
+"""The passes a transient error of the database may end at one event (the cursor stays before it, the next pass tries
+again); the last one records the run `failed` and moves on, so no event holds the job up for longer (`step`)."""
 
 
 @dataclass(frozen=True)
@@ -151,6 +164,8 @@ class Rule:
     actions: Sequence[Mapping[str, Any]]
     version: int
     saved_by: UUID
+    since: int
+    """The audit row of the rule's last save: it runs on later events only (`_fits`)."""
 
 
 class _Repeat(Exception):
@@ -311,7 +326,11 @@ def _rules(connection: Connection, orgs: Sequence[UUID]) -> dict[UUID, list[Rule
 
 
 def _fits(rule: Rule, event: Event) -> bool:
-    return rule.trigger == event.trigger and (rule.field is None or rule.field == event.field)
+    """The event is the rule's trigger, after the rule's last save (a rule saved or enabled never acts on a change made
+    before, even one the cursor has not passed yet)."""
+    return (
+        rule.trigger == event.trigger and (rule.field is None or rule.field == event.field) and event.seq > rule.since
+    )
 
 
 def _cursor(connection: Connection, *, lock: bool) -> int:
@@ -326,8 +345,25 @@ def _cursor(connection: Connection, *, lock: bool) -> int:
 
 
 def _move(connection: Connection, seq: int, now: datetime) -> None:
-    """Move the cursor forward to `seq` (never back)."""
-    connection.execute("UPDATE hub.automation_cursor SET seq = GREATEST(seq, %s), at = %s WHERE id = 1", (seq, now))
+    """Move the cursor forward to `seq` (never back); a hold of an event it passes ends (`step`)."""
+    connection.execute(
+        "UPDATE hub.automation_cursor SET seq = GREATEST(seq, %(seq)s), at = %(at)s,"
+        " held_tries = CASE WHEN held_seq <= %(seq)s THEN 0 ELSE held_tries END,"
+        " held_seq = CASE WHEN held_seq <= %(seq)s THEN NULL ELSE held_seq END WHERE id = 1",
+        {"seq": seq, "at": now},
+    )
+
+
+def _hold(pool: Any, event: Event, held: tuple[int | None, int], now: datetime) -> None:
+    """The pass ends at `event` (a transient error outlasted the tries of a run, `run_one`): the cursor stays before it,
+    so the next pass takes it again, and the passes ended at it are counted (`PASS_TRIES`)."""
+    tries = held[1] + 1 if held[0] == event.seq else 1
+    with transaction(pool) as connection:
+        _cursor(connection, lock=True)
+        _move(connection, event.seq - 1, now)
+        connection.execute(
+            "UPDATE hub.automation_cursor SET held_seq = %s, held_tries = %s WHERE id = 1", (event.seq, tries)
+        )
 
 
 def _audit_rows(connection: Connection, after: int, upto: int, orgs: Sequence[UUID]) -> list[dict[str, Any]]:
@@ -342,9 +378,13 @@ def _audit_rows(connection: Connection, after: int, upto: int, orgs: Sequence[UU
 
 
 def step(pool: Any, switches: Switches, clock: Any) -> int:
-    """One step (module docstring); the number of audit rows it passed (0: nothing new)."""
+    """One step (module docstring); the number of audit rows it passed (0: nothing new, or the pass ends at an event a
+    transient error holds, `_hold`)."""
     with transaction(pool) as connection:
         cursor = _cursor(connection, lock=False)
+        held = cast(tuple[int | None, int], connection.execute(
+            "SELECT held_seq, held_tries FROM hub.automation_cursor WHERE id = 1"
+        ).fetchone())  # fmt: skip
         newest = cast(tuple[int | None], connection.execute("SELECT max(seq) FROM hub.audit").fetchone())[0] or 0
         if newest <= cursor:
             return 0
@@ -359,9 +399,16 @@ def step(pool: Any, switches: Switches, clock: Any) -> int:
         events = [event for row in found for event in events_of(connection, row)]
         rules = _rules(connection, sorted({event.org for event in events}))
     for event in events:
+        final = held[0] == event.seq and held[1] + 1 >= PASS_TRIES
         for rule in rules.get(event.org, []):
-            if _fits(rule, event):
-                run_one(pool, switches, clock, event, rule)
+            if not _fits(rule, event):
+                continue
+            try:
+                run_one(pool, switches, clock, event, rule, final=final)
+            except _Held:
+                LOG.warning("automation.rules: a transient error holds the event %s for a later pass", event.seq)
+                _hold(pool, event, held, clock())
+                return 0
     with transaction(pool) as connection:
         _cursor(connection, lock=True)
         _move(connection, upto, clock())
@@ -528,51 +575,95 @@ def _changes(rule: Rule, event: Event) -> dict[str, Any]:
     return changes
 
 
-def _notify(  # noqa: PLR0917 - the parts of one run
-    connection: Connection, switches: Switches, rule: Rule, run: UUID, task: _Task, to: str, event: Event, now: datetime
-) -> list[Any]:
-    """`automation.notice` to the recipients an action `notify` names (`catalog.NOTIFY_TO`, or one person)."""
-    if to == "assignee":
-        named = [task.assignee] if task.assignee is not None else []
-    elif to == "reporter":
-        named = [task.row.owner_id]
-    elif to == "watchers":
-        named = watchers.watching(connection, task.row.id)
-    else:
-        person = _who(to, event)
-        named = [] if person is None else [person]
-    ref = reference(rule.id, run)
-    return work.notify(connection, switches, AUTOMATION_NOTICE, task.row, named, actor=None, now=now, ref=ref)
+@dataclass(frozen=True)
+class _Plan:
+    """What a run's actions do, resolved by reads before its first audited write (`_plan`): the run takes the global
+    audit lock (`agent_hub.audit.chain.AUDIT_LOCK`, held to its commit) with its first audited write, and the task's row
+    lock with its first write, so everything that needs neither is done before either."""
+
+    changes: dict[str, Any]
+    """The fields the actions set (`_changes`)."""
+    watch: list[UUID]
+    """The people the `watch` actions add, in their order."""
+    told: set[UUID]
+    """Every recipient of every `notify` action, each once: told in one set-based write (`work.notify_each`)."""
+    offer: bool
+    offered: UUID | None
+    """The person an `offer` is made to (None: nobody of the task may write it)."""
+    stale: UUID | None
+    """The person of the task's open offer who may no longer write the task: that offer lapses (`_offer`)."""
+
+
+def _plan(connection: Connection, rule: Rule, event: Event, task: _Task) -> _Plan:
+    """The run's actions, resolved before its writes (`_Plan`). The task's assignee after the run is the one an
+    `assign` action sets, else the present one; its watchers after the run are the present ones, the people its
+    `watch` actions add and that assignee (an assignment adds a watch, `agent_hub.watchers`). Whom a row finally
+    reaches - a reader of the workgroup with the kind switched on - `work.notify_each` decides."""
+    changes = _changes(rule, event)
+    assignee: UUID | None = changes.get("assignee_id", task.assignee)
+    watch = [person for action in rule.actions if action["kind"] == catalog.WATCH
+             for person in [_who(action["who"], event)] if person is not None]  # fmt: skip
+    told: set[UUID] = set()
+    for action in rule.actions:
+        if action["kind"] != catalog.NOTIFY:
+            continue
+        to = action["to"]
+        if to == "assignee":
+            told |= _some(assignee)
+        elif to == "reporter":
+            told.add(task.row.owner_id)
+        elif to == "watchers":
+            told |= {*watchers.watching(connection, task.row.id), *watch, *_some(assignee)}
+        else:
+            told |= _some(_who(to, event))
+    offer = any(action["kind"] == catalog.OFFER for action in rule.actions)
+    offered = stale = None
+    if offer:
+        offered = next((person for person in (assignee, task.row.owner_id)
+                        if person is not None and rights.wg_access(connection, task.row.wg_id, person) == rights.WRITE),
+                       None)  # fmt: skip
+        held = connection.execute(
+            "SELECT offered_to FROM hub.automation_offer WHERE task_id = %s AND state = 'open'", (task.row.id,)
+        ).fetchone()
+        person = None if held is None else held[0]
+        if person is not None and rights.wg_access(connection, task.row.wg_id, person) != rights.WRITE:
+            stale = person
+    return _Plan(changes, watch, told, offer, offered, stale)
+
+
+def _some(person: UUID | None) -> set[UUID]:
+    return set() if person is None else {person}
 
 
 def _offer(  # noqa: PLR0917 - the parts of one run
-    connection: Connection, switches: Switches, rule: Rule, run: UUID, task: _Task, now: datetime
+    connection: Connection, switches: Switches, rule: Rule, run: UUID, task: TaskRow, plan: _Plan, now: datetime
 ) -> tuple[bool, list[Any]]:
     """The offer to start an agent (ADR-906 section 8): recorded on the task and told to the person who may start -
-    the assignee where that person may write the task, else its owner - unless an offer is open already. It starts
-    nothing."""
-    held = task
-    offered = None
-    for person in (held.assignee, held.row.owner_id):
-        if person is not None and rights.wg_access(connection, held.row.wg_id, person) == rights.WRITE:
-            offered = person
-            break
+    the assignee where that person may write the task, else its owner - unless an offer is open already. An open offer
+    whose person may no longer write the task lapses first (`lapsed`, the time in `answered_at`, nobody answered it;
+    never deleted), so it never blocks the task's offers for good. It starts nothing."""
+    if plan.stale is not None:
+        connection.execute(
+            "UPDATE hub.automation_offer SET state = 'lapsed', answered_at = %s"
+            " WHERE task_id = %s AND state = 'open' AND offered_to = %s",
+            (now, task.id, plan.stale),
+        )
     offer = new_id(now)
     stored = connection.execute(
         "INSERT INTO hub.automation_offer (id, rule_id, run_id, org_id, wg_id, task_id, offered_to, created_at, state)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open') ON CONFLICT (task_id) WHERE state = 'open' DO NOTHING"
         " RETURNING id",
-        (offer, rule.id, run, held.row.org_id, held.row.wg_id, held.row.id, offered, now),
+        (offer, rule.id, run, task.org_id, task.wg_id, task.id, plan.offered, now),
     ).fetchone()
     if stored is None:
         return False, []
-    audit(connection, HUB, "task.offer", held.row, now, detail={"offer_id": str(offer)})
+    audit(connection, HUB, "task.offer", task, now, detail={"offer_id": str(offer)})
     told = work.notify(
         connection,
         switches,
         TASK_AGENT_OFFER,
-        held.row,
-        [] if offered is None else [offered],
+        task,
+        [] if plan.offered is None else [plan.offered],
         actor=None,
         now=now,
         ref=reference(rule.id, offer),
@@ -590,35 +681,37 @@ def _act(  # noqa: PLR0917 - the parts of one run
     now: datetime,
     effects: Effects,
 ) -> str:
-    """Carry out the actions in their order (module docstring); the outcome."""
+    """Carry out the actions (module docstring); the outcome. Everything that needs no lock is read first (`_plan`);
+    then the fields, the watches, the offer and one set-based write of every notice, in a fixed number of statements
+    whatever the number of `notify` actions and of their recipients - so the run holds the audit lock and the task's
+    row lock for a bounded time."""
+    plan = _plan(connection, rule, event, task)
     changed = False
-    told: list[Any] = []
-    changes = _changes(rule, event)
-    if changes:
+    if plan.changes:
         written = fields.write_checked(
-            connection, switches, task.row.id, (task.row.wg_id, task.row.org_id), changes, now=now, actor=HUB,
+            connection, switches, task.row.id, (task.row.wg_id, task.row.org_id), plan.changes, now=now, actor=HUB,
             effects=effects,
         )  # fmt: skip
         changed = written is not None
     else:
         # the task's row before a watch or an offer, as the fields route's write takes it (`LOCK_ORDER` step 3)
         lock_task(connection, task.row.id)
-    locked = cast(_Task, _task(connection, task.row.id))
-    for action in rule.actions:
-        kind = action["kind"]
-        if kind == catalog.WATCH:
-            person = _who(action["who"], event)
-            if person is not None:
-                changed |= watchers.add(connection, locked.row, person, watchers.RULE, actor=HUB, now=now)
-        elif kind == catalog.NOTIFY:
-            told += _notify(connection, switches, rule, run, locked, action["to"], event, now)
-        elif kind == catalog.OFFER:
-            offered, more = _offer(connection, switches, rule, run, locked, now)
-            changed |= offered
-            told += more
-    if told:
+    for person in plan.watch:
+        changed |= watchers.add(connection, task.row, person, watchers.RULE, actor=HUB, now=now)
+    offered: list[Any] = []
+    if plan.offer:
+        made, offered = _offer(connection, switches, rule, run, task.row, plan, now)
+        changed |= made
+    if offered:
         work.announce(effects, task.row.id, now)
-    return DONE if changed or told else UNCHANGED
+    ref = reference(rule.id, run)
+    told = work.notify_each(
+        connection, switches, AUTOMATION_NOTICE, [(task.row, person) for person in sorted(plan.told)], actor=None,
+        now=now, ref=ref,
+    ) if plan.told else []  # fmt: skip
+    if told:
+        work.announce_ref(effects, AUTOMATION_NOTICE, ref, now)
+    return DONE if changed or offered or told else UNCHANGED
 
 
 _SKIPPING = frozenset({"request_invalid"})
@@ -675,11 +768,13 @@ def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
     effects: Effects,
     *,
     last: bool = True,
+    final: bool = True,
 ) -> str:
     """The outcome of one run, its actions carried out where they may (module docstring). A run whose actions met a
     transient error of the database (`psycopg.errors.OperationalError`: a deadlock, a serialization failure, a lock or
-    a statement that timed out) or a busy workflow is tried again (`_Retry`), at most `RETRIES` times; the last try
-    records it `failed`. Every other refusal of the database or of the hub fails the run alone: one rule
+    a statement that timed out) or a busy workflow is tried again (`_Retry`), at most `RETRIES` times; after the last
+    try the pass ends at the event (`_Held`), and in the last pass that may (`final`) the run is recorded `failed`.
+    Every other refusal of the database or of the hub fails the run alone: one rule
     never holds up the others."""
     stopped = _stopped(connection, rule, task.row, chain, now)
     if stopped is not None:
@@ -705,14 +800,14 @@ def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
             outcome = _act(connection, switches, rule, run, event, task, now, acted)
     except psycopg.errors.OperationalError:
         # transient: a deadlock, a serialization failure, a lock or a statement that timed out (`run_one`)
-        return _again(last)
+        return _again(last, final)
     except psycopg.Error:
         # a check of the database refused the change (`task_key_exhausted`, a sprint that closed meanwhile, ...)
         return FAILED
     except HubError as error:
         if error.code == "unavailable":
             # a change of the topic's workflow holds it
-            return _again(last)
+            return _again(last, final)
         return SKIPPED if error.code in _SKIPPING else FAILED
     finally:
         RULE_RUN.reset(token)
@@ -728,24 +823,33 @@ class _Retry(Exception):
     """The run's transaction is rolled back and the run tried again."""
 
 
-def _again(last: bool) -> str:
-    """`failed` on the last try, else the signal to try again."""
-    if last:
+class _Held(Exception):
+    """A transient error outlasted the run's tries: the pass ends at its event, which the next pass takes again
+    (`step`, `PASS_TRIES`)."""
+
+
+def _again(last: bool, final: bool) -> str:
+    """The signal to try again; on the last try the end of the pass (`_Held`), or `failed` in the last pass that may
+    end at the event (`final`)."""
+    if not last:
+        raise _Retry
+    if final:
         return FAILED
-    raise _Retry
+    raise _Held
 
 
-def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule) -> str | None:
+def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule, *, final: bool = True) -> str | None:
     """One run of `rule` on the event's task in a transaction of its own (module docstring), tried at most `RETRIES`
     times; its outcome, None when nothing was recorded (the cursor passed the event meanwhile, the rule changed, the
     task is not the rule's, or the run is recorded already).
 
     An error outside the actions' savepoint - in the loop protection, the rights, the condition, the record, an
-    operational error of the database - aborts the run's transaction: a transient one (`psycopg.errors.
-    OperationalError`: a deadlock, a serialization failure, a lock or a statement that timed out) tries the run again,
-    at most `RETRIES` times; after that, and at once for every other error, the run is recorded `failed` in a fresh
-    transaction (`_fail`), so one poisonous event never stops the job. The same transient errors in an action are
-    tried again the same way (`_decide`).
+    operational error of the database - aborts the run's transaction. A transient one (`psycopg.errors.
+    OperationalError`: a deadlock, a serialization failure, a lock or a statement that timed out), here or in an
+    action (`_decide`), tries the run again, at most `RETRIES` times; after that the pass ends at the event (`_Held`,
+    the cursor stays before it) and a later pass tries again - only in the last pass that may end at it (`final`,
+    `PASS_TRIES`) is the run recorded `failed`. Every other error is deterministic: the run is recorded `failed` at
+    once, in a fresh transaction (`_fail`). So a passing fault never consumes an event, and no event stops the job.
 
     The run's frames and signals are sent after its commit, outside this handling (`Effects.flush`, as every writer of
     the hub sends them): a publisher or subscriber that fails there is logged by `flush` and `agent_hub.signals.emit`
@@ -753,14 +857,19 @@ def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule)
     attempt = 1
     while True:
         try:
-            outcome, effects = _try(pool, switches, clock, event, rule, last=attempt >= RETRIES)
+            outcome, effects = _try(pool, switches, clock, event, rule, last=attempt >= RETRIES, final=final)
         except _Retry:
             attempt += 1
+        except _Held:
+            raise
         except psycopg.errors.OperationalError:
-            if attempt >= RETRIES:
-                LOG.exception("automation.rules: the run of rule %s on task %s failed", rule.id, event.task)
-                return _fail(pool, clock, event, rule)
-            attempt += 1
+            if attempt < RETRIES:
+                attempt += 1
+                continue
+            LOG.exception("automation.rules: the run of rule %s on task %s met a transient error", rule.id, event.task)
+            if not final:
+                raise _Held from None
+            return _fail(pool, clock, event, rule)
         except Exception:
             LOG.exception("automation.rules: the run of rule %s on task %s failed", rule.id, event.task)
             return _fail(pool, clock, event, rule)
@@ -771,25 +880,31 @@ def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule)
 
 def _fail(pool: Any, clock: Any, event: Event, rule: Rule) -> str | None:
     """Record the run `failed` in a transaction of its own after its own was aborted (`run_one`), on the same terms as
-    a run: the cursor has not passed the event, the rule is enabled, the task exists, the run is not recorded yet. It
-    reads no more than those rows (none of the steps that may have failed); its chain is its own, depth 0."""
+    a run (`_try`): the cursor has not passed the event, the rule is enabled and the event its trigger, the task exists
+    in the rule's organization and, for a rule of a topic, in that topic, the run is not recorded yet. It reads no more
+    than those rows (none of the steps that may have failed); its chain is its own, depth 0."""
     with transaction(pool) as connection:
         if _cursor(connection, lock=True) >= event.seq:
             return None
         current = connection.execute(
             f"SELECT {_RULE} FROM hub.automation_rule WHERE id = %s AND state = 'enabled'", (rule.id,)
         ).fetchone()
-        scope = connection.execute("SELECT org_id, wg_id FROM hub.task WHERE id = %s", (event.task,)).fetchone()
+        scope = connection.execute(
+            "SELECT org_id, wg_id, topic_id FROM hub.task WHERE id = %s", (event.task,)
+        ).fetchone()
         if current is None or scope is None:
+            return None
+        held = Rule(*current)
+        if not _fits(held, event) or scope[0] != held.org or held.topic not in (None, scope[2]):
             return None
         now = clock()
         run = new_id(now)
-        stored = _store(connection, Rule(*current), run, event, (scope[0], scope[1]), (run, 0), FAILED, now)
+        stored = _store(connection, held, run, event, (scope[0], scope[1]), (run, 0), FAILED, now)
     return FAILED if stored else None
 
 
 def _try(
-    pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule, *, last: bool
+    pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule, *, last: bool, final: bool
 ) -> tuple[str | None, Effects]:
     """One try of a run in its transaction: its outcome (None: nothing recorded, `run_one`) and the effects to send
     once it committed."""
@@ -816,7 +931,7 @@ def _try(
             now = clock()
             run = new_id(now)
             chain = _chain(connection, event, run)
-            outcome = _decide(connection, switches, held, run, event, task, chain, now, effects, last=last)
+            outcome = _decide(connection, switches, held, run, event, task, chain, now, effects, last=last, final=final)
             _record(connection, held, run, event, task, chain, outcome, now)
     except _Repeat:
         return None, Effects()

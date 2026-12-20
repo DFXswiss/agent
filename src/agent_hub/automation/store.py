@@ -134,11 +134,11 @@ def offer_json(row: Sequence[Any]) -> dict[str, Any]:
 
 def _org_audit(
     connection: Connection, user: UUID, action: str, place: tuple[UUID, UUID], now: datetime, **detail: Any
-) -> None:
+) -> int:
     """One audit row of the organization for a change of a rule (`place`: the organization and the rule; IDs, codes
-    and numbers only)."""
+    and numbers only); its `seq`."""
     org, rule = place
-    append_audit(
+    return append_audit(
         connection,
         AuditRow(
             at=now,
@@ -151,7 +151,7 @@ def _org_audit(
             target_id=str(rule),
             detail=detail,
         ),
-    )
+    ).seq
 
 
 def find(connection: Connection, org: UUID, rule: UUID, lock: str = "") -> tuple[Any, ...] | None:
@@ -258,14 +258,18 @@ def put_rule(
     }
     if held is None:
         _quota(connection, org)
-        connection.execute(
+        # the save's own audit row is the rule's start: it runs on later events only (`since_seq`, the module
+        # docstring); an ID another organization took meanwhile is the same answer as one it held (`id_conflict`)
+        since = _org_audit(connection, user, "rule.put", (org, rule), now, version=1, created=True, **detail)
+        stored = connection.execute(
             "INSERT INTO hub.automation_rule (id, org_id, topic_id, trigger, trigger_field, condition, actions, state,"
-            " version, saved_by, saved_at, created_by, created_at) VALUES"
-            " (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s)",
+            " version, saved_by, saved_at, created_by, created_at, since_seq) VALUES"
+            " (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
             (rule, org, topic, spec.trigger, spec.field, Jsonb(spec.condition), Jsonb(spec.actions), state, user, now,
-             user, now),
-        )  # fmt: skip
-        _org_audit(connection, user, "rule.put", (org, rule), now, version=1, created=True, **detail)
+             user, now, since),
+        ).fetchone()  # fmt: skip
+        if stored is None:
+            raise HubError("id_conflict")
         return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
     if held[7] == ARCHIVED:
         raise HubError("conflict", detail={"reason": "state"})
@@ -281,12 +285,13 @@ def put_rule(
         unchanged()
         return {"rule": rule_json(held)}
     version = int(held[8]) + 1
+    since = _org_audit(connection, user, "rule.put", (org, rule), now, version=version, created=False, **detail)
     connection.execute(
         "UPDATE hub.automation_rule SET topic_id = %s, trigger = %s, trigger_field = %s, condition = %s, actions = %s,"
-        " state = %s, version = %s, saved_by = %s, saved_at = %s WHERE id = %s",
-        (topic, spec.trigger, spec.field, Jsonb(spec.condition), Jsonb(spec.actions), state, version, user, now, rule),
-    )
-    _org_audit(connection, user, "rule.put", (org, rule), now, version=version, created=False, **detail)
+        " state = %s, version = %s, saved_by = %s, saved_at = %s, since_seq = %s WHERE id = %s",
+        (topic, spec.trigger, spec.field, Jsonb(spec.condition), Jsonb(spec.actions), state, version, user, now, since,
+         rule),
+    )  # fmt: skip
     return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
 
 
@@ -389,12 +394,13 @@ def answer_offer(
     ).fetchone()
     if held is None:
         raise HubError("not_found")
+    if held[6] != OPEN:
+        # answered, or lapsed: nobody answers it any more
+        raise HubError("conflict", detail={"reason": "state"})
     if held[4] is not None and held[4] != user:
         # the person the offer was made to answers it (ADR-906 section 8); an offer to nobody (no person of the task
         # wrote it then) is answered by whoever may write the task
         raise HubError("forbidden")
-    if held[6] != OPEN:
-        raise HubError("conflict", detail={"reason": "state"})
     connection.execute(
         "UPDATE hub.automation_offer SET state = %s, answered_by = %s, answered_at = %s WHERE id = %s",
         (answer, user, now, offer),

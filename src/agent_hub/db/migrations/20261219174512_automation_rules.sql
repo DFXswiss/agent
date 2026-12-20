@@ -10,6 +10,8 @@
 -- trigger, condition and actions are codes and IDs of the closed catalogs of `agent_hub.automation.catalog`; the
 -- condition and the actions name no task (ADR-906 section 12, invariant 4: the catalog refuses every field and function
 -- that would). `saved_by` is the person who last saved it, whose rights the rule acts with; `version` counts its saves.
+-- `since_seq` is the audit row of its last save (`rule.put`): the rule runs on events after it only, so a rule saved or
+-- enabled never acts on a change made before.
 -- A rule is disabled or archived, never deleted (E-66): the history trigger `automation_rule_history` keeps every
 -- overwritten row.
 --
@@ -21,20 +23,23 @@
 -- Append-only by grant: the writer may only insert.
 --
 -- `hub.automation_offer`: an offer to start an agent on a task, recorded by a rule's action; the person answers it once
--- (`taken` or `dismissed`), the row stays (E-66, the history trigger keeps the open row).
+-- (`taken` or `dismissed`), the row stays (E-66, the history trigger keeps the open row). An open offer whose person can
+-- no longer write the task `lapsed` when a rule makes the next offer on it (`answered_at` the time, nobody answered).
 --
 -- `hub.automation_cursor`: the one row of the job's place in the audit chain (`seq`): the job reads the audit rows after
 -- it, in the order of `seq`, which is the order of their commits (every audit row takes the next `seq` under the
 -- audit lock, held to its commit, `agent_hub.audit.chain`), so it misses no event. It starts at the newest audit row
 -- of the database this migration runs on: no event before the rules existed is replayed. `paused` marks that the
 -- feature `work_management` was off at the job's last pass; the first pass after it is on again starts at the newest
--- audit row, so no event of the time off is run.
+-- audit row, so no event of the time off is run. `held_seq` and `held_tries` count the passes a transient error of the
+-- database ended at the event of `held_seq` (the cursor stays before it); after the last one the run is recorded
+-- `failed` and the cursor moves on.
 --
 -- The task, its organization and workgroup are plain IDs without a foreign key, as in `hub.task_mention` and
 -- `hub.task_due_day`: a foreign key to `hub.task` would take the task's row `FOR KEY SHARE` before the job's own row
 -- lock of the task, the order `agent_hub.workitems.store.LOCK_ORDER` keeps writers out of.
 --
--- Cost: four new tables and their indexes; no existing table is read or locked beyond the one read of the newest
+-- Cost: four new tables and their indexes, the cursor's one row; no existing table is read or locked beyond the one read of the newest
 -- audit row (an index-only probe of `hub.audit`'s primary key).
 
 CREATE TABLE hub.automation_rule (
@@ -56,6 +61,7 @@ CREATE TABLE hub.automation_rule (
   created_at    timestamptz NOT NULL,
   archived_by   uuid        NULL,
   archived_at   timestamptz NULL,
+  since_seq     bigint      NOT NULL CONSTRAINT automation_rule_since CHECK (since_seq >= 0),
   CONSTRAINT automation_rule_field CHECK ((trigger = 'field_changed') = (trigger_field IS NOT NULL)),
   CONSTRAINT automation_rule_archived CHECK (
     (archived_at IS NULL) = (archived_by IS NULL) AND (state = 'archived') = (archived_at IS NOT NULL)
@@ -99,11 +105,11 @@ CREATE TABLE hub.automation_offer (
   task_id      uuid        NOT NULL,
   offered_to   uuid        NULL,
   created_at   timestamptz NOT NULL,
-  state        text        NOT NULL CONSTRAINT automation_offer_state CHECK (state IN ('open', 'taken', 'dismissed')),
+  state        text        NOT NULL CONSTRAINT automation_offer_state CHECK (state IN ('open', 'taken', 'dismissed', 'lapsed')),
   answered_by  uuid        NULL,
   answered_at  timestamptz NULL,
   CONSTRAINT automation_offer_answer CHECK (
-    (state = 'open') = (answered_at IS NULL) AND (answered_at IS NULL) = (answered_by IS NULL)
+    (state = 'open') = (answered_at IS NULL) AND (state IN ('taken', 'dismissed')) = (answered_by IS NOT NULL)
   )
 );
 CREATE INDEX automation_offer_task ON hub.automation_offer (task_id, id DESC);
@@ -113,7 +119,9 @@ CREATE TABLE hub.automation_cursor (
   id   smallint    PRIMARY KEY CONSTRAINT automation_cursor_one CHECK (id = 1),
   seq     bigint      NOT NULL CONSTRAINT automation_cursor_seq CHECK (seq >= 0),
   at      timestamptz NOT NULL,
-  paused  boolean     NOT NULL DEFAULT FALSE
+  paused  boolean     NOT NULL DEFAULT FALSE,
+  held_seq   bigint   NULL,
+  held_tries smallint NOT NULL DEFAULT 0 CONSTRAINT automation_cursor_tries CHECK (held_tries BETWEEN 0 AND 100)
 );
 INSERT INTO hub.automation_cursor (id, seq, at)
   SELECT 1, COALESCE((SELECT max(seq) FROM hub.audit), 0), now();

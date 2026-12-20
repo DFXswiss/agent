@@ -1962,11 +1962,20 @@ What it settled beyond the decision above:
   two hub processes run rules one at a time and the loop protection reads every earlier run.
 - **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
   lock or a statement that timed out) or a busy workflow rolls the run back
-  and tries it again, at most three times, the last try records it `failed`; any other refusal of the database or the
-  hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
-  Any other error - of an action, the loop protection, the rights, the condition, the task's read or the record -
-  aborts the run's transaction; the run is recorded `failed` in a fresh one, after at most three tries of a transient
-  error, so the cursor always moves past an event and no event stops the job.
+  and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
+  it, so a passing fault never consumes an event - the fifth pass that ends at the same event records the run `failed`
+  and moves on.
+  Any other refusal of the database or the hub in an action, and a stored condition the catalog no longer takes,
+  records the run `failed` at once; any other error - of an action, the loop protection, the rights, the condition,
+  the task's read or the record - is deterministic and recorded `failed` in a fresh transaction.
+  So no event stops the job.
+- **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
+  and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
+  and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions
+  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M61 of the hub-call inventory).
+  The catalog refuses an action named twice.
+- **A saved rule starts at its save:** a rule runs on events after the audit row of its last save (`since_seq`), so a
+  rule saved, changed or enabled never acts on a change made before it.
 - **Children done** is one event per transition "the last open child was completed" - the order's words "all
   sub-tasks completed" read as a completion, so only a completion fires and a move never does:
   - (a) the last open child of a parent is completed: fires, once, under the parent the child had at its completion;
@@ -2004,6 +2013,8 @@ What it settled beyond the decision above:
 - **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
   else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
   (`taken` or `dismissed`, once, by the person it was made to; an offer made to nobody by whoever may write the task).
+  An open offer whose person may no longer write the task `lapsed` when a rule makes the next offer on the task (the
+  time in `answered_at`, nobody answered it): it never blocks the task's offers for good, and it is never deleted.
   The hub starts nothing: after `taken` the person starts the agent with a prompt.
 - **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
   `<rule>:<offer>` and `<rule>:<run>`.

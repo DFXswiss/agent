@@ -252,6 +252,13 @@ def parse(body: Mapping[str, Any]) -> Spec:
     if not isinstance(actions, list) or not 1 <= len(actions) <= ACTIONS_MAX:
         raise _invalid("/actions")
     checked = [_action(item, f"/actions/{index}") for index, item in enumerate(actions)]
+    seen: set[str] = set()
+    for index, action in enumerate(checked):
+        # an action twice is the same action done twice: refused, so a rule's work is bounded by its distinct actions
+        text = json.dumps(action, sort_keys=True)
+        if text in seen:
+            raise _invalid(f"/actions/{index}")
+        seen.add(text)
     return Spec(trigger, field, condition, checked)
 
 
