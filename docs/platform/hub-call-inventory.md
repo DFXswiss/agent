@@ -190,6 +190,24 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Without the checkpoints, after (head of #1877), `original`: cold 56.3 ms, slowest 56.4 ms, 0 of 21 over; every request 56.3, 51.0, 48.2, 47.5, 47.8, 46.8, 51.4, 47.2, 46.8, 49.2, 47.8, 56.4, 41.9, 39.2, 38.9, 39.1, 39.5, 38.9, 41.9, 39.6, 39.1 ms; 1,391 statements in 21 requests, none over 100 ms.
 - Without the checkpoints, after, `device_600`: cold 52.3 ms, slowest 52.3 ms, 0 of 21 over; every request 52.3, 48.0, 44.0, 44.3, 44.6, 44.1, 47.1, 48.5, 43.3, 43.8, 44.2, 52.3, 35.6, 35.4, 37.2, 35.4, 35.2, 34.8, 35.3, 35.3, 38.0 ms; 1,391 statements, none over.
 - Without the checkpoints, after, the slowest statements: a2fd7694f7c8 15.1 ms in both scenes (untouched by #1877), 1d270f91b997 (`SELECT s.task_id, s.id, s.created_at, ARRAY(...`) 5.2 and 4.7 ms, the route's session list 9a175a1fa4dd 3.3 and 2.7 ms; the new profile read 83e2fe652656 1.7 and 1.3 ms.
+- On one core (the owner's size of an ordinary work VM), the final verification of #1877 acb9b6a merged with #1872 5032aba and #1878 on `develop` 18ef23f, 2026-12-20, scene `original` (665 listed): two requests over 100 ms.
+  The timing test of #1872 had request 4 of 21 at 141.4 ms (cold 95.5 ms, the other 20 at most 98.9 ms), and this entry's timing test the cold request at 105.2 ms (the rest at most 88.3 ms; 1,496 statements in 21 requests).
+  No statement was over 100 ms; the slowest were a2fd7694f7c8 (the subscription owners) 21.5 to 22.8 ms, 9a175a1fa4dd (the sessions) up to 14.3 ms, 1d270f91b997 (the routing) up to 11.1 ms and b9e45553efb8 (`resume_from`) up to 10.3 ms; the scene `device_600` held (worst 76.2 and 93.8 ms).
+  The cost was the sum of the route on one core, so #1877 profiled it there and cut it.
+- The profile, a work VM with 1 core and 2 GiB, PostgreSQL 16, scene `original` with the checkpoints, the head acb9b6a: 43 to 54 ms warm, 65 ms cold, of it 33.1 ms per request in statements and the rest in Python.
+  The largest statements: the routing's main sessions with their steps (1d270f91b997) 6.2 ms warm and 27.6 ms cold, the election of the subscription owners (a2fd7694f7c8) 4.7 ms warm and 15.1 ms cold (3.4 ms of it planning a join of nine tables each time).
+  In Python, the routing's `Main` and `route` for about 4,000 main sessions and the dumping of about fifteen lists of 664 IDs (0.33 ms each, about 11,000 quoting checks per request).
+  Besides: a full collection of the garbage collector took 22 ms in about one request in five; it walks the whole heap of the test process, which the served hub freezes at its start (ADR-1300, `agent_hub.app.freeze_start_heap`); with that heap frozen, no full collection fell into the 21 requests (30.5 to 47.2 ms).
+- The repair of #1877 on top of acb9b6a, every answer unchanged:
+  - The routing of the device state (`prompts.routing_of`) reads the prompts first and the steps and first transition of a main session only for a task with a prompt since its start; `route` gives a task without a prompt nothing at once, and the routing statement names its IDs as text (`tests/platform/hub/sessions/test_routing_unprompted.py` compares it with the full routing).
+  - `quota_poll_owners` (`usage.polling.poll_owners`) reads first the owners the device can poll for (its own workgroups' access and a subscription login) and runs the election only for them, none without one (`tests/platform/hub/usage/test_poll_candidates.py` compares it with the former statement).
+  - The lists of IDs the device state passes are one array literal each (`agent_hub.db.arrays.uuid_array`, the hub's own IDs only).
+- After, the committed timing test on that work VM with 1 core, each scene in a process of its own, cold and 20 warm requests:
+  - Before (acb9b6a), `original`: cold 68.6 ms, slowest warm 60.8 ms, 0 over 100 ms; slowest statement a2fd7694f7c8 15.0 ms.
+  - Before, `device_600`: cold 65.3 ms, slowest warm 59.6 ms, 0 over; slowest statement a2fd7694f7c8 17.5 ms.
+  - After, `original`: cold 56.4 ms, slowest warm 43.5 ms, 0 over; slowest statement the routing 20563e9eb639 4.0 ms; every request 56.4, 37.8, 40.9, 43.5, 40.3, 39.5, 37.0, 37.3, 36.8, 36.5, 37.5, 39.4, 36.9, 36.6, 37.2, 36.4, 36.8, 40.1, 36.7, 36.9, 36.4 ms.
+  - After, `device_600`: cold 45.5 ms, slowest warm 37.8 ms, 0 over; slowest statement 20563e9eb639 3.5 ms; every request 45.5, 37.8, 34.4, 33.8, 33.8, 33.3, 36.5, 32.8, 32.6, 36.0, 32.5, 32.2, 28.1, 30.0, 27.8, 27.3, 27.9, 27.9, 27.8, 27.6, 30.1 ms.
+  - In the profiling runs of the after code the full collection of the test process still fell into about one request in five: the slowest such request 60.3 ms, 21.9 to 23.1 ms of it the collection.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 
 ### V2

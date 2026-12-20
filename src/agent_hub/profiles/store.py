@@ -27,6 +27,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import (
     ANALYSIS,
@@ -104,7 +105,7 @@ def effective_many(
     ten times the start rows for a recursive union, so for the 664 sessions of a device (`GET /v1/device/state`) it
     estimated 67,064 rows at a cost of about 568,000, above `jit_optimize_above_cost`, and the statement spent 69.5
     ms of its 70.5 ms compiling its plan (ADR-1191, the violation V1 of `docs/platform/hub-call-inventory.md`)."""
-    starts = connection.execute(_STARTS, ([str(item) for item in session_ids],)).fetchall()
+    starts = connection.execute(_STARTS, (uuid_array(session_ids),)).fetchall()
     # every ancestor by its ID: its parent and its own snapshot; a chain ends at a session without a parent (or at a
     # parent the hub no longer holds, as the recursive read did)
     ancestors: dict[str, tuple[str | None, Any]] = {str(row[0]): (row[1], row[2]) for row in starts}
@@ -112,7 +113,7 @@ def effective_many(
     wanted = {parent for parent, _own in ancestors.values() if parent is not None and parent not in ancestors}
     while wanted:
         asked |= wanted
-        level = connection.execute(_PARENTS, (sorted(wanted),)).fetchall()
+        level = connection.execute(_PARENTS, (uuid_array(sorted(wanted)),)).fetchall()
         ancestors.update({str(row[0]): (None if row[1] is None else str(row[1]), row[2]) for row in level})
         wanted = {
             parent

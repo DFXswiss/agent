@@ -52,6 +52,7 @@ import psycopg
 from agent_hub.config import ModelCatalog
 from agent_hub.contexts import store
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.models.families import FAMILIES, foreign
 from agent_hub.sessions.derive import ran_no_agent_sql
 
@@ -137,7 +138,7 @@ def overflowed_sessions_of(connection: Connection, task_ids: Sequence[str]) -> d
         "SELECT task_id::text, id::text FROM (SELECT task_id, id, created_at, row_number() OVER (PARTITION BY task_id"
         " ORDER BY created_at DESC, id DESC) AS n FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = 'failed'"
         " AND state_reason = %s) newest WHERE n <= %s ORDER BY task_id, created_at, id",
-        (list(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
+        (uuid_array(task_ids), CONTEXT_OVERFLOW, MAX_REFUSED_SESSIONS),
     ).fetchall()
     found: dict[str, list[str]] = {task: [] for task in task_ids}
     for task, session in rows:
@@ -226,14 +227,18 @@ def offered_many(
     pins = sorted({(task, str(pin)) for task, _session, pin in mains if pin is not None})
     pinned = {
         (str(row[0]), str(row[1])): _checkpoint(row[1:])
-        for row in _rows(connection, _PINNED_MANY, pins, ([task for task, _ in pins], [pin for _, pin in pins]))
+        for row in _rows(connection, _PINNED_MANY, pins, _pairs(pins))
     }
     tasks = sorted({task for task, _session, _pin in mains})
-    newest = {str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (tasks,))}
+    newest = {
+        str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (uuid_array(tasks),))
+    }
     owners = sorted({str(found["session_id"]) for found in (*pinned.values(), *newest.values())})
     facts = {
         str(row[0]): row[1:]
-        for row in _rows(connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, owners))
+        for row in _rows(
+            connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners))
+        )
     }
 
     def overflow(session: str) -> bool:
@@ -274,6 +279,12 @@ def _rows(connection: Connection, statement: str, keys: Sequence[object], params
     return connection.execute(statement, params).fetchall() if keys else []
 
 
+def _pairs(pairs: Sequence[tuple[str, str]]) -> tuple[str, str]:
+    """The two `%s::uuid[]` parameters of an `unnest` of ID pairs (`agent_hub.db.arrays.uuid_array`: the IDs are the
+    hub's own, read from its rows)."""
+    return uuid_array(first for first, _ in pairs), uuid_array(second for _, second in pairs)
+
+
 def _conversation(catalog: ModelCatalog, found: Sequence[Any] | None) -> tuple[str | None, bool]:
     """`conversation` from the row read of the checkpoint's session (`bound_family`, `bound_model_id`, `model_access`,
     `model_id`, failed `MODEL_NOT_ALLOWED`; `_SESSIONS_MANY` reads one more column), None for no such session."""
@@ -291,7 +302,7 @@ def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]])
     pairs = sorted({(task, object_id) for task, _session, object_id in asked})
     counts = {
         (str(row[0]), str(row[1])): int(row[2])
-        for row in _rows(connection, _FAILURES_MANY, pairs, ([task for task, _ in pairs], [obj for _, obj in pairs]))
+        for row in _rows(connection, _FAILURES_MANY, pairs, _pairs(pairs))
     }
     found = {session: counts.get((task, object_id), 0) >= FAILURES_MAX for task, session, object_id in asked}
     once = sorted(
@@ -303,7 +314,7 @@ def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]])
     )
     previous = {
         (str(row[0]), str(row[1])): bool(row[2])
-        for row in _rows(connection, _PREVIOUS_MANY, once, ([session for session, _ in once], [obj for _, obj in once]))
+        for row in _rows(connection, _PREVIOUS_MANY, once, _pairs(once))
     }
     found.update({session: previous.get((session, object_id), False) for session, object_id in once})
     return found

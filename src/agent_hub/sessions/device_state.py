@@ -133,6 +133,7 @@ from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
@@ -200,7 +201,8 @@ class _Mains:
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     resumed = request.connection.execute(
-        RESUME_FROM_SQL, ([session for session, _task in mains], [task for _session, task in mains])
+        RESUME_FROM_SQL,
+        (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
     ).fetchall()
     return _Mains(
         kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
