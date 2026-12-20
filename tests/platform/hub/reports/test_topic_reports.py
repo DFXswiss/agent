@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.reports import view
 from tests.platform.hub.reports.support import created, flow, later, series
-from tests.platform.hub.sprints.support import fields, in_topic, topic
+from tests.platform.hub.sprints.support import fields, get, in_topic, planned, scrum, sprint_of, topic
 from tests.platform.hub.tasks.support import Desk
 
 WINDOW: dict[str, Any] = {"from": "2026-11-20", "to": "2026-11-23"}
@@ -96,7 +96,35 @@ def test_a_reader_of_many_workgroups_gets_shorter_pages(desk: Desk, monkeypatch:
     rest = created(desk, scene["topic"], **window)
     assert (rest["from"], rest["to"], rest["next_from"]) == ("2026-11-23", "2026-11-23", None)
     monkeypatch.setattr(view, "PROBES_MAX", 4000)
-    assert [view.page_days(count) for count in (1, 43, 44, 400, 1000)] == [92, 92, 89, 9, 3]
+    assert [view.page_days(count) for count in (1, 43, 44, 100, 400, 1000, 2000)] == [92, 92, 89, 39, 9, 3, 1]
+    assert view.WORKGROUPS_MAX == 2000
+    # every page within the bound: its days and one more instant, times the workgroups
+    assert all((view.page_days(count) + 1) * count <= 4000 for count in range(1, view.WORKGROUPS_MAX + 1))
+
+
+def test_a_reader_of_too_many_workgroups_is_refused(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over `WORKGROUPS_MAX` workgroups of the scope the reader reads, even a page of one day would probe more than
+    `PROBES_MAX` rows: `413 quota_exceeded`, counting the reader's workgroups of the scope alone."""
+    scene = _scene(desk)
+    board, sprint_topic = scrum(desk)
+    sprint = sprint_of(desk, board)
+    (task,) = in_topic(desk, sprint_topic, 1)
+    planned(desk, task, sprint)
+    created(desk, scene["topic"], **WINDOW)  # projected
+    monkeypatch.setattr(view, "WORKGROUPS_MAX", 0)
+    for path, scope in (
+        (f"/topics/{scene['topic']}/reports/created-resolved", "topic"),
+        (f"/topics/{scene['topic']}/reports/cumulative-flow", "topic"),
+        (f"/sprints/{sprint}/reports/burndown", "sprint"),
+        (f"/sprints/{sprint}/reports/burnup", "sprint"),
+    ):
+        refused = get(desk, path)
+        body = refused.json()
+        assert (refused.status_code, body["error"], body["detail"]) == (
+            413,
+            "quota_exceeded",
+            {"quota": {"scope": scope, "limit": 0, "used": 1}},
+        )
 
 
 def test_a_topic_without_rows_answers_zeros(desk: Desk) -> None:
