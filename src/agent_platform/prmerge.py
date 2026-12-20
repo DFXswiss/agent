@@ -52,8 +52,9 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
 - **Check only.** `--check` runs the row's checks and the preflight and asks nothing: `ready_to_ask` (the hub checks
   every condition again when asked) or `blocked` with every blocker and its remediation.
 - **Completion.** A `merged` answer is confirmed against the hub's own synchronized row of the pull request
-  (`verified`, KONZEPT E-93); while that row does not show it merged yet the answer stays `merged` with `verified`
-  false and one line that says how to confirm it.
+  (`verified`, KONZEPT E-93): true only when that row is merged at exactly the head the request pinned. While that row
+  does not show it merged yet, cannot be read, or shows it merged at another head (`verification` `head_mismatch`),
+  the answer stays `merged` with `verified` false and one line that says what to check.
 
 The tool never calls GitHub, never merges and decides nothing beyond the preflight's hub facts (KONZEPT E-58): every
 line comes from the hub.
@@ -117,6 +118,11 @@ UNVERIFIED = (
     " pr show <owner>/<name>#<n> once the hub read it."
 )
 """The line of a `merged` answer whose hub row does not show the merge yet (module docstring, "Completion")."""
+HEAD_MISMATCH = (
+    "The hub's row of the pull request shows it merged at another head than the one asked for: this merge is not"
+    " confirmed; check merge show <request_id> --wg <wg_id> and pr show <owner>/<name>#<n>."
+)
+"""The line of a `merged` answer whose hub row is merged at another head (module docstring, "Completion")."""
 
 
 def NOW() -> str:
@@ -137,7 +143,10 @@ def lines_of(result: dict[str, Any]) -> list[str]:
     or that it still waits."""
     head = f"{result['outcome']}: {result['pull']}"
     if result["outcome"] == "merged":
-        return [f"{head} -> {result['merge_sha']}", *([f"  ! {UNVERIFIED}"] if result.get("verified") is False else [])]
+        if result.get("verified") is not False:
+            return [f"{head} -> {result['merge_sha']}"]
+        note = HEAD_MISMATCH if result.get("verification") == "head_mismatch" else UNVERIFIED
+        return [f"{head} -> {result['merge_sha']}", f"  ! {note}"]
     if result["outcome"] == "pending":
         return [f"{head} (request {result.get('request_id')} still {result.get('state')}; merge show --follow)"]
     if result["outcome"] == "ready_to_ask":
@@ -440,23 +449,34 @@ def _wait(wait: int | None) -> int:
     return chosen
 
 
-def _verified(run: Run, row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+def _verified(run: Run, ref: str, result: dict[str, Any]) -> dict[str, Any]:
     """A `merged` result confirmed against the hub's own synchronized row of the pull request (module docstring,
-    "Completion"): `verified` true when that row is merged, false while it is not (or cannot be read) yet."""
+    "Completion"), read by the same name the command read it: `verified` true only when that row is merged at exactly
+    the head the request pinned (`verification` `merged`); false while it is not merged yet (`not_merged`), when it
+    cannot be read (`unreadable`), and when it is merged at another head (`head_mismatch`) - a merge of another head is
+    never confirmed."""
     if result["outcome"] != "merged":
         return result
+    repo, number = pulls.parse_ref(ref)
     try:
-        found = run.hub.row(run.org, str(row["repo"]), int(row["number"]))
+        found = run.hub.row(run.org, repo, number)
     except PlatformError:
         found = None
-    return {**result, "verified": found is not None and found.get("state") == "merged"}
+    if found is None:
+        verification = "unreadable"
+    elif found.get("state") != "merged":
+        verification = "not_merged"
+    elif found.get("head_sha") != result.get("head_sha"):
+        verification = "head_mismatch"
+    else:
+        verification = "merged"
+    return {**result, "verified": verification == "merged", "verification": verification}
 
 
 def _run(run: Run, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[dict[str, Any]]:
     """Ask for every `(ref, row)` that neither the row nor the preflight blocks, follow the requests and report each
     pull request; a merged one is confirmed against the hub's row."""
     results: dict[str, dict[str, Any]] = {}
-    rows = dict(items)
     waiting: dict[str, tuple[str, str]] = {}
     for ref, row in items:
         results[ref], live = _one(run, ref, row)
@@ -473,7 +493,7 @@ def _run(run: Run, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[d
                 results[ref] = _settled(ref, wg, request)
             except PlatformError as error:
                 results[ref] = _unclear(ref, wg, error, request_id=ident)
-    done = [_verified(run, rows[ref], result) for ref, result in results.items()]
+    done = [_verified(run, ref, result) for ref, result in results.items()]
     return [{**result, "lines": lines_of(result)} for result in done]
 
 

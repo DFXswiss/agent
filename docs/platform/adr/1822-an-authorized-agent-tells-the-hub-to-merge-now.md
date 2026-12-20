@@ -102,7 +102,8 @@ What failed was the integration: the answer named the missing right only after a
 - **The hub stays the authority**: a preflight read that fails (an older hub, a refusal) decides nothing, and the hub is asked as before.
   The preflight never grants, never sets anything, never infers a right from readiness or from the text of an order, and never reads GitHub.
 - **Check only**: `pr merge --check` runs the row's checks and the preflight and asks nothing: `ready_to_ask` or `blocked` with every blocker and its remediation.
-- **Completion**: a `merged` answer is confirmed against the hub's own synchronized row of the pull request ([E-93](../KONZEPT.md#e-93)): `verified` true once that row is merged; until then the answer stays `merged` with `verified` false and one line that says how to confirm it.
+- **Completion**: a `merged` answer is confirmed against the hub's own synchronized row of the pull request ([E-93](../KONZEPT.md#e-93)): `verified` true only once that row is merged at exactly the head the request pinned; until then the answer stays `merged` with `verified` false and one line that says how to confirm it.
+  A row merged at another head is `verification` `head_mismatch` and is never confirmed.
 
 ### Three paths, kept apart
 

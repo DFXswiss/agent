@@ -209,7 +209,8 @@ def test_the_hub_merges_and_the_answer_names_the_merge_commit(tool: Tool, scene:
     scene.merged_after_follow(42)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], found["merge_sha"], found["blockers"]) == ("merged", MERGED, None)
-    assert found["verified"] is True  # the hub's own synchronized row shows it merged
+    # the hub's own synchronized row shows it merged at exactly the pinned head
+    assert (found["verified"], found["verification"]) == (True, "merged")
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}"]
     [sent] = scene.posted()
     # exactly the head and base the hub keeps, never a release
@@ -639,8 +640,46 @@ def test_a_merge_the_hubs_row_does_not_show_yet_is_merged_but_not_verified(tool:
     scene.keep(row())
     scene.answers[42] = [{"state": "merged", "merge_sha": MERGED}]
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
-    assert (found["outcome"], found["verified"]) == ("merged", False)
+    assert (found["outcome"], found["verified"], found["verification"]) == ("merged", False, "not_merged")
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
+
+
+def test_a_row_merged_at_another_head_is_never_verified(tool: Tool, scene: Scene) -> None:
+    """The hub's row exposes the head: a pull request the row shows merged at another head than the request pinned is
+    no confirmation of this merge."""
+    scene.keep(row())
+    scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    listing = scene.listing
+
+    def moved(body: Any, req: Any) -> tuple[int, Any]:
+        answer = listing(body, req)
+        if any(r["state"] == "merged" for r in scene.requests):
+            scene.rows[42] = {**scene.rows[42], "state": "merged", "head_sha": "d" * 40}
+        return answer
+
+    scene.hub.hooks[("GET", f"/v1/workgroups/{scene.wg}/merge-requests")] = moved
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["head_sha"]) == ("merged", HEAD)
+    assert (found["verified"], found["verification"]) == (False, "head_mismatch")
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.HEAD_MISMATCH}"]
+
+
+def test_the_remediation_of_the_hubs_actual_state(tool: Tool, scene: Scene) -> None:
+    """The hub's state of the incident's workgroup: no live merge manager, no grant, the kept constraints current and
+    undisputed. Only `no_grant` blocks (the constraints are no blocker), and the remediation is exactly an admin's
+    appointment of a manager, then that manager's grant; the tool itself grants and appoints nothing."""
+    scene.keep(row())
+    scene.rights([], can_manage=False, managers=[], constraints=kept_constraints(current=True, disputed=False))
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg, "--check")[1]
+    assert (found["outcome"], codes(found)) == ("blocked", ["no_grant"])
+    [remedy] = found["remediation"]
+    assert (remedy["missing"], remedy["managers"], remedy["can_manage"]) == ("merge_grant", [], False)
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
+        "agent-platform merge manager-set",
+        "agent-platform merge grant-set",
+    ]
+    writes = [r.path for r in scene.hub.requests if r.method != "GET" and "merge" in r.path]
+    assert writes == []  # no grant, no manager, no request: only reads
 
 
 def test_the_hosted_orchestrator_may_run_it() -> None:

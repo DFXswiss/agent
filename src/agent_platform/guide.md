@@ -1282,7 +1282,7 @@ You need write rights in the workgroup and a merge grant of the repository and b
 Before it asks, `pr merge` reads the workgroup's grants and kept merge constraints from the hub: a missing grant (`no_grant`) or missing constraints (`merge_criteria`) is reported at once, with `remediation` naming the merge managers and the exact command of each step (`  > <who>: <command>`).
 Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
 `pr merge --check` runs only that preflight and asks nothing (`ready_to_ask` or `blocked`).
-A `merged` answer carries `verified`: true once the hub's own row of the pull request shows the merge.
+A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 ```
