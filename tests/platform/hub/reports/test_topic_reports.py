@@ -51,7 +51,7 @@ def test_created_against_resolved(desk: Desk) -> None:
         ("2026-11-22", 2, 1, 5, 2),
         ("2026-11-23", None, None, None, None),
     ]
-    assert found["figures"] == {"created": 5, "resolved": 2}
+    assert found["figures"] == {"created": 5, "resolved": 2, "net": 3}
     assert (found["from"], found["to"]) == ("2026-11-20", "2026-11-23")
     moved = created(desk, scene["other"], **WINDOW)
     assert series(moved, "created", "resolved")[1:3] == [("2026-11-21", 0, 0), ("2026-11-22", 1, 0)]
@@ -66,6 +66,7 @@ def test_the_cumulative_flow(desk: Desk) -> None:
         ("2026-11-22", [("todo", None, 2), ("inProgress", None, 0), ("completed", None, 2)]),
         ("2026-11-23", None),
     ]
+    assert found["figures"] == {"open": 2}
     assert _bands(flow(desk, scene["other"], **WINDOW))[2] == ("2026-11-22", [("inProgress", None, 1)])
 
 

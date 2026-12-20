@@ -2945,6 +2945,30 @@ three; a package that adds another names it in its pull request.
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
 
+**Reused and added by WM-12** (amendment of this section; the reports of §7).
+
+- Reused: the audit chain, its `seq` given under the audit lock to the commit (`src/agent_hub/audit/chain.py:50`, `AUDIT_LOCK`): the cursor of the job reads committed rows only
+- Reused: the cursor job of the audit verification, its steps under a tried advisory lock and its passes with a pause (`src/agent_hub/audit/verification.py:244` `verify_step`, `:264` `verify_pass`): the shape of `step` and `project_pass` of `agent_hub.reports.projection`
+- Reused: hub jobs and their discovery (`src/agent_hub/jobs/runner.py:30` `Job`, `src/agent_hub/registry.py:36` `JOBS`): the job `reports.project`
+- Reused: the CLI extension point (`src/agent_hub/registry.py:37` `CLI`): `agent-hub reports-reset`
+- Reused: the routes with their feature and read action (`src/agent_hub/http/routing.py:173` `HubRouter`, `:114` `make_spec`): the five routes and their read rows
+- Reused: the workgroups a member reads (`src/agent_hub/attention/read.py:81` `readable_workgroups`) and the right of a member (`src/agent_hub/orgs/rights.py:168` `require`): who counts (invariant 2)
+- Reused: the days of a request (`src/agent_hub/tasks/days.py:56` `zone_of`, `:93` `parse_day`, `:105` `day_start`): the reader's days (invariant 15)
+- Reused: a sprint, its board and its unit (`src/agent_hub/workplan/store.py:231` `of_org`, `:239` `board_row`, `:109` `UNIT_SQL`) and sprint health's count over the readable workgroups (`src/agent_hub/workplan/health.py:40` `health_of`): the figures in the board's unit
+- Reused: a topic of the organization (`src/agent_hub/tasks/fields.py:240` `topic_known`), a board's path (`src/agent_hub/boards/store.py:157` `parse_board`), a path's ID (`src/agent_hub/workgroups/routes.py:47` `path_id`) and a query's count (`src/agent_hub/events/routes.py:107` `parse_count`)
+- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:676` `CLASSES`, `src/agent_hub/storage/bounds.py:71` `BOUNDS`, `src/agent_hub/backup/tables.py:678`, `src/agent_hub/backup/rebuild.py:69` `NOT_PROJECTED`): the six new tables
+- Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
+- Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
+- New: the job `reports.project`
+  - Existing element: the job `audit.verify` (`src/agent_hub/audit/verification.py:244`)
+  - Its different job: `audit.verify` checks the hashes of the chain and stores how far it came; `reports.project` applies the rows of seven actions to the report tables, and its cursor is how far they hold the audit
+- New: `agent-hub reports-reset`
+  - Existing element: `agent-hub rebuild-projections` (`src/agent_hub/backup/rebuild.py`)
+  - Its different job: the rebuild computes every projection inside one transaction that locks every table it rebuilds; the reset only deletes the report tables and lets the job compute them again in its short steps, beside the running hub, since that computation takes minutes at production's audit (145 s per 2,000,000 rows)
+- New: `hub.report_task`
+  - Existing element: the task's row `hub.task`
+  - Its different job: the task's row is the state every write and reader uses; `report_task` is what the audit said last of a task, the state the next audit row changes, rebuilt from the audit and read by no report
+
 ## 14. Open decisions of the owner
 
 Each has a recommendation; the packages build by it until the owner decides otherwise.

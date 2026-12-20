@@ -19,7 +19,8 @@
     ],
     "figures": {
       "created": 3,
-      "resolved": 1
+      "resolved": 1,
+      "net": 2
     },
     "from": "2026-11-21",
     "to": "2026-11-22",

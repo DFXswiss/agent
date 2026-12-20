@@ -380,7 +380,14 @@ def cumulative_flow(
                 for key in keys
             ]
         rows.append({"day": day.isoformat(), "bands": bands})
-    return {"report": _topic_answer(topic, (first, last, following), rows, connection)}
+    # the key figure: the tasks in no status of the category `completed` at the end of the page's last begun day
+    open_count = None
+    for vector, row in zip(found, rows, strict=True):
+        if row["bands"] is not None:
+            open_count = sum(count for key, count in vector.items() if key.split("/")[0] in CATEGORIES[:2])
+    answer = _topic_answer(topic, (first, last, following), rows, connection)
+    answer["figures"] = {"open": open_count}
+    return {"report": answer}
 
 
 def created_resolved(
@@ -421,7 +428,7 @@ def created_resolved(
             }
         )
     answer = _topic_answer(topic, (first, last, following), rows, connection)
-    answer["figures"] = {"created": created_sum, "resolved": resolved_sum}
+    answer["figures"] = {"created": created_sum, "resolved": resolved_sum, "net": created_sum - resolved_sum}
     return {"report": answer}
 
 

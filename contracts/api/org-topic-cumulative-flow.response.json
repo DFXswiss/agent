@@ -69,6 +69,28 @@
             "additionalProperties": false
           }
         },
+        "figures": {
+          "type": "object",
+          "properties": {
+            "open": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the key figure: the tasks in no status of the category completed at the end of the page's last begun day, null when no day of the page has begun"
+            }
+          },
+          "required": [
+            "open"
+          ],
+          "additionalProperties": false
+        },
         "from": {
           "$ref": "../common.json#/$defs/work_day"
         },
@@ -105,6 +127,7 @@
       "required": [
         "topic_id",
         "days",
+        "figures",
         "from",
         "to",
         "next_from",

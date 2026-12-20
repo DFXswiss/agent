@@ -22,6 +22,9 @@
         "bands": null
       }
     ],
+    "figures": {
+      "open": 3
+    },
     "from": "2026-11-21",
     "to": "2026-11-22",
     "next_from": null,

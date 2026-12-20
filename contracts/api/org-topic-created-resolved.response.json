@@ -93,11 +93,18 @@
               "type": "integer",
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
+            },
+            "net": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991,
+              "description": "the key figure: created minus resolved over the page"
             }
           },
           "required": [
             "created",
-            "resolved"
+            "resolved",
+            "net"
           ],
           "additionalProperties": false
         },

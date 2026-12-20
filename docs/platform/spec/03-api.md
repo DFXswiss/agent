@@ -2730,11 +2730,11 @@ pointer.
     The computed default board has no sprints (`404`)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
   - Right: org:member
-  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], from, to, next_from, projected_at, current}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], figures:{open}, from, to, next_from, projected_at, current}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
     `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
   - Right: org:member
-  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved}, from, to, next_from, projected_at, current}`.
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved, net}, from, to, next_from, projected_at, current}`.
     Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; the window as for the cumulative flow
 
 ### 4.7 Operations (read-only for browsers)

@@ -51,4 +51,4 @@ def test_switched_on_the_job_fills_the_time_before(desk: Desk) -> None:
     assert seq == head
     day: dict[str, Any] = {"from": "2026-11-21", "to": "2026-11-21"}
     found = created(desk, main, **day)
-    assert found["figures"] == {"created": 2, "resolved": 0}
+    assert found["figures"] == {"created": 2, "resolved": 0, "net": 2}
