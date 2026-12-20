@@ -146,7 +146,7 @@ export function MentionPicker({
       {open && (
         <div
           id={`${id}-panel`}
-          className="absolute bottom-12 right-0 z-10 flex w-72 max-w-[80vw] flex-col gap-2 rounded-lg border border-theme-border bg-theme-surface p-2"
+          className="absolute bottom-12 left-0 z-10 flex w-72 max-w-[calc(100vw-2rem)] md:left-auto md:right-0 flex-col gap-2 rounded-lg border border-theme-border bg-theme-surface p-2"
           data-testid="chat.mention.panel"
         >
           <label htmlFor={`${id}-search`} className="sr-only">

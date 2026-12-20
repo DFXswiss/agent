@@ -228,6 +228,10 @@ test('a mention tells the person, whose bell says it; a preference switched off 
   expect(await focused(page)).toBe('chat.mention.search');
   await page.keyboard.type('Bob');
   await expect(page.getByTestId('chat.mention.person')).toHaveText(['Bob Member']);
+  // the picker stands whole in the viewport, on a phone as on a desktop
+  const box = (await page.getByTestId('chat.mention.panel').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   await picture(page, info, '10-mention-picker', page.getByTestId('chat.mention.panel'));
   await page.keyboard.press('Enter');
   await expect(prompt).toHaveValue(new RegExp(`@\\[Bob Member\\]\\(user:${bob.user.userId}\\)`));
