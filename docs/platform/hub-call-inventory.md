@@ -46,7 +46,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
-- Since #1834: the five report routes of WM-12 are new; four hold as [M61](#m61) and the velocity is the violation [V53](#v53) (one request over 100 ms, the read log's commit); the counts above leave them out.
+- Since #1834: the five report routes of WM-12 are new and all five are the violation [V53](#v53): requests of the velocity went over 100 ms in the read log's first-row commit, which the other four make alike; the counts above leave them out.
+- The figures of `PUT /v1/tasks/{task}/fields` measured by #1834 beside the report job stand in [V39](#v39).
 - Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
@@ -1161,6 +1162,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The request with the 49 sub-tasks writes their audit rows in one append (`agent_hub.audit.chain.append_audits` from `agent_hub.workplan.task_fields._follow`), not one per sub-task.
 - Until #1734 partly measured because only the cases #1393 adds or changes are measured here: the route's other fields are not (the dates are [M26](#m26)'s, under which the route held before #1393).
 - Run 6's single request over 100 ms (a `COMMIT` of 163.7 ms during a checkpoint, on code before the merge of develop) did not recur in run 8.
+- Beside the job of the reports (#1834, WM-12; method and scene of [V53](#v53)), status and points, 500 requests each, median / p99 / slowest in ms: at 100,000 tasks without the job 6.1 / 8.5 / 12.6, with the job stepping beside it 7.0 / 9.5 / 13.4; at 500,000 tasks 6.1 / 8.5 / 14.1 and 6.8 / 10.1 / 14.5 (2026-12-19).
+- Cells over 100 ms by #1834, the status writes every 10 ms beside the reports' reads and the job (2026-12-20): 1 of 2,323 at 100,000 tasks, 214.6 ms, its `COMMIT` 199.1 ms in the stall of the disk's flush that [V53](#v53) names; 0 of 2,339 at 500,000 tasks (slowest 48.1 ms); during the job's catch-up of 2,000,000 audit rows 0 of 7,989 (slowest 48.5 ms).
 
 ### V40
 
@@ -1463,17 +1466,30 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V53
 
-- Call: `GET /v1/orgs/{org}/boards/{board}/reports/velocity` (WM-12, #1834).
-- Cells over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores.
-  - Its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk.
-  - PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
-  - Again under concurrent write load (2026-12-20, 100,000 tasks): one of 1,000 warm requests at 184.7 ms, its read log's `COMMIT` 179.7 ms, while a concurrent `PUT /v1/tasks/{task}/fields` waited 199.1 ms in its own `COMMIT`: one stall of the disk's flush for every writer.
-  - The base has no way yet for a read's first row to commit without waiting for the flush: only the nonce of a request commits asynchronously (`agent_hub.http.nonces`), and [V51](#v51) leaves the read log's flush as an open decision because it changes the durability of what readers see.
-- The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.
-- Cause, not known: the wait is the durable commit of the read log, which every read route with a read action makes (the flush of a commit, as in [V51](#v51)); whether the work VM's disk or the code decides is not known.
-- Measured: 2026-12-19 by #1834 (method and scene in [M61](#m61)); it stays a violation until a run of CI measures it within the bound.
-- Repair: none yet; the flush of the read log's commit is the open decision named in [V51](#v51).
+- Call: the five report routes of WM-12 (ADR-906 section 7, #1834): `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup`, `GET /v1/orgs/{org}/boards/{board}/reports/velocity`, `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` and `.../created-resolved`.
+- Why all five: each is a read with a read action, so the first read of a key in a request commits its read log row durably (`agent_hub.http.readlog._store_first`) and waits for the disk's flush of that commit; the requests that went over 100 ms were of the velocity, and the other four make the same commit, so their figures within the bound below are no evidence that they hold.
+- Cells over 100 ms (all the velocity, work VM with 4 cores):
+  - 2026-12-19, 100,000 tasks: one request of 1,000 warm ones of the partial reader at 112.1 ms; its statements 110.0 ms, of which the read log's `COMMIT` waited 108.4 ms for the disk; PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
+  - 2026-12-20, under concurrent write load, 100,000 tasks: one of 1,000 warm requests at 184.7 ms, its read log's `COMMIT` 179.7 ms, while a concurrent `PUT /v1/tasks/{task}/fields` waited 199.1 ms in its own `COMMIT` (in [V39](#v39)): one stall of the disk's flush for every writer.
+- Cause: the durable commit of the read log, which every read route with a read action makes (the flush of a commit, as in [V51](#v51)); whether the work VM's disk or the code decides is not known.
+- The base has no way yet for a read's first row to commit without waiting for the flush: only the nonce of a request commits asynchronously (`agent_hub.http.nonces`), and [V51](#v51) leaves the read log's flush as an open decision because it changes the durability of what readers see.
+- Repair: none in #1834; the open decision of [V51](#v51), which only the owner takes; #1834 waits for it.
+- Method of the runs: the scene built through the hub, grown in SQL as the superuser, then `VACUUM (ANALYZE)` of the whole database, a wait until no autovacuum worker ran and a `CHECKPOINT`.
+  - Then the hub app served by uvicorn with `freeze_heap` (`freeze_start_heap`, as `agent_hub.cli.build_server` builds it), requests over HTTP from another thread, one at a time, signed as in production.
+  - Every single request judged by the hub's own line `hub.request ... ms=` of `agent_hub.http.timing`; PostgreSQL 16 with its defaults (`fsync` on) logging every statement of 50 ms or more.
+- Scene: one topic of 100,000 tasks and, in the second run, of 500,000 tasks over 8 workgroups; two years of projection history at every quarter hour per workgroup and for all workgroups (630,720 rows of `report_topic`); a Scrum board with a 366-day sprint of which 270 days have history (259,209 rows of `report_sprint_series`) and 1,999 closed sprints (15,992 rows of `report_sprint`).
+- Readers: one who reads 4 of the 8 workgroups (`partial`, a probe per day and readable workgroup) and one who reads all of them (`all`, a probe per day of the row of all workgroups); pages of the full 92 days in UTC, `Asia/Kathmandu`, `America/Los_Angeles` and `Pacific/Kiritimati` by turns, velocity pages of 20 sprints.
+- Cells per route: the first 5 requests after the hub's start, 1,000 warm requests per reader and 20 on fresh connections per reader: 2,045 requests per route, 10,225 in all per run.
+- Without write load (2026-12-19), every route: 0 of 20,450 over 100 ms in the two runs.
+  - 100,000 tasks, warm median / p99 / slowest in ms (partial reader; all workgroups): burndown 3.8 / 5.3 / 7.3 (2.6 / 3.3 / 3.7), burnup 3.6 / 5.2 / 7.1 (2.5 / 3.3 / 5.1), velocity 2.6 / 4.1 / 5.9 (2.5 / 3.3 / 4.7), cumulative flow 4.6 / 6.1 / 8.4 (2.8 / 3.7 / 5.7), created against resolved 4.2 / 5.6 / 7.4 (2.6 / 3.2 / 3.8); first requests at most 7.7 ms.
+  - 500,000 tasks, the same: burndown 3.5 / 4.4 / 5.7 (2.6 / 4.1 / 4.3), burnup 3.3 / 4.2 / 5.6 (2.6 / 4.0 / 5.9), velocity 2.5 / 3.3 / 24.1 (2.5 / 4.0 / 4.9), cumulative flow 4.2 / 5.3 / 7.3 (2.9 / 4.8 / 5.5), created against resolved 3.9 / 4.8 / 6.7 (2.6 / 3.9 / 5.1); first requests at most 7.4 ms; at most 18 statements and 4.7 ms of statements in a request.
+- Under concurrent write load (2026-12-20: status writes every 10 ms and the job stepping beside the reads), the same cells: at 100,000 tasks the one velocity request above and every other request at most 11.2 ms; at 500,000 tasks 0 of 10,225 over 100 ms, at most 36.5 ms.
+- Per workgroup (the page bound `agent_hub.reports.view.PROBES_MAX`, 4,000 probes): a reader of 1, 100, 400 and 1,000 workgroups of the scope and one it cannot read, 120 days of a row per day and workgroup.
+  - The first 5 and 300 warm requests per route and count: pages of 92, 39, 9 and 3 days; slowest request per count 9.8, 20.5, 20.3 and 22.2 ms; 0 of 6,100 over 100 ms; at most 17 statements per request.
+- The job `reports.project` (a job, held to the same bound): its catch-up after the switch goes on, 2,000,000 audit rows over two years (2 % with a time before the row before) in 264 s, 4,031 steps, slowest 21.9 ms; beside the writes of [V39](#v39) its steps at most 7.1 ms (median 1.5 ms).
+- Measured: 2026-12-19 and 2026-12-20 by #1834 on a work VM with 4 cores (aarch64) and 8 GiB, PostgreSQL 16; CI has not measured these routes; it stays a violation until a run of CI measures it within the bound.
 - #1834 named this entry V50, which #1844 took on develop first; the ID is V53.
+- Until Review 1 of #1834 the four routes other than the velocity were filed as held (M61); that entry is withdrawn, its figures stand here.
 
 ## Held
 
@@ -1810,28 +1826,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: 300,000 events of the measured workgroup's scope after its settings events, 20,000 settings events and kept constraints of other workgroups, 20,000 merge requests and 20,000 check runs (60 of the measured head).
 - Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
 - #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
-
-### M61
-
-- Calls: the five report routes of WM-12 (ADR-906 section 7): `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup`, `GET /v1/orgs/{org}/boards/{board}/reports/velocity`, `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` and `.../created-resolved`; and `PUT /v1/tasks/{task}/fields`, whose audit rows the projection job reads, with the job off and running beside it.
-- Method: the scene built through the hub, grown in SQL as the superuser, then `VACUUM (ANALYZE)` of the whole database, a wait until no autovacuum worker ran and a `CHECKPOINT`.
-  - Then the hub app served by uvicorn with `freeze_heap` (`freeze_start_heap`, as `agent_hub.cli.build_server` builds it), requests over HTTP from another thread, one at a time, signed as in production.
-  - Every single request judged by the hub's own line `hub.request ... ms=` of `agent_hub.http.timing`; PostgreSQL 16 with its defaults (`fsync` on) logging every statement of 50 ms or more.
-- Scene: one topic of 100,000 tasks and, in the second run, of 500,000 tasks over 8 workgroups; two years of projection history at every quarter hour per workgroup and for all workgroups (630,720 rows of `report_topic`); a Scrum board with a 366-day sprint of which 270 days have history (259,209 rows of `report_sprint_series`) and 1,999 closed sprints (15,992 rows of `report_sprint`).
-- Readers: one who reads 4 of the 8 workgroups (`partial`, a probe per day and readable workgroup) and one who reads all of them (`all`, a probe per day of the row of all workgroups); pages of the full 92 days in UTC, `Asia/Kathmandu`, `America/Los_Angeles` and `Pacific/Kiritimati` by turns, velocity pages of 20 sprints.
-- Cells per route: the first 5 requests after the hub's start, 1,000 warm requests per reader and 20 on fresh connections per reader: 2,045 requests per route, 10,225 in all per run; 0 of 20,450 over 100 ms in the two runs.
-- 100,000 tasks, warm median / p99 / slowest in ms (partial reader; all workgroups): burndown 3.8 / 5.3 / 7.3 (2.6 / 3.3 / 3.7), burnup 3.6 / 5.2 / 7.1 (2.5 / 3.3 / 5.1), velocity 2.6 / 4.1 / 5.9 (2.5 / 3.3 / 4.7), cumulative flow 4.6 / 6.1 / 8.4 (2.8 / 3.7 / 5.7), created against resolved 4.2 / 5.6 / 7.4 (2.6 / 3.2 / 3.8); first requests at most 7.7 ms.
-- 500,000 tasks, the same: burndown 3.5 / 4.4 / 5.7 (2.6 / 4.1 / 4.3), burnup 3.3 / 4.2 / 5.6 (2.6 / 4.0 / 5.9), velocity 2.5 / 3.3 / 24.1 (2.5 / 4.0 / 4.9), cumulative flow 4.2 / 5.3 / 7.3 (2.9 / 4.8 / 5.5), created against resolved 3.9 / 4.8 / 6.7 (2.6 / 3.9 / 5.1); first requests at most 7.4 ms; at most 18 statements and 4.7 ms of statements in a request.
-- `PUT /v1/tasks/{task}/fields` (status and points), 500 requests each, median / p99 / slowest: at 100,000 tasks without the job 6.1 / 8.5 / 12.6, with the job stepping beside it 7.0 / 9.5 / 13.4; at 500,000 tasks 6.1 / 8.5 / 14.1 and 6.8 / 10.1 / 14.5; the job's steps at most 7.1 ms (median 1.5 ms).
-- Under concurrent write load (2026-12-20, with the page bound below: status writes every 10 ms and the job stepping beside the reads), the same cells.
-  - 100,000 tasks: 0 of 10,225 report requests over 100 ms but one velocity request (see [V53](#v53)); every other request at most 11.2 ms.
-  - 500,000 tasks: 0 of 10,225 over 100 ms, at most 36.5 ms.
-  - The concurrent writes: 0 of 2,339 over 100 ms at 500,000 tasks (slowest 48.1 ms), 1 of 2,323 at 100,000 (214.6 ms, its `COMMIT` 199.1 ms in the same stall of the disk).
-- Per workgroup (the page bound `agent_hub.reports.view.PROBES_MAX`, 4,000 probes): a reader of 1, 100, 400 and 1,000 workgroups of the scope and one it cannot read, 120 days of a row per day and workgroup.
-  - The first 5 and 300 warm requests per route and count: pages of 92, 39, 9 and 3 days; slowest request per count 9.8, 20.5, 20.3 and 22.2 ms; 0 of 6,100 over 100 ms; at most 17 statements per request.
-- The job's catch-up after the switch goes on: 2,000,000 audit rows over two years (2 % with a time before the row before) in 264 s, 4,031 steps, slowest 21.9 ms; 7,989 status writes during it, 0 over 100 ms (slowest 48.5 ms).
-- The velocity is the violation [V53](#v53) (single requests over 100 ms, the read log's commit); its figures stand here with the other four, which hold.
-- Measured: 2026-12-19 and 2026-12-20 by #1834 on a work VM with 4 cores (aarch64) and 8 GiB, PostgreSQL 16; CI has not measured these routes.
 
 ## Partly measured
 
@@ -2409,8 +2403,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/sprints/{sprint}/archive` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/complete` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | violation [V31](#v31) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burndown` | browser | plain | holds [M61](#m61) |
-| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burnup` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burndown` | browser | plain | violation [V53](#v53) |
+| GET | `/v1/orgs/{org}/sprints/{sprint}/reports/burnup` | browser | plain | violation [V53](#v53) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | violation [V31](#v31) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
@@ -2421,8 +2415,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/keys/{number}` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | browser | plain | holds [M61](#m61) |
-| GET | `/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` | browser | plain | holds [M61](#m61) |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/created-resolved` | browser | plain | violation [V53](#v53) |
+| GET | `/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` | browser | plain | violation [V53](#v53) |
 | GET | `/v1/orgs/{org}/topics/{topic}/timeline` | browser | plain | violation [V30](#v30) |
 | GET | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/topics/{topic}/types` | browser | plain | not measured |

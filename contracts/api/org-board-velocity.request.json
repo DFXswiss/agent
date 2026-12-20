@@ -7,12 +7,12 @@
   "properties": {
     "before": {
       "type": "string",
-      "pattern": "^(?:[1-9][0-9]{0,3})$",
+      "pattern": "^(?:[1-9][0-9]{0,2}|1[0-9]{3}|200[01])$",
       "description": "query parameter text: a sprint number from 1 to 2001; the page holds the closed sprints with a lower number"
     },
     "limit": {
       "type": "string",
-      "pattern": "^(?:[1-9][0-9]?)$",
+      "pattern": "^(?:[1-9]|1[0-9]|20)$",
       "description": "query parameter text: 1 to 20 sprints of one page, default 7"
     }
   },

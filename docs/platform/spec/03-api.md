@@ -2704,12 +2704,19 @@ probe per day and workgroup, whatever the number of tasks of the topic and the l
 Every figure counts only the tasks of the workgroups the caller reads (ADR-906 §12 invariant 2), as sprint health does.
 The days are calendar days of the zone `tz` names (UTC without it, ADR-906 §12 invariant 15): the value of a day is the
 state at its end, to the quarter hour; a day that has not begun is null.
-Every answer names `projected_at`, the time the job last reached the head of the audit chain (null before its first
-pass and after `agent-hub reports-reset`), and `current`, whether the job's last step ended there (false while it
-catches up: such figures are incomplete); a change shows once the job applied it, within seconds.
-A page holds at most 4,000 probes of a stored row, a day's end times a workgroup of the scope the caller reads: a
-caller of many such workgroups gets fewer days per page (92 days up to 43 workgroups, 3 at 1,000) and `next_from`
-names the next page's first day, in the topic routes as in the sprint routes.
+Every answer is read from one snapshot (one `REPEATABLE READ` transaction), so a step of the job is in all of its
+figures or in none.
+Every answer names `projected_at`, the time of the job's last step (null before the job first stood at the head of the
+audit chain, and after `agent-hub reports-reset` until it stands there again), and `current`, whether the oldest audit
+row the job has not applied is younger than 60 seconds (false while it catches up: such figures are incomplete); both
+are the same for every reader and do not move with the activity of a workgroup, and a change shows once the job
+applied it, within seconds.
+A page holds at most 4,000 probes of a stored row, an instant (each day's end, and the first day's start or the state
+now) times a workgroup of the scope the caller reads: a caller of many such workgroups gets fewer days per page (92
+days up to 43 workgroups, 39 at 100, 9 at 400, 3 at 1,000, 1 at 2,000); `next_from` names the next page's first day in
+the topic routes as in the sprint routes, the velocity pages by `next_before`.
+A caller who reads more than 2,000 workgroups of the sprint or topic is answered `413 quota_exceeded` with
+`detail.quota` `{scope: sprint|topic, limit: 2000, used}` (`used` counts the workgroups of the scope the caller reads).
 Unknown, malformed and foreign IDs answer `404 not_found` alike; a malformed parameter is `400 request_invalid` at its
 pointer.
 
@@ -2721,7 +2728,8 @@ pointer.
     `committed` is the estimate the sprint held at its start (null for a planned sprint), `completed` that of its done tasks at its completion (now for a sprint that is not closed), `remaining` that of its tasks not done now
 - Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup`
   - Right: org:member
-  - Body / response: `?tz=&from=` → `{report}`: as the burndown with `days:[{day, scope, completed, logged?}]` and `figures:{scope, completed, logged?}`: the estimate of all the sprint's tasks and of its done ones; in the unit `time` also the seconds of work logged on its tasks while they stood in the sprint
+  - Body / response: `?tz=&from=` → `{report}`: as the burndown with `days:[{day, scope, completed, logged?}]` and `figures:{scope, completed, logged?}`: the estimate of all the sprint's tasks and of its done ones.
+    In the unit `time` also the seconds of work logged on its tasks while they stood in the sprint, less those logs voided or replaced since (taken back from that sprint on the day of the void or the edit, also after its completion)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
   - Right: org:member
   - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at, current}`.

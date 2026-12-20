@@ -1024,7 +1024,7 @@ the docstring of `agent_hub.reports.projection`).
 The nil UUID as `wg_id` of `report_topic` and `report_sprint_series` is the sum over every workgroup of the scope.
 
 - Table: `report_cursor`
-  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain, answered as `projected_at`)
+  - Columns: `id` smallint PK CHECK 1, `seq` bigint NOT NULL CHECK >= 0 (the last audit row the job read), `stepped_at` timestamptz NOT NULL, `reached_at` timestamptz NULL (the last time the job stood at the head of the chain; null after a reset until it stands there again, and the answers' `projected_at`, the time of the last step `stepped_at`, is null while it is)
 - Table: `report_task`
   - Columns: `task_id` uuid PK, `wg_id` uuid NOT NULL, `topic_id` uuid NULL, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `status_id` uuid NULL, `sprint_id` uuid NULL, `points` integer NULL, `estimate_seconds` bigint NULL, `remaining_seconds` bigint NULL, `seq` bigint NOT NULL CHECK >= 1; index `report_task_sprint` (`sprint_id`) WHERE `sprint_id` IS NOT NULL
   - Notes: what the audit said last of a task, the state its next row changes; no report reads it
@@ -1040,6 +1040,9 @@ The nil UUID as `wg_id` of `report_topic` and `report_sprint_series` is the sum 
 - Table: `report_scope_wg`
   - Columns: `scope_id` uuid, `wg_id` uuid; PK (`scope_id`, `wg_id`)
   - Notes: the workgroups that have rows of a topic or a sprint
+- Table: `report_worklog`
+  - Columns: `worklog_id` uuid PK, `sprint_id` uuid NOT NULL, `wg_id` uuid NOT NULL
+  - Notes: per work log booked on a sprint, that sprint and the task's workgroup: a later void or edit of the log takes its seconds back from there; no report reads it
 
 The migration creates empty tables and touches no existing table or row; the job fills them from the audit rows that
 exist, in steps of at most 500 applied rows, each a short transaction of its own that takes no lock a request takes.

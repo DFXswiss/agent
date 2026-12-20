@@ -1831,15 +1831,21 @@ the contract changes `contracts/changes/WM-12.md`).
   of `seq` from its cursor and keeps per task what they said last (`hub.report_task`), per topic, workgroup and quarter
   hour the tasks that entered it, those resolved in it and its tasks per status (`hub.report_topic`), per sprint,
   workgroup and quarter hour its tasks and done tasks in the three units of a board and the work logged on them
-  (`hub.report_sprint_series`), and per sprint and workgroup what it held at its start and its done tasks at its
-  completion (`hub.report_sprint`).
+  (`hub.report_sprint_series`), per sprint and workgroup what it held at its start and its done tasks at its
+  completion (`hub.report_sprint`), and per work log booked on a sprint that sprint (`hub.report_worklog`).
   It starts at `seq` 0, so the past is projected as far back as the audit rows reach.
+  A void or an edit of a work log takes its seconds back from the sprint the log was booked on, at the time of the void,
+  so a sprint's logged work is always the hub's sum of its unvoided logs (also after its completion).
+  A move to another topic that keeps the task's own status names it in the move's audit row (`task.fields`, written by
+  `agent_hub.tasks.fields.update` and for the sub-tasks by `agent_hub.workitems.task_fields`), so the audit alone
+  decides the status and a rebuild keeps it.
   `agent-hub reports-reset` rebuilds them anew: one short transaction deletes the derived rows and puts the cursor
   back to `seq` 0, and the job projects the audit again in its steps beside the running hub (2,000,000 audit rows in
   264 s of steps of at most 22 ms); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).
-  KONZEPT part D names the tables under E-66 (d).
+  KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the
+  owner (proposed: E-66 (d)); no request and no job deletes there.
 - **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
   projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
   `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
@@ -1847,7 +1853,9 @@ the contract changes `contracts/changes/WM-12.md`).
   The job adds nothing to a request: no write path calls it, it takes no lock of `LOCK_ORDER`, only its own advisory
   lock, which it only tries; `seq` is given under the audit lock held to the commit, so a cursor on `seq` misses no
   committed row.
-  The price is a lag of seconds; every answer names `projected_at`.
+  The price is a lag of seconds; every answer names `projected_at` (the time of the job's last step) and `current`
+  (false while the oldest audit row the job has not applied is over a minute old), the same for every reader and
+  independent of the activity of any workgroup.
   It is no snapshot of the kind rejected above: it keeps the whole history at a quarter hour and fills the past.
   While the feature is off the job does nothing and goes on from its cursor once it is on.
 - **Days in every time zone**: a stored row is the state at the end of its quarter hour (UTC), and every offset of a
@@ -1856,7 +1864,10 @@ the contract changes `contracts/changes/WM-12.md`).
   tasks.
 - **Who counts** (invariant 2): every figure counts the tasks of the workgroups the reader reads, as sprint health does;
   each series row exists per workgroup and once for all workgroups, and a report reads the latter only when the reader
-  reads every workgroup of the scope - the same figures with fewer probes.
+  reads every workgroup of the scope - the same figures with fewer probes; the workgroups of the scope and the rows
+  come from one snapshot (`REPEATABLE READ`), so a step of the job is in both or in neither.
+  A page probes at most 4,000 rows (its days and one more instant, times the readable workgroups of the scope); a
+  reader of more than 2,000 workgroups of a scope is answered `413 quota_exceeded`.
 - **The five reports** (`agent_hub.reports.view`), each a route of `org:member` behind the switch:
   burndown and burnup of a sprint (`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown|burnup?tz&from`, pages of at
   most 92 days of the sprint with `next_from`), velocity of a board (`GET …/boards/{board}/reports/velocity?before&limit`,
@@ -2957,9 +2968,13 @@ three; a package that adds another names it in its pull request.
 - Reused: the days of a request (`src/agent_hub/tasks/days.py:56` `zone_of`, `:93` `parse_day`, `:105` `day_start`): the reader's days (invariant 15)
 - Reused: a sprint, its board and its unit (`src/agent_hub/workplan/store.py:231` `of_org`, `:239` `board_row`, `:109` `UNIT_SQL`) and sprint health's count over the readable workgroups (`src/agent_hub/workplan/health.py:40` `health_of`): the figures in the board's unit
 - Reused: a topic of the organization (`src/agent_hub/tasks/fields.py:240` `topic_known`), a board's path (`src/agent_hub/boards/store.py:157` `parse_board`), a path's ID (`src/agent_hub/workgroups/routes.py:47` `path_id`) and a query's count (`src/agent_hub/events/routes.py:107` `parse_count`)
-- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:676` `CLASSES`, `src/agent_hub/storage/bounds.py:71` `BOUNDS`, `src/agent_hub/backup/tables.py:678`, `src/agent_hub/backup/rebuild.py:69` `NOT_PROJECTED`): the six new tables
+- Reused: the storage classes, bounds and backup rules (`src/agent_hub/storage/history.py:676` `CLASSES`, `src/agent_hub/storage/bounds.py:71` `BOUNDS`, `src/agent_hub/backup/tables.py:678`, `src/agent_hub/backup/rebuild.py:69` `NOT_PROJECTED`): the seven new tables
 - Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
-- Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
+- Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
+- Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
+- Reused: the written row of a task (`src/agent_hub/tasks/fields.py:411` `_written`) and of a sub-task (`src/agent_hub/workitems/task_fields.py:241` `_followed`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
+- Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint` and `topic`): `413 quota_exceeded` of a reader of more than 2,000 workgroups of a scope
+- Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
 - New: the job `reports.project`
   - Existing element: the job `audit.verify` (`src/agent_hub/audit/verification.py:244`)
   - Its different job: `audit.verify` checks the hashes of the chain and stores how far it came; `reports.project` applies the rows of seven actions to the report tables, and its cursor is how far they hold the audit

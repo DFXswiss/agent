@@ -67,7 +67,8 @@ def _fetch(desk: Desk, k: int) -> list[Any]:
         (f"/topics/{topic_id}/reports/cumulative-flow", {"from": "2026-01-01", "to": "2026-12-31"}),
         (f"/boards/{board}/reports/velocity", {"limit": "21"}),
     ):
-        refused = get(desk, path, reader, **params)
+        # out of the request contract on purpose (a limit over 20), so the client does not check the request
+        refused = reader.browser.get(f"/v1/orgs/{desk.org}{path}", params=params, extensions={"contract": False})
         taken.append([refused.status_code, refused.json()])
     following = sprint_of(desk, board)
     ok(act(desk, sprint, "complete", reader, to_sprint_id=following))

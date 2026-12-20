@@ -2469,7 +2469,8 @@
   },
   "src/agent_hub/reports/view.py": {
    "PROBES_MAX": "page",
-   "VELOCITY_MAX": "page"
+   "VELOCITY_MAX": "page",
+   "WORKGROUPS_MAX": "page"
   }
  },
  "slices": {

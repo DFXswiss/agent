@@ -803,6 +803,7 @@ agent-platform report burnup --org <org_id> --sprint <sprint_id>      # per day 
 agent-platform report velocity --org <org_id> --board <board_id>      # the closed sprints: committed and completed
 agent-platform report flow --org <org_id> --topic <topic_id> --from 2026-11-01 --to 2026-11-30   # tasks per status
 agent-platform report created --org <org_id> --topic <topic_id>       # created against resolved, the last 30 days
+# a report of many pages answers "complete": false with "continue": the command that reads on from the first day missing
 ```
 
 A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound

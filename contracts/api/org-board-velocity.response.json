@@ -108,11 +108,11 @@
               "type": "null"
             }
           ],
-          "description": "the time the projection last reached the head of the audit chain, null before"
+          "description": "the time of the job's last step; null before the job first stood at the head of the audit chain and after agent-hub reports-reset until it stands there again"
         },
         "current": {
           "type": "boolean",
-          "description": "whether the job's last step ended at the head of the audit chain; false while it catches up (after the switch went on again, after agent-hub reports-reset): the figures are incomplete then"
+          "description": "whether the oldest audit row the job has not applied is younger than 60 seconds (true when there is none); false while the job catches up (after the switch went on again, after agent-hub reports-reset, after a stop of the hub): the figures are incomplete then. The same for every reader"
         }
       },
       "required": [
