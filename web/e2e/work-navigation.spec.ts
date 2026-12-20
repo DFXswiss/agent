@@ -65,6 +65,57 @@ async function setUp(page: Page, baseURL: string): Promise<WorkSeed> {
   return seedWork(user, ada.org);
 }
 
+test('with the switch off there is no page, entry, search or field of the navigation, and nothing of it is read', async ({
+  page,
+  baseURL,
+}) => {
+  // the hub of the suite has work management on; this browser reads its configuration with the switch off (the data
+  // are seeded through the hub's routes all the same), so the client is the one of a hub that has it off
+  await page.route('**/v1/config', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { features?: Record<string, boolean> };
+    await route.fulfill({ response, json: { ...body, features: { ...body.features, work_management: false } } });
+  });
+  // the reads of the navigation: a topic's types, the own types, the count of a number, the topics' key prefixes
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    const kinds = url.searchParams.get('kinds') ?? '';
+    // the seed's writes go through the page as well and are no read
+    if (request.method() !== 'GET') return;
+    // the overview's counters read the count as before; the number search is the count grouped by workgroup
+    const numberCount = url.pathname.endsWith('/tasks/counts') && url.searchParams.get('group') === 'workgroup';
+    if (/\/topics\/[^/]+\/types|\/issue-types|\/keys\//.test(url.pathname) || numberCount || kinds.includes('topic.key')) {
+      reads.push(`${request.method()} ${url.pathname}`);
+    }
+  });
+  const seed = await setUp(page, baseURL!);
+  await navigateInApp(page, `/o/${seed.org}/tasks`);
+  await expect(page.getByTestId('tickets.capture.open')).toBeVisible();
+  // no entry "Topics", no section of topics in the sidebar, no search and no "Create" in the header
+  await expect(page.getByRole('link', { name: 'Topics', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('shell.sidebar.topics')).toHaveCount(0);
+  await expect(page.getByTestId('work.header')).toHaveCount(0);
+  await expect(page.getByTestId('work.search.field')).toHaveCount(0);
+  await expect(page.getByTestId('work.create')).toHaveCount(0);
+  // the capture form as before: no type, no parent
+  await page.getByTestId('tickets.capture.open').click();
+  await expect(page.getByTestId('tickets.capture')).toBeVisible();
+  await expect(page.getByTestId('tickets.capture.work')).toHaveCount(0);
+  await expect(page.getByTestId('tickets.capture.type')).toHaveCount(0);
+  await page.getByTestId('tickets.capture.cancel').click();
+  // the routes of the navigation are no pages
+  for (const path of ['topics', 'topics/all', `topics/${seed.topic}`]) {
+    await navigateInApp(page, `/o/${seed.org}/${path}`);
+    await expect(page.getByTestId('notfound.page')).toBeVisible();
+    await expect(page.getByTestId('topics')).toHaveCount(0);
+    await expect(page.getByTestId('topic.shell')).toHaveCount(0);
+  }
+  expect(await axeViolations(page)).toEqual([]);
+  // nothing of the navigation was read
+  expect(reads).toEqual([]);
+});
+
 test('the topics, the shell of a topic with its views and its summary', async ({ page, baseURL }, info) => {
   const seed = await setUp(page, baseURL!);
   await navigateInApp(page, `/o/${seed.org}/topics`);
@@ -166,6 +217,8 @@ test('"Create" captures a story under the epic in the topic of the page, with it
   const first = (await dialog.getByTestId('work.create.show').getAttribute('href'))!;
   // "Create another": a sub-task needs a parent and takes its parent's topic
   await dialog.getByTestId('work.create.another').click();
+  // the new form takes the focus at its first field, never the body
+  await expect(dialog.getByTestId('tickets.capture.title')).toBeFocused();
   await dialog.getByTestId('tickets.capture.title').fill('Card validation');
   await dialog.getByTestId('tickets.capture.type').selectOption('subtask ');
   await expect(dialog.getByTestId('tickets.capture.parent.none')).toHaveText('A sub-task needs a parent.');

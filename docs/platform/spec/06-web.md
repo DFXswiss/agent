@@ -5152,7 +5152,12 @@ and nothing of it is read.
   are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
   side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
   topics of the capture form; the landing page states no number (D-906-11, cases 2 and 5: the full list counts and searches what the reader opened).
-  A reader who cannot open the organization's sealed events has no topic (invariant 16).
+  A reader whose verified log gives no right on the organization's scope (a support person of a released workgroup)
+  has no topic and reads none (invariant 16): the list and its full list show the empty state, the shell says that the
+  organization has no such topic - never "loading" -, and the navigation entry and the sidebar section are hidden for
+  that reader; a log not verified yet is still loading.
+  A read of a visit that fails while topics of an earlier read are shown is said above them with "Try again"; they stay
+  and are never presented as the current state, and the page is not marked read until a read is back.
   A new topic is created in the capture form ("New topic"), as before.
 - **The shell of a topic.**
   `/o/:org/topics/:topic` with the views of the topic as its child routes.
@@ -5166,7 +5171,9 @@ and nothing of it is read.
   This package registers the summary: the topic's name, its key prefix (or that its tasks are named by their number),
   and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
   A topic the organization does not hold is said in words with the way to the list; a failed pull with "Try again",
-  which keeps the focus while the topics are pulled again.
+  which keeps the focus while the topics are pulled again; once a read is back the focus of "Try again" moves to the
+  page's heading.
+  Going from one topic to another is a visit of its own and reads the topics again.
 - **Sidebar and page bar.**
   From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
   prefix, the open topic also beyond them (`aria-current="true"`) with its views as a further level (the view of the
@@ -5186,6 +5193,9 @@ and nothing of it is read.
   (`/o/:org/tasks#q=<text>`, §5.1a), the one place that searches titles: the header search jumps, the overview's search
   filters its list, and both stay.
   For a reader without the organization key a key is text.
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members, with
+  the title search.
   The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
   focus, and a polite live region says the state of a search once the typing rests.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
@@ -5197,11 +5207,16 @@ and nothing of it is read.
   organization key; a Task by default) and the parent (a task of the chosen workgroup one level above the type, chosen
   in the parent picker of the task page; none for an epic; required for a sub-task, whose topic then is its parent's and
   cannot change).
+  Once the chosen topic's list is read, a chosen type it does not offer is dropped - for the Task where it offers one,
+  else its first type - with a parent that no longer fits, and the form says so; the form captures only a type of the
+  read list, never while it is read or after a failed read (which offers "Try again").
   The task is captured with `POST /v1/tasks` as before; type and parent follow in one `PUT /v1/tasks/{task}/fields`
   (nothing more for a Task without a parent).
   A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
   without a second capture.
-  After the capture the dialog says so, links the task (the focus moves there) and offers "Create another".
+  The dialog ignores Escape while the capture is on its way or a prepared request is kept.
+  After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
+  the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 

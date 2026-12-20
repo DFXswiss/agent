@@ -2541,8 +2541,13 @@ of work management").
   No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls, in
   these places, `GET /v1/orgs/{org}/tasks/counts` with `query` (`number = n`) and `group=workgroup` and then
   `GET /v1/workgroups/{wg}/tasks` with the same `query` of the one workgroup it names (two requests at most),
-  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form,
-  `GET /v1/orgs/{org}/topics/{topic}/types` and `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form opened by
+  "Create", `GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, `POST /v1/tasks` and
+  `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members.
+  The form's guard against a second submit (a double click, Enter twice) also holds with the switch off; it changes
+  no request the form sends.
 - *The extension point of the views of a topic.*
   A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
   `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
@@ -2589,6 +2594,18 @@ of work management").
      to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
      set's 60 topics).
      The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
+     A visit to another topic is a visit of its own and reads them again.
+     A read of a visit that fails while topics of an earlier read are shown says so above them, with "Try again", and
+     the topics stay - never presented as the current state; the page is not marked read until a read is back.
+  8. A reader whose verified log gives no right on the organization's scope - a support person of a released
+     workgroup - reads no topic (invariant 16): the list and its full list show the empty state, the shell says that
+     the organization has no such topic, never "loading", and the navigation entry and the sidebar section are hidden
+     for that reader; a log not verified yet is still loading.
+  9. Once the chosen topic's list of types is read, a chosen type it does not offer is dropped - for the Task where it
+     offers one, else its first type - with a parent that no longer fits, and the form says so; the form captures only
+     a type of the read list, never while it is read or after a failed read (which offers "Try again").
+     The dialog of "Create" ignores Escape while a capture is on its way or a prepared request is kept, and "Create
+     another" gives the focus to the first field of the new form.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
   header item do not render, nothing of this package is read, and the capture form is as before (type and parent are
