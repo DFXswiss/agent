@@ -167,9 +167,8 @@ def _where(raw: object) -> query.Query:
     if parsed.reads_reader:
         raise _invalid("/condition/where")
     leaves = query._leaves(parsed.where) if parsed.where is not None else []
-    if any(_names_task(leaf) for leaf in leaves):
-        raise _invalid("/condition/where")
-    if any(_calls_task(call) for call in query._calls(parsed.where)):
+    # a function of tasks stands only on a field of tasks, so the second test guards a function a later package adds
+    if any(_names_task(leaf) for leaf in leaves) or any(_calls_task(call) for call in query._calls(parsed.where)):
         raise _invalid("/condition/where")
     return parsed
 

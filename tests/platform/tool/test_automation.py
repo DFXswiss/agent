@@ -4,6 +4,7 @@ form, arguments out of form, answers out of form and lists over several pages.""
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections.abc import Callable
 from typing import Any
@@ -12,6 +13,8 @@ import pytest
 
 from agent_hub.automation import catalog
 from agent_platform import automation, taskhistory
+from agent_platform import work as platform_work
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 
 ORG = "0193a000-0000-7000-8000-000000000001"
@@ -197,6 +200,29 @@ def test_lists_follow_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [item["run_id"] for item in automation.task_runs(hub, TASK)["runs"]] == ["a", "b"]  # type: ignore[arg-type]
 
 
+def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hub that always names a next page is read `PAGES_MAX` pages far, no further; a list without filters names
+    none."""
+    _events(monkeypatch, [])
+    monkeypatch.setattr(automation, "PAGES_MAX", 2)
+    hub = Hub({"GET /v1/orgs/": {"rules": [{"rule_id": RULE}], "next_before": RULE}})
+    assert [item["rule_id"] for item in automation.rule_list(hub, ORG)["rules"]] == [RULE, RULE]  # type: ignore[arg-type]
+    assert [call[1] for call in hub.calls] == [
+        f"/v1/orgs/{ORG}/rules?limit=200",
+        f"/v1/orgs/{ORG}/rules?limit=200&before={RULE}",
+    ]
+    hub = Hub({"GET /v1/tasks/": {"offers": [{"offer_id": OFFER}], "next_before": OFFER}})
+    assert automation.task_offers(hub, TASK)["offers"] == [{"offer_id": OFFER}] * 2  # type: ignore[arg-type]
+    assert len(hub.calls) == 2
+
+
+def test_a_save_without_a_name_or_a_description_seals_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    posted = _events(monkeypatch, [])
+    hub = Hub({"PUT /v1/orgs/": lambda body: {"rule": {"rule_id": RULE, **body}}})
+    automation.rule_save(hub, ORG, rule=RULE, trigger="task_created", actions=['{"kind": "offer"}'])  # type: ignore[arg-type]
+    assert (posted, [call[0] for call in hub.calls]) == ([], ["PUT"])
+
+
 def test_show_archive_runs_offers_and_answers(monkeypatch: pytest.MonkeyPatch) -> None:
     _events(monkeypatch, [])
     hub = Hub(
@@ -223,6 +249,76 @@ def test_an_answer_out_of_form_is_response_invalid(monkeypatch: pytest.MonkeyPat
     _events(monkeypatch, [])
     hub = Hub({"GET /v1/orgs/": {"rule": "no object"}})
     assert _refused(lambda: automation.rule_show(hub, ORG, RULE))[1] == "response_invalid"  # type: ignore[arg-type]
+
+
+class _Tree:
+    """A stand-in of the command tree that keeps each command's work and whether it is registered as writing."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, Any] = {}
+        self.writes: dict[str, bool] = {}
+
+    def group(self, name: str, _help: str) -> str:
+        return name
+
+    def command(self, group: str, name: str, run: Any, _text: str, *, writes: bool = False, **_options: Any) -> Any:
+        self.runs[f"{group} {name}"] = run
+        self.writes[f"{group} {name}"] = writes
+        return self
+
+    def add_argument(self, *_args: Any, **_options: Any) -> None:
+        return None
+
+
+def test_every_command_runs_its_function_with_its_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each command asks the hub's switch (`work.command`), reads within `cached_reads` and calls its function with
+    the parsed arguments."""
+    wrapped: list[str] = []
+
+    def command(work: Any) -> Any:
+        wrapped.append("work")
+        return work
+
+    monkeypatch.setattr(platform_work, "command", command)
+    monkeypatch.setattr(Account, "reading", staticmethod(lambda work: work))
+    called: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+    for name in ("catalog", "rule_list", "rule_show", "rule_save", "rule_archive", "rule_runs", "task_runs",
+                 "task_offers", "offer_answer"):  # fmt: skip
+        monkeypatch.setattr(
+            automation, name, lambda *args, _name=name, **options: called.append((_name, args[1:], options))
+        )
+    tree = _Tree()
+    automation.register(tree)  # type: ignore[arg-type]
+    assert len(wrapped) == len(tree.runs) == 9
+    assert [key for key, writes in tree.writes.items() if writes] == [
+        "automation save",
+        "automation archive",
+        "task offer-answer",
+    ]
+    save = {"rule": RULE, "template": None, "topic": TOPIC, "trigger": "task_created", "field": None,
+            "where": None, "actor": None, "action": ['{"kind": "offer"}'], "disabled": True, "name": "N",
+            "description": None}  # fmt: skip
+    args = argparse.Namespace(
+        org=ORG, rule=RULE, topic=TOPIC, archived=True, workgroup=OTHER, task=TASK, offer=OFFER, answer="taken",
+        **{key: value for key, value in save.items() if key not in ("rule", "topic")},
+    )  # fmt: skip
+    for run in tree.runs.values():
+        run(object(), args, None)
+    assert called == [
+        ("catalog", (ORG,), {}),
+        ("rule_list", (ORG,), {"topic": TOPIC, "archived": True}),
+        ("rule_show", (ORG, RULE), {}),
+        (
+            "rule_save",
+            (ORG,),
+            {**{key: value for key, value in save.items() if key != "action"}, "actions": save["action"]},
+        ),
+        ("rule_archive", (ORG, RULE), {}),
+        ("rule_runs", (ORG, RULE, OTHER), {}),
+        ("task_runs", (TASK,), {}),
+        ("task_offers", (TASK,), {}),
+        ("offer_answer", (TASK, OFFER, "taken"), {}),
+    ]
 
 
 def test_the_history_names_the_rule_of_a_change() -> None:

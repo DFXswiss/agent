@@ -263,9 +263,8 @@ async def answer_offer(
 
     def work(connection: Any, user: UUID, *, now: Any) -> dict[str, Any]:
         readable_task(connection, user, task_id)  # `404` for a task the caller cannot read, before any `403`
-        held = task_for_write(connection, user, task_id)
-        if rights.wg_access(connection, held.wg_id, user) is None:
-            raise HubError("forbidden")  # a support person with a write release is no member of the workgroup
+        # `task:write` of a member: a support release gives no write here (`rights.require`, `support_write` off)
+        task_for_write(connection, user, task_id)
         return store.answer_offer(connection, user, task_id, offer_id, body.answer, now=now)
 
     return await asyncio.to_thread(_write, context, work, _user(principal))

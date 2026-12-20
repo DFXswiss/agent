@@ -5,9 +5,9 @@ runs and `OFFERS` offers -, judged by the hub's own figures of every single requ
 (`agent_hub.http.timing`) against 100 ms: `WARM` warm requests per route after the first ones, the heap frozen as the
 served hub freezes it (`agent_hub.app.freeze_start_heap`), the seeded tables vacuumed and analysed first.
 
-Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand
-(`tests/platform/conftest.py`, `deselect_volume`). Its figures are in `docs/platform/hub-call-inventory.md` (M-entry of
-WM-14)."""
+Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand with the other
+volume tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_volume`). Its figures are in
+`docs/platform/hub-call-inventory.md` (M61)."""
 
 from __future__ import annotations
 
@@ -23,11 +23,13 @@ import pytest
 from agent_hub.app import freeze_start_heap
 from agent_hub.automation import engine
 from agent_hub.http import timing
+from tests.platform.hub.automation.conftest import desk, discovered, fresh_state, published, world
 from tests.platform.hub.automation.support import capture, context, fields, ok, rule, spec
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = [pytest.mark.volume, pytest.mark.timeout(3600)]
+__all__ = ["desk", "discovered", "fresh_state", "published", "world"]  # the fixtures of the automation suites
 
 TASKS = 100_000
 RULES = 2000
@@ -185,7 +187,10 @@ def test_every_call_holds_the_bound_at_volume(desk: Desk) -> None:
             200,
         ),
         "GET rule": (lambda _i: reader.get(f"/v1/orgs/{org}/rules/{saved}"), 200),
-        "GET rule runs": (lambda _i: reader.get(f"/v1/orgs/{org}/rules/{saved}/runs", params={"limit": "200"}), 200),
+        "GET rule runs": (
+            lambda _i: reader.get(f"/v1/orgs/{org}/rules/{saved}/runs", params={"workgroup": desk.wg, "limit": "200"}),
+            200,
+        ),
         "GET task rule-runs": (
             lambda _i: reader.get(f"/v1/tasks/{tasks[0]}/rule-runs", params={"limit": "200"}),
             200,
@@ -229,3 +234,68 @@ def test_every_call_holds_the_bound_at_volume(desk: Desk) -> None:
     print(f"job automation.rules: 200 passes, longest statement {job_worst * 1000:.1f} ms, over {job_over}")
     assert {label: over for label, (_longest, over, _lines) in results.items() if over} == {}
     assert job_over == 0
+
+
+SPREAD_RUNS = 200_000
+
+
+def _workgroups(desk: Desk, count: int, saved: str) -> list[str]:
+    """`count` - 1 further workgroups of the organization the scene's people read as they read the scene's own, copies
+    of its rows; `SPREAD_RUNS` runs of the rule spread over all of them in turn, and one workgroup more without a run;
+    the workgroups with runs, the one without last."""
+    with desk.hub.pool.connection() as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+    dsn = psycopg.conninfo.make_conninfo(os.environ["AGENT_HUB_TEST_POSTGRES"], dbname=database)
+    with psycopg.connect(dsn) as owner, owner.transaction():
+        owner.execute(
+            "CREATE OR REPLACE FUNCTION public.uuid_v7() RETURNS uuid LANGUAGE sql VOLATILE AS $$ SELECT"
+            " (lpad(to_hex((extract(epoch FROM clock_timestamp()) * 1000)::bigint), 12, '0') || '7'"
+            " || substr(md5(random()::text), 1, 3) || '8' || substr(md5(random()::text), 1, 15))::uuid $$"
+        )
+        owner.execute("SET LOCAL session_replication_role = replica")
+        added = [row[0] for row in owner.execute(
+            "INSERT INTO hub.wg (id, org_id, is_default, created_seq, archived_seq) SELECT public.uuid_v7(), org_id,"
+            " FALSE, created_seq, NULL FROM hub.wg, generate_series(1, %s) WHERE id = %s RETURNING id::text",
+            (count, desk.wg),
+        ).fetchall()]  # fmt: skip
+        owner.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, revoked_seq) SELECT w, a.user_id,"
+            " a.access, a.granted_seq, a.revoked_seq FROM hub.wg_access a, unnest(%s::uuid[]) w WHERE a.wg_id = %s",
+            (added, desk.wg),
+        )
+        spread = [desk.wg, *added[: count - 1]]
+        (task,) = owner.execute("SELECT id FROM hub.task WHERE wg_id = %s LIMIT 1", (desk.wg,)).fetchone() or (None,)
+        owner.execute(
+            "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+            " event_key, chain_id, depth, outcome, acted_as, at)"
+            " SELECT public.uuid_v7(), %s, 1, %s, (%s::uuid[])[1 + g %% %s], %s, 'task_created', g, 'seq:' || g,"
+            " public.uuid_v7(), 0, 'done', %s, %s FROM generate_series(1, %s) g",
+            (saved, desk.org, spread, count, task, desk.scene.admin.id, desk.hub.clock(), SPREAD_RUNS),
+        )
+    with psycopg.connect(dsn, autocommit=True) as owner:
+        for table in ("wg", "wg_access", "automation_run"):
+            owner.execute(f"VACUUM (ANALYZE) hub.{table}")
+    return [*spread, added[-1]]
+
+
+@pytest.mark.parametrize("count", [1, 100, 400, 1000])
+def test_the_runs_of_a_rule_hold_the_bound_over_many_workgroups(desk: Desk, count: int) -> None:
+    """`GET /v1/orgs/{org}/rules/{rule}/runs?workgroup`: one statement whatever the organization holds - with 1, 100,
+    400 and 1,000 workgroups the reader reads, `SPREAD_RUNS` runs of the rule over them, a page of the scene's own
+    workgroup, of the busiest other one and of one without a run."""
+    saved = rule(desk, spec("task_created", {"kind": "field", "field": "urgency", "value": "high"}))
+    capture(desk)
+    named = _workgroups(desk, count, saved)
+    freeze_start_heap()
+    reader, path = desk.scene.reader.browser, f"/v1/orgs/{desk.org}/rules/{saved}/runs"
+    cases = {"own": named[0], "other": named[-2], "empty": named[-1]}
+    results = {}
+    for label, wg in cases.items():
+        results[label] = _measure(
+            desk,
+            f"GET rule runs, {count} workgroups, {label}",
+            lambda _i, wg=wg: reader.get(path, params={"workgroup": wg, "limit": "200"}),
+            200,
+            count=200,
+        )
+    assert {label: over for label, (_longest, over, _lines) in results.items() if over} == {}
