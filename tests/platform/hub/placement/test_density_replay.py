@@ -1,14 +1,18 @@
 """A replay of synthetic session arrivals and departures on 4-core session VMs of 8 GiB: placed once as on develop (the
 first running VM by ID that passes the runner's room check) and once by the hub's order (`agent_hub.placement.density`,
-ADR-1872) carried out by the runner with the same room check (`agent_runner.vm.room.judge`) on a modelled guest.
+ADR-1872) carried out as the runner does - the VMs of `order`, then a stopped or new VM, then the `withheld` ones -,
+both with the runner's own room check (`agent_runner.vm.room.judge`) on a modelled guest.
 
 The model follows the evidence of ADR-1872: a guest uses about 1.3 GiB without sessions; a light session 219-280 MiB,
-a heavy one 430 MiB; a working session adds 0.25 to the load, an idle one 0.02. The fixtures come from fixed seeds, so
-every run replays the same events. No production system is touched."""
+a heavy one 430 MiB; a working session adds 0.25 to the load, an idle one 0.02. The hub reads each VM as its samples
+show it, with the reserve a real sample names (`mem_reserve_bytes`: the monitoring light's 10 %, 793 MiB), which never
+lowers the placement's floor. The fixtures come from fixed seeds (the first two the original ones), so every run
+replays the same events. This is a synthetic replay: it shows the policy, it measures no live fleet."""
 
 from __future__ import annotations
 
 import random
+from collections import Counter
 from dataclasses import dataclass, field
 
 import pytest
@@ -21,6 +25,8 @@ from agent_runner.vm import room
 MIB = 1024 * 1024
 TOTAL_MIB = 8192
 BASE_MIB = 1300
+SAMPLE_RESERVE_MIB = 793
+"""The `mem_reserve_bytes` of a real sample of a 4-core guest (10 % of 7923 MiB)."""
 WG = "01930002-0000-7000-8000-00000000000a"
 LIGHT = ((219, "idle"), (274, "working"), (280, "working"), (230, "idle"))
 HEAVY = (430, "working")
@@ -75,7 +81,7 @@ class Vm:
             memory_mib=TOTAL_MIB,
             open=len(self.sessions),
             available_mib=TOTAL_MIB - self.used_mib,
-            reserve_mib=2048,
+            reserve_mib=SAMPLE_RESERVE_MIB,
             largest_mib=max(memories, default=0),
             heavy=sum(1 for memory in memories if memory >= density.HEAVY_SESSION_MIB),
             load1=self.load1,
@@ -89,37 +95,41 @@ class Outcome:
     starts: int = 0
     refused: int = 0
     max_open: int = 0
-    placed_at_20_or_more: int = 0
     max_heavy: int = 0
     unsafe: int = 0
-    """Placements on a VM that did not pass the runner's room check (must stay 0 in both)."""
-    refused_while_withheld: int = 0
-    """Refusals while the hub withheld a VM (must stay 0: the target never refuses a session)."""
+    """Placements on a VM that did not pass the runner's room check (must stay 0)."""
+    refused_with_room: int = 0
+    """Refusals while a running VM still passed the room check (must stay 0: the target never refuses a session)."""
+    starts_with_room: Counter[str] = field(default_factory=Counter)
+    """VM starts while a running VM still passed the room check, by the hub's reason for passing it over."""
 
 
-WITHHELD: set[str] = set()
-"""The VMs the hub withheld at the last placement (`place`)."""
-
-
-def place(vms: list[Vm], hub: bool, capacity: int) -> tuple[Vm | None, bool]:
-    """The VM of one new session and whether a VM was started: step 2 of the runner in the hub's order (or by ID), then
-    a new VM within `capacity`."""
+def place(vms: list[Vm], hub: bool, capacity: int, out: Outcome) -> tuple[Vm | None, bool]:
+    """The VM of one new session and whether a VM was started, as the runner carries it out."""
     ordered = sorted(vms, key=lambda vm: vm.id)
-    withheld = WITHHELD
-    withheld.clear()
+    withheld: list[str] = []
     if hub:
-        decided = density.decide([vm.facts() for vm in vms], new_vm=len(vms) < capacity).get(WG)
+        facts = [vm.facts() for vm in vms]
+        decided = density.decide(facts, new_vm=len(vms) < capacity).get(WG)
         if decided is not None:
             places = {vm_id: index for index, vm_id in enumerate(decided["order"])}
             ordered.sort(key=lambda vm: (places.get(vm.id, len(places)), vm.id))
-            withheld.update(decided["withheld"])
+            withheld = decided["withheld"]
+    by_id = {vm.id: vm for vm in vms}
     for vm in ordered:
         if vm.id not in withheld and vm.fits():
             return vm, False
     if len(vms) < capacity:
+        for vm_id in withheld:
+            if by_id[vm_id].fits():
+                out.starts_with_room[str(density.crowded(by_id[vm_id].facts()))] += 1
+                break
         vm = Vm(f"vm-{len(vms):08x}")
         vms.append(vm)
         return vm, True
+    for vm_id in withheld:  # `_withheld_last`: no new VM could be had
+        if by_id[vm_id].fits():
+            return by_id[vm_id], False
     return None, False
 
 
@@ -133,14 +143,13 @@ def replay(events: list[tuple[str, str, int, str]], *, hub: bool, capacity: int)
             if left is not None:
                 del left.sessions[sid]
             continue
-        vm, started = place(vms, hub, capacity)
+        vm, started = place(vms, hub, capacity, out)
         if vm is None:
             out.refused += 1
-            out.refused_while_withheld += bool(WITHHELD)
+            out.refused_with_room += any(item.fits() for item in vms)
             continue
         out.starts += started
         out.unsafe += not vm.fits()
-        out.placed_at_20_or_more += len(vm.sessions) >= 20
         vm.sessions[sid] = (memory, state)
         where[sid] = vm
         out.max_open = max(out.max_open, *(len(item.sessions) for item in vms))
@@ -161,36 +170,77 @@ def fixture(seed: int, arrivals: int, heavy_share: float, stay: tuple[int, int])
     return [event for _, _, event in sorted(events)]
 
 
+LIGHT_SEEDS = (1872, 2001, 2002, 2003, 2004, 2005, 2006, 2007)
+"""The original seed of the mixed light replay first, then seven more."""
+HEAVY_SEEDS = (1873, 3001, 3002, 3003, 3004, 3005, 3006, 3007)
 LIGHT_MIXED = fixture(seed=1872, arrivals=400, heavy_share=0.10, stay=(10, 40))
 HEAVY_MIXED = fixture(seed=1873, arrivals=400, heavy_share=0.70, stay=(10, 40))
 
 
-def test_mixed_light_load_starts_no_more_vms_and_never_crowds_a_vm_to_20() -> None:
-    before = replay(LIGHT_MIXED, hub=False, capacity=64)
-    after = replay(LIGHT_MIXED, hub=True, capacity=64)
-    assert (before.unsafe, after.unsafe) == (0, 0)
-    assert (before.refused, after.refused) == (0, 0)
-    assert after.starts <= before.starts + 1  # no excessive VM starts for light work
+def light(seed: int) -> list[tuple[str, str, int, str]]:
+    return fixture(seed=seed, arrivals=400, heavy_share=0.10, stay=(10, 40))
+
+
+def heavy(seed: int) -> list[tuple[str, str, int, str]]:
+    return fixture(seed=seed, arrivals=400, heavy_share=0.70, stay=(10, 40))
+
+
+@pytest.mark.parametrize("seed", LIGHT_SEEDS)
+def test_mixed_light_load_starts_no_more_vms_than_develop(seed: int) -> None:
+    """Light work: a VM crowded only by the target is named last, so a running VM with room is used before a cold
+    start - no VM starts while a running VM still has room, and never more starts than develop."""
+    before = replay(light(seed), hub=False, capacity=64)
+    after = replay(light(seed), hub=True, capacity=64)
+    assert (before.unsafe, after.unsafe, before.refused, after.refused) == (0, 0, 0, 0)
+    assert after.starts <= before.starts, (before, after)
+    assert sum(after.starts_with_room.values()) == 0, after
     assert after.max_open <= before.max_open
-    assert after.placed_at_20_or_more == 0
 
 
-def test_heavy_load_never_places_unsafely_and_plans_with_8_to_10_heavy_sessions() -> None:
-    before = replay(HEAVY_MIXED, hub=False, capacity=64)
-    after = replay(HEAVY_MIXED, hub=True, capacity=64)
-    assert (before.unsafe, after.unsafe) == (0, 0)
+@pytest.mark.parametrize("seed", HEAVY_SEEDS)
+def test_heavy_load_may_start_earlier_but_never_places_unsafely(seed: int) -> None:
+    """Heavy work: a VM full of heavy sessions is withheld, so a VM may start earlier - only for `heavy`, `full` or
+    pressure, never for the count alone - and no VM ever holds more than 10 heavy sessions."""
+    before = replay(heavy(seed), hub=False, capacity=64)
+    after = replay(heavy(seed), hub=True, capacity=64)
+    assert (before.unsafe, after.unsafe, after.refused) == (0, 0, 0)
+    assert set(after.starts_with_room) <= {"heavy", "full", "pressure", "unmeasured"}, after
     assert after.max_heavy <= 10
     assert after.max_heavy <= before.max_heavy
 
 
-@pytest.mark.parametrize("load", ["light", "heavy"])
-def test_without_a_new_vm_the_hub_refuses_nothing_for_the_target(load: str) -> None:
-    """With room for only two VMs the hub names its crowded VMs last instead of withholding them: every refusal is one
-    of the runner's room check on every VM, never one while a VM was withheld. The heavy replay refuses 41 sessions on
-    develop and 42 by the hub's order - the sessions lie differently on the two full VMs, the target withheld none."""
-    events = LIGHT_MIXED if load == "light" else HEAVY_MIXED
-    before = replay(events, hub=False, capacity=2)
+@pytest.mark.parametrize("seed", LIGHT_SEEDS[:3] + HEAVY_SEEDS[:3])
+def test_without_a_new_vm_the_target_refuses_nothing(seed: int) -> None:
+    """With room for only two VMs (a start that cannot proceed): the withheld VMs are taken last, so no session is
+    refused while a running VM still passes the room check."""
+    events = light(seed) if seed in LIGHT_SEEDS else heavy(seed)
     after = replay(events, hub=True, capacity=2)
-    assert (before.unsafe, after.unsafe) == (0, 0)
-    assert after.refused_while_withheld == 0
-    assert after.refused <= before.refused + 1
+    assert after.unsafe == 0
+    assert after.refused_with_room == 0, after
+
+
+def aggregate() -> dict[str, dict[str, int]]:
+    """The figures of every seed together (printed by `test_the_aggregate_figures`, reported in the pull request)."""
+    found: dict[str, dict[str, int]] = {}
+    for name, seeds, make in (("light", LIGHT_SEEDS, light), ("heavy", HEAVY_SEEDS, heavy)):
+        for capacity in (64, 2):
+            for mode in (False, True):
+                outcomes = [replay(make(seed), hub=mode, capacity=capacity) for seed in seeds]
+                found[f"{name} capacity={capacity} {'hub' if mode else 'develop'}"] = {
+                    "starts": sum(item.starts for item in outcomes),
+                    "refused": sum(item.refused for item in outcomes),
+                    "refused_with_room": sum(item.refused_with_room for item in outcomes),
+                    "unsafe": sum(item.unsafe for item in outcomes),
+                    "max_open": max(item.max_open for item in outcomes),
+                    "max_heavy": max(item.max_heavy for item in outcomes),
+                    "starts_with_room": sum(sum(item.starts_with_room.values()) for item in outcomes),
+                }
+    return found
+
+
+def test_the_aggregate_figures() -> None:
+    found = aggregate()
+    for name, figures in found.items():
+        print(name, figures)
+    assert all(figures["unsafe"] == 0 for figures in found.values())
+    assert all(figures["refused_with_room"] == 0 for name, figures in found.items() if name.endswith("hub"))

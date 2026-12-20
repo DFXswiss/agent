@@ -29,14 +29,18 @@ counts no open sessions against it.
    - `load`: at or above the target, its load per vCPU after one more session's share exceeds `SOFT_LOAD`;
    - `unmeasured`: at or above the target without a fresh sample (fail safe; below the target the runner's own
      measurement before the placement decides as before).
-   The reserve is the one the VM reports with its sample (`mem_reserve_bytes`), else the larger of 25 % of its RAM and
-   2 GiB, as the runner's room check keeps it.
+   The reserve is the runner's placement reserve, the larger of 25 % of the VM's RAM and 2 GiB, raised only by a larger
+   reserve a sample names (`VmFacts.floor_mib`); the `mem_reserve_bytes` of a sample is the monitoring light's 10 %
+   (about 793 MiB) and never lowers it.
 3. **Order** (`decide`): the VMs that are not crowded, below the target the fullest first (one VM is filled toward the
    target before another one is opened), then at or above it the least full first; ties by VM ID.
-4. **Withheld or last**: the crowded VMs are withheld while the device can start a VM without stopping another one
-   (`new_vm`: its stored capacity reports a free VM slot or a ready pool VM), so the runner takes another VM, a
-   stopped one or a new one; when it cannot, they follow the others in the order, the one with the most room above its
-   reserve first, so a session is never refused for the target.
+4. **Last or withheld**: a VM crowded only by the target (`MILD`: `dense`, `load`) follows the others in the order -
+   a running VM with room is taken before a cold start. A VM under real pressure or full of heavy work (`pressure`,
+   `full`, `heavy`, `unmeasured`) is withheld while the device can start a VM without stopping another one (`new_vm`:
+   its stored capacity reports a free VM slot or a ready pool VM), so a stopped or new VM is started earlier; else it
+   follows the others. The runner takes a withheld VM, in this order and through its room check, when no stopped or
+   new VM can be had, and stops no VM of another workgroup for a slot while one is there - so the target never refuses
+   a session and never evicts one. Within each group the VM with the most room above its reserve comes first.
 """
 
 from __future__ import annotations
@@ -56,7 +60,8 @@ FRESH_SECONDS = 60
 """A VM or session sample counts while it is at most this old (four samples of 15 s)."""
 RESERVE_MIB = 2048
 RESERVE_FRACTION = 0.25
-"""The reserve of a VM whose sample names none: the runner's room check (`agent_runner.vm.room.reserve_bytes`)."""
+"""The placement's reserve, as the runner's room check keeps it (`agent_runner.vm.room.reserve_bytes`): the floor of
+every judgement here (`VmFacts.floor_mib`), whatever reserve a sample names."""
 PRESSURE_SOME = 0.1
 """`some avg60` of the VM's memory pressure (percent) above which it is crowded, as the runner's room check refuses."""
 CROWD_STEP_MIB = 64
@@ -72,6 +77,10 @@ HEAVY_PLAN = 8
 SOFT_LOAD = 0.70
 """Load per vCPU after one more session's share above which a VM at or above the target is crowded (`load`); the
 runner's gate stays at `VM_LOAD_MAX_PERCENT`."""
+MILD = frozenset({"dense", "load"})
+"""Crowded only by the soft target (module docstring, point 4): such a VM is named last in the order - a running VM
+with room before a cold start. Every other reason (`pressure`, `full`, `heavy`, `unmeasured`) is real resource
+pressure or a heavy workload: the VM is withheld, so a new VM is started earlier."""
 
 _PACKAGES = " OR ".join(f"(v.cpus = {cpus} AND v.memory_mib = {memory})" for cpus, memory in sorted(OPEN_TARGETS))
 _OCCUPYING_SQL = ", ".join(f"'{state}'" for state in OCCUPYING)
@@ -121,14 +130,19 @@ class VmFacts:
         return OPEN_TARGETS.get((self.cpus, self.memory_mib))
 
     @property
+    def floor_mib(self) -> int:
+        """The reserve that stays after one more largest task: the larger of `RESERVE_MIB`, `RESERVE_FRACTION` of the
+        VM's RAM and a larger reserve the VM's sample names. The reserve of a sample (`mem_reserve_bytes`) is the
+        monitoring light's, `VM_FREE_FRACTION` 10 % (`agent_runner.metrics.memory`, about 793 MiB of a 4-core guest):
+        it can only raise the floor, never lower it below the placement's reserve."""
+        return max(RESERVE_MIB, int(self.memory_mib * RESERVE_FRACTION), self.reserve_mib or 0)
+
+    @property
     def spare_mib(self) -> int | None:
-        """What stays available above the reserve after one more largest task; None without a fresh sample."""
+        """What stays available above `floor_mib` after one more largest task; None without a fresh sample."""
         if self.available_mib is None:
             return None
-        reserve = self.reserve_mib
-        if reserve is None:
-            reserve = max(int(self.memory_mib * RESERVE_FRACTION), RESERVE_MIB)
-        return self.available_mib - self.largest_mib - reserve
+        return self.available_mib - self.largest_mib - self.floor_mib
 
 
 def crowded(vm: VmFacts) -> str | None:
@@ -160,19 +174,22 @@ def decide(vms: Iterable[VmFacts], *, new_vm: bool) -> dict[str, dict[str, list[
             by_wg.setdefault(vm.wg_id, []).append(vm)
     found: dict[str, dict[str, list[str]]] = {}
     for wg_id, listed in sorted(by_wg.items()):
-        open_vms = [vm for vm in listed if crowded(vm) is None]
-        held = [vm for vm in listed if crowded(vm) is not None]
+        reasons = {vm.vm_id: crowded(vm) for vm in listed}
 
         def key(vm: VmFacts) -> tuple[int, int, str]:
             target = vm.target or 0
             return (0, -vm.open, vm.vm_id) if vm.open < target else (1, vm.open, vm.vm_id)
 
-        order = [vm.vm_id for vm in sorted(open_vms, key=key)]
-        last = sorted(held, key=lambda vm: (vm.spare_mib is None, -(vm.spare_mib or 0), vm.vm_id))
+        def roomiest(vms: Iterable[VmFacts]) -> list[str]:
+            return [vm.vm_id for vm in sorted(vms, key=lambda vm: (vm.spare_mib is None, -(vm.spare_mib or 0), vm.vm_id))]
+
+        order = [vm.vm_id for vm in sorted((vm for vm in listed if reasons[vm.vm_id] is None), key=key)]
+        mild = roomiest(vm for vm in listed if reasons[vm.vm_id] in MILD)
+        held = roomiest(vm for vm in listed if reasons[vm.vm_id] not in MILD and reasons[vm.vm_id] is not None)
         if new_vm:
-            found[wg_id] = {"order": order, "withheld": [vm.vm_id for vm in last]}
+            found[wg_id] = {"order": order + mild, "withheld": held}
         else:
-            found[wg_id] = {"order": order + [vm.vm_id for vm in last], "withheld": []}
+            found[wg_id] = {"order": order + mild + held, "withheld": []}
     return found
 
 

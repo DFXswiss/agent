@@ -12,12 +12,15 @@ from typing import Any
 
 import pytest
 
+from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import Bond, VmManager, hub_vm_order
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.room import Room
 
 from .guests import ORG, WG_A, WG_B, Harness
 from .test_placement import FULL, ROOM, measured, new_session, placements, set_state, settings
+
+TASK = "0193001e-0000-7000-8000-0000000000aa"
 
 
 def instruction(order: Sequence[str], withheld: Sequence[str] = (), wg_id: str = WG_A) -> dict[str, Any]:
@@ -102,6 +105,53 @@ def test_a_withheld_vm_is_passed_over_and_a_new_vm_takes_the_session(harness: Ha
     assert (line["reason"], line["passed_over"]) == ("new_vm", f"{vm.id}:withheld")
 
 
+def test_a_withheld_vm_takes_the_session_when_no_new_vm_can_be_had_and_nothing_is_evicted(harness: Harness) -> None:
+    """The hub withheld the VM because the device reported a free slot, but the start cannot proceed (the slot is gone
+    by now): the runner takes the withheld VM, measured and with room, instead of refusing - and it asked for the new
+    VM without stopping a VM of another workgroup (`evict` False)."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+    harness.physical_mib = 32768 + 8400  # one slot, held by the VM: no slot for a new one
+    asked: list[bool] = []
+
+    async def body(manager: VmManager) -> tuple[VmRow, list[str]]:
+        seen = measured(manager, {vm.id: ROOM})
+        manager.env.desired = lambda: instruction([], [vm.id])
+        new_vm = manager._new_vm
+
+        async def spy(*args: Any, **kwargs: Any) -> VmRow:
+            asked.append(kwargs.get("evict", True))
+            return await new_vm(*args, **kwargs)
+
+        manager._new_vm = spy  # type: ignore[method-assign]
+        return await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)), seen
+
+    chosen, seen = harness.run(body)
+    assert chosen.id == vm.id
+    assert seen == [vm.id]  # measured once, after steps 3 and 4 gave no VM
+    assert asked == [False]
+    line = placements(harness)[-1]
+    assert (line["reason"], line["passed_over"]) == ("room", f"{vm.id}:withheld")
+
+
+def test_a_withheld_vm_without_room_is_never_taken(harness: Harness) -> None:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+    harness.physical_mib = 32768 + 8400
+
+    async def body(manager: VmManager) -> str:
+        measured(manager, {vm.id: FULL})
+        manager.env.desired = lambda: instruction([], [vm.id])
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness), task_id=TASK)
+        return caught.value.code
+
+    assert harness.run(body) == "capacity_exhausted"
+    assert placements(harness)[-1]["passed_over"] == f"{vm.id}:withheld,{vm.id}:full"
+
+
 def test_a_running_vm_the_hub_does_not_name_follows_its_order_by_id(harness: Harness) -> None:
     """A VM the hub does not know yet (named in neither list) is not lost: it follows the named ones."""
     low, high = two_vms(harness)
@@ -156,13 +206,13 @@ def test_no_new_vm_while_a_named_vm_has_room(harness: Harness) -> None:
 @pytest.mark.parametrize(
     ("desired", "expected"),
     [
-        (None, ({}, frozenset())),
-        ({}, ({}, frozenset())),
-        (instruction(["vm-0000000b", "vm-0000000a", "vm-0000000b"], ["vm-0000000c"]),
-         ({"vm-0000000b": 1, "vm-0000000a": 2}, frozenset({"vm-0000000c"}))),
-        ({"session_vm_order": {WG_A: {"order": ["vm-0000000a"]}}}, ({}, frozenset())),
-        ({"session_vm_order": {WG_A: {"order": [1], "withheld": []}}}, ({}, frozenset())),
-        ({"session_vm_order": []}, ({}, frozenset())),
+        (None, ({}, ())),
+        ({}, ({}, ())),
+        (instruction(["vm-0000000b", "vm-0000000a", "vm-0000000b"], ["vm-0000000d", "vm-0000000c", "vm-0000000d"]),
+         ({"vm-0000000b": 1, "vm-0000000a": 2}, ("vm-0000000d", "vm-0000000c"))),
+        ({"session_vm_order": {WG_A: {"order": ["vm-0000000a"]}}}, ({}, ())),
+        ({"session_vm_order": {WG_A: {"order": [1], "withheld": []}}}, ({}, ())),
+        ({"session_vm_order": []}, ({}, ())),
     ],
 )  # fmt: skip
 def test_the_hubs_order_is_read_as_sent(desired: Any, expected: Any) -> None:

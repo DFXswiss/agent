@@ -293,8 +293,12 @@ class Placement:
     hub_order: dict[str, int] = field(default_factory=dict)
     """The place (from 1) of each VM in the hub's order for the workgroup (`session_vm_order`, ADR-1872); empty: the
     order by VM ID."""
-    withheld: frozenset[str] = frozenset()
-    """The VMs the hub withheld from new sessions of the workgroup (`session_vm_order`, ADR-1872)."""
+    withheld: tuple[str, ...] = ()
+    """The VMs the hub withheld from step 2 for new sessions of the workgroup, in its order (`session_vm_order`,
+    ADR-1872): taken only when steps 3 and 4 give no VM (`_withheld_last`)."""
+    held: dict[str, VmRow] = field(default_factory=dict)
+    """The running VMs of `withheld` step 2 passed over; while there is one, steps 3 and 4 stop no VM of another
+    workgroup for a slot (the hub's instruction, ADR-1872)."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
@@ -328,24 +332,24 @@ def _need_size(placement: Placement) -> None:
     raise RunnerError("vm_start_failed", vm_size.CODE)
 
 
-def hub_vm_order(desired: Mapping[str, object] | None, wg_id: str) -> tuple[dict[str, int], frozenset[str]]:
+def hub_vm_order(desired: Mapping[str, object] | None, wg_id: str) -> tuple[dict[str, int], tuple[str, ...]]:
     """The hub's order of the running VMs of the workgroup for a new session (`session_vm_order` of the device state,
-    ADR-1872): each VM of its `order` with its place from 1, and the VMs it `withheld`. Nothing without the field (an
-    older hub) or for a workgroup it does not name; an entry that does not have the contract's form is read as none
-    (the contract test keeps the hub's side to that form)."""
+    ADR-1872): each VM of its `order` with its place from 1, and the VMs it `withheld`, in its order. Nothing without
+    the field (an older hub) or for a workgroup it does not name; an entry that does not have the contract's form is
+    read as none (the contract test keeps the hub's side to that form)."""
     found = (desired or {}).get("session_vm_order")
     entry = found.get(wg_id) if isinstance(found, Mapping) else None
     if not isinstance(entry, Mapping):
-        return {}, frozenset()
+        return {}, ()
     order, withheld = entry.get("order"), entry.get("withheld")
     if not isinstance(order, list) or not isinstance(withheld, list):
-        return {}, frozenset()
+        return {}, ()
     if not all(isinstance(vm_id, str) for vm_id in [*order, *withheld]):
-        return {}, frozenset()
+        return {}, ()
     places: dict[str, int] = {}
     for vm_id in order:
         places.setdefault(vm_id, len(places) + 1)
-    return places, frozenset(withheld)
+    return places, tuple(dict.fromkeys(vm_id for vm_id in withheld if vm_id not in places))
 
 
 @dataclass(frozen=True)
@@ -825,6 +829,9 @@ class VmManager:
             # where it stays with the code (ADR-075 addendum 9)
             if exc.code != "capacity_exhausted":
                 raise
+            found = await self._withheld_last(placement, golden)
+            if found is not None:
+                return found
             for row in placement.outdated:
                 room = placement.rooms[row.id] = await env.session_room(row)
                 if room.fits:
@@ -846,6 +853,7 @@ class VmManager:
             return False
         if row.state == "running" and row.id in placement.withheld:
             placement.check(self.env, row.id, "withheld")
+            placement.held[row.id] = row
             return False
         return True
 
@@ -863,6 +871,21 @@ class VmManager:
         placement.check(env, row.id, room.result)
         return False
 
+    async def _withheld_last(self, placement: Placement, golden: GoldenRef | None) -> VmRow | None:
+        """The hub's instruction for the VMs it withheld (`session_vm_order`, ADR-1872): when steps 3 and 4 gave no
+        VM, they are taken in the hub's order - each of the placement's size and the newest golden, and only through the
+        room check (`_room_on`); None when none passes."""
+        env = self.env
+        for vm_id in placement.withheld:
+            row = placement.held.get(vm_id)
+            if row is None or not has_size(row, placement.cpus, env.settings.vm_class):
+                continue
+            if golden is not None and row.golden_version != golden.version:
+                continue
+            if await self._room_on(row, placement):
+                return row
+        return None
+
     async def _from_stopped_or_new(
         self,
         org_id: str,
@@ -878,6 +901,9 @@ class VmManager:
         restarts it), like a running one; a stopped VM closed for new sessions (`cordoned`) is neither restarted nor
         replaced for a new session."""
         env = self.env
+        # a VM the hub withheld is still there for the session (`_withheld_last`): no VM of another workgroup is stopped
+        # for a slot (the hub's instruction, ADR-1872)
+        evict = not placement.held
         stopped = [row for row in live if row.state in STOPPED_STATES and self._open(row, placement)]
         for row in list(stopped):
             if has_size(row, placement.cpus, env.settings.vm_class):
@@ -886,7 +912,7 @@ class VmManager:
                     stopped.remove(row)
                     continue
                 try:
-                    chosen = await self._from_stopped(row, golden, cpus=placement.cpus)
+                    chosen = await self._from_stopped(row, golden, cpus=placement.cpus, evict=evict)
                 except RunnerError as exc:
                     await self._unless_aside(exc, row)
                     # set aside (HOT-34): the session goes on with the next VM
@@ -902,7 +928,7 @@ class VmManager:
                 env.log("vm.size_replaced", {"vm_id": row.id, "cpus": row.cpus, "memory_mib": row.memory_mib})
                 placement.reason = "replaced"
                 return await self.replacement(
-                    golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True, cpus=placement.cpus
+                    golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=evict, cpus=placement.cpus
                 )
             placement.check(env, row.id, "size")
         if golden is None:
@@ -910,7 +936,7 @@ class VmManager:
             raise RunnerError("capacity_exhausted", "golden")
         placement.reason = "new_vm"
         if not lost:
-            return await self._new_vm(golden, org_id, wg_id, cpus=placement.cpus)
+            return await self._new_vm(golden, org_id, wg_id, cpus=placement.cpus, evict=evict)
         return await self._replacement_of_lost(golden, org_id, wg_id, cpus=placement.cpus)
 
     async def _preferred(
@@ -1148,16 +1174,17 @@ class VmManager:
         verdict = await judge(self.env, self.retire, row)
         return not verdict.blocking(await self.golden_switch.covered(row, verdict))
 
-    async def _from_stopped(self, row: VmRow, golden: GoldenRef | None, *, cpus: int) -> VmRow:
+    async def _from_stopped(self, row: VmRow, golden: GoldenRef | None, *, cpus: int, evict: bool = True) -> VmRow:
         """Step 3: restart the stopped VM, or replace it by a VM of `cpus` cores of the newest golden when it is of an
-        older one (the caller passed over such a VM whose sessions may not move)."""
+        older one (the caller passed over such a VM whose sessions may not move); `evict` False: no VM of another
+        workgroup is stopped for its slot (a VM the hub withheld is still there, ADR-1872)."""
         env = self.env
         if golden is None or row.golden_version == golden.version:
-            return await self._restart(row)
+            return await self._restart(row, evict=evict)
         env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         try:
             return await self.replacement(
-                golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=True, cpus=cpus
+                golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=evict, cpus=cpus
             )
         except RunnerError as exc:
             env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": exc.name or "none"})
@@ -1166,7 +1193,7 @@ class VmManager:
                 # refuse again at once; a passing peak is waited for by `ensure_vm` (Release 44)
                 raise
             # a failed clone: the session goes on on the old golden; the switch tries again later
-            return await self._restart(row)
+            return await self._restart(row, evict=evict)
 
     async def _new_vm(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
         """A new VM of `cpus` cores: a pool VM when the pool has that size (`VM_POOL_CPUS`), else a fresh clone."""
