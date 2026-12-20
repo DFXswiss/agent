@@ -252,7 +252,7 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     occupy(desk, task, main, "vm-0000000d", 2, mib=230)
     occupy(desk, task, main, "vm-0000000e", 5, mib=10)
     occupy(desk, task, main, "vm-0000000f", 16, mib=10)
-    light = {"mem_reserve_bytes": 793 * MIB, "mem_psi_some_avg60": 0.0, "mem_psi_full_avg60": 0.0}
+    light: dict[str, Any] = {"mem_reserve_bytes": 793 * MIB, "mem_psi_some_avg60": 0.0, "mem_psi_full_avg60": 0.0}
     sample(desk, "vm", "vm-0000000a", guest_mem_available_bytes=3380 * MIB, load1=0.6, **light)
     sample(desk, "vm", "vm-0000000b", guest_mem_available_bytes=6000 * MIB, load1=0.3, **light)
     sample(desk, "vm", "vm-0000000c", guest_mem_available_bytes=2650 * MIB, load1=1.0, **light)

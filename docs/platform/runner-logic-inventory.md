@@ -2641,7 +2641,9 @@ covers that.
   - Kind: fallback
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_beyond_running`, `_outdated_last`, `_withheld_last`
   - Decides: that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all.
-    `_withheld_last` and the eviction hold of `_beyond_running` carry out the meaning of the hub's `withheld` list (contract `device-state.response.json`, ADR-1872 decision 6): a withheld VM is taken, through the room check, only when steps 3 and 4 gave no VM - a physical fact, not a judgement of the runner - and steps 3 and 4 run once more with eviction when none of them has room, so the hub's order never refuses or evicts what the order by ID would have placed.
+    `_withheld_last` and the eviction hold of `_beyond_running` carry out the meaning of the hub's `withheld` list (contract `device-state.response.json`, ADR-1872 decision 6).
+    A withheld VM is taken, through the room check, only when steps 3 and 4 gave no VM - a physical fact, not a judgement of the runner.
+    Steps 3 and 4 run once more with eviction when none of them has room, so the hub's order never refuses or evicts what the order by ID would have placed.
   - Package: WP-01
 - ID: VM-13
   - Risk: medium

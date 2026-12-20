@@ -33,7 +33,13 @@ It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order
    It sends `session_vm_order`: per workgroup ID `{order, withheld}`.
 2. **Open sessions**: the occupying sessions of a VM - neither ended nor suspended -, each main session and each subagent on its own; a starting or resuming session once (it has one row).
    A session placed on the device but not yet on a VM is counted on no VM: the runner's room check holds its room (`pending`) on the VM it is placed on.
-3. **Crowded** (from the VM's newest sample): `pressure` (memory pressure, as the runner's gate); `full` (less than the reserve after one more largest task); `heavy` (8 or more sessions of 400 MiB or more and less than one more largest task above the reserve after one more largest task - whatever its CPU); `dense` (at or above the target and less than 64 MiB per open session from the target on above the reserve after one more largest task: 13 open ask 128 MiB, 16 ask 320 MiB, 20 ask 576 MiB); `load` (at or above the target and a load per vCPU above 70 % after one more session's share); `unmeasured` (at or above the target without a fresh sample, fail safe).
+3. **Crowded** (from the VM's newest sample), for one of these reasons:
+   `pressure`, memory pressure, as the runner's gate;
+   `full`, less than the reserve after one more largest task;
+   `heavy`, 8 or more sessions of 400 MiB or more and less than one more largest task above the reserve after one more largest task, whatever its CPU;
+   `dense`, at or above the target and less than 64 MiB per open session from the target on above the reserve after one more largest task (13 open ask 128 MiB, 16 ask 320 MiB, 20 ask 576 MiB);
+   `load`, at or above the target and a load per vCPU above 70 % after one more session's share;
+   `unmeasured`, at or above the target without a fresh sample (fail safe).
    The largest task sums the sessions of a task on the VM (main session and subagents together), as the runner's reserve does.
    The reserve is always the placement's: the larger of 2 GiB and 25 % of the VM's RAM, raised by a larger reserve a sample names but never lowered by it (`VmFacts.floor_mib`).
    The `mem_reserve_bytes` of a sample is the monitoring light's `VM_FREE_FRACTION` of 10 % (about 793 MiB of a 4-core guest's 7923 MiB), not the placement's reserve.
@@ -43,7 +49,9 @@ It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order
    Within each group the VM with the most room above the reserve comes first.
 6. **The runner carries it out** (`lifecycle.hub_vm_order`, 05-runner.md §3.3.3): the VMs of `order` first, then every other running VM of the workgroup by ID; `withheld` passed over in step 2.
    A VM of another size or of an older golden is passed over for that first, withheld or not, and keeps the last resort it has without the hub's order.
-   While a VM is withheld, steps 3 and 4 stop no VM of another workgroup for a slot; when they give no VM for any reason (the slot the hub saw is gone, a clone or restart failed, a VM was set aside), the runner takes the withheld VMs in the hub's order through the room check (`_withheld_last`); when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more as without the hub's order, eviction included (`_beyond_running`).
+   While a VM is withheld, steps 3 and 4 stop no VM of another workgroup for a slot.
+   When they give no VM for any reason (the slot the hub saw is gone, a clone or restart failed, a VM was set aside), the runner takes the withheld VMs in the hub's order through the room check (`_withheld_last`).
+   When none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more as without the hub's order, eviction included (`_beyond_running`).
    So the hub's order never refuses or evicts a session the order by ID would have placed.
    Each VM still passes the room check before it is taken - the reserve after one more largest task, pending starts and held resumes, pressure, swap, load, disk, an unmeasured guest - and the size, golden and cordon rules stay.
    The preferences of step 1 (a resume's own VM, a pinned VM, a parent's VM) and the test workgroups' own VMs are not affected.
