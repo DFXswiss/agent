@@ -33,7 +33,6 @@ export type TopicList =
     };
 
 const NO_TOPICS: readonly Topic[] = [];
-const noRetry = (): void => undefined;
 
 /** The topics of `org` (module comment): read again at this visit with `fresh` (`visit` names it), else once per
  *  sign-in; `retry` reads them again after a failure. */
@@ -63,14 +62,13 @@ export function useTopicList(org: string, fresh = false, visit = ''): TopicList 
   }, [app, org, scope, round, fresh, key]);
   const select = useMemo(() => selectTopics(org), [org]);
   const topics = useStore(select, app.store);
-  if (scope === 'none') return { status: 'ready', topics: NO_TOPICS, retry: noRetry };
   const mine = pulled?.key === key ? pulled : null;
-  // a retry while one runs, or without a failure, starts nothing
+  // offered only with a failure (`ReadFailed`, which ignores a press while the read runs): the failure stays said
   const retry = () => {
-    if (mine?.code == null || mine.busy === true) return;
-    setPulled({ ...mine, busy: true });
+    setPulled({ ...mine!, busy: true });
     setRound((value) => value + 1);
   };
+  if (scope === 'none') return { status: 'ready', topics: NO_TOPICS, retry };
   if (mine === null) return { status: 'loading', topics, retry };
   if (mine.code !== null) return { status: 'error', code: mine.code, busy: mine.busy === true, topics, retry };
   return { status: 'ready', topics, retry };

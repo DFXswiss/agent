@@ -16,11 +16,14 @@ export interface Failure {
   readonly retry: () => void;
 }
 
+const noRetry = (): void => undefined;
+
 /** The failure of `list` (module comment). */
 export function useFailure(list: TopicList & { readonly retry: () => void }): Failure {
   return list.status === 'error'
-    ? { failed: list.code, busy: list.busy, retry: list.retry }
-    : { failed: null, busy: false, retry: list.retry };
+    ? // a press while the read runs starts no second one
+      { failed: list.code, busy: list.busy, retry: list.busy ? noRetry : list.retry }
+    : { failed: null, busy: false, retry: noRetry };
 }
 
 export function ReadFailed({
