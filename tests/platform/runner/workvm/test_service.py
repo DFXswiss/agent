@@ -1718,3 +1718,50 @@ def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
     (tmp_path / "vm" / "diffdisk").write_bytes(b"x" * 8192)
     assert (service.allocated_bytes_of(tmp_path / "vm") or 0) >= 8192
     assert service.allocated_bytes_of(tmp_path / "missing") is None
+
+
+def test_the_disk_task_s_refresh_asks_the_slot_wrappers_and_nothing_in_self_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Review 1 of #1855: the `refresh_disk` that `workvms_for` hands to the daemon task `workvm_disk` asks the slots'
+    wrappers for what the figures wanted (with slot accounts), and answers 0 without a process in self mode; the
+    default of `Deps` does nothing."""
+    from agent_runner.workvm import manager  # noqa: PLC0415 - only this test
+
+    fake_service(monkeypatch)
+    made: list[Any] = []
+
+    @dataclass
+    class Recorded(service.SlotAllocations):
+        def __post_init__(self) -> None:
+            made.append(self)
+
+    asked: list[tuple[int, tuple[str, ...]]] = []
+
+    def allocated(_command: Any, slot: int, names: Sequence[str], timeout: float = 10.0) -> dict[str, int | None]:
+        del timeout
+        asked.append((slot, tuple(names)))
+        return dict.fromkeys(names, 4096)
+
+    monkeypatch.setattr(service, "SlotAllocations", Recorded)
+    monkeypatch.setattr(SlotCommand, "allocated", allocated)
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    [cache] = made
+    assert cache(0, ["agent-vm"]) == {"agent-vm": None}
+    assert asyncio.run(_awaited(workvms.deps.refresh_disk)) == 1
+    assert asked == [(0, ("agent-vm",))]
+    assert cache(0, ["agent-vm"]) == {"agent-vm": 4096}
+
+    template = tmp_path / "workvm.yaml"
+    own = service.workvms_for(
+        context(tmp_path / "own", workvm_slots_self=True, test_mode=True, workvm_template=template)
+    )
+    assert own is not None
+    assert asyncio.run(_awaited(own.deps.refresh_disk)) == 0
+    assert len(made) == 1  # self mode keeps no slot answers
+    assert asyncio.run(_awaited(manager._no_refresh_disk)) == 0
+
+
+async def _awaited(call: Any) -> Any:
+    return await call()
