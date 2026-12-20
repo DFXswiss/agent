@@ -51,6 +51,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
 - Since #1687: the three merge-manager routes `/v1/orgs/{org}/merge-managers` hold as [M52](#m52); `GET /v1/orgs/{org}/audit` with the filter `target` is measured there too and is since #1745 the violation [V49](#v49) (statements over 100 ms before #1709, which repairs it); the route without the filter is not measured.
+- Since #1830: the two routes of the release approvals of DFXswiss/agent (`GET` and `POST /v1/workgroups/{wg}/release-approvals`, ADR-1821) and the executor's release check hold as [M61](#m61); the facts of GitHub come from the job `release.facts`, never from a request.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
@@ -1796,6 +1797,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-19 by #1751 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_constraints_timing.py` on a work VM with 4 cores (aarch64) and PostgreSQL 16 in Docker; CI has not reported a figure of them.
 - #1751 named it M56, which #1745 had given to the task counters first, then M58, which #1768 gave to [M58](#m58), then M59, which #1759 took on develop first; the ID is M60.
 
+### M61
+
+- Calls: the two routes of the release approvals (ADR-1821, behind `merge_requests`), 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 300 over 100 ms (`tests/platform/hub/release/test_release_timing.py`).
+- The figures are the runs at the head that checks the trusted configuration (`agent_hub.release.trust`, memory only) and reads the real mailbox of #1827 (`hub.deploy_target`, `hub.deploy_entry`, one primary-key statement each), two runs, the slower of each named.
+- Volume: 20,000 release requests (half of them of other workgroups, half of other pull requests of the scene's workgroup) with two approvals each, and 5,000 kept facts of other organizations.
+- `GET /v1/workgroups/{wg}/release-approvals`: 4.6 / 4.6 / 2.8.
+- `POST /v1/workgroups/{wg}/release-approvals`: an idempotent repetition 11.2 / 11.2 / 2.9; the second approval that checks the trust, the target and the allowlist, verifies both signatures and creates the merge request 11.7 / 11.7 / 7.6.
+- The executor's release check (`agent_hub.release.gate.check_merge`, a job, held to the same bound), 100 executions: 1.1 / 1.1 / 0.6.
+- The background void of a collecting request whose observed facts moved (`agent_hub.release.stale.sweep_once`, the job `release.facts`, ADR-1821 section 6), one statement over the partial index `release_request_open` and the audit row, 100 executions each in a transaction rolled back, measured 2026-12-19 on a work VM with 1 core at the same volume: 1.4 / 1.4 / 0.7.
+- Since Review 1 of 2e71cdb8 the approval, the executor's check and the void also read the reader's recorded changes since the request's creation (`hub.core_pull_change` by `core_pull_change_pull` and `core_pull_change_head`), and the approval the delivered signature entry (`deploy_entry_signature`).
+- Measured again with 100,000 recorded changes of the repository added to the volume, 1 core: `GET` 2.5 / 2.5 / 1.6, the repetition 3.6 / 3.6 / 2.2, the second approval that orders 6.7 / 6.7 / 4.5, the executor's check 2.0 / 2.0 / 0.5, the background void 1.8 / 1.8 / 0.8; 0 of 500 over 100 ms.
+- Every statement lies within its request's figure, so none is over 100 ms; the test suite's statement guard reported none over the bound.
+- Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
+- Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -1868,6 +1884,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The resolver's statement alone, by `EXPLAIN ANALYZE` on copied rows (300,000 sessions, 200,000 tasks, 100,000 agents): an index scan, 0.010 to 0.016 ms before and 0.009 to 0.014 ms after the added `a.session_id IS NOT NULL`.
 - 0 of the 900 requests of this entry over 100 ms.
 - Partly measured because only these cases are: the other modes, the monitor's other changes, the link's conditions, every other batch of the org log and the bridge's paths for the personal agent tool are not.
+
+### P9
+
+- Calls: the nine routes of the deploy targets and their sealed mailbox (ADR-849 sections 3 and 4, 03-api.md section 4.21), the entries read once by the device and once by a member (`tests/platform/hub/deploy/test_deploy_timing.py`).
+- Volume: 100,000 targets of other workgroups with 200,000 entries, and 5,000 entries of the measured target before the measured ones; seeded, analyzed and quieted before the first timed request.
+- Measured: 2026-12-19 by #1827 at the hub with the timer of the approval passkeys' test (from the hand-over to the app to its last body byte), 200 requests per route after 20 warm ones, on one 2-core work VM with PostgreSQL 16; the rate limits lifted.
+- Slowest, p99 and median in ms: create 7.2, 5.5, 3.6; list (50 per page) 4.3, 4.2, 2.7; one target 6.5, 4.0, 1.9; people to ask 6.1, 6.1, 3.2; retire 6.5, 6.3, 3.6; proposal 4.8, 4.2, 3.0; status 4.3, 4.2, 2.8; signature 4.7, 4.7, 3.5; entries by the device 2.7, 2.7, 1.9; entries by a member 3.5, 3.5, 2.4.
+- 0 of the 2,000 requests over 100 ms.
+- Each statement reads by a key: the target by its primary key, an entry's repeat by `(target_id, id)`, the hour's entries of a kind by `deploy_entry_kind`, the next `seq` and a page by the primary key `(target_id, seq)`; the device's nonce is one autocommit insert into `hub.request_nonce`.
+- Partly measured until a run of the test on GitHub's runners measures it.
 
 ## Findings
 
@@ -2113,6 +2139,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/community/requests/wraps` | browser | plain | not measured |
 | POST | `/v1/community/wraps` | browser | plain | not measured |
 | GET | `/v1/config` | anon | plain | not measured |
+| GET | `/v1/deploy-targets/{id}` | browser | plain | partly measured [P9](#p9) |
+| PUT | `/v1/deploy-targets/{id}/ask` | browser | plain | partly measured [P9](#p9) |
+| GET | `/v1/deploy-targets/{id}/entries` | anon_or_browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/proposals` | anon | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/retire` | browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/deploy-targets/{id}/signatures` | browser | plain | partly measured [P9](#p9) |
+| PUT | `/v1/deploy-targets/{id}/status` | anon | plain | partly measured [P9](#p9) |
 | POST | `/v1/device-requests` | browser | plain | not measured |
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
@@ -2510,6 +2543,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/auto-merge` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/charges` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | partly measured [P9](#p9) |
+| POST | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | partly measured [P9](#p9) |
 | GET | `/v1/workgroups/{wg}/device-candidates` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/host` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/workgroups/{wg}/logs` | browser | plain | not measured |
@@ -2529,6 +2564,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests` | browser | plain | holds [M49](#m49) |
 | POST | `/v1/workgroups/{wg}/merge-requests/{request}/cancel` | browser | plain | violation [V22](#v22) |
+| GET | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M61](#m61) |
+| POST | `/v1/workgroups/{wg}/release-approvals` | browser | plain | holds [M61](#m61) |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |

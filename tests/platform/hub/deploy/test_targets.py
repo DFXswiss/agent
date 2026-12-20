@@ -1,0 +1,165 @@
+"""U-HUB-deploy (targets): the deploy targets of a workgroup at the hub (ADR-849 section 4, 03-api.md section 4.21).
+
+A member with write access creates a target from public keys and a body sealed under the workgroup key, members who
+read the workgroup list and read it, a writer changes the people to ask (a new version, the old one kept) and retires
+it (a mark, never a delete). Readers cannot write, strangers see nothing, the record's epoch and author are checked,
+and the audit names no label or text.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_hub.agents import scope
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.deploy.support import BODY_LABEL, Bench, Device
+
+
+def _error(response: Any) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]
+
+
+def test_a_writer_creates_and_members_read_the_target(bench: Bench) -> None:
+    scene = bench.desk.scene
+    target, device = bench.created(scene.writer)
+    listed = scene.reader.browser.get(f"/v1/workgroups/{bench.wg}/deploy-targets")
+    assert listed.status_code == 200, listed.text
+    [shown] = listed.json()["targets"]
+    assert listed.json()["more"] is False
+    assert (shown["id"], shown["wg"], shown["device_sig"], shown["ask"], shown["version"]) == (
+        target,
+        bench.wg,
+        device.key_line,
+        [scene.reader.id],
+        1,
+    )
+    assert (shown["created_by"], shown["retired_at"]) == (scene.writer.id, None)
+    one = scene.reader.browser.get(f"/v1/deploy-targets/{target}")
+    assert one.status_code == 200, one.text
+    assert one.json()["target"] == shown
+    # the stored record is the one the browser sent; the hub stores no label in the clear
+    assert shown["record"]["header"]["id"] == target
+    stored = bench.rows("SELECT header_text, ct FROM hub.deploy_target WHERE id = %s", target)
+    assert BODY_LABEL not in str(stored)
+    audit = bench.desk.audit("deploy.target")
+    assert [row[5] for row in audit] == [{"target": target, "wg": bench.wg, "action": "created", "by": scene.writer.id}]
+    assert BODY_LABEL not in str(bench.rows("SELECT detail FROM hub.audit"))
+
+
+def test_the_same_create_again_is_a_repeat_and_another_with_the_id_a_conflict(bench: Bench) -> None:
+    scene = bench.desk.scene
+    device = Device()
+    target = uuid7()
+    response, _, _ = bench.create(scene.writer, device, target=target)
+    assert response.status_code == 200, response.text
+    body = response.request.content
+    again = scene.writer.browser.post(
+        f"/v1/workgroups/{bench.wg}/deploy-targets", content=body, headers={"Content-Type": "application/json"}
+    )
+    assert again.status_code == 200, again.text
+    other, _, _ = bench.create(scene.writer, Device(), target=target)
+    assert _error(other) == (409, "id_conflict")
+    assert len(bench.desk.audit("deploy.target")) == 1
+
+
+def test_only_writers_create_and_the_record_must_fit(bench: Bench) -> None:
+    scene = bench.desk.scene
+    response, _, _ = bench.create(scene.reader)
+    assert _error(response) == (403, "forbidden")
+    response, _, _ = bench.create(scene.stranger, wg=bench.wg)
+    assert response.status_code in (403, 404)
+    # the record's epoch is the workgroup key's current one
+    stale, _, _ = bench.create(scene.writer, epoch=2)
+    assert _error(stale) == (400, "epoch_stale")
+    # the header names the caller as its author and the path's workgroup
+    target = uuid7()
+    record = bench.sealed(scene.writer, target, header_author=scene.admin.id)
+    body = {
+        "record": record,
+        "device_sig": Device().key_line,
+        "device_kem": "A" * 43,
+        "reader_kem": "A" * 43,
+        "ask": [],
+    }
+    foreign = scene.writer.browser.post(f"/v1/workgroups/{bench.wg}/deploy-targets", json=body)
+    assert _error(foreign) == (400, "header_invalid")
+    # a record another member signed does not verify under the caller's identity
+    signed_by_admin = {**body, "record": bench.sealed(scene.admin, target)}
+    stolen = scene.writer.browser.post(f"/v1/workgroups/{bench.wg}/deploy-targets", json=signed_by_admin)
+    assert _error(stolen) == (401, "signature_invalid")
+    # the people to ask read the workgroup
+    asked, _, _ = bench.create(scene.writer, ask=[scene.stranger.id])
+    assert _error(asked) == (400, "request_invalid")
+    assert asked.json()["detail"] == {"pointers": ["/ask"]}
+    assert bench.rows("SELECT count(*) FROM hub.deploy_target") == [(0,)]
+
+
+def test_a_stranger_reads_nothing(bench: Bench) -> None:
+    scene = bench.desk.scene
+    target, _ = bench.created(scene.writer)
+    assert _error(scene.stranger.browser.get(f"/v1/deploy-targets/{target}")) == (404, "not_found")
+    assert _error(scene.stranger.browser.get(f"/v1/workgroups/{bench.wg}/deploy-targets")) == (404, "not_found")
+    assert _error(scene.stranger.browser.get(f"/v1/deploy-targets/{target}/entries")) == (404, "not_found")
+
+
+def test_the_people_to_ask_change_as_a_new_version(bench: Bench) -> None:
+    scene = bench.desk.scene
+    target, _ = bench.created(scene.writer)
+    path = f"/v1/deploy-targets/{target}/ask"
+    changed = scene.admin.browser.put(path, json={"ask": [scene.reader.id, scene.writer.id], "expected_version": 1})
+    assert changed.status_code == 200, changed.text
+    assert changed.json() == {"version": 2}
+    repeat = scene.admin.browser.put(path, json={"ask": [scene.reader.id, scene.writer.id], "expected_version": 1})
+    assert repeat.json() == {"version": 2}
+    stale = scene.admin.browser.put(path, json={"ask": [], "expected_version": 1})
+    assert _error(stale) == (409, "version_conflict")
+    assert _error(scene.reader.browser.put(path, json={"ask": [], "expected_version": 2})) == (403, "forbidden")
+    shown = scene.reader.browser.get(f"/v1/deploy-targets/{target}").json()["target"]
+    assert (shown["ask"], shown["version"], shown["updated_by"]) == (
+        [scene.reader.id, scene.writer.id],
+        2,
+        scene.admin.id,
+    )
+    # the old value is kept (E-66)
+    kept = bench.rows(
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'deploy_target' AND row_key->>'id' = %s", target
+    )
+    assert kept[0][0] >= 1
+    actions = [row[5]["action"] for row in bench.desk.audit("deploy.target")]
+    assert actions == ["created", "people_changed"]
+
+
+def test_a_retired_target_keeps_its_row_and_takes_no_more_changes(bench: Bench) -> None:
+    scene = bench.desk.scene
+    target, _ = bench.created(scene.writer)
+    assert _error(scene.reader.browser.post(f"/v1/deploy-targets/{target}/retire", json={})) == (403, "forbidden")
+    retired = scene.writer.browser.post(f"/v1/deploy-targets/{target}/retire", json={})
+    assert retired.status_code == 200, retired.text
+    again = scene.writer.browser.post(f"/v1/deploy-targets/{target}/retire", json={})
+    assert _error(again) == (404, "not_found")
+    ask = scene.writer.browser.put(f"/v1/deploy-targets/{target}/ask", json={"ask": [], "expected_version": 1})
+    assert _error(ask) == (404, "not_found")
+    shown = scene.reader.browser.get(f"/v1/deploy-targets/{target}").json()["target"]
+    assert shown["retired_at"] is not None
+    assert bench.rows("SELECT retired_by::text FROM hub.deploy_target WHERE id = %s", target) == [(scene.writer.id,)]
+    assert [row[5]["action"] for row in bench.desk.audit("deploy.target")] == ["created", "retired"]
+
+
+def test_the_list_pages_newest_first(bench: Bench) -> None:
+    scene = bench.desk.scene
+    made = [bench.created(scene.writer)[0] for _ in range(3)]
+    first = scene.reader.browser.get(f"/v1/workgroups/{bench.wg}/deploy-targets", params={"limit": "2"}).json()
+    assert [item["id"] for item in first["targets"]] == sorted(made, reverse=True)[:2]
+    assert first["more"] is True
+    before = first["targets"][-1]["id"]
+    rest = scene.reader.browser.get(
+        f"/v1/workgroups/{bench.wg}/deploy-targets", params={"limit": "2", "before": before}
+    ).json()
+    assert ([item["id"] for item in rest["targets"]], rest["more"]) == ([min(made)], False)
+
+
+def test_a_session_agent_neither_creates_targets_nor_signs() -> None:
+    """ADR-849 section 3: sessions and automation never sign; the target's keys stay with the person (ADR-1750 G1)."""
+    for path in ("/v1/workgroups/{wg}/deploy-targets", "/v1/deploy-targets/{id}/signatures"):
+        assert scope.agent_allowed("POST", path, "browser", scope.ACTIVE)
+        assert not scope.agent_allowed("POST", path, "browser", scope.ACTIVE, in_session=True)
