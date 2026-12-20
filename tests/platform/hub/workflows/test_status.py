@@ -313,7 +313,7 @@ def test_a_move_to_another_topic_keeps_the_category(desk: Desk) -> None:
     # two topics that share a workflow: the status stays
     assert fields(desk, task, {"topic_id": second}).status_code == 200
     assert stored(desk, task) == ("inProgress", review, None)
-    assert audited(desk, "task.fields")[-1][3] == {"topic_id": second}
+    assert audited(desk, "task.fields")[-1][3] == {"topic_id": second, "status_id": review}  # named, as it stays
     # another workflow: the default status of the category there, without a transition check (it has none)
     assert fields(desk, task, {"topic_id": third}).status_code == 200
     assert stored(desk, task) == ("inProgress", None, None)

@@ -233,19 +233,24 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
         if TOPIC in changed:
             topic = changed[TOPIC]
             detail = {TOPIC: None if topic is None else str(topic), "cause": PARENT_MOVED}
-            detail.update(_followed(connection, child.id, before.get(child.id)))
+            detail.update(_followed(connection, child.id, before.get(child.id), keep_status=True))
             audit(connection, actor, "task.fields", child, now, detail=detail)
         effects.org_frame(child.org_id, "task", rows.task_json(connection, child.id) or {})
 
 
-def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None) -> dict[str, Any]:
+def _followed(
+    connection: Connection, task: UUID, before: tuple[Any, ...] | None, *, keep_status: bool = False
+) -> dict[str, Any]:
     """What the triggers changed on a task with its topic: each value of `_FOLLOWED` - the status code, `status_id`,
-    `resolution_id`, `key_number` - that differs from `before` (as the request found it), with its new value."""
+    `resolution_id`, `key_number` - that differs from `before` (as the request found it), with its new value.
+    `keep_status`: an own `status_id` also when the move kept it, so the audit alone tells the status after the move
+    (as `agent_hub.tasks.fields.update` names it for the moved task itself; the reports' projection, ADR-906 section
+    7)."""
     after = cast(tuple[Any, ...], connection.execute(_STATE, ([task],)).fetchone())[1:]
     return {
         name: value if name in (STATUS, KEY_NUMBER) or value is None else str(value)
         for name, old, value in zip(_FOLLOWED, before or (None,) * len(_FOLLOWED), after, strict=True)
-        if old != value
+        if old != value or (keep_status and name == STATUS_ID and value is not None)
     }
 
 
