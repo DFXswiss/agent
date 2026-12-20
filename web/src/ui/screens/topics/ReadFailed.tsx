@@ -37,7 +37,7 @@ export function ReadFailed({
   readonly testId: string;
 }) {
   if (failure.failed === null) return null;
-  return <Said failure={failure} kept={kept} testId={testId} />;
+  return <Said failure={failure} code={failure.failed} kept={kept} testId={testId} />;
 }
 
 /** The heading of the page around `node`, made focusable: where the focus goes when the failure it held is answered. */
@@ -49,10 +49,13 @@ function headingOf(node: HTMLElement): HTMLElement | null {
 
 function Said({
   failure,
+  code,
   kept,
   testId,
 }: {
-  readonly failure: Failure & { readonly failed: string };
+  readonly failure: Failure;
+  /** The code of the read that failed. */
+  readonly code: string;
   readonly kept: boolean;
   readonly testId: string;
 }) {
@@ -71,12 +74,12 @@ function Said({
       ref={box}
       className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
       role="alert"
-      data-code={failure.failed}
+      data-code={code}
       data-kept={kept}
       data-testid={testId}
     >
       <span data-testid={`${testId}.text`}>
-        {t(kept ? 'worknav.topics.stale' : 'worknav.topics.failed', { reason: error(failure.failed).title })}
+        {t(kept ? 'worknav.topics.stale' : 'worknav.topics.failed', { reason: error(code).title })}
       </span>
       <button
         type="button"
