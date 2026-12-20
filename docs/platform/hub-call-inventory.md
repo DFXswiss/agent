@@ -1467,6 +1467,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms: one request of 1,000 warm ones of the partial reader at 112.1 ms, in a run at 100,000 tasks on a work VM with 4 cores.
   - Its statements took 110.0 ms, of which the read log's `COMMIT` (`agent_hub.http.readlog._store_first`, the first read row of the request) waited 108.4 ms for the disk.
   - PostgreSQL logged no statement of 50 ms or more, and the report's own statements stayed at a few milliseconds.
+  - Again under concurrent write load (2026-12-20, 100,000 tasks): one of 1,000 warm requests at 184.7 ms, its read log's `COMMIT` 179.7 ms, while a concurrent `PUT /v1/tasks/{task}/fields` waited 199.1 ms in its own `COMMIT`: one stall of the disk's flush for every writer.
+  - The base has no way yet for a read's first row to commit without waiting for the flush: only the nonce of a request commits asynchronously (`agent_hub.http.nonces`), and [V51](#v51) leaves the read log's flush as an open decision because it changes the durability of what readers see.
 - The same route in the two runs of [M61](#m61) (100,000 and 500,000 tasks): 0 of 4,090 over 100 ms, slowest 24.1 ms.
 - Cause, not known: the wait is the durable commit of the read log, which every read route with a read action makes (the flush of a commit, as in [V51](#v51)); whether the work VM's disk or the code decides is not known.
 - Measured: 2026-12-19 by #1834 (method and scene in [M61](#m61)); it stays a violation until a run of CI measures it within the bound.
@@ -1821,8 +1823,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 100,000 tasks, warm median / p99 / slowest in ms (partial reader; all workgroups): burndown 3.8 / 5.3 / 7.3 (2.6 / 3.3 / 3.7), burnup 3.6 / 5.2 / 7.1 (2.5 / 3.3 / 5.1), velocity 2.6 / 4.1 / 5.9 (2.5 / 3.3 / 4.7), cumulative flow 4.6 / 6.1 / 8.4 (2.8 / 3.7 / 5.7), created against resolved 4.2 / 5.6 / 7.4 (2.6 / 3.2 / 3.8); first requests at most 7.7 ms.
 - 500,000 tasks, the same: burndown 3.5 / 4.4 / 5.7 (2.6 / 4.1 / 4.3), burnup 3.3 / 4.2 / 5.6 (2.6 / 4.0 / 5.9), velocity 2.5 / 3.3 / 24.1 (2.5 / 4.0 / 4.9), cumulative flow 4.2 / 5.3 / 7.3 (2.9 / 4.8 / 5.5), created against resolved 3.9 / 4.8 / 6.7 (2.6 / 3.9 / 5.1); first requests at most 7.4 ms; at most 18 statements and 4.7 ms of statements in a request.
 - `PUT /v1/tasks/{task}/fields` (status and points), 500 requests each, median / p99 / slowest: at 100,000 tasks without the job 6.1 / 8.5 / 12.6, with the job stepping beside it 7.0 / 9.5 / 13.4; at 500,000 tasks 6.1 / 8.5 / 14.1 and 6.8 / 10.1 / 14.5; the job's steps at most 7.1 ms (median 1.5 ms).
-- The velocity is the violation [V53](#v53) (one request over 100 ms in an earlier run); its figures stand here with the other four, which hold.
-- Measured: 2026-12-19 by #1834 on a work VM with 4 cores (aarch64) and 8 GiB, PostgreSQL 16; CI has not measured these routes.
+- Under concurrent write load (2026-12-20, with the page bound below: status writes every 10 ms and the job stepping beside the reads), the same cells.
+  - 100,000 tasks: 0 of 10,225 report requests over 100 ms but one velocity request (see [V53](#v53)); every other request at most 11.2 ms.
+  - 500,000 tasks: 0 of 10,225 over 100 ms, at most 36.5 ms.
+  - The concurrent writes: 0 of 2,339 over 100 ms at 500,000 tasks (slowest 48.1 ms), 1 of 2,323 at 100,000 (214.6 ms, its `COMMIT` 199.1 ms in the same stall of the disk).
+- Per workgroup (the page bound `agent_hub.reports.view.PROBES_MAX`, 4,000 probes): a reader of 1, 100, 400 and 1,000 workgroups of the scope and one it cannot read, 120 days of a row per day and workgroup.
+  - The first 5 and 300 warm requests per route and count: pages of 92, 39, 9 and 3 days; slowest request per count 9.8, 20.5, 20.3 and 22.2 ms; 0 of 6,100 over 100 ms; at most 17 statements per request.
+- The job's catch-up after the switch goes on: 2,000,000 audit rows over two years (2 % with a time before the row before) in 264 s, 4,031 steps, slowest 21.9 ms; 7,989 status writes during it, 0 over 100 ms (slowest 48.5 ms).
+- The velocity is the violation [V53](#v53) (single requests over 100 ms, the read log's commit); its figures stand here with the other four, which hold.
+- Measured: 2026-12-19 and 2026-12-20 by #1834 on a work VM with 4 cores (aarch64) and 8 GiB, PostgreSQL 16; CI has not measured these routes.
 
 ## Partly measured
 
