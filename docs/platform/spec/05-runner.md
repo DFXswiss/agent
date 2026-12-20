@@ -144,7 +144,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`,
+  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.

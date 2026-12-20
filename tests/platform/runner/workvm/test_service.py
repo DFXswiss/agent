@@ -1628,26 +1628,82 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
     ]
 
 
-def test_the_slot_answers_are_kept_a_while_and_forgotten_with_their_vm() -> None:
-    """`SlotAllocations` asks a slot's wrapper at most once per `ttl` for a name and forgets a name nobody asked for in
-    ten times that."""
+def test_a_read_of_the_slot_answers_never_starts_a_process_and_the_refresh_does() -> None:
+    """Review 1 of #1855: the figures read the slot answers also under the device's admission lock, so a read only
+    answers what is known (None: counts in full) and notes the name; `refresh`, run by the daemon task `workvm_disk`
+    outside every lock, asks each slot's wrapper once per `ttl` for what is wanted and forgets a name nobody asked for
+    in ten times that."""
     calls: list[tuple[int, tuple[str, ...]]] = []
+    held: list[bool] = []
 
     class Command:
         def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            held.append(cache.lock.locked())
             calls.append((slot, tuple(names)))
             return dict.fromkeys(names, 7)
 
     now = [0.0]
     cache = service.SlotAllocations(Command(), ttl=30.0, clock=lambda: now[0])  # type: ignore[arg-type]
+    assert cache(0, ["a", "b"]) == {"a": None, "b": None}
+    assert cache(1, ["c"]) == {"c": None}
+    assert calls == []  # a read starts nothing
+    assert cache.refresh() == 2
+    assert calls == [(0, ("a", "b")), (1, ("c",))]
+    assert held == [False, False]  # no lock held while a wrapper runs
     assert cache(0, ["a", "b"]) == {"a": 7, "b": 7}
-    assert cache(0, ["a", "b"]) == {"a": 7, "b": 7}
+    assert cache.refresh() == 0  # fresh: nothing asked
     now[0] = 31.0
-    assert cache(0, ["a"]) == {"a": 7}
-    assert calls == [(0, ("a", "b")), (0, ("a",))]
-    now[0] = 1000.0
-    assert cache(0, ["a"]) == {"a": 7}
+    cache(0, ["a"])
+    assert cache.refresh() == 2
+    now[0] = 400.0
+    cache(0, ["a"])
+    assert cache.refresh() == 1
     assert (0, "b") not in cache.seen
+    assert (1, "c") not in cache.wanted
+
+
+def test_the_figures_read_the_slot_answers_and_never_measure_under_the_lock(store_dsn: str) -> None:
+    """Review 1 of #1855: `disk_measured_of` with `SlotAllocations` starts no process: a work VM not answered yet counts
+    in full, and once `refresh` measured it, only what it wrote on its own beside its slot's base."""
+    from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
+
+    gib = 1024**3
+    base = "agent-" + base_suffix("agent-wimg-1")
+
+    class Command:
+        calls = 0
+
+        def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            Command.calls += 1
+            return {name: {base: 4 * gib, "agent-wvm-0000000a": 10 * gib}.get(name) for name in names}
+
+    cache = service.SlotAllocations(Command())  # type: ignore[arg-type]
+
+    async def run() -> list[int]:
+        db = await open_pool(store_dsn)
+        try:
+            await insert_workvm(db, workvm_row("wvm-0000000a", slot=0, state="running", memory_mib=8192))
+            measured = service.disk_measured_of(
+                db,
+                lambda: "/home",
+                lambda slot: f"/var/agent-workvm/agent-wvm0{slot}/lima",
+                work_root="/var/agent-workvm",
+                usage=lambda _path: SimpleNamespace(total=1000 * gib, free=300 * gib),
+                mounted=lambda _path: False,
+                slot_allocated=cache,
+                base_of=service.base_names("agent-", self_mode=False),
+            )
+            before = await measured(15)
+            assert Command.calls == 0
+            cache.refresh()
+            after = await measured(15)
+            assert before is not None
+            assert after is not None
+            return [before.container_growth_mib, after.container_growth_mib]
+        finally:
+            await db.close()
+
+    assert asyncio.run(run()) == [50 * 1024, (50 - 6) * 1024]
 
 
 def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:

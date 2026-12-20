@@ -41,6 +41,7 @@ import os
 import pwd
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -792,8 +793,10 @@ def disk_measured_of(
     base it was cloned from, which bound what it shares (`diskfit.Disk.shared_bytes`) - so a written block counts once
     (review 1 of #1855): a session VM beside its golden, a work VM or pool entry beside its slot's clone base of its
     image (`base_of`, the base's Lima name). A slot home is the slot account's (0700): `slot_allocated(slot, names)`
-    asks the slot's wrapper for the allocated bytes of those instance directories (`SlotAllocations`); without it
-    (self mode) they are measured in `work_home(slot)`. Whatever is unknown counts in full."""
+    answers the allocated bytes of those instance directories as the slot's wrapper last reported them
+    (`SlotAllocations`: a read of what the daemon task `workvm_disk` measured, never a process, since this runs also
+    under the device's lock); without it (self mode) they are measured in `work_home(slot)`. Whatever is unknown counts
+    in full."""
     measure = allocated or (lambda lima_home_dir, name: allocated_bytes_of(Path(lima_home_dir) / name))
 
     def read(
@@ -845,31 +848,59 @@ def disk_measured_of(
 
 
 ALLOCATED_TTL_S = 30.0
-"""How long `SlotAllocations` keeps an answer of a slot's wrapper: a heartbeat every 15 seconds asks each slot at
-most every other time. A running disk only grows, so an older answer deducts less and counts more growth - the safe
-side; a disk that gave blocks back (a trim in the guest) is read again within this time."""
+"""How old an answer of a slot's wrapper may be before `SlotAllocations.refresh` asks again. A running disk only grows,
+so an older answer deducts less and counts more growth - the safe side; a disk that gave blocks back (a trim in the
+guest) is read again within this time and one refresh interval (`tasks.DISK_INTERVAL`)."""
 
 
 @dataclass
 class SlotAllocations:
-    """`slot_allocated` of `disk_measured_of` with slot accounts: the allocated bytes of instance directories by the
-    slot's wrapper (`SlotCommand.allocated`), each answer kept `ttl` seconds, so the figures of a heartbeat start no
-    process per disk and slot each time."""
+    """`slot_allocated` of `disk_measured_of` with slot accounts (review 1 of #1855): the allocated bytes of instance
+    directories as the slot's wrapper last answered them (`SlotCommand.allocated`).
+
+    Reading (`__call__`) never starts a process: the figures are asked also under the device's one admission lock
+    (`WorkVms._disk_fits`, `Pool.disk_room_gib` through `VmEnv.figures`, both inside `slot_lock`), where a `sudo` and a
+    `du` per slot would hold every start of the device. It answers the last known value - None for a name never
+    answered, which counts in full - and notes the name as wanted. `refresh` asks the wrappers for the wanted names
+    whose answer is older than `ttl`, outside every lock: the daemon task `workvm_disk` runs it every
+    `tasks.DISK_INTERVAL` seconds, each slot's call in a thread of its own pool. A name nobody asked for in ten times
+    `ttl` is forgotten. Both run in threads (`asyncio.to_thread`): `lock` guards the two dictionaries, never a
+    process."""
 
     command: SlotCommand
     ttl: float = ALLOCATED_TTL_S
     clock: Callable[[], float] = time.monotonic
     seen: dict[tuple[int, str], tuple[float, int | None]] = field(default_factory=dict)
+    wanted: dict[tuple[int, str], float] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __call__(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
         now = self.clock()
-        stale = [name for name in names if now - self.seen.get((slot, name), (-self.ttl - 1.0, None))[0] > self.ttl]
-        if stale:
-            for name, value in self.command.allocated(slot, stale).items():
-                self.seen[(slot, name)] = (now, value)
-        for key in [key for key, (at, _) in self.seen.items() if now - at > 10 * self.ttl]:
-            del self.seen[key]  # a VM that is gone
-        return {name: self.seen[(slot, name)][1] for name in names}
+        with self.lock:
+            for name in names:
+                self.wanted[(slot, name)] = now
+            return {name: self.seen.get((slot, name), (0.0, None))[1] for name in names}
+
+    def refresh(self) -> int:
+        """Ask the wrappers for every wanted name whose answer is older than `ttl` (class docstring); the number of
+        slots asked."""
+        now = self.clock()
+        with self.lock:
+            for key in [key for key, at in self.wanted.items() if now - at > 10 * self.ttl]:
+                del self.wanted[key]
+                self.seen.pop(key, None)  # a VM that is gone
+            due: dict[int, list[str]] = {}
+            for slot, name in self.wanted:
+                answered = self.seen.get((slot, name))
+                if answered is None or now - answered[0] >= self.ttl:
+                    due.setdefault(slot, []).append(name)
+        for slot, names in sorted(due.items()):
+            answers = self.command.allocated(slot, sorted(names))  # no lock held: a slow wrapper holds nobody
+            with self.lock:
+                at = self.clock()
+                for name, value in answers.items():
+                    self.seen[(slot, name)] = (at, value)
+        return len(due)
 
 
 def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode: bool) -> Callable[[int], str | None]:
@@ -1032,6 +1063,12 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     volume_check = VolumeCheck(config.workvm_slots_self, log=_logger(context), alert=VolumeAlarm(context))
+    # the slots' allocated bytes: read under the device's lock from what the daemon task `workvm_disk` measured
+    allocations = None if config.workvm_slots_self else SlotAllocations(command)
+
+    async def refresh_disk() -> int:
+        return 0 if allocations is None else await asyncio.to_thread(allocations.refresh)
+
     bases = Bases(
         command,
         config.vm_prefix,
@@ -1060,9 +1097,10 @@ def workvms_for(context: Any) -> WorkVms | None:
             lambda: str(lima_home(context.host.env)),
             slot_lima_homes(slots, lambda: str(lima_home(context.host.env)), self_mode=config.workvm_slots_self),
             in_flight=device_admission.disk_in_flight,
-            slot_allocated=None if config.workvm_slots_self else SlotAllocations(command),
+            slot_allocated=allocations,
             base_of=base_names(config.vm_prefix, self_mode=config.workvm_slots_self),
         ),
+        refresh_disk=refresh_disk,
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),
         admission=device_admission,

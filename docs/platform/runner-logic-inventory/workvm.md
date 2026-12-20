@@ -24,9 +24,9 @@
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
 - `src/agent_runner/workvm/resources.py` | WV-03
-- `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
+- `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - `src/agent_runner/workvm/session_state.py` | WV-24
-- `src/agent_runner/workvm/shell.py` | WV-22, WV-48
+- `src/agent_runner/workvm/shell.py` | WV-22, WV-48, WV-49
 - `src/agent_runner/workvm/shutdown.py` | none - ends own processes
 - `src/agent_runner/workvm/sync.py` | WV-34, WV-42
 - `src/agent_runner/workvm/tasks.py` | WV-45
@@ -627,10 +627,10 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96)
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
+- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

@@ -692,6 +692,9 @@ class Deps:
     disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
     """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
     per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
+    refresh_disk: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_refresh_disk)
+    """Ask the slots' wrappers again for what their VM disks hold (`service.SlotAllocations.refresh`, #1855), outside
+    every lock: the daemon task `workvm_disk`; the number of slots asked."""
     agent_pool_gib: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_agent_pool_gib)
     """The disk of the device's ready agent pool VMs (`vm.pool.Pool.ready_disk_gib`); only reported."""
     claim_agent_pool: Callable[[], Awaitable[Callable[[], Awaitable[None]] | None]] = field(
@@ -970,6 +973,10 @@ async def _no_name(_org_id: str) -> str | None:
 
 async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
     return None
+
+
+async def _no_refresh_disk() -> int:
+    return 0
 
 
 async def _no_agent_pool_gib() -> int:

@@ -1,5 +1,5 @@
 {
-  "ceiling": 28,
+  "ceiling": 27,
   "names": {},
   "settings": {
     "APPROVAL_GATE": "EB-02",
@@ -23,7 +23,6 @@
     "TEST_POOL_EMPTY": "MI-05",
     "VM_IDLE_SECONDS": "MI-03",
     "VM_POOL_CPUS": "MI-01",
-    "WORKVM_DISK_QUOTA_GIB": "MI-06",
     "WORKVM_IDLE_SECONDS": "MI-03",
     "WORKVM_KEEP_STOPPED_SECONDS": "MI-03",
     "WORKVM_MAX_CPUS": "MI-06",
