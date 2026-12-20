@@ -47,6 +47,7 @@ import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
+import '../../../core/i18n/lazy/worknav';
 
 const NO_OWN: Readonly<Record<string, OwnType>> = {};
 
@@ -55,6 +56,18 @@ interface Kept {
   /** The `handling` the request names (null: none). */
   readonly handling: Handling | null;
   readonly prepared: PreparedCapture | PreparedTask;
+}
+
+/** A capture whose answer was lost, kept by the owner of the form (the dialog of "Create", WM-18) while the form is
+ *  closed: what the form held and the sealed request with its task ID, so the form reopened finishes that capture with
+ *  the same request instead of starting blank. */
+export interface CaptureDraft {
+  readonly wg: string;
+  readonly values: TicketValues;
+  readonly work: WorkValues;
+  readonly custom: Readonly<Record<string, RawValue>>;
+  readonly labels: readonly string[];
+  readonly kept: Kept;
 }
 
 export function CaptureForm({
@@ -67,7 +80,14 @@ export function CaptureForm({
   preset = NO_PRESET,
   onClosed,
   onHolding,
+  resume = null,
+  onKeep,
 }: {
+  /** A capture whose answer was lost, kept by the owner while the form was closed: the form starts with it. */
+  readonly resume?: CaptureDraft | null;
+  /** The owner keeps the capture whose answer was lost (null once there is none): the form's "Cancel" then first says
+   *  that the task may already be captured ("Try again" / "Close anyway"), and "Close anyway" leaves it to the owner. */
+  readonly onKeep?: (draft: CaptureDraft | null) => void;
   readonly org: string;
   /** The workgroups the user may capture in (`wg:write`), the preselected one first. */
   readonly wgs: readonly string[];
@@ -97,30 +117,44 @@ export function CaptureForm({
     setInternalOpen(next);
     onOpenChange?.(next);
   };
+  // a capture whose answer was lost and that the owner kept (`resume`) starts the form as it was
   const [values, setValues] = useState<TicketValues>(
-    preset.topic === null ? EMPTY_VALUES : { ...EMPTY_VALUES, topic: preset.topic },
+    resume !== null ? resume.values : preset.topic === null ? EMPTY_VALUES : { ...EMPTY_VALUES, topic: preset.topic },
   );
   // type and parent (work management, WM-18): written after the capture, judged by the hub (`core/work/capture.ts`)
   const workOn = useWorkOn();
-  const [work, setWork] = useState<WorkValues>(EMPTY_WORK);
+  const [work, setWork] = useState<WorkValues>(resume?.work ?? EMPTY_WORK);
   const [workWritten, setWorkWritten] = useState(false);
   const [workLater, setWorkLater] = useState<string | null>(null);
   // the chosen type is one the chosen topic's list holds, that list read (`CaptureWork.tsx`)
   const [workChecked, setWorkChecked] = useState(false);
   const ownTypes = useStore((state) => state.work.types[org]?.types ?? NO_OWN, app.store);
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState(resume?.wg ?? '');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const [code, setCode] = useState<string | null>(null);
-  const [kept, setKept] = useState<Kept | null>(null);
+  const [kept, setKept] = useState<Kept | null>(resume?.kept ?? null);
   const [done, setDone] = useState<string | null>(null);
-  const [custom, setCustom] = useState<Readonly<Record<string, RawValue>>>({});
-  const [labels, setLabels] = useState<readonly string[]>([]);
+  const [custom, setCustom] = useState<Readonly<Record<string, RawValue>>>(resume?.custom ?? {});
+  const [labels, setLabels] = useState<readonly string[]>(resume?.labels ?? []);
+  // "Cancel" while a request is kept (with an owner that keeps it): the calm question before the form closes
+  const [asking, setAsking] = useState(false);
+  const again = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) again.current?.focus();
+  }, [asking]);
   const [later, setLater] = useState<string | null>(null);
   // the task captured while its custom values and labels are not written yet
   const [captured, setCaptured] = useState<TaskRow | null>(null);
   const holding = busy || kept !== null || captured !== null;
   useEffect(() => onHolding?.(holding), [onHolding, holding]);
+  // the owner keeps the request whose answer was lost, with the workgroup and values it was sealed from (its input)
+  useEffect(() => {
+    if (onKeep === undefined) return;
+    if (kept === null) return onKeep(null);
+    const [wg, sealed] = JSON.parse(kept.input) as [string, TicketValues];
+    onKeep({ wg, values: sealed, work, custom, labels, kept });
+  }, [onKeep, kept, work, custom, labels]);
   // a sub-task takes its parent's topic (WM-03): with a parent chosen the topic field shows it and cannot change
   const level = offeredLevel(work.type, ownTypes);
   const lockTopic = workOn && level === 'subtask' && work.parent !== null;
@@ -155,6 +189,7 @@ export function CaptureForm({
     // only after the next render, the ref at once
     if (sending.current || workUnchecked || parentMissing) return;
     sending.current = true;
+    setAsking(false);
     setBusy(true);
     setCode(null);
     setLater(null);
@@ -192,7 +227,10 @@ export function CaptureForm({
         };
         // a to-do captured without `handling` stays the same request once the preselection is read (no second task
         // after a lost answer); only a choice of the person makes a new one
-        const same = kept?.input === input && (kept.handling === sent || (kept.handling === null && !handling.picked));
+        // a request the owner kept and gave back (`resume`) is sent as it was while its input is unchanged
+        const same =
+          kept?.input === input &&
+          (kept === resume?.kept || kept.handling === sent || (kept.handling === null && !handling.picked));
         const prepared = same
           ? kept.prepared
           : sent === null || sent === 'todo'
@@ -200,7 +238,8 @@ export function CaptureForm({
               await prepareCapture(app.tasks, { ...ticket, ...(sent === 'todo' && { handling: sent }) })
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
-        setKept({ input, handling: same ? kept.handling : sent, prepared });
+        // the same request stays the same object (a kept one given back stays recognised as such)
+        setKept(same ? kept : { input, handling: sent, prepared });
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
         row =
           'prompt' in prepared ? (await sendTask(app.tasks, prepared)).task : await sendCapture(app.tasks, prepared);
@@ -244,6 +283,27 @@ export function CaptureForm({
       sending.current = false;
       setBusy(false);
     }
+  };
+  /** "Cancel" (and "Close anyway"): the form closes; a request kept for its retry stays with the form - or with the
+   *  owner that keeps it (`onKeep`). */
+  const close = () => {
+    // a task captured already stays captured (without the values that failed): it is shown as done, and the form starts
+    // empty next time (its input belongs to that task)
+    if (captured !== null) {
+      setDone(captured.task_id);
+      setValues(EMPTY_VALUES);
+      setCustom({});
+      setLabels([]);
+      setCode(null);
+    }
+    setAsking(false);
+    setWork(EMPTY_WORK);
+    setWorkWritten(false);
+    setWorkLater(null);
+    setCaptured(null);
+    setLater(null);
+    setOpen(false);
+    onClosed?.(captured?.task_id ?? null);
   };
   const completed = done !== null && (
     <p className="flex flex-wrap items-center gap-2 text-sm" role="status" data-testid="tickets.capture.done">
@@ -420,42 +480,57 @@ export function CaptureForm({
             })}
           </p>
         )}
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy || values.title.trim() === '' || parentMissing || workUnchecked}
-            data-testid="tickets.capture.submit"
-          >
-            {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
-          </button>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            disabled={busy}
-            onClick={() => {
-              // a task captured already stays captured (without the values that failed): it is shown as done, and the
-              // form starts empty next time (its input belongs to that task)
-              if (captured !== null) {
-                setDone(captured.task_id);
-                setValues(EMPTY_VALUES);
-                setCustom({});
-                setLabels([]);
-                setCode(null);
-              }
-              setWork(EMPTY_WORK);
-              setWorkWritten(false);
-              setWorkLater(null);
-              setCaptured(null);
-              setLater(null);
-              setOpen(false);
-              onClosed?.(captured?.task_id ?? null);
-            }}
-            data-testid="tickets.capture.cancel"
-          >
-            {t('tickets.capture.cancel')}
-          </button>
-        </div>
+        {asking ? (
+          // the request's answer was lost: the task may be captured already; "Try again" sends the same request (no
+          // second task), "Close anyway" leaves it to the owner, who offers to finish it when the form opens again
+          <div className="flex flex-col gap-2" data-testid="tickets.capture.lost">
+            <p className="text-sm" role="alert" data-testid="tickets.capture.lost.text">
+              {t('worknav.capture.lost')}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                ref={again}
+                type="submit"
+                className="min-h-11 rounded bg-blue-700 px-4 text-white"
+                data-testid="tickets.capture.lost.retry"
+              >
+                {t('worknav.retry')}
+              </button>
+              <button
+                type="button"
+                className="min-h-11 rounded border border-gray-300 px-4"
+                onClick={close}
+                data-testid="tickets.capture.lost.close"
+              >
+                {t('worknav.capture.lost-close')}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+              disabled={busy || values.title.trim() === '' || parentMissing || workUnchecked}
+              data-testid="tickets.capture.submit"
+            >
+              {t(captured !== null ? 'ticketing.capture.save' : 'tickets.capture.submit')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded border border-gray-300 px-4"
+              disabled={busy}
+              onClick={() => {
+                // with an owner that keeps it, a request whose answer was lost is never dropped silently: ask first
+                if (onKeep !== undefined && kept !== null) setAsking(true);
+                else close();
+              }}
+              data-testid="tickets.capture.cancel"
+            >
+              {t('tickets.capture.cancel')}
+            </button>
+          </div>
+        )}
       </form>
     </>
   );

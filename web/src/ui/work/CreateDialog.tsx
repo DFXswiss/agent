@@ -5,7 +5,12 @@
 // "Create another" (its first field takes the focus); the focus moves to the link, never to the page's body. "Cancel"
 // closes the dialog, and so does Escape - except while the form holds work a close would lose: a capture on its way, a
 // sealed request kept for its retry after a lost answer, a captured task whose type, parent or fields wait for "Save"
-// (`onHolding`); then only the form's buttons close it, so no second task can follow a lost answer.
+// (`onHolding`); then only the form's buttons close it.
+// A request whose answer was lost may have captured the task already. Its "Cancel" first says so ("Try again" sends the
+// same request, "Close anyway" closes), and the request with what the form held is kept by the dialog's owner - the
+// button "Create" (`draft`, `onKeep`) - not by the form, which the dialog unmounts: opened again, the dialog says that
+// the last capture may have gone through and the form starts with it, so "Capture task" finishes it with the same task
+// ID; "Start a new task" lets it go, said truthfully. So a lost answer is never followed by a second task unasked.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
@@ -13,12 +18,23 @@ import { writableWorkgroups } from '../../core/tasks/send';
 import { capturePreset, presetFirst } from '../../core/work/capture';
 import { useI18n } from '../i18n';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../responsive/Sheet';
-import { CaptureForm } from '../screens/tasks/CaptureForm';
+import { type CaptureDraft, CaptureForm } from '../screens/tasks/CaptureForm';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/worknav';
 
-export default function CreateDialog({ org, onClose }: { readonly org: string; readonly onClose: () => void }) {
+export default function CreateDialog({
+  org,
+  onClose,
+  draft,
+  onKeep,
+}: {
+  readonly org: string;
+  readonly onClose: () => void;
+  /** The capture whose answer was lost, kept by the owner (module comment). */
+  readonly draft: CaptureDraft | null;
+  readonly onKeep: (draft: CaptureDraft | null) => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const location = useLocation();
@@ -32,6 +48,8 @@ export default function CreateDialog({ org, onClose }: { readonly org: string; r
   }, [state, userId, directory]);
   const wgs = presetFirst(writableWorkgroups(state, userId), preset.wg);
   const [done, setDone] = useState<string | null>(null);
+  // the capture the owner kept when the dialog opened: the form starts with it until it is done or let go
+  const [resume, setResume] = useState(draft);
   // a new form after "Create another" (its state starts empty)
   const [round, setRound] = useState(0);
   // the form holds work a close would lose (a request on its way, a request kept for its retry, a captured task whose
@@ -95,21 +113,46 @@ export default function CreateDialog({ org, onClose }: { readonly org: string; r
             </DialogActions>
           </>
         ) : (
-          <CaptureForm
-            key={round}
-            org={org}
-            wgs={wgs}
-            name={name}
-            open
-            onOpenChange={() => undefined}
-            preset={preset}
-            onClosed={(task) => {
-              setHolding(false);
-              if (task === null) onClose();
-              else setDone(task);
-            }}
-            onHolding={setHolding}
-          />
+          <>
+            {resume !== null && (
+              <div className="flex flex-col gap-2" data-testid="work.create.resume">
+                <p className="text-sm" role="status" data-testid="work.create.resume.text">
+                  {t('worknav.create.resume')}
+                </p>
+                <button
+                  type="button"
+                  className="min-h-11 self-start rounded border border-theme-border px-4 text-sm text-theme-text"
+                  onClick={() => {
+                    onKeep(null);
+                    setResume(null);
+                    setRound((value) => value + 1);
+                  }}
+                  data-testid="work.create.fresh"
+                >
+                  {t('worknav.create.fresh')}
+                </button>
+              </div>
+            )}
+            <CaptureForm
+              key={round}
+              org={org}
+              wgs={wgs}
+              name={name}
+              open
+              onOpenChange={() => undefined}
+              preset={preset}
+              resume={resume}
+              onKeep={onKeep}
+              onClosed={(task) => {
+                setHolding(false);
+                if (task === null) return onClose();
+                // the capture is done: nothing is left to finish
+                setResume(null);
+                setDone(task);
+              }}
+              onHolding={setHolding}
+            />
+          </>
         )}
       </div>
     </Sheet>

@@ -12,8 +12,9 @@
 // opens the same field in the one dialog (`Sheet`).
 //
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
-// person is (`core/work/capture.ts`).
+// person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import type { CaptureDraft } from '../screens/tasks/CaptureForm';
 import { useNavigate } from 'react-router-dom';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { sendErrorCode } from '../../core/tasks/send';
@@ -278,6 +279,9 @@ function SearchButton({ org }: { readonly org: string }) {
 function CreateButton({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  // a capture whose answer was lost, kept here while the dialog is closed (`CreateDialog.tsx`); the button is keyed by
+  // its organization, so the capture of one organization is never offered in another
+  const [draft, setDraft] = useState<CaptureDraft | null>(null);
   return (
     <>
       <button
@@ -291,7 +295,7 @@ function CreateButton({ org }: { readonly org: string }) {
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>
       </button>
-      {open && <CreateDialog org={org} onClose={() => setOpen(false)} />}
+      {open && <CreateDialog org={org} onClose={() => setOpen(false)} draft={draft} onKeep={setDraft} />}
     </>
   );
 }
@@ -303,7 +307,7 @@ export default function HeaderWork({ org }: { readonly org: string }) {
         <SearchBox org={org} />
       </div>
       <SearchButton org={org} />
-      <CreateButton org={org} />
+      <CreateButton key={org} org={org} />
     </div>
   );
 }
