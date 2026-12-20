@@ -287,7 +287,7 @@ def _live(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] |
 
 def _ask(run: Run, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
     """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result (a refused
-    `no_grant` with its remediation, module docstring "Preflight")."""
+    `no_grant` with its remediation, module docstring "Provisioning after a refused `no_grant`")."""
     account = run.account
     repo, number = str(row["repo"]), int(row["number"])
     body = {

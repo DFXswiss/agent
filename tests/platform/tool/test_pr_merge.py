@@ -549,6 +549,41 @@ def test_a_merge_the_hubs_row_does_not_show_yet_is_merged_but_not_verified(tool:
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
 
 
+@pytest.mark.parametrize("status", [404, 403])  # no row (None), and a refusal of the read (PlatformError)
+def test_a_merge_whose_hub_row_cannot_be_read_is_not_verified(tool: Tool, scene: Scene, status: int) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    listing = scene.listing
+    path = ("GET", f"/v1/orgs/{scene.org}/pulls/DFXswiss/agent/42")
+
+    def gone(body: Any, req: Any) -> tuple[int, Any]:
+        answer = listing(body, req)
+        if any(r["state"] == "merged" for r in scene.requests):
+            error = "not_found" if status == 404 else "forbidden"
+            scene.hub.hooks[path] = lambda body, req: (status, {"error": error})
+        return answer
+
+    scene.hub.hooks[("GET", f"/v1/workgroups/{scene.wg}/merge-requests")] = gone
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["verified"], found["verification"]) == ("merged", False, "unreadable")
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
+
+
+def test_two_refusals_of_one_command_read_the_managers_once(tool: Tool, scene: Scene) -> None:
+    for number in (1, 2):
+        scene.keep(row(number))
+        scene.no_grant(number)
+    scene.managers([])
+    found = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [(r["pull"], codes(r)) for r in found["blocked"]] == [
+        ("dfxswiss/agent#1", ["no_grant"]),
+        ("dfxswiss/agent#2", ["no_grant"]),
+    ]
+    assert all(len(r["remediation"][0]["steps"]) == 2 for r in found["blocked"])
+    reads = [r.path for r in scene.hub.requests if r.method == "GET" and r.path.endswith("/merge-managers")]
+    assert reads == [f"/v1/orgs/{scene.org}/merge-managers"]
+
+
 def test_a_row_merged_at_another_head_is_never_verified(tool: Tool, scene: Scene) -> None:
     """The hub's row exposes the head: a pull request the row shows merged at another head than the request pinned is
     no confirmation of this merge."""
