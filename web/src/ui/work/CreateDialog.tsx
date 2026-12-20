@@ -50,67 +50,67 @@ export default function CreateDialog({ org, onClose }: { readonly org: string; r
   return (
     <Sheet title={t('worknav.create.title')} testId="work.create.dialog" onClose={onClose} busy={holding}>
       <div ref={body} className="contents" data-testid="work.create.body">
-      {done !== null ? (
-        <>
-          <p role="status" data-testid="work.create.done">
-            {t('worknav.create.done')}
+        {done !== null ? (
+          <>
+            <p role="status" data-testid="work.create.done">
+              {t('worknav.create.done')}
+            </p>
+            <DialogActions>
+              <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
+                {t('worknav.close')}
+              </button>
+              <button
+                type="button"
+                className={DIALOG_BUTTON}
+                onClick={() => {
+                  setDone(null);
+                  setRound((value) => value + 1);
+                }}
+                data-testid="work.create.another"
+              >
+                {t('worknav.create.another')}
+              </button>
+              <Link
+                ref={shown}
+                className="inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-semibold text-white"
+                to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(done)}`}
+                onClick={onClose}
+                data-testid="work.create.show"
+              >
+                {t('worknav.create.show')}
+              </Link>
+            </DialogActions>
+          </>
+        ) : state === null || userId === null ? (
+          <p role="status" data-testid="work.create.loading">
+            {t('worknav.create.loading')}
           </p>
-          <DialogActions>
-            <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
-              {t('worknav.close')}
-            </button>
-            <button
-              type="button"
-              className={DIALOG_BUTTON}
-              onClick={() => {
-                setDone(null);
-                setRound((value) => value + 1);
-              }}
-              data-testid="work.create.another"
-            >
-              {t('worknav.create.another')}
-            </button>
-            <Link
-              ref={shown}
-              className="inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-semibold text-white"
-              to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(done)}`}
-              onClick={onClose}
-              data-testid="work.create.show"
-            >
-              {t('worknav.create.show')}
-            </Link>
-          </DialogActions>
-        </>
-      ) : state === null || userId === null ? (
-        <p role="status" data-testid="work.create.loading">
-          {t('worknav.create.loading')}
-        </p>
-      ) : wgs.length === 0 ? (
-        <>
-          <p data-testid="work.create.none">{t('worknav.create.none')}</p>
-          <DialogActions>
-            <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
-              {t('worknav.close')}
-            </button>
-          </DialogActions>
-        </>
-      ) : (
-        <CaptureForm
-          key={round}
-          org={org}
-          wgs={wgs}
-          name={name}
-          open
-          onOpenChange={() => undefined}
-          preset={preset}
-          onClosed={(task) => {
-            setHolding(false);
-            if (task === null) onClose();
-            else setDone(task);
-          }}
-          onHolding={setHolding}
-        />
-      )}
+        ) : wgs.length === 0 ? (
+          <>
+            <p data-testid="work.create.none">{t('worknav.create.none')}</p>
+            <DialogActions>
+              <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
+                {t('worknav.close')}
+              </button>
+            </DialogActions>
+          </>
+        ) : (
+          <CaptureForm
+            key={round}
+            org={org}
+            wgs={wgs}
+            name={name}
+            open
+            onOpenChange={() => undefined}
+            preset={preset}
+            onClosed={(task) => {
+              setHolding(false);
+              if (task === null) onClose();
+              else setDone(task);
+            }}
+            onHolding={setHolding}
+          />
+        )}
       </div>
     </Sheet>
   );

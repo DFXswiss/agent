@@ -173,7 +173,7 @@ describe('the list of topics', () => {
     expect(keyReads()).toBeGreaterThanOrEqual(3);
   });
 
-  it('keeps the focused topic, its element and the page\'s height while the visit reads the topics again', async () => {
+  it("keeps the focused topic, its element and the page's height while the visit reads the topics again", async () => {
     const { t } = await world();
     const waiting: (() => void)[] = [];
     t.client.on(

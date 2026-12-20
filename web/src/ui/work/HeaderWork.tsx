@@ -149,10 +149,10 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
             : kind.kind === 'number' && numbered?.status === 'unavailable'
               ? t('worknav.search.number-unavailable')
               : kind.kind === 'number' && missed
-              ? t('worknav.search.no-number', { number: kind.number })
-              : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
-                ? t('worknav.search.former', { key: lookup.key })
-                : t('worknav.search.options', { count: options.length });
+                ? t('worknav.search.no-number', { number: kind.number })
+                : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
+                  ? t('worknav.search.former', { key: lookup.key })
+                  : t('worknav.search.options', { count: options.length });
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (searching) return;

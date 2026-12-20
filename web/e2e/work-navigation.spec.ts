@@ -85,7 +85,11 @@ test('with the switch off there is no page, entry, search or field of the naviga
     if (request.method() !== 'GET') return;
     // the overview's counters read the count as before; the number search is the count grouped by workgroup
     const numberCount = url.pathname.endsWith('/tasks/counts') && url.searchParams.get('group') === 'workgroup';
-    if (/\/topics\/[^/]+\/types|\/issue-types|\/keys\//.test(url.pathname) || numberCount || kinds.includes('topic.key')) {
+    if (
+      /\/topics\/[^/]+\/types|\/issue-types|\/keys\//.test(url.pathname) ||
+      numberCount ||
+      kinds.includes('topic.key')
+    ) {
       reads.push(`${request.method()} ${url.pathname}`);
     }
   });

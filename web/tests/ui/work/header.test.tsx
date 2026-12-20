@@ -636,7 +636,7 @@ describe('"Create"', () => {
     await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
   });
 
-  it("drops a type the chosen topic does not offer once its list is read, with a parent that no longer fits", async () => {
+  it('drops a type the chosen topic does not offer once its list is read, with a parent that no longer fits', async () => {
     const { t } = await world();
     capture(t);
     const THIRD = '0190f000-0000-7000-8000-00000000c0c3';
@@ -662,9 +662,11 @@ describe('"Create"', () => {
     expect(screen.getByTestId('tickets.capture.type.dropped')).toHaveTextContent(
       'This topic does not offer the type Bug: the type is now Task.',
     );
-    expect(within(screen.getByTestId('tickets.capture.type')).getAllByRole('option').map((o) => o.textContent)).toEqual(
-      ['Task', 'Story'],
-    );
+    expect(
+      within(screen.getByTestId('tickets.capture.type'))
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Task', 'Story']);
     // a choice of the person ends the note
     fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
     expect(screen.queryByTestId('tickets.capture.type.dropped')).toBeNull();
