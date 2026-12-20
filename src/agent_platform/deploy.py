@@ -40,6 +40,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import seal_epoch
+from agent_platform.vault import Collection, _org_of, _writer_key
 from agent_runner.crypto import fields, hpke, signed
 from agent_runner.crypto.encoding import (
     P,
@@ -58,8 +59,7 @@ from agent_runner.crypto.errors import CryptoError, fail
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.kdf import KEY_BYTES, SALT_BYTES, hkdf
 from agent_runner.crypto.keys import ed25519_verify, x25519_private, x25519_private_raw, x25519_public_raw
-from agent_runner.crypto.log.state import WG, WRITE
-from agent_runner.crypto.log.verify import VerifiedLog
+from agent_runner.crypto.log.state import WG
 
 # --- the sealed record of a target (04-crypto.md section 4.4b, `agent_hub.deploy.record`) ---
 
@@ -422,27 +422,7 @@ def parse_release(text: str) -> Release:
     )
 
 
-# --- the hub's rows and the workgroup's log ---
-
-
-def _org_of(account: Account, wg: str) -> str:
-    """The organization of a workgroup of the user (its verified log names it), `not_found` otherwise."""
-    for item in account.me().get("orgs", []):
-        org = str(item["org_id"])
-        if wg in account.org_log(org).state.workgroups:
-            return org
-    raise PlatformError("not_found", reason="wg")
-
-
-def _writer_key(log: VerifiedLog, wg: str, author: object, epoch: object) -> bytes | None:
-    """The signing key of `author` from the newest state in which it wrote to `wg` at the record's `epoch`."""
-    for state in reversed(log.states):
-        principal = state.principals.get(str(author))
-        if principal is None or state.epoch(WG, wg) != epoch:
-            continue
-        if state.wg_access(principal.id, wg) == WRITE:
-            return b64u_decode(principal.sig, 32)
-    return None
+# --- the hub's rows (the workgroup's organization and the record's author as the vault reads them) ---
 
 
 def _valid_ask(value: object) -> bool:
@@ -516,7 +496,7 @@ def _open(account: Account, org: str, wg: str, value: object) -> Target:
         epoch = header.get("epoch")
         if not isinstance(epoch, int) or isinstance(epoch, bool):
             fail("header_invalid")
-        author = _writer_key(account.org_log(org), wg, header.get("author"), epoch)
+        author = _writer_key(account.org_log(org), Collection(WG, wg, org), header.get("author"), epoch)
         if author is None:
             fail("author_not_writer")
         key = account.keys(org).get((WG, wg, epoch))

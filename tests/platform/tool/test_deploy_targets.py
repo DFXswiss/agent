@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -344,24 +343,6 @@ def test_refuses_another_target_than_asked(tool: Tool, hub: HubFake, account: Us
     first, second = _row(hub, account), _row(hub, account)
     state_of(hub).answers["get"] = (200, {"target": second})
     assert tool.run("deploy", "targets", f"--wg={wg}", f"--id={first['id']}")[1]["reason"] == "response_invalid"
-
-
-def test_writer_key_takes_a_state_with_write_access_at_the_epoch() -> None:
-    """The newest state of the log in which the author wrote to the workgroup at the record's epoch; a state where it
-    only reads, or of another epoch, does not count."""
-    key = b64u_encode(bytes(32))
-
-    def state(epoch: int, access: str) -> SimpleNamespace:
-        return SimpleNamespace(
-            principals={"author": SimpleNamespace(id="author", sig=key)},
-            epoch=lambda _scope, _wg: epoch,
-            wg_access=lambda _principal, _wg: access,
-        )
-
-    log = SimpleNamespace(states=[state(1, "write"), state(1, "read"), state(2, "write")])
-    assert deploy._writer_key(cast(Any, log), "wg", "author", 1) == bytes(32)
-    assert deploy._writer_key(cast(Any, log), "wg", "author", 3) is None
-    assert deploy._writer_key(cast(Any, SimpleNamespace(states=[state(1, "read")])), "wg", "author", 1) is None
 
 
 def test_record_format_refuses_what_the_hub_refuses() -> None:
