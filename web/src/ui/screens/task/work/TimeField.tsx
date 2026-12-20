@@ -147,13 +147,14 @@ export function TimeSection({ row, writer, directory }: DetailSectionProps) {
   const { state, userId } = useOrgView(row.org_id);
   // the newest logs; read only while the hub sends the time (the switch on): every change applies in place
   const logs = useLogPages(row.task_id, WORKLOGS_SHOWN, time !== null);
+  const section = useRef<HTMLDivElement>(null);
   // the hub sends no time while work management is off, and an older hub none at all: the section is not shown
   if (time === null) return null;
   const total = reader.status === 'ready' ? reader.reader.time_total : undefined;
   const children = reader.status === 'ready' ? (reader.reader.children?.total ?? 0) : 0;
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   return (
-    <DetailItem label={t('watching.time.label')} testId="task.time" wide>
+    <DetailItem label={t('watching.time.label')} testId="task.time" wide focusRef={section}>
       <div className="flex min-w-0 flex-col gap-2">
         <Figures time={time} />
         {total !== undefined && children > 0 && (
@@ -170,7 +171,12 @@ export function TimeSection({ row, writer, directory }: DetailSectionProps) {
         <RecentLogs
           row={row}
           pages={logs.pages}
-          readOn={logs.readOn}
+          readOn={() => {
+            // "Read again" goes while the logs are read again, and may be the section's only control (a reader who
+            // writes nothing): the section itself keeps the focus, never the body
+            section.current!.focus();
+            logs.readOn();
+          }}
           directory={directory}
           me={userId}
           writer={writer}
@@ -671,19 +677,7 @@ function RecentLogs({
         data-code={pages.code}
       >
         {t('watching.logs.failed', { reason: error(pages.code!).title })}
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={(event) => {
-            // the button goes while the logs are read again: the focus stays in the section, never on the body
-            event.currentTarget
-              .closest<HTMLElement>('[data-testid="task.time"]')
-              ?.querySelector<HTMLElement>('button')
-              ?.focus();
-            readOn();
-          }}
-          data-testid="task.time.logs.retry"
-        >
+        <button type="button" className={BUTTON} onClick={readOn} data-testid="task.time.logs.retry">
           {t('watching.retry')}
         </button>
       </p>

@@ -2,7 +2,7 @@
 // a message (its key or handle before its title, `keyedWords` of the shared part that names a task), what a part says -
 // each event of a part is said once, by its own region (the shared `LiveRegion` of `ui/a11y`), never by an alert as
 // well -, a refusal in the page's words (shown in DragDrop's `RefusalBox`), and one item of the detail column.
-import { type ReactNode, useCallback, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useState } from 'react';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { type Refused } from '../../../../core/work/transitions';
 import { useI18n } from '../../../i18n';
@@ -62,15 +62,24 @@ export function DetailItem({
   testId,
   children,
   wide = false,
+  focusRef,
 }: {
   readonly label: ReactNode;
   readonly testId: string;
   readonly children: ReactNode;
   /** The item takes the whole row of the facts grid (the watchers and the time of WM-17, which hold a list and forms). */
   readonly wide?: boolean;
+  /** The item itself takes the focus where the control that had it goes (a "Read again" that is the item's only
+   *  control), focusable by the focus rule alone - as the children's section of WM-08 (`TaskChildren.tsx`). */
+  readonly focusRef?: RefObject<HTMLDivElement>;
 }) {
   return (
-    <div className={`flex min-w-0 flex-col gap-2${wide ? ' col-span-full' : ''}`} data-testid={testId}>
+    <div
+      ref={focusRef}
+      {...(focusRef !== undefined && { tabIndex: -1 })}
+      className={`flex min-w-0 flex-col gap-2${wide ? ' col-span-full' : ''}${focusRef === undefined ? '' : ' focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus'}`}
+      data-testid={testId}
+    >
       <dt className="text-xs text-theme-text-subtle">{label}</dt>
       <dd className="flex min-w-0 flex-wrap items-center gap-2 break-words text-sm text-theme-text">{children}</dd>
     </div>

@@ -74,6 +74,7 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
   const button = useRef<HTMLButtonElement>(null);
+  const section = useRef<HTMLDivElement>(null);
   // the hub's last known state: whenever the reader is stale - a `task` frame of anybody's change, the person's own
   // change - the button keeps it, its place and the focus, marked pending, until the reader is read again (a stale
   // reader is loading, never shown as the value read before)
@@ -109,7 +110,7 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
   };
 
   return (
-    <DetailItem label={t('watching.label')} testId="task.watchers" wide>
+    <DetailItem label={t('watching.label')} testId="task.watchers" wide focusRef={section}>
       <div className="flex min-w-0 flex-col gap-2">
         {reads && watching !== undefined && (
           <span className="flex flex-wrap items-center gap-2">
@@ -128,7 +129,17 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
             {busy && <PendingMark testId="task.watchers.pending" />}
           </span>
         )}
-        <WatcherSummary read={read} again={again} row={row} directory={directory} />
+        <WatcherSummary
+          read={read}
+          again={() => {
+            // "Read again" goes while the list is read again, and may be the section's only control (no Watch button
+            // for a support person or while the reader is not read): the section itself keeps the focus
+            section.current!.focus();
+            again();
+          }}
+          row={row}
+          directory={directory}
+        />
         {writer && reads && (
           <AddWatcher
             row={row}
@@ -186,14 +197,7 @@ function WatcherSummary({
         <button
           type="button"
           className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
-          onClick={(event) => {
-            // the button goes while the list is read again: the focus stays in the section, never on the body
-            event.currentTarget
-              .closest<HTMLElement>('[data-testid="task.watchers"]')
-              ?.querySelector<HTMLElement>('button')
-              ?.focus();
-            again();
-          }}
+          onClick={again}
           data-testid="task.watchers.retry"
         >
           {t('watching.retry')}

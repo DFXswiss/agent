@@ -250,8 +250,50 @@ describe('the edges of the forms and the logs', () => {
     const retry = await screen.findByTestId('task.time.logs.retry');
     fail = false;
     fireEvent.click(retry);
-    expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus();
+    expect(screen.getByTestId('task.time')).toHaveFocus();
     expect(await screen.findByTestId('task.time.logs.empty')).toBeInTheDocument();
+    expect(screen.getByTestId('task.time')).toHaveFocus();
+  });
+
+  it('keeps the focus in the time section after Read again for a reader who writes nothing', async () => {
+    const { t, row } = await world({ time });
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { worklogs: [], next_before: null, time };
+    });
+    mountWork(t, <TimeSection row={row} writer={false} directory={selectDirectory(t.org)(t.store.getState())} />);
+    const retry = await screen.findByTestId('task.time.logs.retry');
+    // the retry is the section's only control
+    expect(within(screen.getByTestId('task.time')).getAllByRole('button')).toEqual([retry]);
+    retry.focus();
+    fail = false;
+    fireEvent.click(retry);
+    await screen.findByTestId('task.time.logs.empty');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByTestId('task.time')).toHaveFocus();
+  });
+
+  it('keeps the focus in the watchers section after Read again where no Watch button is shown', async () => {
+    const { t, row } = await world();
+    // the reader is not read: no Watch button, the retry is the section's only control
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { watchers: [], next_before: null, total: 0 };
+    });
+    mountWork(t, <WatchersSection row={row} writer={false} directory={selectDirectory(t.org)(t.store.getState())} />);
+    const retry = await screen.findByTestId('task.watchers.retry');
+    expect(screen.queryByTestId('task.watchers.toggle')).toBeNull();
+    retry.focus();
+    fail = false;
+    fireEvent.click(retry);
+    await screen.findByTestId('task.watchers.count');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByTestId('task.watchers')).toHaveFocus();
   });
 
   it('offers no person to add where nobody else reads the workgroup', async () => {
