@@ -261,7 +261,7 @@ CPU and disk.
 - Name: `POOL_SIZE`
   - Default: retired
   - Notes: no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1
-    Whether the device keeps that warm VM at all is the hub's switch `warm_vm_pool`, named in the device state as `warm_pool` (§3.2, ADR-1824), never a setting of the device; the same switch holds the work VM pool of `WORKVM_POOL_SIZE` (13-work-vm.md §7)
+  - Since ADR-1824: whether the device keeps that warm VM at all is the hub's switch `warm_vm_pool`, named in the device state as `warm_pool` (§3.2, ADR-1824), never a setting of the device; the same switch holds the work VM pool of `WORKVM_POOL_SIZE` (13-work-vm.md §7)
 - Name: `MEMORY_RESERVE_MIB`
   - Default: empty = the host's base need, 4 GiB
   - Notes: the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need

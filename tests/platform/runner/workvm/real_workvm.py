@@ -162,7 +162,10 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         measured["release"] = await vms.release(local, {})
         measured["release_s"] = round(time.monotonic() - begin, 2)
 
-        pooled = WorkVms(dataclasses.replace(deps, settings=dataclasses.replace(deps.settings, pool_size=1)))
+        # the warm pool of this measurement: the hub's switch `warm_vm_pool` on (ADR-1824)
+        pooled = WorkVms(
+            dataclasses.replace(deps, settings=dataclasses.replace(deps.settings, pool_size=1), warm_pool=lambda: True)
+        )
         begin = time.monotonic()
         measured["pool_started"] = await pooled.pool_pass()
         measured["pool_fill_s"] = round(time.monotonic() - begin, 2)
