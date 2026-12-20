@@ -1180,8 +1180,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, rank, fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134)
-  - Decides: the order preferred VM, running VM with room (smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`).
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_passed_over`, `_beyond_running`, `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134); `hub_vm_order`
+  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`).
+    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first, its `withheld` passed over), else smallest ID first; the runner judges nothing of that order.
   - Package: WP-01
 - ID: VM-10
   - Risk: high
@@ -2638,8 +2639,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809)
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_beyond_running`, `_outdated_last`, `_withheld_last`
   - Decides: that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all.
+    `_withheld_last` and the eviction hold of `_beyond_running` carry out the meaning of the hub's `withheld` list (contract `device-state.response.json`, ADR-1872 decision 6): a withheld VM is taken, through the room check, only when steps 3 and 4 gave no VM - a physical fact, not a judgement of the runner - and steps 3 and 4 run once more with eviction when none of them has room, so the hub's order never refuses or evicts what the order by ID would have placed.
   - Package: WP-01
 - ID: VM-13
   - Risk: medium

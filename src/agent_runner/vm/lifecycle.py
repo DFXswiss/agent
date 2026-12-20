@@ -804,34 +804,73 @@ class VmManager:
         # the hub's order of the workgroup's running VMs (`session_vm_order`, ADR-1872): its VMs first in its order, the
         # others after them by ID; a VM it withheld takes no new session here (the room check stays for every VM)
         placement.hub_order, placement.withheld = hub_vm_order(env.desired(), wg_id)
+        placement.held = {}  # a choice started over (`InstanceLost`) collects them anew
         unnamed = len(placement.hub_order) + 1
         running = sorted(
             (row for row in live if row.state == "running"),
             key=lambda row: (placement.hub_order.get(row.id, unnamed), row.id),
         )
         for row in running:
-            if not self._open(row, placement):
-                continue
-            if not has_size(row, placement.cpus, env.settings.vm_class):
-                placement.check(env, row.id, "size")
-                continue
-            if golden is not None and row.golden_version != golden.version:
-                placement.check(env, row.id, "golden")
-                outdated.append(row)
-                continue
-            if await self._room_on(row, placement):
+            measured = self._open(row, placement) and not self._passed_over(row, placement, golden, outdated)
+            if measured and await self._room_on(row, placement):
                 return row
+        return await self._beyond_running(org_id, wg_id, live, golden=golden, placement=placement, lost=lost,
+                                          outdated=outdated)  # fmt: skip
+
+    def _passed_over(self, row: VmRow, placement: Placement, golden: GoldenRef | None, outdated: list[VmRow]) -> bool:
+        """Whether step 2 passes the running VM `row` over before its room is measured: another size (`size`), an older
+        golden while a newer one is ready (`golden`, kept in `outdated` for the last resort), or withheld by the hub
+        (`withheld`, `session_vm_order`, ADR-1872; kept in `placement.held`) - a VM of another size or an older golden
+        is passed over for that whether the hub withheld it or not, so it keeps the last resort it has on develop."""
+        env = self.env
+        if not has_size(row, placement.cpus, env.settings.vm_class):
+            placement.check(env, row.id, "size")
+            return True
+        if golden is not None and row.golden_version != golden.version:
+            placement.check(env, row.id, "golden")
+            outdated.append(row)
+            return True
+        if row.id in placement.withheld:
+            placement.check(env, row.id, "withheld")
+            placement.held[row.id] = row
+            return True
+        return False
+
+    async def _beyond_running(
+        self,
+        org_id: str,
+        wg_id: str,
+        live: list[VmRow],
+        *,
+        golden: GoldenRef | None,
+        placement: Placement,
+        lost: int,
+        outdated: list[VmRow],
+    ) -> VmRow:
+        """Steps 3 and 4 and the last resorts after them. While the hub withheld a VM of step 2 (`placement.held`),
+        steps 3 and 4 stop no VM of another workgroup for a slot; when they give no VM - for any reason: no slot, a
+        clone or restart that failed, a VM set aside - the withheld VMs are taken in the hub's order through the room
+        check (`_withheld_last`). When none of them has room either and the refusal was for lack of capacity, steps 3
+        and 4 run once more as without the hub's order, eviction included. So the hub's order never refuses or evicts
+        a session the order by ID would have placed (ADR-1872). Then, for lack of capacity, the VMs of an older golden
+        with room (`_outdated_last`); every other refusal is raised."""
         try:
             return await self._from_stopped_or_new(org_id, wg_id, live, golden=golden, placement=placement, lost=lost)
+        except InstanceLost:
+            raise
         except RunnerError as exc:
+            found = await self._withheld_last(placement)
+            if found is not None:
+                return found
+            if placement.held and exc.code == "capacity_exhausted":
+                placement.held = {}  # none of them has room: as without the hub's order, eviction included
+                return await self._beyond_running(org_id, wg_id, live, golden=golden, placement=placement, lost=lost,
+                                                  outdated=outdated)  # fmt: skip
             # no slot for a VM of the newest golden: a running VM of an older golden with room takes the task rather
             # than refusing it (it keeps the older guest until it drains) - a new subagent's own preferred VM first,
             # where it stays with the code (ADR-075 addendum 9)
-            if exc.code != "capacity_exhausted":
-                raise
-            found = await self._withheld_last(placement, golden) or await self._outdated_last(
-                placement, outdated, exc.code
-            )
+            if exc.code == "capacity_exhausted":
+                found = await self._outdated_last(placement, outdated, exc.code)
             if found is None:
                 raise
             return found
@@ -852,16 +891,11 @@ class VmManager:
     def _open(self, row: VmRow, placement: Placement) -> bool:
         """Whether steps 2 and 3 may give a new session the VM `row`: not a preferred VM left already (HOT-48: measured
         and passed over), not closed for new sessions by an operator (`vm cordon`, a requested `vm replace`; passed
-        over as `cordoned`), not withheld by the hub from new sessions of the workgroup (`session_vm_order`, ADR-1872;
-        passed over as `withheld`)."""
+        over as `cordoned`)."""
         if row.id in placement.left:
             return False
         if row.id in placement.cordoned:
             placement.check(self.env, row.id, "cordoned")
-            return False
-        if row.state == "running" and row.id in placement.withheld:
-            placement.check(self.env, row.id, "withheld")
-            placement.held[row.id] = row
             return False
         return True
 
@@ -879,18 +913,14 @@ class VmManager:
         placement.check(env, row.id, room.result)
         return False
 
-    async def _withheld_last(self, placement: Placement, golden: GoldenRef | None) -> VmRow | None:
+    async def _withheld_last(self, placement: Placement) -> VmRow | None:
         """The hub's instruction for the VMs it withheld (`session_vm_order`, ADR-1872): when steps 3 and 4 gave no
-        VM, they are taken in the hub's order - each of the placement's size and the newest golden, and only through the
-        room check (`_room_on`); None when none passes."""
-        env = self.env
+        VM, the ones step 2 passed over for it (`placement.held`: running, of the placement's size and the newest
+        golden) are taken in the hub's order, only through the room check (`_room_on`); None when none passes. A
+        withheld VM that is not among them (not running, unknown) is left out."""
         for vm_id in placement.withheld:
             row = placement.held.get(vm_id)
-            if row is None or not has_size(row, placement.cpus, env.settings.vm_class):
-                continue
-            if golden is not None and row.golden_version != golden.version:
-                continue
-            if await self._room_on(row, placement):
+            if row is not None and await self._room_on(row, placement):
                 return row
         return None
 

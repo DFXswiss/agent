@@ -42,7 +42,9 @@ It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order
    A VM under real pressure or full of heavy work (`pressure`, `full`, `heavy`, `unmeasured`) is withheld while the device's stored capacity reports a free VM slot or a ready pool VM, so a stopped or new VM is started earlier; without one it follows the others.
    Within each group the VM with the most room above the reserve comes first.
 6. **The runner carries it out** (`lifecycle.hub_vm_order`, 05-runner.md §3.3.3): the VMs of `order` first, then every other running VM of the workgroup by ID; `withheld` passed over in step 2.
-   When steps 3 and 4 give no VM (the slot the hub saw is gone, a clone or restart is refused), the runner takes the withheld VMs in the hub's order (`_withheld_last`), and while one is there it stops no VM of another workgroup for a slot: the target never refuses a session that a running VM could take, and never evicts one.
+   A VM of another size or of an older golden is passed over for that first, withheld or not, and keeps the last resort it has without the hub's order.
+   While a VM is withheld, steps 3 and 4 stop no VM of another workgroup for a slot; when they give no VM for any reason (the slot the hub saw is gone, a clone or restart failed, a VM was set aside), the runner takes the withheld VMs in the hub's order through the room check (`_withheld_last`); when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more as without the hub's order, eviction included (`_beyond_running`).
+   So the hub's order never refuses or evicts a session the order by ID would have placed.
    Each VM still passes the room check before it is taken - the reserve after one more largest task, pending starts and held resumes, pressure, swap, load, disk, an unmeasured guest - and the size, golden and cordon rules stay.
    The preferences of step 1 (a resume's own VM, a pinned VM, a parent's VM) and the test workgroups' own VMs are not affected.
 7. **What stays**: the hub's device choice (`agent_hub.scheduler`: least occupied eligible device; its fit counts no open sessions against the target, so no device is passed over for it), the legacy `sessions_per_vm` of an older runner (not set to 12), the device admission, checkpoints, resumes and moves.
@@ -68,16 +70,16 @@ A VM with 8 heavy sessions and little room above its reserve is withheld while t
 
 ## Replay (synthetic, not a live measurement)
 
-`tests/platform/hub/placement/test_density_replay.py` replays 400 arrivals per seed with the runner's real room check and the hub's decision from samples with the real 793 MiB light, eight fixed seeds per workload (the original 1872 and 1873 first):
+`tests/platform/hub/placement/test_density_replay.py` replays 400 arrivals per seed with the runner's room check and the hub's decision from samples with the real 793 MiB light, eight fixed seeds per workload (the original 1872 and 1873 first).
+It shows the effect of the decision on VM starts and on how full and how heavy the VMs get; it places only on a VM whose room check passes, so it is no evidence of the runner's safety - that is tested with the real `VmManager` (05-runner.md §3.3.3).
 
-| workload, start possible | starts develop | starts hub | max open develop / hub | max heavy develop / hub | unsafe | refused with room |
-|---|---|---|---|---|---|---|
-| light mixed (10 % heavy) | 16 | 16 | 20 / 19 | 6 / 8 | 0 | 0 |
-| heavy mixed (70 % heavy) | 24 | 24 | 16 / 16 | 11 / 10 | 0 | 0 |
+| workload, start possible | starts develop | starts hub | starts while a withheld VM had room | max open develop / hub | max heavy develop / hub |
+|---|---|---|---|---|---|
+| light mixed (10 % heavy) | 16 | 16 | 0 | 20 / 19 | 6 / 8 |
+| heavy mixed (70 % heavy) | 24 | 24 | 11, all `heavy` | 16 / 16 | 11 / 10 |
 
 The first form withheld every crowded VM and started 3 VMs instead of 2 on the original light seed - one VM withheld as `dense`, one as `load`, both with room; naming them last removed it.
-On the heavy workload 11 of the 24 starts come earlier than on develop, all for `heavy`, with the same total.
-With room for only two VMs (a start that cannot proceed) no session is refused while a running VM passes the room check.
+With room for only two VMs the heavy replay refuses 297 sessions by the hub's order and 299 on develop, the light replay none in either.
 These are figures of a synthetic model; the PR claims no measured saving of the live fleet, which only production placements after the release can show.
 
 ## Tradeoff
@@ -98,7 +100,8 @@ These are figures of a synthetic model; the PR claims no measured saving of the 
 
 ## Rejected
 
-- The order, the crowded judgement or a fallback on the runner (the first form of this change): rule E-76.
+- The order, the crowded judgement, thresholds or a choice of the runner's own when to fall back (the first form of this change): rule E-76.
+  What remains on the runner is the meaning of the hub's `withheld` list as the contract defines it (decision 6): it takes those VMs only when no stopped or new VM could be had, a physical fact it does not judge, and it never refuses or evicts what the order by ID would have placed.
 - `sessions_per_vm` 12 or any count limit: it would refuse or start VMs by the count alone.
 - Measuring every running VM from the runner before each placement to rank them: a request to every guest per placement.
 - A setting per device: rule E-78 point 2.

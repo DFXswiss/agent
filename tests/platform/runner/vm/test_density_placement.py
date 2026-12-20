@@ -8,6 +8,7 @@ by `test_room.py`)."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -150,6 +151,98 @@ def test_a_withheld_vm_without_room_is_never_taken(harness: Harness) -> None:
 
     assert harness.run(body) == "capacity_exhausted"
     assert placements(harness)[-1]["passed_over"] == f"{vm.id}:withheld,{vm.id}:full"
+
+
+def test_a_withheld_vm_takes_the_session_when_the_new_vm_fails_to_start(harness: Harness) -> None:
+    """Review 1 D1: a clone that fails (`vm_start_failed`) is no reason to refuse a session a withheld VM with room can
+    take - develop placed it on that running VM before it tried a clone."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+
+    async def body(manager: VmManager) -> VmRow:
+        measured(manager, {vm.id: ROOM})
+        manager.env.desired = lambda: instruction([], [vm.id])
+
+        async def failing(*_args: Any, **_kwargs: Any) -> VmRow:
+            raise RunnerError("vm_start_failed", "clone")
+
+        manager._new_vm = failing  # type: ignore[method-assign]
+        return await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
+
+    assert harness.run(body).id == vm.id
+    assert placements(harness)[-1]["reason"] == "room"
+
+
+def test_a_withheld_vm_of_an_older_golden_keeps_its_last_resort(harness: Harness) -> None:
+    """Review 1 D1: a withheld VM of an older golden is passed over for its golden as on develop (not as withheld), so
+    it takes the session when no VM of the newest golden can be had."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+    harness.add_golden("g2", minute=5)
+    harness.physical_mib = 32768 + 8400  # one slot, held by the VM
+
+    async def body(manager: VmManager) -> VmRow:
+        measured(manager, {vm.id: ROOM})
+        manager.env.desired = lambda: instruction([], [vm.id])
+        return await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
+
+    assert harness.run(body).id == vm.id
+    line = placements(harness)[-1]
+    assert (line["reason"], line["passed_over"]) == ("room", f"{vm.id}:golden")
+
+
+def test_a_withheld_vm_without_room_leaves_the_eviction_as_on_develop(harness: Harness) -> None:
+    """Review 1 D1: while the withheld VM has no room either, the new VM may stop an idle VM of another workgroup, as
+    it does without the hub's order: the first attempt without eviction, then once more with it."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    other = new_session(harness)
+    harness.sql("UPDATE runner.session SET wg_id = %s WHERE id = %s", (WG_B, other))
+    idle = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B, session_id=other))
+    set_state(harness, other, "stopped")
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+    harness.physical_mib = 32768 + 2 * 8400  # two slots, both held
+    harness.now = harness.now + timedelta(hours=2)  # the VM of the other workgroup is idle by now
+    asked: list[bool] = []
+
+    async def body(manager: VmManager) -> VmRow:
+        measured(manager, {vm.id: FULL, idle.id: ROOM})
+        manager.env.desired = lambda: instruction([], [vm.id])
+        new_vm = manager._new_vm
+
+        async def spy(*args: Any, **kwargs: Any) -> VmRow:
+            asked.append(kwargs.get("evict", True))
+            return await new_vm(*args, **kwargs)
+
+        manager._new_vm = spy  # type: ignore[method-assign]
+        return await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
+
+    chosen = harness.run(body)
+    assert chosen.id not in (vm.id, idle.id)
+    assert asked == [False, True]
+    assert ("vm.lru_stop", {"vm_id": idle.id}) in harness.logs
+    assert placements(harness)[-1]["reason"] == "new_vm"
+
+
+def test_a_withheld_vm_the_runner_does_not_run_is_left_out(harness: Harness) -> None:
+    """A withheld VM ID that is no running VM of the workgroup here (stopped, unknown, not yet reported) is no last
+    resort: the session gets a new VM, and the running VM the hub does not name takes nothing withheld."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
+    harness.physical_mib = 32768 + 8400
+
+    async def body(manager: VmManager) -> str:
+        measured(manager, {vm.id: FULL})
+        manager.env.desired = lambda: instruction([], ["vm-ffffffff"])
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness), task_id=TASK)
+        return caught.value.code
+
+    assert harness.run(body) == "capacity_exhausted"
+    assert placements(harness)[-1]["passed_over"] == f"{vm.id}:full"
 
 
 def test_a_running_vm_the_hub_does_not_name_follows_its_order_by_id(harness: Harness) -> None:

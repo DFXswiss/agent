@@ -282,6 +282,30 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     }
 
 
+def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samples(world: World, fleet: Fleet) -> None:
+    """Review 1 D5: two tasks on one VM, eight heavy sessions (450 MiB) and two light ones: the largest task is the
+    sum of one task's sessions (main session and subagents together, as the runner's reserve counts them), not one
+    session and not every session of the VM; `heavy` counts the open sessions of 400 MiB or more, never a suspended one.
+    The device state withholds the VM as `heavy` while the device can start a VM."""
+    desk = org_desk(world)
+    first, first_main = desk.started()
+    second, second_main = desk.started()
+    add_vm(desk, "vm-0000000a")
+    occupy(desk, first, first_main, "vm-0000000a", 4, mib=450)  # 1800 MiB, the largest task
+    occupy(desk, second, second_main, "vm-0000000a", 4, mib=450)
+    occupy(desk, second, second_main, "vm-0000000a", 2, mib=100)  # 2000 MiB: the second task is the largest
+    occupy(desk, second, second_main, "vm-0000000a", 3, mib=900, state_="suspended")  # neither open nor heavy
+    sample(desk, "vm", "vm-0000000a", guest_mem_available_bytes=5000 * MIB, mem_reserve_bytes=793 * MIB, load1=0.4,
+           mem_psi_some_avg60=0.0, mem_psi_full_avg60=0.0)  # fmt: skip
+    desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
+    with desk.hub.pool.connection() as connection:
+        (found,) = density.facts(connection, desk.scene.device.id, desk.hub.clock())
+    assert (found.open, found.largest_mib, found.heavy, found.available_mib) == (10, 2000, 8, 5000)
+    # 5000 - 2000 - 2048 = 952 MiB above the floor: less than one more largest task with 8 heavy sessions
+    assert (found.floor_mib, found.spare_mib, density.crowded(found)) == (2048, 952, "heavy")
+    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": [], "withheld": ["vm-0000000a"]}
+
+
 def test_a_stale_sample_counts_as_none(world: World, fleet: Fleet) -> None:
     desk = org_desk(world)
     task, main = desk.started()

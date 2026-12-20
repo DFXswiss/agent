@@ -50,14 +50,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.scheduler.occupancy import OCCUPYING
 
 FIELD = "session_vm_order"
 OPEN_TARGETS: Mapping[tuple[int, int], int] = {(4, 8192): 12}
 """Open sessions per running session VM by its package (cores, MiB of RAM): only a measured package has a target."""
 MIB = 1024 * 1024
-FRESH_SECONDS = 60
-"""A VM or session sample counts while it is at most this old (four samples of 15 s)."""
+FRESH_SECONDS = STALE_SECONDS
+"""A VM or session sample counts while it is at most this old: the monitoring's own bound of a fresh sample
+(`agent_hub.monitoring.read.STALE_SECONDS`, 60 s, four samples of 15 s), which `agent_hub.capacity.room` reads as
+fresh as well - no window of its own."""
 RESERVE_MIB = 2048
 RESERVE_FRACTION = 0.25
 """The placement's reserve, as the runner's room check keeps it (`agent_runner.vm.room.reserve_bytes`): the floor of
