@@ -35,8 +35,9 @@ Each picture is the viewport with the named part in it.
   presentation").
 - `06-log-form` - "Log time": how long, when, and a note that is sealed (section 9, "Time logging").
 - `07-time-with-logs` - the estimates, the time logged and the newest work logs: a log corrected by a newer one and a
-  voided one stay, struck through and named, the corrected one with its sealed note, the focus on its row (section 9:
-  "A log is never changed: a correction voids it and adds a new one"; "focus is visible").
+  voided one stay, struck through, their state in the calm state label and their start in the calm time label, the
+  correction with the note it started from, the focus on the voided row (section 9: "A log is never changed: a
+  correction voids it and adds a new one"; "focus is visible").
 - `08-worklogs-full-list` - the full list of the work logs on its sub-page, the same rows ("Calm pages without an
   allow-list entry").
 - `09-failed-reads` - reads the hub did not answer said as failures with "Read again", never as "nothing there".
@@ -49,3 +50,6 @@ Each picture is the viewport with the named part in it.
   (section 9, "Notifications stay content-free").
 - `13-preferences` - the section "Notifications of tasks" of the page "Preferences": one switch per preference key of
   the hub's registry, stored centrally (section 9: "A person's preferences per kind are stored centrally").
+- `14-void-confirm` - "Void", chosen by keyboard as the last, red entry of the row's menu, asked in the shared
+  confirmation dialog of destructive changes: what is voided, by whom and when, and that it cannot be undone (calm pages
+  C13; "moves and refusals are announced").

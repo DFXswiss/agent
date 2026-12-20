@@ -175,7 +175,7 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   await time.getByTestId('task.time.correct.form.duration').fill('2h');
   await time.getByTestId('task.time.correct.form.save').click();
   await expect(time.getByTestId('task.time.log.item')).toHaveCount(2);
-  await expect(time.locator('[data-state="replaced"]')).toHaveCount(1);
+  await expect(time.locator('[data-testid="task.time.log.item"][data-state="replaced"]')).toHaveCount(1);
   await expect(time.getByTestId('task.time.spent')).toContainText('2h');
 
   // a void, by keyboard: the row's menu, "Void" last and in red, then the confirmation; the log stays, marked as
@@ -190,7 +190,7 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   await expect(dialog.getByTestId('task.time.void.question')).toContainText('This cannot be undone.');
   await picture(page, info, '14-void-confirm', dialog);
   await dialog.getByTestId('task.time.void.confirm').click();
-  await expect(time.locator('[data-state="voided"]')).toHaveCount(1);
+  await expect(time.locator('[data-testid="task.time.log.item"][data-state="voided"]')).toHaveCount(1);
   await expect(time.getByTestId('task.time.log.item')).toHaveCount(2);
   await expect(time.getByTestId('task.time.spent')).toContainText('0m');
   await expect.poll(() => focused(page)).toBe('task.time.log.item');
