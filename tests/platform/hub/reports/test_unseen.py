@@ -16,6 +16,7 @@ import json
 import re
 from typing import Any
 
+from agent_hub.reports import projection
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.reports.support import burndown, burnup, created, flow, later, velocity
@@ -71,6 +72,13 @@ def _fetch(desk: Desk, k: int) -> list[Any]:
     taken.append(burndown(desk, sprint, reader))
     taken.append(burnup(desk, sprint, reader))
     taken.append(velocity(desk, board, reader))
+    # during a rebuild: right after the reset, before the job projected anything, and after it caught up again
+    with desk.hub.pool.connection() as connection:
+        projection.reset(connection, desk.hub.clock())
+    taken.append(ok(get(desk, f"/topics/{topic_id}/reports/created-resolved", reader, **WINDOW))["report"])
+    taken.append(ok(get(desk, f"/sprints/{sprint}/reports/burnup", reader))["report"])
+    taken.append(created(desk, topic_id, reader, **WINDOW))
+    taken.append(burnup(desk, sprint, reader))
     return taken
 
 

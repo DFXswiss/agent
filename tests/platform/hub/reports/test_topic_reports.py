@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from agent_hub.reports import view
 from tests.platform.hub.reports.support import created, flow, later, series
 from tests.platform.hub.sprints.support import fields, in_topic, topic
 from tests.platform.hub.tasks.support import Desk
@@ -73,6 +76,25 @@ def test_the_default_window_is_the_readers_last_thirty_days(desk: Desk) -> None:
     east = created(desk, scene["topic"], tz="Pacific/Kiritimati")
     assert (east["from"], east["to"]) == ("2026-10-25", "2026-11-23")
     assert series(east, "created")[-2:] == [("2026-11-22", 3), ("2026-11-23", 2)]
+
+
+def test_a_reader_of_many_workgroups_gets_shorter_pages(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The page holds `PROBES_MAX` probes at most: with 4 probes and one workgroup of the topic, 3 days and the next
+    page's first day; the next page holds the rest, with the counts of its own days."""
+    scene = _scene(desk)
+    monkeypatch.setattr(view, "PROBES_MAX", 4)
+    assert [view.page_days(count) for count in (0, 1, 2, 4, 1000)] == [3, 3, 1, 1, 1]
+    found = created(desk, scene["topic"], **WINDOW)
+    assert (found["from"], found["to"], found["next_from"]) == ("2026-11-20", "2026-11-22", "2026-11-23")
+    assert series(found, "created", "created_sum") == [
+        ("2026-11-20", 0, 0),
+        ("2026-11-21", 3, 3),
+        ("2026-11-22", 2, 5),
+    ]
+    rest = created(desk, scene["topic"], **{"from": "2026-11-23", "to": "2026-11-23"})
+    assert (rest["from"], rest["to"], rest["next_from"]) == ("2026-11-23", "2026-11-23", None)
+    monkeypatch.setattr(view, "PROBES_MAX", 4000)
+    assert [view.page_days(count) for count in (1, 43, 44, 400, 1000)] == [92, 92, 89, 9, 3]
 
 
 def test_a_topic_without_rows_answers_zeros(desk: Desk) -> None:

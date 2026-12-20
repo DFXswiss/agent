@@ -12,6 +12,7 @@
     "from": null,
     "to": null,
     "next_from": null,
-    "projected_at": null
+    "projected_at": null,
+    "current": false
   }
 }

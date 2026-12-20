@@ -75,6 +75,17 @@
         "to": {
           "$ref": "../common.json#/$defs/work_day"
         },
+        "next_from": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the first day of the next page of the window, null at its last day; a page holds fewer days for a reader of many workgroups of the topic"
+        },
         "projected_at": {
           "anyOf": [
             {
@@ -85,6 +96,10 @@
             }
           ],
           "description": "the time the projection last reached the head of the audit chain, null before"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "whether the job's last step ended at the head of the audit chain; false while it catches up (after the switch went on again, after agent-hub reports-reset): the figures are incomplete then"
         }
       },
       "required": [
@@ -92,7 +107,9 @@
         "days",
         "from",
         "to",
-        "projected_at"
+        "next_from",
+        "projected_at",
+        "current"
       ],
       "additionalProperties": false
     }

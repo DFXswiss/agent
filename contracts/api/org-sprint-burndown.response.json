@@ -144,6 +144,10 @@
             }
           ],
           "description": "the time the projection last reached the head of the audit chain, null before"
+        },
+        "current": {
+          "type": "boolean",
+          "description": "whether the job's last step ended at the head of the audit chain; false while it catches up (after the switch went on again, after agent-hub reports-reset): the figures are incomplete then"
         }
       },
       "required": [
@@ -155,7 +159,8 @@
         "from",
         "to",
         "next_from",
-        "projected_at"
+        "projected_at",
+        "current"
       ],
       "additionalProperties": false
     }

@@ -17,20 +17,25 @@
 **Days** (ADR-906 section 12, invariant 15): every day is a calendar day of the time zone the request names (`tz`, UTC
 without one), and the value of a day is the state at its end - the newest stored quarter hour before the start of the
 next day; a day that has not begun on the hub's clock has no value (null). A sprint's days are its stored days; a
-topic's page is `from` to `to` (both included), by default the `WINDOW_DEFAULT` days up to the reader's day. A page
-holds at most `DAYS_PAGE` days: a sprint's page starts at `from` (by default its first day) and names the first day of
-the next page in `next_from` (null at its last day); a topic's page longer than that is refused (`400 request_invalid`
-at `/to`).
+topic's window is `from` to `to` (both included, at most `DAYS_PAGE` days, else `400 request_invalid` at `/to`), by
+default the `WINDOW_DEFAULT` days up to the reader's day. An answer holds one page of them, from `from` on, and names
+the first day of the next page in `next_from` (null at the last day of the sprint or the window).
 
 **Who counts** (invariant 2): every figure counts only the tasks of the workgroups the reader reads - as sprint health
 does (`agent_hub.workplan.health`), since the invariant names no exception for a report -, so a reader who cannot read
 a task finds no trace of it in any figure, and the answers of a reader of every workgroup and of a reader of some are
 alike in form. A report reads, per day, one row per workgroup the reader reads that has rows of the scope
-(`hub.report_scope_wg`), or the one row of `ALL` when the reader reads every such workgroup: its cost is a probe per
-day and workgroup, whatever the number of tasks and the length of the history.
+(`hub.report_scope_wg`), or the one row of `ALL` when the reader reads every such workgroup.
 
-Every answer names `projected_at`, the time the job last reached the head of the audit chain (null before), so a client
-can say how fresh the figures are without a count of anything.
+**Cost**: a page is one statement of probes - a day's end times a workgroup -, whatever the number of tasks and the
+length of the history; the number of days of a page (`page_days`) keeps it at `PROBES_MAX` probes at most, so a reader
+of many workgroups of the scope gets shorter pages (92 days up to 43 workgroups, 3 days at 1,000). The size depends on
+the workgroups of the scope the reader reads alone, so it tells nothing of one the reader cannot read.
+
+**Freshness**: every answer names `projected_at`, the time the job last stood at the head of the audit chain (null
+before its first pass and after `agent-hub reports-reset`), and `current`, whether the job's last step ended there:
+false while it catches up - after the switch went on again, after a reset, after a stop of the hub - so a client shows
+such figures as incomplete. Neither is a count of anything, and both are the same for every reader.
 """
 
 from __future__ import annotations
@@ -56,6 +61,8 @@ from agent_hub.workplan import store as sprints
 Connection = psycopg.Connection[Any]
 DAYS_PAGE = 92
 """The most days one page of a report holds (a quarter of a year)."""
+PROBES_MAX = 4000
+"""The most probes of a stored row one page reads: a day's end times a workgroup (module docstring, "Cost")."""
 WINDOW_DEFAULT = 30
 """The days of a topic's page without `from` and `to`: the reader's day and the 29 before it."""
 VELOCITY_DEFAULT, VELOCITY_MAX = 7, 20
@@ -67,16 +74,25 @@ def _invalid(pointer: str) -> HubError:
     return HubError("request_invalid", detail={"pointers": [pointer]})
 
 
-def _scope_wgs(connection: Connection, scope: UUID, readable: Sequence[UUID]) -> list[UUID]:
-    """The workgroups whose rows a report of `scope` reads for this reader (module docstring)."""
+def _scope_wgs(connection: Connection, scope: UUID, readable: Sequence[UUID]) -> tuple[list[UUID], int]:
+    """The workgroups whose rows a report of `scope` reads for this reader (module docstring), and the number of the
+    workgroups of the scope the reader reads, which sizes a page (`page_days`)."""
     held = {
         row[0]
         for row in connection.execute("SELECT wg_id FROM hub.report_scope_wg WHERE scope_id = %s", (scope,)).fetchall()
     }
+    shown = held & set(readable)
     if not held:
-        return []
-    shown = set(readable)
-    return [ALL] if held <= shown else sorted(held & shown)
+        return [], 0
+    return ([ALL] if held <= shown else sorted(shown)), len(shown)
+
+
+def page_days(readable_in_scope: int) -> int:
+    """The days of a page for a reader of `readable_in_scope` workgroups of the scope (module docstring, "Cost"): at
+    most `PROBES_MAX` probes of a row per page, `DAYS_PAGE` days at most, one day at least. It depends on the workgroups
+    the reader reads alone - never on whether the scope has rows of a workgroup the reader cannot read -, so its size
+    tells nothing of such a workgroup (invariant 2)."""
+    return max(1, min(DAYS_PAGE, PROBES_MAX // max(1, readable_in_scope) - 1))
 
 
 def states_at(
@@ -99,9 +115,12 @@ def states_at(
     return found
 
 
-def projected_at(connection: Connection) -> str | None:
-    found = projection.cursor(connection)[1]
-    return None if found is None else format_time(found)
+def projection_state(connection: Connection) -> dict[str, Any]:
+    """`projected_at` and `current` of an answer (module docstring, "Freshness")."""
+    found = connection.execute("SELECT stepped_at, reached_at FROM hub.report_cursor WHERE id = 1").fetchone()
+    if found is None or found[1] is None:
+        return {"projected_at": None, "current": False}
+    return {"projected_at": format_time(found[1]), "current": found[1] == found[0]}
 
 
 def _day(text: str | None, pointer: str) -> date | None:
@@ -125,8 +144,8 @@ def _begun(day: date, zone: tzinfo, now: datetime) -> bool:
 # --- sprints -----------------------------------------------------------------------------------------------------
 
 
-def _sprint_window(held: sprints.Sprint, given: str | None) -> tuple[date, date, date | None] | None:
-    """`(first, last, next_from)` of a sprint's page, None for a sprint without days."""
+def _sprint_window(held: sprints.Sprint, given: str | None, size: int) -> tuple[date, date, date | None] | None:
+    """`(first, last, next_from)` of a sprint's page of at most `size` days, None for a sprint without days."""
     if held.start_date is None or held.end_date is None:
         if given is not None:
             raise _invalid("/from")
@@ -134,7 +153,7 @@ def _sprint_window(held: sprints.Sprint, given: str | None) -> tuple[date, date,
     first = _day(given, "/from") or held.start_date
     if not held.start_date <= first <= held.end_date:
         raise _invalid("/from")
-    last = min(held.end_date, first + timedelta(days=DAYS_PAGE - 1))
+    last = min(held.end_date, first + timedelta(days=size - 1))
     return first, last, (last + timedelta(days=1)) if last < held.end_date else None
 
 
@@ -183,18 +202,22 @@ def sprint_report(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown` and `.../burnup` (module docstring)."""
     held, unit, readable = _sprint_base(connection, user, org, sprint)
-    window = _sprint_window(held, given_from)
+    wgs, counted = _scope_wgs(connection, sprint, readable)
+    window = _sprint_window(held, given_from, page_days(counted))
     column = _UNIT_COLUMNS[unit]
-    wgs = _scope_wgs(connection, sprint, readable)
     committed_all, completed_all = _committed(connection, sprint, readable)
     started = held.state != sprints.PLANNED
     committed = committed_all[column] if started else None
     rows: list[dict[str, Any]] = []
+    first = last = None
     if window is not None:
         first, last, _ = window
-        ends = _ends(first, last, zone)
-        found = states_at(connection, SPRINT_SERIES, sprint, wgs, ends)
-        for offset, vector in enumerate(found):
+    # the days' ends and the state now in one statement (module docstring, "Cost")
+    ends = [] if first is None or last is None else _ends(first, last, zone)
+    found = states_at(connection, SPRINT_SERIES, sprint, wgs, [*ends, now + projection.QUARTER])
+    current = found[-1]
+    if first is not None:
+        for offset, vector in enumerate(found[:-1]):
             day = first + timedelta(days=offset)
             begun = _begun(day, zone, now)
             scope, done = vector.get(column, 0), vector.get(f"done_{column}", 0)
@@ -208,7 +231,6 @@ def sprint_report(
                 if unit == sprints.TIME:
                     entry["logged"] = vector.get("logged_seconds", 0) if begun else None
             rows.append(entry)
-    current = states_at(connection, SPRINT_SERIES, sprint, wgs, [now + projection.QUARTER])[0]
     scope_now, done_now = current.get(column, 0), current.get(f"done_{column}", 0)
     figures: dict[str, Any]
     if kind == "burndown":
@@ -231,7 +253,7 @@ def sprint_report(
             "from": None if window is None else window[0].isoformat(),
             "to": None if window is None else window[1].isoformat(),
             "next_from": None if window is None or window[2] is None else window[2].isoformat(),
-            "projected_at": projected_at(connection),
+            **projection_state(connection),
         }
     }
 
@@ -284,7 +306,7 @@ def velocity(
             "sprints": items,
             "average": average,
             "next_before": items[-1]["number"] if len(found) > limit else None,
-            "projected_at": projected_at(connection),
+            **projection_state(connection),
         }
     }
 
@@ -305,11 +327,17 @@ def topic_window(given_from: str | None, given_to: str | None, today: date) -> t
     return first, last
 
 
-def _topic_base(connection: Connection, user: UUID, org: UUID, topic: UUID) -> list[UUID]:
+def _topic_page(
+    connection: Connection, user: UUID, org: UUID, topic: UUID, window: tuple[date, date]
+) -> tuple[list[UUID], date, date, date | None]:
+    """`(workgroups, first, last, next_from)` of a topic's page: the asked window, cut to `page_days` days."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return readable_workgroups(connection, org, user)
+    wgs, counted = _scope_wgs(connection, topic, readable_workgroups(connection, org, user))
+    first, asked = window
+    last = min(asked, first + timedelta(days=page_days(counted) - 1))
+    return wgs, first, last, (last + timedelta(days=1)) if last < asked else None
 
 
 def _band(key: str) -> tuple[int, str]:
@@ -328,11 +356,8 @@ def cumulative_flow(
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow` (module docstring)."""
-    readable = _topic_base(connection, user, org, topic)
-    first, last = window
-    found = states_at(
-        connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), _ends(first, last, zone)
-    )
+    wgs, first, last, following = _topic_page(connection, user, org, topic, window)
+    found = states_at(connection, TOPIC_SERIES, topic, wgs, _ends(first, last, zone))
     keys = sorted(
         {key for vector in found for key, count in vector.items() if not key.startswith("+") and count}, key=_band
     )
@@ -351,7 +376,7 @@ def cumulative_flow(
                 for key in keys
             ]
         rows.append({"day": day.isoformat(), "bands": bands})
-    return {"report": _topic_answer(topic, first, last, rows, connection)}
+    return {"report": _topic_answer(topic, (first, last, following), rows, connection)}
 
 
 def created_resolved(
@@ -365,10 +390,9 @@ def created_resolved(
     zone: tzinfo,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved` (module docstring)."""
-    readable = _topic_base(connection, user, org, topic)
-    first, last = window
+    wgs, first, last, following = _topic_page(connection, user, org, topic, window)
     instants = [days.day_start(first, zone), *_ends(first, last, zone)]
-    found = states_at(connection, TOPIC_SERIES, topic, _scope_wgs(connection, topic, readable), instants)
+    found = states_at(connection, TOPIC_SERIES, topic, wgs, instants)
     rows: list[dict[str, Any]] = []
     created_sum = resolved_sum = 0
     for offset in range(len(instants) - 1):
@@ -392,20 +416,22 @@ def created_resolved(
                 "resolved_sum": resolved_sum,
             }
         )
-    answer = _topic_answer(topic, first, last, rows, connection)
+    answer = _topic_answer(topic, (first, last, following), rows, connection)
     answer["figures"] = {"created": created_sum, "resolved": resolved_sum}
     return {"report": answer}
 
 
 def _topic_answer(
-    topic: UUID, first: date, last: date, rows: list[dict[str, Any]], connection: Connection
+    topic: UUID, page: tuple[date, date, date | None], rows: list[dict[str, Any]], connection: Connection
 ) -> dict[str, Any]:
+    first, last, following = page
     return {
         "topic_id": str(topic),
         "days": rows,
         "from": first.isoformat(),
         "to": last.isoformat(),
-        "projected_at": projected_at(connection),
+        "next_from": None if following is None else following.isoformat(),
+        **projection_state(connection),
     }
 
 
