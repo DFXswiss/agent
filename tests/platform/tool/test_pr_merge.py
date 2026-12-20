@@ -130,14 +130,15 @@ class Scene:
 
         self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-requests")] = moved
 
-    def managers(self, people: list[str] | None, *, can_manage: bool = False) -> None:
-        """The organization's merge managers as the hub lists them (`GET /v1/orgs/{org}/merge-managers`); None: the
-        list cannot be read."""
+    def managers(self, people: list[str] | None, *, can_manage: bool = False, ended: list[str] | None = None) -> None:
+        """The organization's merge managers as the hub lists them (`GET /v1/orgs/{org}/merge-managers`): the live
+        `people` and the `ended` ones (the hub lists both); None: the list cannot be read."""
         path = ("GET", f"/v1/orgs/{self.org}/merge-managers")
         if people is None:
             self.hub.hooks[path] = lambda body, req: (403, {"error": "forbidden"})
             return
-        listed = {"managers": [manager(person) for person in people], "cut": False, "can_manage": can_manage}
+        rows = [manager(person) for person in people] + [manager(person, ended=True) for person in ended or []]
+        listed = {"managers": rows, "cut": False, "can_manage": can_manage}
         self.hub.hooks[path] = lambda body, req: (200, listed)
 
     def no_grant(self, number: int = 42) -> None:
@@ -145,8 +146,10 @@ class Scene:
         self.refusals[number] = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
 
 
-def manager(person: str) -> dict[str, Any]:
-    return {"id": uuid7(), "person_id": person, "set_by": uuid7(), "set_at": TIME, "ended_by": None, "ended_at": None}
+def manager(person: str, *, ended: bool = False) -> dict[str, Any]:
+    """A merge manager as the hub lists it; an ended one names who ended it and when (never deleted)."""
+    end = {"ended_by": uuid7(), "ended_at": TIME} if ended else {"ended_by": None, "ended_at": None}
+    return {"id": uuid7(), "person_id": person, "set_by": uuid7(), "set_at": TIME, **end}
 
 
 @pytest.fixture
@@ -507,6 +510,26 @@ def test_with_a_merge_manager_only_the_grant_step_is_shown(tool: Tool, scene: Sc
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     [remedy] = found["remediation"]
     assert remedy["managers"] == [boss]
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
+
+
+def test_an_ended_manager_is_no_manager(tool: Tool, scene: Scene) -> None:
+    """The hub lists ended managers as well: an organization whose only manager was ended needs an admin's
+    appointment first, and only a live manager makes the grant step the only one."""
+    scene.keep(row())
+    scene.no_grant()
+    scene.managers([], ended=[uuid7()])
+    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
+    assert remedy["managers"] == []
+    assert remedy["steps"][0]["who"] == "an admin of the organization appoints a merge manager (never a session)"
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == [
+        "agent-platform merge manager-set",
+        "agent-platform merge grant-set",
+    ]
+    live = uuid7()
+    scene.managers([live], ended=[uuid7()])
+    [remedy] = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]["remediation"]
+    assert remedy["managers"] == [live]
     assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
 
 

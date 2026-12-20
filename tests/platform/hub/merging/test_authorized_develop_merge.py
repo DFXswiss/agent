@@ -24,6 +24,7 @@ from tests.platform.hub.merging.support import (
     manage,
     managers_path,
     repo_id,
+    session_client,
 )
 from tests.platform.hub.merging.test_executor import run, state
 
@@ -136,6 +137,12 @@ def test_a_revoked_grant_and_a_session_never_merge(checkpoints: Checkpoints) -> 
     assert state(checkpoints, body["id"])[:2] == ("refused", "grant_revoked")
     assert written.calls == []
     assert ask_app(checkpoints, writer, 2319)[1]["detail"] == {"reason": "no_grant"}
+    # a session never asks, also with a live grant of its user: nothing is queued
+    app_pull(checkpoints, 2323)
+    assert grant(checkpoints, writer.id, repo=APP)[0] == 200
+    agent = session_client(checkpoints, writer.id)
+    assert ask_app(checkpoints, agent, 2323) == (403, {"error": "mode_needs_instruction"})
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.merge_request WHERE number = 2323") == []
 
 
 def test_the_assessment_refuses_a_draft_failed_checks_and_a_protected_path_at_the_head(
