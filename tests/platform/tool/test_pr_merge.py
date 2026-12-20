@@ -70,6 +70,7 @@ class Scene:
 
     def __init__(self, hub: HubFake, account: User) -> None:
         self.hub, self.org, self.wg = hub, private_org(hub, account), default_wg(hub, account)
+        self.me = account.id
         hub.features = {"merge_requests": True}
         self.rows: dict[int, dict[str, Any]] = {}
         self.requests: list[dict[str, Any]] = []
@@ -117,6 +118,84 @@ class Scene:
             json.loads(r.raw) for r in self.hub.requests if r.method == "POST" and r.path.endswith("/merge-requests")
         ]
 
+    def merged_after_follow(self, number: int) -> None:
+        """The hub's row of `number` shows the merge once the request was followed to its end."""
+        listing = self.listing
+
+        def moved(body: Any, req: Any) -> tuple[int, Any]:
+            answer = listing(body, req)
+            if any(r["number"] == number and r["state"] == "merged" for r in self.requests):
+                self.rows[number] = {**self.rows[number], "state": "merged"}
+            return answer
+
+        self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-requests")] = moved
+
+    def rights(
+        self,
+        grants: list[dict[str, Any]] | None,
+        *,
+        can_manage: bool = False,
+        managers: list[str] | None = None,
+        constraints: dict[str, Any] | str | None = "current",
+    ) -> None:
+        """The preflight's facts (`prmerge.Preflight`): the workgroup's grants, the organization's live managers and
+        the workgroup's kept constraints (`"current"`: current and undisputed; None: none kept; `"absent"`: an older
+        hub without the route)."""
+        if grants is not None:
+            listed = {"grants": grants, "cut": False, "can_manage": can_manage}
+            self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-grants")] = lambda body, req: (200, listed)
+        people = [manager(person) for person in managers or []]
+        self.hub.hooks[("GET", f"/v1/orgs/{self.org}/merge-managers")] = lambda body, req: (
+            200,
+            {"managers": people, "cut": False, "can_manage": can_manage},
+        )
+        if constraints == "absent":
+            return
+        kept = kept_constraints() if constraints == "current" else constraints
+        self.hub.hooks[("GET", f"/v1/workgroups/{self.wg}/merge-constraints")] = lambda body, req: (
+            200,
+            {"constraints": kept, "newest_seq": 3},
+        )
+
+
+def grant(person: str, **changes: Any) -> dict[str, Any]:
+    """A merge grant as the hub serves it (ADR-1660 section 1)."""
+    found: dict[str, Any] = {
+        "id": uuid7(),
+        "person_id": person,
+        "repo": "dfxswiss/agent",
+        "base": "develop",
+        "release": False,
+        "until": None,
+        "set_by": uuid7(),
+        "set_at": TIME,
+        "revoked_by": None,
+        "revoked_at": None,
+    }
+    return {**found, **changes}
+
+
+def manager(person: str) -> dict[str, Any]:
+    return {"id": uuid7(), "person_id": person, "set_by": uuid7(), "set_at": TIME, "ended_by": None, "ended_at": None}
+
+
+def kept_constraints(**changes: Any) -> dict[str, Any]:
+    """Kept merge constraints of the workgroup as the hub serves them (ADR-1660 section 5)."""
+    found: dict[str, Any] = {
+        "scope_seq": 3,
+        "event_id": uuid7(),
+        "merge_criteria": {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": True,
+                           "github_approvals": 0},
+        "separate_duties": False,
+        "protected_branches": [],
+        "published_kind": "user",
+        "published_by": uuid7(),
+        "published_at": TIME,
+        "current": True,
+        "disputed": False,
+    }  # fmt: skip
+    return {**found, **changes}
+
 
 @pytest.fixture
 def scene(hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> Scene:
@@ -127,8 +206,10 @@ def scene(hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> Scene
 def test_the_hub_merges_and_the_answer_names_the_merge_commit(tool: Tool, scene: Scene) -> None:
     scene.keep(row())
     scene.answers[42] = [{"state": "running"}, {"state": "merged", "merge_sha": MERGED}]
+    scene.merged_after_follow(42)
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], found["merge_sha"], found["blockers"]) == ("merged", MERGED, None)
+    assert found["verified"] is True  # the hub's own synchronized row shows it merged
     assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}"]
     [sent] = scene.posted()
     # exactly the head and base the hub keeps, never a release
@@ -435,7 +516,135 @@ def test_nothing_is_asked_while_the_switch_is_off(tool: Tool, scene: Scene) -> N
     assert scene.posted() == []
 
 
+# --- preflight, remediation and completion (ADR-1822 amendment of 2026-12-20) ---
+
+
+def codes(found: dict[str, Any]) -> list[str]:
+    return [item["code"] for item in found["blockers"]]
+
+
+def test_the_incident_a_missing_grant_is_named_before_any_request_with_its_provisioning(
+    tool: Tool, scene: Scene
+) -> None:
+    """The workgroup lists no grant, the caller manages none and the organization has no merge manager: the tool asks
+    nothing and names both supported steps, an admin's appointment first, with the exact workgroup, person, repository
+    and base."""
+    scene.keep(row())
+    scene.rights([], can_manage=False, managers=[])
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], codes(found)) == ("blocked", ["no_grant"])
+    assert scene.posted() == []
+    [remedy] = found["remediation"]
+    assert (remedy["missing"], remedy["can_manage"], remedy["managers"]) == ("merge_grant", False, [])
+    assert [step["command"] for step in remedy["steps"]] == [
+        f"agent-platform merge manager-set --org {scene.org} --person <user_id>",
+        f"agent-platform merge grant-set --wg {scene.wg} --person {scene.me} --repo dfxswiss/agent --base develop",
+    ]
+    assert found["lines"][1] == "  - no_grant: No merge grant covers you, this repository and this base."
+    assert found["lines"][2].startswith("  > an admin of the organization appoints a merge manager")
+    assert all(r.path.startswith("/v1/") for r in scene.hub.requests)  # never GitHub
+
+
+def test_with_a_merge_manager_the_remediation_names_the_manager_and_one_step(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    boss = uuid7()
+    scene.rights([], managers=[boss])
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    [remedy] = found["remediation"]
+    assert remedy["managers"] == [boss]
+    assert [step["command"].split(" --")[0] for step in remedy["steps"]] == ["agent-platform merge grant-set"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"person_id": "other"},  # another person's grant: identity
+        {"repo": "dfxswiss/app"},  # another repository
+        {"base": "feature"},  # another base
+        {"revoked_at": TIME, "revoked_by": "admin"},  # revoked
+        {"until": "2026-01-01T00:00:00.000Z"},  # ended
+    ],
+)
+def test_only_an_open_grant_of_this_person_repository_and_base_lets_the_tool_ask(
+    tool: Tool, scene: Scene, changes: dict[str, Any]
+) -> None:
+    scene.keep(row())
+    fields = {key: uuid7() if value in ("other", "admin") else value for key, value in changes.items()}
+    scene.rights([grant(scene.me, **fields)], managers=[uuid7()])
+    refused = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (refused["outcome"], codes(refused)) == ("blocked", ["no_grant"])
+    assert scene.posted() == []
+    scene.rights([grant(scene.me)], managers=[uuid7()])
+    scene.answers[42] = [{"state": "merged", "merge_sha": MERGED}]
+    asked = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert asked["outcome"] == "merged"
+    assert len(scene.posted()) == 1
+
+
+@pytest.mark.parametrize(
+    ("kept", "state"),
+    [(None, "none"), (kept_constraints(current=False), "stale"), (kept_constraints(disputed=True), "disputed")],
+)
+def test_without_current_undisputed_constraints_the_hub_would_refuse_every_head(
+    tool: Tool, scene: Scene, kept: dict[str, Any] | None, state: str
+) -> None:
+    """`merge_criteria` is the hub's refusal of every head of the workgroup (`KeptCriteria`): named at once, with the
+    step that publishes the constraints, and both missing facts are named together."""
+    scene.keep(row())
+    scene.rights([], managers=[uuid7()], constraints=kept)
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert codes(found) == ["no_grant", "merge_criteria"]
+    assert [r["missing"] for r in found["remediation"]] == ["merge_grant", "merge_constraints"]
+    assert found["remediation"][1]["state"] == state
+    assert found["remediation"][1]["steps"][0]["command"].startswith(f"agent-platform wg settings --wg {scene.wg}")
+    assert scene.posted() == []
+
+
+def test_a_preflight_that_cannot_read_decides_nothing_and_a_refused_grant_gets_its_remediation(
+    tool: Tool, scene: Scene
+) -> None:
+    """An older hub without the routes: the tool asks, the hub stays the authority, and its `no_grant` refusal comes
+    with the same remediation."""
+    scene.keep(row())
+    scene.rights(None, managers=[], constraints="absent")
+    scene.refusals[42] = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert len(scene.posted()) == 1
+    assert (found["outcome"], codes(found)) == ("blocked", ["no_grant"])
+    assert [step["command"].split(" --")[0] for step in found["remediation"][0]["steps"]] == [
+        "agent-platform merge manager-set",
+        "agent-platform merge grant-set",
+    ]
+    assert found["remediation"][0]["can_manage"] is None  # unknown: the grants did not read
+
+
+def test_check_only_asks_nothing(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.rights([grant(scene.me)], managers=[uuid7()])
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg, "--check")[1]
+    assert (found["outcome"], found["head_sha"], found["base"]) == ("ready_to_ask", HEAD, "develop")
+    assert found["lines"][0].startswith(f"ready_to_ask: {REPO}#42 (head {HEAD} into develop")
+    scene.keep(row(43, draft=True))
+    scene.keep(row(44, base="main"))
+    every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg, "--check")[1]
+    assert [r["pull"] for r in every["ready_to_ask"]] == ["dfxswiss/agent#42"]
+    assert [(r["pull"], codes(r)) for r in every["blocked"]] == [
+        ("dfxswiss/agent#43", ["draft"]),
+        ("dfxswiss/agent#44", ["release_pull"]),
+    ]
+    assert scene.posted() == []
+
+
+def test_a_merge_the_hubs_row_does_not_show_yet_is_merged_but_not_verified(tool: Tool, scene: Scene) -> None:
+    scene.keep(row())
+    scene.answers[42] = [{"state": "merged", "merge_sha": MERGED}]
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], found["verified"]) == ("merged", False)
+    assert found["lines"] == [f"merged: {REPO}#42 -> {MERGED}", f"  ! {prmerge.UNVERIFIED}"]
+
+
 def test_the_hosted_orchestrator_may_run_it() -> None:
     """ADR-1528, ADR-1750: `pr merge` is no step of the person; the hub decides the merge by the agent that asks."""
     assert relay.refused_in_session(["pr", "merge", f"{REPO}#42"]) is False
     assert relay.refused_in_session(["pr", "merge", "--all", "--repo", REPO]) is False
+    assert relay.refused_in_session(["pr", "merge", f"{REPO}#42", "--check"]) is False

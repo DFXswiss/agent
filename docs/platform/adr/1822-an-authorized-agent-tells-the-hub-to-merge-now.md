@@ -78,3 +78,40 @@ A refused request named only its first reason.
 - **A new hub route "merge now"**: a second door beside the merge requests, which ADR-1660 section 3 excludes.
 - **Lifting the orchestrator's refusal of `github.merge`**: a session merging, which ADR-1433 excludes.
 - **Computing blockers in the tool**: the tool decides nothing (E-58); only the hub's assessment knows them.
+
+## Amendment (2026-12-20): preflight, remediation and a verified completion
+
+### Context
+
+On 2026-12-20 a person's coordinator ran `pr merge DFXswiss/app#2315 --wg <wg>` on the person's explicit order to merge.
+The pull request was ready: green light checks and two clean A38 reviews of its head.
+The hub answered `no_grant`, the workgroup listed no grant, and `can_manage` was false, so nobody in reach could set one; a person merged by hand.
+The hub did what ADR-1660 section 1 says: nothing grants a merge but a merge grant a merge manager set.
+What failed was the integration: the answer named the missing right only after a request, said nothing about who provides it or how, and never confirmed a merge against the hub's own record.
+
+### Decision
+
+- **Preflight**: before it asks, `pr merge` reads the workgroup's merge grants and its kept merge constraints from the hub, once per workgroup (`agent_platform.prmerge.Preflight`).
+  No open grant of the caller, the repository and the base is `no_grant`, the hub's own check of the same rows (`grants.COVERING`).
+  No current, undisputed kept constraints is `merge_criteria`, which the hub's assessment refuses for every head (`constraints.KeptCriteria`).
+  Either is answered at once as `blocked`, and nothing is asked.
+- **Remediation**: each such blocker comes with `remediation`: what is missing, the organization's live merge managers, the caller's `can_manage`, and the exact supported command per step, one line each (`  > <who>: <command>`).
+  A missing grant names `merge grant-set --wg <wg> --person <caller> --repo <repo> --base <base>` for a merge manager, and first `merge manager-set --org <org> --person <user_id>` for an admin when the organization has no live manager.
+  Missing constraints name a save of the workgroup settings (`wg settings`), which publishes them.
+  A refused `no_grant` of the hub gets the same remediation.
+- **The hub stays the authority**: a preflight read that fails (an older hub, a refusal) decides nothing, and the hub is asked as before.
+  The preflight never grants, never sets anything, never infers a right from readiness or from the text of an order, and never reads GitHub.
+- **Check only**: `pr merge --check` runs the row's checks and the preflight and asks nothing: `ready_to_ask` or `blocked` with every blocker and its remediation.
+- **Completion**: a `merged` answer is confirmed against the hub's own synchronized row of the pull request ([E-93](../KONZEPT.md#e-93)): `verified` true once that row is merged; until then the answer stays `merged` with `verified` false and one line that says how to confirm it.
+
+### Three paths, kept apart
+
+- **Authorization** is a merge grant of person, repository and base (ADR-1660 section 1); it is provisioned by a merge manager and appointed by an admin, never by a session, an order's text or a pull request's state.
+- **An on-demand merge** is a person's merge request under such a grant (`pr merge`, `merge request`), which the executor revalidates and writes once at the pinned head (ADR-1660 sections 2 and 4).
+- **Qualifying auto-merge** is the hub's own path (ADR-695, ADR-1276): no grant, only a head in a class, entering the same queue with `actor_kind` `hub`.
+
+### Consequences
+
+- A person without the right learns it before anything is queued, with the person and the command that provide it.
+- Nothing merges that ADR-1660 would not merge; no condition, grant or route changes, and the hub is not changed.
+- The hub calls stay those of ADR-1660 and ADR-1316 D-7 (`GET .../merge-grants`, `GET .../merge-managers`, `GET .../merge-constraints`, `GET .../pulls/...`), each measured under ADR-1191 in their own suites.

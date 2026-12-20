@@ -1279,6 +1279,10 @@ The hub checks every condition at the current head itself - not a draft, Review 
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+Before it asks, `pr merge` reads the workgroup's grants and kept merge constraints from the hub: a missing grant (`no_grant`) or missing constraints (`merge_criteria`) is reported at once, with `remediation` naming the merge managers and the exact command of each step (`  > <who>: <command>`).
+Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+`pr merge --check` runs only that preflight and asks nothing (`ready_to_ask` or `blocked`).
+A `merged` answer carries `verified`: true once the hub's own row of the pull request shows the merge.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 ```
