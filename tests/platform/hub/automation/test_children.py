@@ -1,10 +1,16 @@
-"""U-HUB-automation-children (ADR-906 section 8; work package WM-14): the trigger `children_done` fires once per
-transition "the last open child was completed" - for children completed before one pass, across two passes, again
-after a child was reopened and completed, for two parents in one window, and not again for a repeated request."""
+"""U-HUB-automation-children (ADR-906 section 8, "Built by WM-14"; work package WM-14): the trigger `children_done`
+fires once per transition "the last open child was completed" - for children completed before one pass, across two
+passes, again after a child was reopened and completed, for two parents in one window, and not again for a repeated
+request - and only a completion fires, a move never does: a completed child moved into a parent whose children are
+all completed, the last open child moved away, a completed child moved away, a child added open after the last
+completion, each also before the job reads the completion."""
 
 from __future__ import annotations
 
-from tests.platform.hub.automation.support import fields, ok, rule, run, runs, spec
+import pytest
+
+from agent_hub.automation import engine
+from tests.platform.hub.automation.support import capture, fields, ok, rule, run, runs, spec
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import task_of
 
@@ -39,6 +45,109 @@ def _last_completion(desk: Desk, task: str) -> int:
         "completed",
     )
     return int(found[0][0])
+
+
+def _move(desk: Desk, child: str, parent: str) -> None:
+    ok(fields(desk, child, {"parent_id": parent}))
+
+
+def test_a_completed_child_moved_to_a_done_parent_before_the_pass_fires_nothing(desk: Desk) -> None:
+    """The review's reproduction: the completion belongs to the parent the child had then, which still has an open
+    child; the parent it moved to had fired already and has no new completion."""
+    saved = rule(desk, spec("children_done", NOTICE))
+    other, (done,) = _family(desk, 1)
+    _complete(desk, done)
+    run(desk)
+    assert runs(desk, other) == [(saved, "done", 0)]
+    parent, (moved, _open) = _family(desk, 2)
+    _complete(desk, moved)
+    _move(desk, moved, other)
+    run(desk)
+    assert (runs(desk, other), runs(desk, parent)) == ([(saved, "done", 0)], [])
+    assert (_told(desk, other), _told(desk, parent)) == (1, 0)
+
+
+def test_b_a_completed_child_moved_into_a_parent_whose_children_are_completed_fires_nothing(desk: Desk) -> None:
+    saved = rule(desk, spec("children_done", NOTICE))
+    other, (done,) = _family(desk, 1)
+    _complete(desk, done)
+    parent, (moved, _open) = _family(desk, 2)
+    _complete(desk, moved)
+    run(desk)
+    assert (runs(desk, other), runs(desk, parent)) == ([(saved, "done", 0)], [])
+    _move(desk, moved, other)
+    run(desk)
+    assert (runs(desk, other), runs(desk, parent)) == ([(saved, "done", 0)], [])
+
+
+@pytest.mark.parametrize("before_the_pass", [False, True])
+def test_c_the_last_open_child_moved_away_fires_nothing(desk: Desk, before_the_pass: bool) -> None:
+    """The parent's other child was completed; its open child moves to another parent - after the job read the
+    completion, or before (the job then finds the move among the organization's later rows)."""
+    rule(desk, spec("children_done", NOTICE))
+    parent, (done, leaving) = _family(desk, 2)
+    elsewhere, _others = _family(desk, 1)
+    _complete(desk, done)
+    if not before_the_pass:
+        run(desk)
+    _move(desk, leaving, elsewhere)
+    run(desk)
+    assert (runs(desk, parent), runs(desk, elsewhere)) == ([], [])
+
+
+def test_d_reopened_and_completed_fires_again(desk: Desk) -> None:
+    saved = rule(desk, spec("children_done", NOTICE))
+    parent, children = _family(desk, 2)
+    _complete(desk, *children)
+    run(desk)
+    ok(fields(desk, children[0], {"status": "todo"}))
+    run(desk)
+    _complete(desk, children[0])
+    run(desk)
+    assert runs(desk, parent) == [(saved, "done", 0)] * 2
+
+
+def test_a_child_added_open_after_the_last_completion_fires_nothing(desk: Desk) -> None:
+    """The review's remark: the last child is completed, a new open child is added before the job reads it - the
+    parent has an open child, nothing fires (and nothing later, until that child is completed)."""
+    saved = rule(desk, spec("children_done", NOTICE))
+    parent, (only,) = _family(desk, 1)
+    _complete(desk, only)
+    added = task_of(desk, "subtask", parent)
+    run(desk)
+    assert runs(desk, parent) == []
+    _complete(desk, added)
+    run(desk)
+    assert runs(desk, parent) == [(saved, "done", 0)]
+
+
+def test_a_completed_child_moved_away_after_its_completion_fires_for_neither_parent(desk: Desk) -> None:
+    rule(desk, spec("children_done", NOTICE))
+    parent, (only,) = _family(desk, 1)
+    elsewhere, _open = _family(desk, 1)
+    _complete(desk, only)
+    _move(desk, only, elsewhere)
+    run(desk)
+    assert (runs(desk, parent), runs(desk, elsewhere)) == ([], [])
+
+
+def test_more_later_rows_than_the_window_leave_the_completion_without_an_event(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job cannot see every move among more of the organization's later rows than `WINDOW`: it does not fire."""
+    saved = rule(desk, spec("children_done", NOTICE))
+    parent, (only,) = _family(desk, 1)
+    _complete(desk, only)
+    for _ in range(3):
+        capture(desk)
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "WINDOW", 2)
+        run(desk)
+    assert runs(desk, parent) == []
+    second, (child,) = _family(desk, 1)
+    _complete(desk, child)
+    run(desk)
+    assert runs(desk, second) == [(saved, "done", 0)]
 
 
 def test_children_completed_before_one_pass_are_one_event(desk: Desk) -> None:

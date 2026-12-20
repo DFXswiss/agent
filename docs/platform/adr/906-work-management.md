@@ -1960,15 +1960,27 @@ What it settled beyond the decision above:
   `task.close` and `task.fields` in one request, and its `task.close` is no event.
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
-- **One run never holds up the others:** a deadlock, a serialization failure or a busy workflow rolls the run back
+- **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
+  lock or a statement that timed out) or a busy workflow rolls the run back
   and tries it again, at most three times, the last try records it `failed`; any other refusal of the database or the
   hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
   Any other error - of an action, the loop protection, the rights, the condition, the task's read or the record -
   aborts the run's transaction; the run is recorded `failed` in a fresh one, after at most three tries of a transient
   error, so the cursor always moves past an event and no event stops the job.
-- **Children done** is one event per transition "the last open child was completed": the completing row of a child
-  after which no child of the parent is open and no other child's completing row follows.
-  Children completed before one pass are one event; a child reopened and completed again is a new one.
+- **Children done** is one event per transition "the last open child was completed" - the order's words "all
+  sub-tasks completed" read as a completion, so only a completion fires and a move never does:
+  - (a) the last open child of a parent is completed: fires, once, under the parent the child had at its completion;
+    children completed one after another before a pass are one event (the last completion's);
+  - (b) a completed child moved into a parent whose other children are all completed: does not fire - no child was
+    completed;
+  - (c) the last open child moved away from a parent, or made another parent's child, so that all children left are
+    completed: does not fire, for the same reason;
+  - (d) a child reopened and completed again: fires again, a new transition;
+  - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
+    is open; a completed child moved away after its completion: nothing fires for either parent.
+  The job judges the state at a completion where no child came, went or was completed since it: a change of the
+  parent's children between the completion and the job's read leaves that completion without an event (the job reads
+  every few seconds; it does not reconstruct the children of an earlier moment).
   A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
   never stands in a chain of runs on tasks of another workgroup.
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,

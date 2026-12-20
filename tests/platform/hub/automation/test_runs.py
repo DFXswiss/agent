@@ -130,6 +130,23 @@ def test_a_close_by_another_path_is_one_status_event(desk: Desk) -> None:
     assert runs(desk, task) == [(saved, "done", 0)]
 
 
+def test_a_close_by_another_path_stays_an_event_beside_later_changes_of_the_same_time(desk: Desk) -> None:
+    """The hub's clock stands still: a close by another path, a reopen and a completion through the fields route all
+    carry one time. The other path's close is an event of its own, the fields route's close is none: the task's next
+    row that sets its category decides, never the time."""
+    rule(desk, spec("status_changed", {"kind": "notify", "to": "reporter"}))
+    task = capture(desk)
+    # a close by another path: its audit row, and the category it wrote
+    event(desk, task, "task.close", {"by": "hub"})
+    desk.execute("UPDATE hub.task SET status = 'completed' WHERE id = %s", task)
+    ok(fields(desk, task, {"status": "todo"}))
+    ok(fields(desk, task, {"status": "completed"}))
+    run(desk)
+    first, _by_fields = _seqs(desk, task, "task.close")
+    reopened, completed = _seqs(desk, task, "task.fields")
+    assert [key for key, _outcome in _keys(desk, task)] == [f"seq:{first}", f"seq:{reopened}", f"seq:{completed}"]
+
+
 def test_a_linked_pull_request_is_the_trigger_pull_opened(desk: Desk) -> None:
     saved = rule(desk, spec("pull_opened", HIGH))
     task = capture(desk)
@@ -362,7 +379,7 @@ def test_a_refusal_of_the_database_fails_the_run_alone(desk: Desk, monkeypatch: 
     assert cursor(desk) == desk.rows("SELECT max(seq) FROM hub.audit")[0][0]
 
 
-@pytest.mark.parametrize("state", ["40P01", "40001"])
+@pytest.mark.parametrize("state", ["40P01", "40001", "55P03", "57014"])
 def test_a_deadlock_or_a_serialization_failure_is_tried_again(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
