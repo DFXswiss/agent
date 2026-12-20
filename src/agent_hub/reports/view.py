@@ -34,7 +34,10 @@ now) times a workgroup -, whatever the number of tasks and the length of the his
 (2,000) workgroups of the scope - where even a page of one day would probe more - is answered `413 quota_exceeded`
 (`quota.scope` `topic` or `sprint`, `used` the reader's workgroups of the scope). Page size and refusal depend on the
 workgroups of the scope the reader reads alone, so they tell nothing of one the reader cannot read; the workgroups
-are read by the reader's list, and whether the scope has rows of any other workgroup by one probe.
+are read by the reader's list, and whether the scope has rows of any other workgroup by one probe. The velocity
+probes the figures of a sprint per workgroup the reader reads in the organization: a page holds `limit` sprints, but
+at most `PROBES_MAX` divided by those workgroups (one at least, `next_before` names the rest), and a reader of more
+than `PROBES_MAX` workgroups is answered `413 quota_exceeded` (`quota.scope` `board`).
 
 **Freshness**: every answer names `projected_at`, the time of the job's last step (null before it first stood at the
 head of the audit chain, and after `agent-hub reports-reset` until it stands there again), and `current`, whether the
@@ -300,13 +303,18 @@ def velocity(
     unit = str(row[4])
     column = _UNIT_COLUMNS[unit]
     readable = readable_workgroups(connection, org, user)
+    if len(readable) > PROBES_MAX:
+        quota = {"scope": "board", "limit": PROBES_MAX, "used": len(readable)}
+        raise HubError("quota_exceeded", detail={"quota": quota})
+    # a probe of the figures per sprint and readable workgroup (module docstring, "Cost")
+    size = min(limit, max(1, PROBES_MAX // max(1, len(readable))))
     page = " AND number < %s" if before is not None else ""
     found = connection.execute(
         "SELECT id, number, started_at, completed_at FROM hub.sprint WHERE board_id = %s AND state = 'closed'"
         f"{page} ORDER BY number DESC LIMIT %s",
-        (board, *(() if before is None else (before,)), limit + 1),
+        (board, *(() if before is None else (before,)), size + 1),
     ).fetchall()
-    shown = found[:limit]
+    shown = found[:size]
     figures = {
         row[0]: row[1:]
         for row in connection.execute(
@@ -335,7 +343,7 @@ def velocity(
             "unit": unit,
             "sprints": items,
             "average": average,
-            "next_before": items[-1]["number"] if len(found) > limit else None,
+            "next_before": items[-1]["number"] if len(found) > size else None,
             **projection_state(connection, now),
         }
     }

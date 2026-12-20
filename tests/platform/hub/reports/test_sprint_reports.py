@@ -11,9 +11,14 @@ made at 12:00 UTC of its day (the hub's clock of the tests).
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
+import pytest
+
+from agent_hub.attention.read import readable_workgroups
+from agent_hub.reports import view
 from tests.platform.hub.reports.support import burndown, burnup, later, series, velocity
-from tests.platform.hub.sprints.support import act, fields, in_topic, ok, planned, scrum, sprint_of
+from tests.platform.hub.sprints.support import act, fields, get, in_topic, ok, planned, scrum, sprint_of
 from tests.platform.hub.tasks.support import Desk
 
 FIRST, LAST = "2026-11-21", "2026-11-27"
@@ -119,6 +124,34 @@ def test_a_completed_sprint_and_the_velocity(desk: Desk) -> None:
     assert speed["average"] == 8.0
     assert speed["next_before"] is None
     assert speed["sprints"][0]["completed_at"] == "2026-11-23T12:00:00.123Z"
+
+
+def test_the_velocity_of_a_reader_of_many_workgroups_holds_fewer_sprints(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The velocity probes a sprint's figures per workgroup the reader reads: a page holds at most `PROBES_MAX` of them
+    (one sprint at least), and a reader of more workgroups than that is refused."""
+    scene = _scene(desk)
+    following = sprint_of(desk, scene["board"])
+    ok(act(desk, scene["sprint"], "complete", to_sprint_id=following))
+    ok(act(desk, following, "start", start_date="2026-11-24", end_date="2026-11-30"))
+    last = sprint_of(desk, scene["board"])
+    ok(act(desk, following, "complete", to_sprint_id=last))
+    with desk.hub.pool.connection() as connection:
+        readable = len(readable_workgroups(connection, UUID(desk.org), UUID(str(desk.scene.writer.id))))
+    monkeypatch.setattr(view, "PROBES_MAX", readable)  # one sprint per page
+    first = velocity(desk, scene["board"])
+    assert ([item["number"] for item in first["sprints"]], first["next_before"]) == ([2], 2)
+    rest = velocity(desk, scene["board"], before="2")
+    assert ([item["number"] for item in rest["sprints"]], rest["next_before"]) == ([1], None)
+    monkeypatch.setattr(view, "PROBES_MAX", readable - 1)
+    refused = get(desk, f"/boards/{scene['board']}/reports/velocity")
+    body = refused.json()
+    assert (refused.status_code, body["error"], body["detail"]) == (
+        413,
+        "quota_exceeded",
+        {"quota": {"scope": "board", "limit": readable - 1, "used": readable}},
+    )
 
 
 def test_a_planned_sprint_has_no_days(desk: Desk) -> None:

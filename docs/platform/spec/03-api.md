@@ -2733,7 +2733,7 @@ pointer.
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
   - Right: org:member
   - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at, current}`.
-    The closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001).
+    The closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001); a page probes a sprint's figures per workgroup the caller reads, so it holds at most 4,000 divided by those workgroups (one at least; `next_before` names the rest), and a caller of more than 4,000 workgroups is answered `413 quota_exceeded` (`quota.scope` `board`).
     `committed` is what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
     The computed default board has no sprints (`404`)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`

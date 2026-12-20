@@ -1867,7 +1867,8 @@ the contract changes `contracts/changes/WM-12.md`).
   reads every workgroup of the scope - the same figures with fewer probes; the workgroups of the scope and the rows
   come from one snapshot (`REPEATABLE READ`), so a step of the job is in both or in neither.
   A page probes at most 4,000 rows (its days and one more instant, times the readable workgroups of the scope); a
-  reader of more than 2,000 workgroups of a scope is answered `413 quota_exceeded`.
+  reader of more than 2,000 workgroups of a scope is answered `413 quota_exceeded`; a velocity page holds at most
+  4,000 divided by the reader's workgroups of sprints, and a reader of more than 4,000 workgroups is refused alike.
 - **The five reports** (`agent_hub.reports.view`), each a route of `org:member` behind the switch:
   burndown and burnup of a sprint (`GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown|burnup?tz&from`, pages of at
   most 92 days of the sprint with `next_from`), velocity of a board (`GET …/boards/{board}/reports/velocity?before&limit`,
@@ -2973,7 +2974,7 @@ three; a package that adds another names it in its pull request.
 - Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
 - Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
 - Reused: the written row of a task (`src/agent_hub/tasks/fields.py:411` `_written`) and of a sub-task (`src/agent_hub/workitems/task_fields.py:241` `_followed`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
-- Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint` and `topic`): `413 quota_exceeded` of a reader of more than 2,000 workgroups of a scope
+- Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint`, `topic` and `board`): `413 quota_exceeded` of a reader of more workgroups than a page can probe
 - Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
 - New: the job `reports.project`
   - Existing element: the job `audit.verify` (`src/agent_hub/audit/verification.py:244`)
