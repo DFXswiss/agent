@@ -121,7 +121,7 @@ export async function sendPromptEvent(
   task: TaskRow,
   text: string,
   attachments: readonly AttachmentRef[] = [],
-): Promise<{ readonly session: string; readonly eventId: string | null }> {
+): Promise<{ readonly session: string; readonly eventId: string }> {
   const kept = context.store.getState().chat.kept[task.task_id];
   const objects = attachments.map((ref) => ref.object);
   const same = kept !== undefined && kept.text === text && kept.attachments.join() === objects.join();
@@ -130,8 +130,8 @@ export async function sendPromptEvent(
   try {
     const session = await sendFollowUp(context, task, event);
     keepPrompt(context.store, task.task_id, null);
-    const header = isRecord(event) && isRecord(event.header) ? event.header : null;
-    return { session, eventId: header !== null && typeof header.id === 'string' ? header.id : null };
+    // a sealed event names its ID in its header (`core/crypto/event.ts`)
+    return { session, eventId: (event as { readonly header: { readonly id: string } }).header.id };
   } catch (error) {
     if (!RETRYABLE.has(sendErrorCode(error))) keepPrompt(context.store, task.task_id, null);
     throw error;

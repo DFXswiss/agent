@@ -51,7 +51,9 @@ describe('the names of a notification of work management', () => {
     putSealed(t.store, t.org, [sealed(t.org, 501, 'sprint.profile', SPRINT, { goal: 'no name' })]);
     expect(notificationNames(state(), sprintRow).sprint).toBeNull();
     expect(notificationNames(state(), { ...sprintRow, detail: { state: 'started' } }).sprint).toBeNull();
-    expect(notificationNames(state(), { ...sprintRow, org_id: '0190f000-0000-7000-8000-0000000000e1' }).sprint).toBeNull();
+    expect(
+      notificationNames(state(), { ...sprintRow, org_id: '0190f000-0000-7000-8000-0000000000e1' }).sprint,
+    ).toBeNull();
   });
 
   it('says the changed fields in the reader words, joined as a list of the language', async () => {

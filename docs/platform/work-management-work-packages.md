@@ -399,7 +399,7 @@ A package depends on another when it cannot be built or tested without what the 
   - Why: the detail column it adds sprint and points to
 - Package:
   - Depends on: WM-17
-  - Why: it adds its kind's sentence and its entry to the preferences page WM-17 builds
+  - Why: the sentence of its kind and its entry on the preferences page, which WM-17 built already; it changes them only where its page needs it
 - Package:
   - Depends on: WM-18
   - Why: the navigation; the capture form it adds sprint and points to
@@ -414,7 +414,7 @@ A package depends on another when it cannot be built or tested without what the 
   - Why: the detail column; the navigation and the capture form it adds the dates to
 - Package:
   - Depends on: WM-17
-  - Why: it adds its kind's sentence and its entry to the preferences page WM-17 builds
+  - Why: the sentence of its kind and its entry on the preferences page, which WM-17 built already; it changes them only where its page needs it
 - Package: WM-23
   - Depends on: WM-08, WM-18
   - Why: shortcuts act on the task page and the lists
@@ -520,7 +520,7 @@ Only functions that two packages could both claim; everything else belongs to th
 - Function: The due-day job
   - Owner: WM-09 builds the one job: it finds the tasks whose due day is reached (the UTC day, invariant 15), sends the notification and records the event; WM-14's trigger consumes that event and builds no second job, and WM-14 builds the job that runs rules
 - Function: The sentence of a notification kind in the web client, with its entry among the preferences
-  - Owner: WM-17 for the kinds of WM-16a and the preferences page; WM-21 for a sprint's start and end; WM-22 for a due day; WM-15 for an offer and a rule's notice
+  - Owner: WM-17 built the registry of the sentences and preference keys (`web/src/core/notifications/work-kinds.ts`), the preferences page and the sentences of every kind the hub had when it was built - the kinds of WM-16a, a sprint's start and end (WM-07), a due day (WM-09) and `pr.conflict_unfixable`; WM-15 adds the sentences and entries of an offer and a rule's notice there
 - Function: The detail column of the task page
   - Owner: WM-08 builds it; WM-17 adds watchers and time, WM-21 sprint and points, WM-22 the dates, WM-15 the offer
 - Function: The fields of the capture form ("Create")

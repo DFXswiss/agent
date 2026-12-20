@@ -1268,19 +1268,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
-  - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the detail column of the tab "Details": "Watch" / "Stop watching", the hub's count and the first five watchers, "Add a watcher" for a writer; the full list `/o/:org/t/:task/watchers`; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-mentions
-  - Screen: – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt, among the people who read the workgroup; after the hub stored the prompt the page names them to the hub and says whom it mentioned and skipped; a mention reads as `@<name>` in a prompt and in Markdown; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17; open gap: the web names the mentions of a prompt only, not those of a whiteboard entry written before, which the command can with `--event`)
   - Command: `task mention --task --user --text|--event`
   - State: done
 - Action: notification-preferences
-  - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: settings/sections/work-notifications (the section "Notifications of tasks" on `/settings/preferences`: one switch per preference key of the hub's notification kinds, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `notifications settings --set`
   - State: done
 - Action: task-time
-  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Screen: screens/task (the detail column of the tab "Details": the hub's estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; work management, behind its switch; ADR-906 §9, work packages WM-16b and WM-17; open gap: the web logs work only for the signed-in person, not for another person as an admin can with `--user`)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates

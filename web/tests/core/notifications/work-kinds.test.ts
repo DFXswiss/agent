@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { notificationMessage, type Names } from '../../../src/core/notifications/text';
-import { fieldsOf, PREFERENCES, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
+import { fieldsOf, PREFERENCES, preferencesOf, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
 import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/store/slices/notifications';
 
 const ROOT = join(import.meta.dirname, '../../../..');
@@ -35,7 +35,8 @@ function parseKinds(text: string, area: string): Map<string, string> {
   if (at < 0) throw new Error(`${area}/notification_kinds.py names no KINDS`);
   const block = text.slice(at);
   const found = new Map<string, string>();
-  const entries = /(?:(\w+)|"([a-z_]+\.[a-z_]+)"|'([a-z_]+\.[a-z_]+)'): NotificationKind\(\s*preference="([a-z0-9_]+)"/g;
+  const entries =
+    /(?:(\w+)|"([a-z_]+\.[a-z_]+)"|'([a-z_]+\.[a-z_]+)'): NotificationKind\(\s*preference="([a-z0-9_]+)"/g;
   for (const [, key, double, single, preference] of block.matchAll(entries)) {
     const kind = key === undefined ? (double ?? single)! : constants.get(key);
     if (kind === undefined) throw new Error(`${area}: the constant ${key} names no kind`);
@@ -98,7 +99,7 @@ describe('the notification kinds of the hub in the web client', () => {
       '    A: NotificationKind(preference="one", detail=_d),',
       '    B: NotificationKind(preference="two", detail=_d),',
       '    "task.four": NotificationKind(preference="four", detail=_d),',
-      "    'task.five': NotificationKind(preference=\"five\", detail=_d),",
+      '    \'task.five\': NotificationKind(preference="five", detail=_d),',
       '}',
     ].join('\n');
     expect([...parseKinds(module, 'x')]).toEqual([
@@ -111,9 +112,9 @@ describe('the notification kinds of the hub in the web client', () => {
     expect(() => parseKinds('KINDS = {\n    D: NotificationKind(preference="d", detail=_d),\n}', 'x')).toThrow(
       'the constant D names no kind',
     );
-    expect(() => parseKinds('KINDS = {\n    **OTHER, "a.b": NotificationKind(preference=PREF, detail=_d),\n}', 'x')).toThrow(
-      '1 entries, 0 read',
-    );
+    expect(() =>
+      parseKinds('KINDS = {\n    **OTHER, "a.b": NotificationKind(preference=PREF, detail=_d),\n}', 'x'),
+    ).toThrow('1 entries, 0 read');
   });
 
   it('reads the registry of the hub (not an empty set)', () => {
@@ -205,6 +206,28 @@ describe('the notification kinds of the hub in the web client', () => {
       { task: 'PAY-2 Checkout' },
       null,
     ]);
+  });
+
+  it('gives kinds that share a preference key one switch, in the order of the registry', () => {
+    const entry = (preference: string) => ({ preference, feature: null, message: WORK_KINDS['task.due']!.message });
+    expect(preferencesOf({ 'a.x': entry('x'), 'b.y': entry('y'), 'c.x': entry('x') })).toEqual([
+      { key: 'x', kinds: ['a.x', 'c.x'], feature: null },
+      { key: 'y', kinds: ['b.y'], feature: null },
+    ]);
+  });
+
+  it('says the neutral words for a task and an organization whose names are not read', () => {
+    const unread = { ...NAMES, task: null, org: null };
+    const fallback = { ...NAMES, task: '…', org: '…' };
+    expect(notificationMessage(row('task.assigned', { by: null }), unread, fallback).params).toEqual({ task: '…' });
+    expect(notificationMessage(row('pr.conflict_unfixable', { reason: 'identity' }), unread, fallback)).toEqual({
+      key: 'notifications.text.pr.conflict_unfixable.reason',
+      params: { task: '…', org: '…' },
+      reason: 'notifications.conflict-fix.identity',
+    });
+    expect(notificationMessage(row('pr.conflict_unfixable', { reason: 'other' }), NAMES, NAMES).key).toBe(
+      'notifications.text.pr.conflict_unfixable',
+    );
   });
 
   it('names the fields of a change once each, and none it cannot name', () => {

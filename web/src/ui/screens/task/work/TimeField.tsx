@@ -93,7 +93,8 @@ export function useLogPages(task: string, limit: number, enabled = true) {
     let live = true;
     loadWorkLogs(app.tasks, task, asked.cursor, limit).then(
       (page) =>
-        live && setPages((was) => ({ status: 'ready', code: null, logs: [...was.logs, ...page.logs], next: page.next })),
+        live &&
+        setPages((was) => ({ status: 'ready', code: null, logs: [...was.logs, ...page.logs], next: page.next })),
       // the cursor stays the one that failed: "Read again" reads that page again
       (failure: unknown) =>
         live && setPages((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
@@ -363,7 +364,8 @@ function EstimateEditor({ row, time }: { readonly row: DetailSectionProps['row']
           reason={refused.reason}
           onDismiss={() => {
             setRefused(null);
-            (first.current ?? opener.current)?.focus();
+            // the form stays open with a refusal: its first field takes the focus
+            first.current?.focus();
           }}
           testId="task.time.estimate.refused"
         />

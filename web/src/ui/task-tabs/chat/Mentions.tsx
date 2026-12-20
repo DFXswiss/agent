@@ -13,13 +13,23 @@
 //   renders exactly as before.
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { mentionText, nameable } from '../../../core/work/watchers';
+import { byName, mentionText, nameable } from '../../../core/work/watchers';
 import { useFocusAfter } from '../../a11y/focusAfter';
 import { LiveRegion } from '../../a11y/LiveRegion';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
 import '../../../core/i18n/lazy/watching';
+
+/** Naming the people of a prompt to the hub failed. */
+export interface FailedMention {
+  readonly status: 'failed';
+  readonly eventId: string;
+  readonly users: readonly string[];
+  readonly code: string;
+  /** "Try again" waits for the hub: the notice keeps its place and its button. */
+  readonly again: boolean;
+}
 
 /** What the hub answered the mentions of a prompt. */
 export type MentionOutcome =
@@ -31,14 +41,7 @@ export type MentionOutcome =
       readonly mentioned: readonly string[];
       readonly skipped: readonly string[];
     }
-  | {
-      readonly status: 'failed';
-      readonly eventId: string;
-      readonly users: readonly string[];
-      readonly code: string;
-      /** "Try again" waits for the hub: the notice keeps its place and its button. */
-      readonly again: boolean;
-    };
+  | FailedMention;
 
 /** The most people the list shows at once (a search narrows it). */
 const SHOWN = 8;
@@ -65,13 +68,10 @@ export function MentionPicker({
   const [said, setSaid] = useState({ text: '', round: 0 });
   const opener = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const caret = useRef<number | null>(null);
+  const caret = useRef(0);
   const id = useId();
   const people = useMemo(
-    () =>
-      nameable(state, task.wg_id, userId)
-        .map((user) => ({ user, name: personName(t, directory, user) }))
-        .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user)),
+    () => byName(nameable(state, task.wg_id, userId), (user) => personName(t, directory, user)),
     [state, task.wg_id, userId, directory, t],
   );
   const found = useMemo(() => {
@@ -84,13 +84,14 @@ export function MentionPicker({
   const current = found[active];
 
   const focusAfter = useFocusAfter();
-  const close = (focus: 'opener' | 'field') => {
+  /** Escape: the picker closes and its button takes the focus. */
+  const close = () => {
     setOpen(false);
     setSearch('');
-    focusAfter(() => (focus === 'opener' ? opener.current : field.current));
+    focusAfter(() => opener.current);
   };
   const choose = (person: { user: string; name: string }) => {
-    const at = caret.current ?? text.length;
+    const at = caret.current;
     const mention = mentionText(person.name, person.user);
     const before = text.slice(0, at);
     const spaced = before === '' || /\s$/.test(before) ? mention : ` ${mention}`;
@@ -112,7 +113,7 @@ export function MentionPicker({
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      close('opener');
+      close();
     } else if (event.key === 'ArrowDown' && found.length > 0) {
       event.preventDefault();
       setActive((was) => (was + 1) % found.length);
@@ -134,7 +135,8 @@ export function MentionPicker({
         aria-controls={open ? `${id}-panel` : undefined}
         disabled={disabled}
         onClick={() => {
-          caret.current = field.current?.selectionStart ?? null;
+          // the prompt is mounted beside the button: where its caret stands, the mention goes
+          caret.current = field.current!.selectionStart;
           setOpen((was) => !was);
         }}
         data-testid="chat.mention.open"
@@ -193,7 +195,7 @@ export function MentionPicker({
                   role="option"
                   aria-selected={index === active}
                   tabIndex={-1}
-                  className={`min-h-11 cursor-pointer rounded px-2 py-2 text-sm md:min-h-8 ${index === active ? 'bg-theme-accent-surface text-theme-accent-text' : 'text-theme-text'}`}
+                  className="min-h-11 cursor-pointer rounded px-2 py-2 text-sm text-theme-text aria-selected:bg-theme-accent-surface aria-selected:text-theme-accent-text md:min-h-8"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(person)}
                   data-testid="chat.mention.person"
@@ -219,7 +221,7 @@ export function MentionNotice({
 }: {
   readonly task: TaskRow;
   readonly outcome: MentionOutcome;
-  readonly retry: () => void;
+  readonly retry: (failed: FailedMention) => void;
 }) {
   const { t, error, locale } = useI18n();
   const { state } = useOrgView(task.org_id);
@@ -241,7 +243,7 @@ export function MentionNotice({
           className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
           aria-disabled={outcome.again || undefined}
           onClick={() => {
-            if (!outcome.again) retry();
+            if (!outcome.again) retry(outcome);
           }}
           data-testid="chat.mention.retry"
         >

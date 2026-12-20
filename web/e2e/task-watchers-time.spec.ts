@@ -9,7 +9,12 @@
 // - A mention: the picker offers the people who read the workgroup, inserts the mention, the hub tells the person, and
 //   the person's bell says it; a preference switched off is the hub's stored value.
 // - A failed read is said as a failure, never as "nothing there"; the switch off shows nothing of it and reads nothing.
-import type { Page } from '@playwright/test';
+//
+// With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
+// work-management-work-packages.md) in the light and the dark theme into that directory.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { axeViolations } from './helpers/layout-checks.ts';
@@ -19,6 +24,22 @@ import { team } from './helpers/whiteboard.ts';
 import { seedTaskPage, type TaskPageSeed } from './helpers/work.ts';
 
 test.describe.configure({ timeout: 150_000 });
+
+const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
+
+/** The pictures of the design acceptance: the viewport with `part` in it, light and dark, named by the device. */
+async function picture(page: Page, info: TestInfo, name: string, part?: Locator): Promise<void> {
+  if (SHOTS === '' || info.project.name === 'mobile-iphone') return;
+  mkdirSync(SHOTS, { recursive: true });
+  const device = info.project.name.startsWith('mobile') ? 'phone' : 'desktop';
+  if (part !== undefined) await part.scrollIntoViewIfNeeded();
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+    await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${device}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
 
 const focused = (page: Page): Promise<string> =>
   page.evaluate(() =>
@@ -37,13 +58,14 @@ async function openTask(page: Page, seed: TaskPageSeed, task: string): Promise<v
   await expect(page.getByTestId('task.details')).toHaveAttribute('data-layout', 'columns');
 }
 
-test('watch and stop watching through the hub by keyboard, said every time', async ({ page, baseURL }) => {
+test('watch and stop watching through the hub by keyboard, said every time', async ({ page, baseURL }, info) => {
   const { seed } = await setUp(page, baseURL!);
   await openTask(page, seed, seed.bug);
   const toggle = page.getByTestId('task.watchers.toggle');
   // the creator watches from the start (WM-16a)
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('task.watchers.count')).toHaveText('Watchers: 1');
+  await picture(page, info, '01-watchers', page.getByTestId('task.watchers'));
 
   // held at the hub: pending, the state unchanged, the focus on the button
   let release: () => void = () => undefined;
@@ -56,6 +78,7 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('task.watchers.pending')).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await picture(page, info, '02-watch-pending', page.getByTestId('task.watchers'));
   release();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('task.watchers.count')).toHaveText('Nobody watches this task.');
@@ -87,14 +110,20 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   await expect(page.getByTestId('task.watchers.refused')).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   expect(await focused(page)).toBe('task.watchers.toggle');
+  await picture(page, info, '03-watch-refused', page.getByTestId('task.watchers'));
   await page.unroute(`**/v1/tasks/${seed.bug}/watch`);
   expect(await axeViolations(page)).toEqual([]);
+  // the full list of the watchers, its own address
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}/watchers`);
+  await expect(page.getByTestId('task.watchers.page.title')).toHaveText('Watchers of PAY-5 Login fails on Safari');
+  expect(await axeViolations(page)).toEqual([]);
+  await picture(page, info, '04-watchers-full-list');
 });
 
 test('log time, correct and void a log, set the estimates: the figures are the hub, nothing is removed', async ({
   page,
   baseURL,
-}) => {
+}, info) => {
   const { seed } = await setUp(page, baseURL!);
   await openTask(page, seed, seed.bug);
   const time = page.getByTestId('task.time');
@@ -106,6 +135,7 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   expect(await focused(page)).toBe('task.time.estimate.original');
   await page.keyboard.type('1d');
   await time.getByTestId('task.time.estimate.remaining').fill('6h');
+  await picture(page, info, '05-estimates-form', time.getByTestId('task.time.estimate.form'));
   await time.getByTestId('task.time.estimate.save').click();
   await expect(time.getByTestId('task.time.original')).toContainText('1d');
   await expect(time.getByTestId('task.time.remaining')).toContainText('6h');
@@ -122,6 +152,7 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   await page.keyboard.press('Enter');
   await page.keyboard.type('1h 30m');
   await time.getByTestId('task.time.log.form.note').fill('Reproduced on Safari 18');
+  await picture(page, info, '06-log-form', time.getByTestId('task.time.log.form'));
   await time.getByTestId('task.time.log.form.save').click();
   await expect(time.getByTestId('task.time.spent')).toContainText('1h 30m');
   await expect(time.getByTestId('task.time.remaining')).toContainText('4h 30m');
@@ -154,12 +185,18 @@ test('log time, correct and void a log, set the estimates: the figures are the h
   await expect.poll(() => focused(page)).not.toBe('body');
   expect(clear).toEqual([]);
   expect(await axeViolations(page)).toEqual([]);
+  await picture(page, info, '07-time-with-logs', time);
+  // the full list of the work logs, its own address: the replaced and the voided log stay, marked
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}/worklogs`);
+  await expect(page.getByTestId('task.worklogs.item')).toHaveCount(2);
+  expect(await axeViolations(page)).toEqual([]);
+  await picture(page, info, '08-worklogs-full-list');
 });
 
 test('a failed read of the logs and the watchers is said as a failure, never as nothing there', async ({
   page,
   baseURL,
-}) => {
+}, info) => {
   const { seed } = await setUp(page, baseURL!);
   await page.route(`**/v1/tasks/${seed.bug}/worklogs?*`, (route) => route.abort());
   await page.route(`**/v1/tasks/${seed.bug}/watchers?*`, (route) => route.abort());
@@ -168,6 +205,7 @@ test('a failed read of the logs and the watchers is said as a failure, never as 
   await expect(page.getByTestId('task.time.logs.empty')).toHaveCount(0);
   await expect(page.getByTestId('task.watchers.failed')).toBeVisible();
   await expect(page.getByTestId('task.watchers.count')).toHaveCount(0);
+  await picture(page, info, '09-failed-reads', page.getByTestId('task.time'));
   await page.unroute(`**/v1/tasks/${seed.bug}/worklogs?*`);
   await page.unroute(`**/v1/tasks/${seed.bug}/watchers?*`);
   await page.getByTestId('task.time.logs.retry').click();
@@ -180,7 +218,7 @@ test('a mention tells the person, whose bell says it; a preference switched off 
   page,
   baseURL,
   newContext,
-}) => {
+}, info) => {
   const { org, ada, bob } = await team(page, newContext, baseURL!);
   const seed = await seedTaskPage(ada.user, org);
   await navigateInApp(page, `/o/${org}/t/${seed.bug}?tab=chat`);
@@ -190,21 +228,25 @@ test('a mention tells the person, whose bell says it; a preference switched off 
   expect(await focused(page)).toBe('chat.mention.search');
   await page.keyboard.type('Bob');
   await expect(page.getByTestId('chat.mention.person')).toHaveText(['Bob Member']);
+  await picture(page, info, '10-mention-picker', page.getByTestId('chat.mention.panel'));
   await page.keyboard.press('Enter');
   await expect(prompt).toHaveValue(new RegExp(`@\\[Bob Member\\]\\(user:${bob.user.userId}\\)`));
   expect(await focused(page)).toBe('chat.composer.prompt');
   await page.getByTestId('chat.composer.send').click();
   await expect(page.getByTestId('chat.mention.mentioned')).toHaveText('Mentioned: Bob Member.');
   await expect(page.getByTestId('chat.mention.inline').first()).toHaveText('@Bob Member');
+  await picture(page, info, '11-mention-sent', page.getByTestId('chat.composer'));
 
   // Bob's bell names the mention; Bob switches the mentions off, the hub keeps the choice
   await navigateInApp(bob.page, '/notifications');
   await expect(bob.page.getByTestId('notifications.text').first()).toHaveText(
     /Ada Admin mentioned you in task “PAY-5 Login fails on Safari”/,
   );
+  await picture(bob.page, info, '12-notification');
   await navigateInApp(bob.page, '/settings/preferences');
   const mentioned = bob.page.getByTestId('settings.work-notifications.mentioned.switch');
   await expect(mentioned).toHaveAttribute('aria-checked', 'true');
+  await picture(bob.page, info, '13-preferences', bob.page.getByTestId('settings.work-notifications.switches'));
   await mentioned.focus();
   await bob.page.keyboard.press('Enter');
   await expect(mentioned).toHaveAttribute('aria-checked', 'false');

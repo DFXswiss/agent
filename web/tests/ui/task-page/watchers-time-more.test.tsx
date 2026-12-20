@@ -14,7 +14,7 @@ import { WatchersSection } from '../../../src/ui/screens/task/work/WatchersField
 import { putSealed, sealed, setSwitch, TOPIC } from '../../core/work/fixtures';
 import { taskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
-import { mountWork, type WorkWorld } from '../work/world';
+import { mountWork, type WorkWorld, workWorld as workWorldOf } from '../work/world';
 import { held, named, stored, TASK } from './kit';
 
 afterEach(() => {
@@ -81,7 +81,11 @@ describe('adding a watcher', () => {
     const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id);
     t.client.on(`GET /v1/tasks/${TASK}/watchers`, () =>
       added
-        ? { watchers: [{ user_id: admin, since: '2026-12-11T10:00:00.000Z', source: 'manual' }], next_before: null, total: 7 }
+        ? {
+            watchers: [{ user_id: admin, since: '2026-12-11T10:00:00.000Z', source: 'manual' }],
+            next_before: null,
+            total: 7,
+          }
         : { watchers: [], next_before: null, total: 0 },
     );
     const answer = held<unknown>();
@@ -92,7 +96,9 @@ describe('adding a watcher', () => {
     });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     const select = await screen.findByTestId('task.watchers.add.person');
-    const options = within(select).getAllByRole('option').map((option) => option.getAttribute('value'));
+    const options = within(select)
+      .getAllByRole('option')
+      .map((option) => option.getAttribute('value'));
     expect(options).toEqual(['', admin]);
     const submit = screen.getByTestId('task.watchers.add.submit');
     expect(submit).toBeDisabled();
@@ -141,6 +147,118 @@ describe('adding a watcher', () => {
   });
 });
 
+describe('the edges of the forms and the logs', () => {
+  it('opens the estimates empty where the hub holds none, and sends a change only once while it waits', async () => {
+    const { t, row } = await world({ time: { original: null, remaining: null, spent: 0 } });
+    putReaders(t.store, [{ task_id: TASK, time_total: { original: null, remaining: null, spent: 0 } }]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    const answer = held<unknown>();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, async () => {
+      await answer.promise;
+      return { task: row };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    // a reader without children: no sums
+    expect(screen.queryByTestId('task.time.total')).toBeNull();
+    expect(screen.getByTestId('task.time.original')).toHaveTextContent('none');
+    fireEvent.click(screen.getByTestId('task.time.estimate.open'));
+    expect(screen.getByTestId('task.time.estimate.original')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    await act(async () => answer.resolve(null));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(1);
+  });
+
+  it('checks the log in words, takes another start, keeps the form with a refusal, and sends once while it waits', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    const answer = held<unknown>();
+    let refuse = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, async (body) => {
+      if (refuse) throw new HubError('forbidden', 403);
+      await answer.promise;
+      return { worklog: { ...log(t, 1), worklog_id: (body as { worklog_id: string }).worklog_id }, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    const duration = screen.getByTestId('task.time.log.form.duration');
+    fireEvent.change(duration, { target: { value: 'an hour' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    expect(screen.getByTestId('task.time.log.form.problem')).toHaveTextContent('between 1m and 168h');
+    fireEvent.change(duration, { target: { value: '1h' } });
+    fireEvent.change(screen.getByTestId('task.time.log.form.started'), { target: { value: '2026-12-10T09:30' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    const refused = await screen.findByTestId('task.time.log.form.refused');
+    expect(refused).toHaveAttribute('data-reason', 'forbidden');
+    fireEvent.click(within(refused).getByTestId('task.time.log.form.refused.dismiss'));
+    expect(duration).toHaveFocus();
+    refuse = false;
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(screen.getByTestId('task.time.log.open')).toHaveFocus());
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => call.body as { started_at: string });
+    expect(sent).toHaveLength(2);
+    expect(Date.parse(sent[1]!.started_at)).toBe(new Date('2026-12-10T09:30').getTime());
+  });
+
+  it('says a refused void in words, keeps the log live with the focus on Void, and voids once while it waits', async () => {
+    const { t, row } = await world({ time });
+    putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
+    const answer = held<unknown>();
+    let refuse = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs/${id(1)}/void`, async () => {
+      if (refuse) throw new HubError('conflict', 409, { reason: 'voided' });
+      await answer.promise;
+      return { worklog: log(t, 1, { voided_at: '2026-12-14T11:00:00.000Z', voided_by: t.me.id }), time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    expect(await screen.findByTestId('task.time.log.note')).toHaveTextContent('Paired with Bob');
+    const button = screen.getByTestId('task.time.log.void');
+    button.focus();
+    fireEvent.click(button);
+    const refused = await screen.findByTestId('task.time.log.refused');
+    expect(refused).toHaveTextContent('#9 Fix the login: this log was voided or corrected meanwhile');
+    expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'live');
+    expect(button).toHaveFocus();
+    fireEvent.click(within(refused).getByTestId('task.time.log.refused.dismiss'));
+    expect(button).toHaveFocus();
+    refuse = false;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'voided'));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs/${id(1)}/void`)).toHaveLength(2);
+  });
+
+  it('reads the first page of the logs again after a failure, the focus in the section', async () => {
+    const { t, row } = await world({ time });
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { worklogs: [], next_before: null, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const retry = await screen.findByTestId('task.time.logs.retry');
+    fail = false;
+    fireEvent.click(retry);
+    expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus();
+    expect(await screen.findByTestId('task.time.logs.empty')).toBeInTheDocument();
+  });
+
+  it('offers no person to add where nobody else reads the workgroup', async () => {
+    const t = await workWorldOf();
+    putReaders(t.store, [{ task_id: TASK, watching: true }]);
+    const row = stored(t) as WorkRow;
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await screen.findByTestId('task.watchers.count');
+    expect(screen.queryByTestId('task.watchers.add')).toBeNull();
+  });
+});
+
 describe('the estimates', () => {
   it('open in place, refuse a duration out of form in words, send only what changed, and give the focus back', async () => {
     const { t, row } = await world({ time });
@@ -175,7 +293,9 @@ describe('the estimates', () => {
       estimate_seconds: 57600,
       remaining_seconds: null,
     });
-    expect(screen.getByTestId('task.time.estimate.live')).toHaveTextContent('The estimates of #9 Fix the login are saved.');
+    expect(screen.getByTestId('task.time.estimate.live')).toHaveTextContent(
+      'The estimates of #9 Fix the login are saved.',
+    );
   });
 
   it('says a refusal in words with the form kept, and closes by Escape and Cancel with the focus on the opener', async () => {
@@ -263,7 +383,9 @@ describe('logs, corrections and notes', () => {
     fireEvent.click(within(third).getByTestId('task.time.log.correct'));
     fireEvent.change(screen.getByTestId('task.time.correct.form.duration'), { target: { value: '45m' } });
     fireEvent.click(screen.getByTestId('task.time.correct.form.save'));
-    await waitFor(() => expect(document.querySelector(`[data-worklog="${id(3)}"]`)).toHaveAttribute('data-state', 'replaced'));
+    await waitFor(() =>
+      expect(document.querySelector(`[data-worklog="${id(3)}"]`)).toHaveAttribute('data-state', 'replaced'),
+    );
     expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(3)}"]`));
     const items = screen.getAllByTestId('task.time.log.item');
     expect(items).toHaveLength(5);
@@ -298,12 +420,19 @@ describe('logs, corrections and notes', () => {
   it('says a note that cannot be opened, one whose read failed, and one that could not be stored', async () => {
     const { t, row } = await world({ time });
     putSealed(t.store, t.wg, [
-      { ...sealed(t.wg, 1, 'task.worklog', id(1), null, 'locked'), header: { id: 'e1', kind: 'task.worklog', ref: id(1) } },
+      {
+        ...sealed(t.wg, 1, 'task.worklog', id(1), null, 'locked'),
+        header: { id: 'e1', kind: 'task.worklog', ref: id(1) },
+      },
     ]);
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
       throw new HubError('unavailable', 503);
     });
-    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1), log(t, 2)], next_before: null, time }));
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({
+      worklogs: [log(t, 1), log(t, 2)],
+      next_before: null,
+      time,
+    }));
     t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => ({
       worklog: { ...log(t, 3), worklog_id: (body as { worklog_id: string }).worklog_id },
       time,
@@ -314,7 +443,9 @@ describe('logs, corrections and notes', () => {
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     const notes = await screen.findAllByTestId('task.time.log.note');
     expect(notes[0]).toHaveTextContent('The note cannot be opened in this browser.');
-    await waitFor(() => expect(screen.getAllByTestId('task.time.log.note')[1]).toHaveTextContent('The note could not be read.'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.time.log.note')[1]).toHaveTextContent('The note could not be read.'),
+    );
     fireEvent.click(screen.getByTestId('task.time.log.open'));
     fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
     fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'kept apart' } });

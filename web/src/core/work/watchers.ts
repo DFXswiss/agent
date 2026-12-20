@@ -105,6 +105,16 @@ export function nameable(state: OrgState | null, wg: string, me: string | null):
     .sort();
 }
 
+/** `users` with their shown names, ordered by the name and then the ID (a stable order for two people of one name). */
+export function byName(
+  users: readonly string[],
+  name: (user: string) => string,
+): { readonly user: string; readonly name: string }[] {
+  return users
+    .map((user) => ({ user, name: name(user) }))
+    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user));
+}
+
 // --- mentions ---
 
 /** A mention in a sealed text: `@[<name>](user:<user id>)`. A name holds no `]`, no line break. */

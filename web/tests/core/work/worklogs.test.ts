@@ -57,6 +57,8 @@ describe('the units of time', () => {
     expect(parseDuration('90')).toBe(5400);
     expect(parseDuration(' 2H 15m ')).toBe(8100);
     expect(parseDuration('1h30m')).toBe(5400);
+    // a sum no number holds exactly
+    expect(parseDuration('99999999999999999w')).toBeNull();
     for (const bad of ['', 'h', '1.5h', '-1h', '1y', '1h and 2m', 'one hour']) expect(parseDuration(bad)).toBeNull();
   });
 });
@@ -82,6 +84,12 @@ describe('the answers of the hub', () => {
       spent: 0,
     });
     expect(parseTaskTime({ original: 1000000000, remaining: null, spent: 0 })).toBeNull();
+    expect(parseTaskTime(null)).toBeNull();
+    expect(parseWorkLogPage(null)).toBeNull();
+    expect(
+      parseWorkLogPage({ worklogs: [], next_before: 3, time: { original: null, remaining: null, spent: 0 } }),
+    ).toBeNull();
+    expect(parseSums(null)).toBeNull();
     expect(parseTaskTime({ original: 1, remaining: 1, spent: -1 })).toBeNull();
     // a sum over children may pass the bound of one estimate
     expect(parseSums({ original: 1000000000, remaining: null, spent: 7 })).toEqual({

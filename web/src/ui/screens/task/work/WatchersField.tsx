@@ -16,6 +16,7 @@ import { sendErrorCode } from '../../../../core/tasks/send';
 import { pageRefusal } from '../../../../core/work/transitions';
 import {
   addWatcher,
+  byName,
   loadWatchers,
   nameable,
   setWatching,
@@ -252,21 +253,16 @@ function AddWatcher({
   const task = useTaskWords(row);
   const id = useId();
   const select = useRef<HTMLSelectElement>(null);
-  const named = useMemo(
-    () =>
-      candidates
-        .map((user) => ({ user, name: personName(t, directory, user) }))
-        .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user)),
-    [candidates, directory, t],
-  );
+  const named = useMemo(() => byName(candidates, (user) => personName(t, directory, user)), [candidates, directory, t]);
   const [chosen, setChosen] = useState('');
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
   if (named.length === 0) return null;
   const add = async () => {
-    if (pending || chosen === '') return;
-    const person = named.find((item) => item.user === chosen)?.name ?? '';
+    // "Add" is disabled until a person is chosen, and one of the offered people is
+    if (pending) return;
+    const person = named.find((item) => item.user === chosen)!.name;
     setRefused(null);
     setPending(true);
     say(t('watching.add.pending', { person }));

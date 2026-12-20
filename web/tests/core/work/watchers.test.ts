@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { OrgState } from '../../../src/core/log/state';
 import {
+  byName,
   MENTION_MAX,
   mentionedIn,
   mentionParts,
@@ -38,6 +39,16 @@ describe('the list of the watchers', () => {
     expect(parseWatcherPage(fixture('task-watchers.response/valid/empty.json'))?.total).toBe(0);
     for (const name of ['unknown-source', 'missing-total']) {
       expect(parseWatcherPage(fixture(`task-watchers.response/invalid/${name}.json`)), name).toBeNull();
+    }
+    const one = { user_id: A, since: '2026-12-11T10:00:00.000Z', source: 'manual' };
+    for (const bad of [
+      null,
+      { watchers: 'none', next_before: null, total: 0 },
+      { watchers: Array.from({ length: 201 }, () => one), next_before: null, total: 201 },
+      { watchers: [one], next_before: 7, total: 1 },
+      { watchers: [one], next_before: null, total: -1 },
+    ]) {
+      expect(parseWatcherPage(bad)).toBeNull();
     }
   });
 
@@ -74,6 +85,17 @@ describe('a mention in a sealed text', () => {
   it('is written in the form both clients read, without a bracket or a line break of the name', () => {
     expect(mentionText('Ada Lovelace', A)).toBe(`@[Ada Lovelace](user:${A})`);
     expect(mentionText('Ada]\n(x)', A)).toBe(`@[Ada(x)](user:${A})`);
+    expect(mentionText(' ] ', A)).toBe(`@[?](user:${A})`);
+  });
+
+  it('orders people by their shown name, two of one name by their ID', () => {
+    const names: Record<string, string> = { [A]: 'Bob', [B]: 'Ada', [C]: 'Ada' };
+    expect(byName([A, C, B], (user) => names[user]!)).toEqual([
+      { user: B, name: 'Ada' },
+      { user: C, name: 'Ada' },
+      { user: A, name: 'Bob' },
+    ]);
+    expect(byName([C, B], (user) => names[user]!).map((item) => item.user)).toEqual([B, C]);
   });
 
   it('names each person once, in order, at most twenty', () => {

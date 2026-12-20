@@ -13,6 +13,7 @@ import { WatchersScreen } from '../../../src/ui/screens/task/work/WatchersScreen
 import { WorkLogsScreen } from '../../../src/ui/screens/task/work/WorkLogsScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { type WorkWorld, workWorld } from '../work/world';
+import { putSealed, sealed } from '../../core/work/fixtures';
 import { named, stored, TASK } from './kit';
 
 afterEach(() => vi.restoreAllMocks());
@@ -71,10 +72,16 @@ describe('the full list of the watchers', () => {
         };
       }
       if (failSecond) throw new HubError('unavailable', 503);
-      return { watchers: [{ user_id: id(900), since: '2026-12-11T09:00:00.000Z', source: 'mention' }], next_before: null, total: 201 };
+      return {
+        watchers: [{ user_id: id(900), since: '2026-12-11T09:00:00.000Z', source: 'mention' }],
+        next_before: null,
+        total: 201,
+      };
     });
     mountPage(t, 'watchers');
-    await waitFor(() => expect(screen.getByTestId('task.watchers.page.title')).toHaveTextContent('Watchers of #9 Fix the login'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.watchers.page.title')).toHaveTextContent('Watchers of #9 Fix the login'),
+    );
     const first = await screen.findAllByTestId('task.watchers.item');
     expect(within(first[0]!).getByTestId('task.watchers.page.row')).toHaveTextContent(/Ada Lovelace.*created the task/);
     toEnd();
@@ -145,7 +152,9 @@ describe('the full list of the work logs', () => {
     const button = within(last).getByTestId('task.time.log.void');
     button.focus();
     fireEvent.click(button);
-    await waitFor(() => expect(document.querySelector(`[data-worklog="${id(249)}"]`)).toHaveAttribute('data-state', 'voided'));
+    await waitFor(() =>
+      expect(document.querySelector(`[data-worklog="${id(249)}"]`)).toHaveAttribute('data-state', 'voided'),
+    );
     expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(249)}"]`));
     // no list was read again: both pages stay
     expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2);
@@ -182,6 +191,17 @@ describe('the full list of the work logs', () => {
       'limit=200&before=c1',
       'limit=200&before=c1',
     ]);
+  });
+
+  it('searches the person, the duration and the opened note of each log', async () => {
+    const { t } = await world();
+    putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 3), next_before: null, time }));
+    mountPage(t, 'worklogs');
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(3));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
+    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
+    expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(1));
   });
 
   it('shows the empty list in words', async () => {

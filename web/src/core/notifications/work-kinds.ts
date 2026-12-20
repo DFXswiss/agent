@@ -166,15 +166,17 @@ export interface Preference {
   readonly feature: string | null;
 }
 
-/** The switches in the order of the registry, one per preference key. */
-export const PREFERENCES: readonly Preference[] = Object.entries(WORK_KINDS).reduce<Preference[]>(
-  (found, [kind, entry]) => {
+/** The switches of `kinds` in their order, one per preference key: kinds that share a key share its switch. */
+export function preferencesOf(kinds: Readonly<Record<string, WorkKind>>): Preference[] {
+  return Object.entries(kinds).reduce<Preference[]>((found, [kind, entry]) => {
     const known = found.find((item) => item.key === entry.preference);
     if (known === undefined) return [...found, { key: entry.preference, kinds: [kind], feature: entry.feature }];
     return found.map((item) => (item === known ? { ...item, kinds: [...item.kinds, kind] } : item));
-  },
-  [],
-);
+  }, []);
+}
+
+/** The switches of the registry. */
+export const PREFERENCES: readonly Preference[] = preferencesOf(WORK_KINDS);
 
 /** Whether `kind` is one of the registry (its sentence and its switch are here). */
 export const isWorkKind = (kind: string): boolean => Object.hasOwn(WORK_KINDS, kind);

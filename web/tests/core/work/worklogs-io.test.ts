@@ -71,7 +71,13 @@ describe('the log of work and its sealed note', () => {
     const answer = await logWork(
       t.context,
       row,
-      { startedAt: Date.parse('2026-12-14T08:00:00.000Z'), seconds: 5400, note: '  Fixed it  ', adjust: 'set', remaining: 0 },
+      {
+        startedAt: Date.parse('2026-12-14T08:00:00.000Z'),
+        seconds: 5400,
+        note: '  Fixed it  ',
+        adjust: 'set',
+        remaining: 0,
+      },
       id(1),
     );
     expect(answer).toMatchObject({ noted: true, time: { spent: 9000 }, log: { worklog_id: id(1), seconds: 5400 } });
@@ -115,10 +121,14 @@ describe('the log of work and its sealed note', () => {
 
   it('refuses an answer out of its form, and writes nothing into the store after a sign-out', async () => {
     const { t, row } = await world();
-    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => ({ worklog: { worklog_id: id(3) }, time }));
-    expect(await rejects(logWork(t.context, row, { startedAt: 0, seconds: 60, note: '', adjust: 'auto' }, id(3)))).toBe(
-      'unavailable',
-    );
+    for (const bad of [null, { worklog: { worklog_id: id(3) }, time }, { worklog: log(id(3)), time: null }]) {
+      t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => bad);
+      expect(
+        await rejects(logWork(t.context, row, { startedAt: 0, seconds: 60, note: '', adjust: 'auto' }, id(3))),
+      ).toBe('unavailable');
+    }
+    t.client.on('POST /v1/events', () => null);
+    expect(await rejects(writeNote(t.context, row, id(3), 'x'))).toBe('unavailable');
     t.client.on(`POST /v1/tasks/${TASK}/worklogs/${id(4)}/void`, () => {
       t.store.reset();
       return { worklog: log(id(4), { voided_at: '2026-12-14T11:00:00.000Z', voided_by: ME }), time };
@@ -172,7 +182,7 @@ describe('the notes of the shown logs', () => {
     expect(NEWEST).toBeGreaterThan(0);
   });
 
-  it('stops after a sign-out', async () => {
+  it('stops after a sign-out, also between the reads by ID', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
       t.store.reset();
@@ -180,6 +190,13 @@ describe('the notes of the shown logs', () => {
     });
     await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2)]);
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
+    const second = await world();
+    second.t.client.on(`GET /v1/scopes/${second.t.wg}/events`, (_body, target) => {
+      if (target.includes('ref=')) second.t.store.reset();
+      return { events: [], next_before: null, head: 0 };
+    });
+    await loadNotes(second.t.context, second.t.org, second.t.wg, TASK, [id(1), id(2)]);
+    expect(second.t.client.of(`GET /v1/scopes/${second.t.wg}/events`)).toHaveLength(2);
   });
 });
 
@@ -257,8 +274,10 @@ describe('the notification preferences', () => {
     }
     expect(t.client.of('PUT /v1/me/settings')).toHaveLength(0);
     t.client.on('GET /v1/me', () => ({ settings: { model_access: 'auto', model_id: null, locale: 'en' } }));
-    t.client.on('PUT /v1/me/settings', () => ({ work_notifications: { due: true } }));
-    expect(await rejects(savePreference(t.context, 'due', false))).toBe('unavailable');
+    for (const answer of [null, { work_notifications: null }, { work_notifications: { due: true } }]) {
+      t.client.on('PUT /v1/me/settings', () => answer);
+      expect(await rejects(savePreference(t.context, 'due', false))).toBe('unavailable');
+    }
     // after a sign-out the answer enters no store
     t.client.on('PUT /v1/me/settings', () => {
       t.store.reset();

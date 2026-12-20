@@ -111,7 +111,12 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
         })}
       empty={
         failedFirst ? (
-          <FailedRead textKey="watching.page.failed" code={read.code!} retry={readOn} testId="task.watchers.page.failed" />
+          <FailedRead
+            textKey="watching.page.failed"
+            code={read.code!}
+            retry={readOn}
+            testId="task.watchers.page.failed"
+          />
         ) : (
           <p className="text-sm text-theme-text-muted" data-testid="task.watchers.page.empty" data-state={read.status}>
             {read.status === 'loading' ? t('watching.page.loading') : t('watching.page.empty')}
