@@ -62,6 +62,7 @@
   "log.corrected": "The log is corrected to {duration} on {task}; the old log stays, voided.",
   "log.note-failed": "The note could not be saved; the log stands without it.",
   "log.note-kept": "The time is logged, but its note could not be saved. The note stays here: save it again, or close without it.",
+  "log.stored-before": "The log of {duration} on {task} was already stored by an earlier send; the remaining estimate was not changed.",
   "log.note-saving": "Saving the note …",
   "log.note-retry": "Save the note again",
   "log.note-close": "Close without the note",

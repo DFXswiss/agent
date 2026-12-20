@@ -169,8 +169,12 @@ describe('the time of the task', () => {
       'replaced',
       'voided',
     ]);
-    // the start of each log with the calm time label: its exact local time
-    expect(screen.getAllByTestId('task.time.log.when')[0]).toHaveAttribute('data-variant', 'exact');
+    // the start of each log with the calm time label: relative, the exact local time on demand (C7)
+    const when = screen.getAllByTestId('task.time.log.when')[0]!;
+    expect(when).toHaveAttribute('data-variant', 'relative');
+    expect(within(when).getByTestId('task.time.log.when.exact')).not.toBeVisible();
+    fireEvent.click(within(when).getByTestId('task.time.log.when.toggle'));
+    expect(within(when).getByTestId('task.time.log.when.exact')).toBeVisible();
   });
 
   it('says a failed read of the logs as a failure, never as no time logged', async () => {

@@ -62,6 +62,7 @@
   "log.corrected": "Der Eintrag ist auf {duration} auf {task} korrigiert; der alte Eintrag bleibt, storniert.",
   "log.note-failed": "Die Notiz konnte nicht gespeichert werden; der Eintrag gilt ohne sie.",
   "log.note-kept": "Die Zeit ist erfasst, aber ihre Notiz konnte nicht gespeichert werden. Die Notiz bleibt hier: erneut speichern oder ohne sie schliessen.",
+  "log.stored-before": "Der Eintrag von {duration} auf {task} war schon durch ein früheres Senden gespeichert; die verbleibende Schätzung wurde nicht geändert.",
   "log.note-saving": "Die Notiz wird gespeichert …",
   "log.note-retry": "Notiz erneut speichern",
   "log.note-close": "Ohne Notiz schliessen",

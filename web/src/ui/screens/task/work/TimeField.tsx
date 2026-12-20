@@ -13,7 +13,7 @@
 //   form and give the focus back to its opener.
 // - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
 //   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
-//   The start is the calm time label, a state the calm state label. The row's menu (`RowMenu`) holds "Correct", which
+//   The start is the calm time label (relative, the exact time on demand), a state the calm state label. The row's menu (`RowMenu`) holds "Correct", which
 //   opens the form for a new log that replaces it, and - last, below a line, in red - "Void", which cannot be undone and
 //   is asked in the shared confirmation dialog first (calm pages C13; own logs, another person's for an admin).
 //   The hub's answer to a log, a correction or a void is applied to the list in place (`useLogPages`): no list is read
@@ -426,6 +426,13 @@ export function LogForm({
   const [duration, setDuration] = useState(replaces === null ? '' : formatDuration(replaces.seconds));
   const [started, setStarted] = useState(localInput(replaces === null ? app.tasks.now() : startedAt(replaces)));
   const [note, setNote] = useState(replacedNote);
+  // the note of the corrected log may arrive after the form opened: it fills the field until the person typed there
+  const [typed, setTyped] = useState(false);
+  const [given, setGiven] = useState(replacedNote);
+  if (replacedNote !== given) {
+    setGiven(replacedNote);
+    if (!typed) setNote(replacedNote);
+  }
   const [adjust, setAdjust] = useState<Adjust>('auto');
   const [remaining, setRemaining] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -441,11 +448,18 @@ export function LogForm({
   const id = useRef<{ readonly id: string; readonly key: string } | null>(null);
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
+  // the hub answered a repetition with the log it stored before and left the remaining estimate as that send had it:
+  // the form says so instead of "logged"
+  const repeated = useRef(false);
   const words = (log: WorkLog) =>
-    t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
-      task,
-      duration: formatDuration(log.seconds),
-    });
+    t(
+      repeated.current
+        ? 'watching.log.stored-before'
+        : replaces === null
+          ? 'watching.log.accepted'
+          : 'watching.log.corrected',
+      { task, duration: formatDuration(log.seconds) },
+    );
   const saveNote = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -539,6 +553,8 @@ export function LogForm({
     try {
       const answer = await logWork(app.tasks, row, input, id.current.id);
       const log = answer.log!;
+      // a "set" the hub did not take: the log was stored by an earlier send whose answer was lost
+      repeated.current = input.adjust === 'set' && answer.time.remaining !== input.remaining;
       if (answer.noted) {
         onDone(words(log), log);
         return;
@@ -605,7 +621,10 @@ export function LogForm({
         className={`${FIELD} min-h-16`}
         value={note}
         maxLength={NOTE_MAX}
-        onChange={(event) => setNote(event.target.value)}
+        onChange={(event) => {
+          setTyped(true);
+          setNote(event.target.value);
+        }}
         aria-describedby={`${ids.note}-hint`}
         data-testid={`${testId}.note`}
       />
@@ -896,7 +915,7 @@ export function LogRow({
           {duration}
         </span>
         <span data-testid="task.time.log.person">{person}</span>
-        <TimeLabel at={at} variant="exact" testId="task.time.log.when" />
+        <TimeLabel at={at} now={app.tasks.now()} testId="task.time.log.when" />
       </span>
       {state !== 'live' && (
         <StateLabel

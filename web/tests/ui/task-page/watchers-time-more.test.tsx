@@ -661,6 +661,63 @@ describe('logs, corrections and notes', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
+  it('says truthfully when a resend with another remaining estimate met the log stored before', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    // the first send is stored with "set 3h", its answer lost; the resend with "set 1h" gets the stored log and the
+    // remaining estimate of the first send
+    let lose = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string };
+      if (lose) {
+        lose = false;
+        throw new HubError('unavailable', 503);
+      }
+      return { worklog: { ...log(t, 3), worklog_id: sent.worklog_id }, time: { ...time, remaining: 10800 } };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.adjust.set'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '3h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await screen.findByTestId('task.time.log.form.refused');
+    fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
+        'The log of 1h on #9 Fix the login was already stored by an earlier send; the remaining estimate was not changed.',
+      ),
+    );
+    expect(screen.getByTestId('task.time.log.live')).not.toHaveTextContent('logged on');
+  });
+
+  it('fills a correction opened before the note arrived with the note, unless the person typed there', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({
+      worklogs: [log(t, 1), log(t, 2)],
+      next_before: null,
+      time,
+    }));
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('task.time.log.item');
+    chooseLogAction(first!, 'correct');
+    chooseLogAction(second!, 'correct');
+    const [untouched, typed] = screen.getAllByTestId('task.time.correct.form.note');
+    expect(untouched).toHaveValue('');
+    fireEvent.change(typed!, { target: { value: 'my own words' } });
+    // the notes arrive after the forms opened
+    act(() =>
+      putSealed(t.store, t.wg, [
+        sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' }),
+        sealed(t.wg, 2, 'task.worklog', id(2), { note: 'Second note' }),
+      ]),
+    );
+    await waitFor(() => expect(untouched).toHaveValue('Paired with Bob'));
+    expect(typed).toHaveValue('my own words');
+  });
+
   it('starts a correction from the log and its opened note', async () => {
     const { t, row } = await world({ time });
     putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
