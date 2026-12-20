@@ -6,6 +6,7 @@
 // heading. The page's mark `data-read` stays false until a read is back.
 import { useLayoutEffect, useRef } from 'react';
 import { useI18n } from '../../i18n';
+import { focusHeadingAfter } from './focusHeading';
 import type { TopicList } from './hooks';
 import '../../../core/i18n/lazy/worknav';
 
@@ -40,13 +41,6 @@ export function ReadFailed({
   return <Said failure={failure} code={failure.failed} kept={kept} testId={testId} />;
 }
 
-/** The heading of the page around `node`, made focusable: where the focus goes when the failure it held is answered. */
-function headingOf(node: HTMLElement): HTMLElement | null {
-  const heading = node.closest('main, [data-testid="topic.shell"]')!.querySelector<HTMLElement>('h1');
-  heading?.setAttribute('tabindex', '-1');
-  return heading;
-}
-
 function Said({
   failure,
   code,
@@ -61,12 +55,12 @@ function Said({
 }) {
   const { t, error } = useI18n();
   const box = useRef<HTMLParagraphElement>(null);
-  // the read is back and the failure goes: a focus inside it moves to the page's heading, never to the body
+  // the read is back and the failure goes: a focus inside it moves to the heading of the page that replaces it, once
+  // that page is rendered (`focusHeading.ts`), never to the body
   useLayoutEffect(() => {
     const node = box.current!;
     return () => {
-      if (!node.contains(document.activeElement)) return;
-      headingOf(node)?.focus({ preventScroll: true });
+      if (node.contains(document.activeElement)) focusHeadingAfter();
     };
   }, []);
   return (
