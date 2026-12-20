@@ -6,9 +6,11 @@
 // - **The estimates** change through `PUT /v1/tasks/{task}/fields` (a writer): pending until the hub answers, the
 //   refusal in words, the button the form came from keeps the focus.
 // - **Log time** opens a form in place (a writer): how long, when, the sealed note, and what happens to the remaining
-//   estimate (`auto` lowers it, `set`, `leave`). The log is sent with an ID chosen once, so a send after a failure is
-//   the same log; the note is sealed after the hub accepted the log (ADR-046). Escape and "Cancel" close the form and
-//   give the focus back to its opener.
+//   estimate (`auto` lowers it, `set`, `leave`). The log is sent with an ID chosen once per start, length and replaced
+//   log - what the hub compares to know a repetition -, so a send after a lost answer is the same log, also with another
+//   note; the note is sealed after the hub accepted the log (ADR-046). A note that could not be stored stays in the
+//   form, to be saved again or left. A correction starts from the log and its note. Escape and "Cancel" close the
+//   form and give the focus back to its opener.
 // - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
 //   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
 //   "Correct" opens the form for a new log that replaces it, "Void" voids it (own logs; another person's for an admin).
@@ -42,6 +44,7 @@ import {
   voidWorkLog,
   type WorkLog,
   WORKLOGS_SHOWN,
+  writeNote,
 } from '../../../../core/work/worklogs';
 import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LiveRegion } from '../../../a11y/LiveRegion';
@@ -388,17 +391,21 @@ function localInput(ms: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** The form of a log: a new one, or the correction of `replaces` (prefilled with it). */
+/** The form of a log: a new one, or the correction of `replaces` (prefilled with it and its note). */
 export function LogForm({
   row,
   replaces,
+  replacedNote = '',
   onDone,
   onCancel,
   testId,
 }: {
   readonly row: DetailSectionProps['row'];
   readonly replaces: WorkLog | null;
-  /** The hub accepted the log: what the form says, and the log as the hub holds it. */
+  /** The opened note of `replaces`, which a correction starts from. */
+  readonly replacedNote?: string;
+  /** The hub accepted the log (and its note, or the person closed without it): what the form says, and the log as the
+   *  hub holds it. */
   readonly onDone: (text: string, log: WorkLog) => void;
   readonly onCancel: () => void;
   readonly testId: string;
@@ -407,21 +414,97 @@ export function LogForm({
   const { t } = useI18n();
   const task = useTaskWords(row);
   const first = useRef<HTMLInputElement>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const focusAfter = useFocusAfter();
   const [duration, setDuration] = useState(replaces === null ? '' : formatDuration(replaces.seconds));
   const [started, setStarted] = useState(localInput(replaces === null ? app.tasks.now() : startedAt(replaces)));
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(replacedNote);
   const [adjust, setAdjust] = useState<Adjust>('auto');
   const [remaining, setRemaining] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
+  // the log the hub stored while its note could not be: the typed note stays to be saved again
+  const [stored, setStored] = useState<WorkLog | null>(null);
   const [said, say] = useSaid();
-  // the log's ID is chosen once per log as entered: a send after a failure with the same values is the same log, which
-  // the hub takes once; changed values are another log with an ID of its own (the hub refuses an ID it holds with other
-  // values, `409 id_conflict`)
-  const id = useRef<{ readonly id: string; readonly input: string } | null>(null);
+  // the log's ID is chosen once per log as the hub tells a repetition apart - its start, its length and the log it
+  // replaces (the task and the person are the form's): a send after a lost answer with the same of them is the same log,
+  // which the hub takes once and answers again, also with another note or another change of the remaining estimate;
+  // another start or length is another log with an ID of its own
+  const id = useRef<{ readonly id: string; readonly key: string } | null>(null);
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
+  const words = (log: WorkLog) =>
+    t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
+      task,
+      duration: formatDuration(log.seconds),
+    });
+  const saveNote = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pending) return;
+    const log = stored!;
+    if (note.trim() === '') {
+      onDone(words(log), log);
+      return;
+    }
+    setPending(true);
+    say(t('watching.log.note-saving'));
+    try {
+      await writeNote(app.tasks, row, log.worklog_id, note.trim());
+      onDone(words(log), log);
+    } catch {
+      setPending(false);
+      say(t('watching.log.note-kept'));
+      noteField.current!.focus();
+    }
+  };
+  if (stored !== null) {
+    return (
+      <form
+        className="flex flex-col gap-2 rounded border border-theme-border p-2"
+        onSubmit={(event) => void saveNote(event)}
+        aria-label={t('watching.log.note')}
+        data-testid={`${testId}.note-kept`}
+      >
+        <p className="text-sm text-theme-danger-text" data-testid={`${testId}.note-kept.text`}>
+          {t('watching.log.note-kept')}
+        </p>
+        <label htmlFor={ids.note} className="text-xs text-theme-text-subtle">
+          {t('watching.log.note')}
+        </label>
+        <textarea
+          id={ids.note}
+          ref={noteField}
+          className={`${FIELD} min-h-16`}
+          value={note}
+          maxLength={NOTE_MAX}
+          onChange={(event) => setNote(event.target.value)}
+          data-testid={`${testId}.note-kept.note`}
+        />
+        <span className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            className={BUTTON}
+            aria-disabled={pending || undefined}
+            data-testid={`${testId}.note-kept.retry`}
+          >
+            {t('watching.log.note-retry')}
+          </button>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={pending}
+            onClick={() => onDone(`${words(stored)} ${t('watching.log.note-failed')}`, stored)}
+            data-testid={`${testId}.note-kept.close`}
+          >
+            {t('watching.log.note-close')}
+          </button>
+          {pending && <PendingMark testId={`${testId}.note-kept.pending`} />}
+        </span>
+        <LiveRegion text={said.text} round={said.round} testId={`${testId}.live`} />
+      </form>
+    );
+  }
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -444,16 +527,20 @@ export function LogForm({
     setRefused(null);
     setPending(true);
     say(t('watching.log.pending', { task }));
-    const entered = JSON.stringify(input);
-    if (id.current?.input !== entered) id.current = { id: newLogId(app.tasks), input: entered };
+    const key = JSON.stringify([input.startedAt, input.seconds, input.replaces ?? null]);
+    if (id.current?.key !== key) id.current = { id: newLogId(app.tasks), key };
     try {
       const answer = await logWork(app.tasks, row, input, id.current.id);
       const log = answer.log!;
-      const words = t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
-        task,
-        duration: formatDuration(log.seconds),
-      });
-      onDone(answer.noted ? words : `${words} ${t('watching.log.note-failed')}`, log);
+      if (answer.noted) {
+        onDone(words(log), log);
+        return;
+      }
+      // the log stands, its note not: the form keeps the typed note to be saved again (module comment)
+      setPending(false);
+      setStored(log);
+      say(t('watching.log.note-kept'));
+      focusAfter(() => noteField.current);
     } catch (failure) {
       const reason = pageRefusal(failure);
       const text = refusedText(t, reason, task, '', 'field', { conflict: 'watching.log.refused.voided' });
@@ -859,6 +946,7 @@ export function LogRow({
         <LogForm
           row={row}
           replaces={log}
+          replacedNote={note === null || note === 'locked' ? '' : note}
           onDone={(text, correction) => {
             say(text);
             setEditing(false);

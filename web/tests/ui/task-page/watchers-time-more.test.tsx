@@ -498,11 +498,110 @@ describe('logs, corrections and notes', () => {
     fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
     fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'kept apart' } });
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    // the log stands, its note not: the typed note stays in the form, focused, to be saved again or left
+    const kept = await screen.findByTestId('task.time.log.form.note-kept');
+    expect(within(kept).getByTestId('task.time.log.form.note-kept.note')).toHaveValue('kept apart');
+    await waitFor(() => expect(within(kept).getByTestId('task.time.log.form.note-kept.note')).toHaveFocus());
+    fireEvent.click(within(kept).getByTestId('task.time.log.form.note-kept.retry'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(2));
+    await waitFor(() => expect(within(kept).getByTestId('task.time.log.form.note-kept.note')).toHaveFocus());
+    fireEvent.click(within(kept).getByTestId('task.time.log.form.note-kept.close'));
     await waitFor(() =>
       expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
         '1h logged on #9 Fix the login. The note could not be saved; the log stands without it.',
       ),
     );
+    expect(screen.getByTestId('task.time.log.open')).toHaveFocus();
+    // the log was sent once
+    expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(1);
+  });
+
+  it('saves a note again that could not be stored, and closes the form without one left empty', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => ({
+      worklog: { ...log(t, 3), worklog_id: (body as { worklog_id: string }).worklog_id },
+      time,
+    }));
+    let failNote = true;
+    t.client.on('POST /v1/events', () => {
+      if (failNote) throw new HubError('unavailable', 503);
+      return { results: [{ id: 'x', scope_id: t.wg, scope_seq: 7 }] };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'kept apart' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await screen.findByTestId('task.time.log.form.note-kept');
+    failNote = false;
+    fireEvent.click(screen.getByTestId('task.time.log.form.note-kept.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.time.log.live')).toHaveTextContent('1h logged on #9 Fix the login.'),
+    );
+    expect(screen.queryByTestId('task.time.log.form.note-kept')).toBeNull();
+    expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(1);
+    // a note emptied in the kept form closes it without a note
+    failNote = true;
+    fireEvent.click(screen.getByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '2h' } });
+    fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'second' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    const kept = await screen.findByTestId('task.time.log.form.note-kept');
+    fireEvent.change(within(kept).getByTestId('task.time.log.form.note-kept.note'), { target: { value: ' ' } });
+    fireEvent.click(within(kept).getByTestId('task.time.log.form.note-kept.retry'));
+    // nothing more is sealed: the first try of "second" failed, the emptied note is no note
+    await waitFor(() => expect(screen.queryByTestId('task.time.log.form.note-kept')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(3);
+  });
+
+  it('records a log once when only its note changed after a lost answer, and seals the note', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    // the hub stores the log but its answer is lost; a repetition of the same start, length and replaced log is
+    // answered with the stored log (`_same` of `worklogs/store.py`)
+    const stored = new Map<string, WorkLog>();
+    let lose = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string; seconds: number };
+      const known = stored.get(sent.worklog_id) ?? { ...log(t, 3), worklog_id: sent.worklog_id, seconds: sent.seconds };
+      stored.set(sent.worklog_id, known);
+      if (lose) {
+        lose = false;
+        throw new HubError('unavailable', 503);
+      }
+      return { worklog: known, time };
+    });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 7 }] }));
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'first' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await screen.findByTestId('task.time.log.form.refused');
+    // the person edits the note only, and also the change of the remaining estimate, and saves again
+    fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'edited' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.adjust.leave'));
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(screen.getByTestId('task.time.log.open')).toHaveFocus());
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => call.body as { worklog_id: string });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.worklog_id).toBe(sent[0]!.worklog_id);
+    // one log, and the edited note sealed for it
+    expect(stored.size).toBe(1);
+    expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('starts a correction from the log and its opened note', async () => {
+    const { t, row } = await world({ time });
+    putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await waitFor(() => expect(screen.getByTestId('task.time.log.note')).toHaveTextContent('Paired with Bob'));
+    fireEvent.click(screen.getByTestId('task.time.log.correct'));
+    expect(screen.getByTestId('task.time.correct.form.note')).toHaveValue('Paired with Bob');
+    expect(screen.getByTestId('task.time.correct.form.duration')).toHaveValue('1h');
   });
 
   it('names the sums with the children from the per-reader object, and reads nothing without the time', async () => {

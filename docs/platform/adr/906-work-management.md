@@ -2544,8 +2544,8 @@ of work management").
   A prompt and a Markdown text show a mention as `@<name>`.
 - *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
 - *Settled here because the design left it open.*
-  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said, and the log stands without it.
-  2. A log is sent with an ID chosen once per form, so a send after a failure is the same log.
+  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said and stays in the form, to be saved again or left, and the log stands without it. A correction starts from the log and its note.
+  2. A log is sent with an ID chosen once per start, length and replaced log - what the hub compares to know a repetition (`_same` of `worklogs/store.py`) -, so a send after a lost answer is the same log, also with another note or another change of the remaining estimate, which the hub answers with the stored log; another start or length is a new log with a new ID.
   3. A voided log and a replaced log stay in every list, struck through and named; the replaced one reads as voided where its correction is on another page.
   4. "Correct" and "Void" are offered on a person's own live log to a writer and on every live log to an admin of the organization (D-906-2); the hub judges again.
   5. The add-a-watcher picker is a list with its own "Add" button, so its arrow keys never write.
