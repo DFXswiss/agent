@@ -35,7 +35,7 @@ Each picture is the viewport with the named part in it.
   presentation").
 - `06-log-form` - "Log time": how long, when, and a note that is sealed (section 9, "Time logging").
 - `07-time-with-logs` - the estimates, the time logged and the newest work logs: a log corrected by a newer one and a
-  voided one stay, struck through, their state in the calm state label and their start in the calm time label, the
+  voided one stay, struck through, their state in the calm state label and their start in the calm time label (relative, the exact time on demand), the
   correction with the note it started from, the focus on the voided row (section 9: "A log is never changed: a
   correction voids it and adds a new one"; "focus is visible").
 - `08-worklogs-full-list` - the full list of the work logs on its sub-page, the same rows ("Calm pages without an
