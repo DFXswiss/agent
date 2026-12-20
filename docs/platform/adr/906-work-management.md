@@ -2949,6 +2949,7 @@ three; a package that adds another names it in its pull request.
 
 - Reused: the audit chain, its `seq` given under the audit lock to the commit (`src/agent_hub/audit/chain.py:50`, `AUDIT_LOCK`): the cursor of the job reads committed rows only
 - Reused: the cursor job of the audit verification, its steps under a tried advisory lock and its passes with a pause (`src/agent_hub/audit/verification.py:244` `verify_step`, `:264` `verify_pass`): the shape of `step` and `project_pass` of `agent_hub.reports.projection`
+- Reused: the commit without a wait for the disk's flush of the request nonce (`src/agent_hub/http/nonces.py:46` `INSERT`, `set_config('synchronous_commit', 'off', true)` in the same statement): the statement that tries the lock of a step of `agent_hub.reports.projection` (`_TRY_LOCK`)
 - Reused: hub jobs and their discovery (`src/agent_hub/jobs/runner.py:30` `Job`, `src/agent_hub/registry.py:36` `JOBS`): the job `reports.project`
 - Reused: the CLI extension point (`src/agent_hub/registry.py:37` `CLI`): `agent-hub reports-reset`
 - Reused: the routes with their feature and read action (`src/agent_hub/http/routing.py:173` `HubRouter`, `:114` `make_spec`): the five routes and their read rows
