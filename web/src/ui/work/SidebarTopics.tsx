@@ -11,7 +11,10 @@
 // organization's sealed events has no topic (invariant 16) and sees only "All topics".
 import { useId } from 'react';
 import { Link, matchPath, useLocation } from 'react-router-dom';
+import { orgScope } from '../../core/work/names';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { useAppEnv } from '../shell/context';
 import { useServedViews } from '../screens/topics/TopicShell';
 import { usePrefixes, useTopicList } from '../screens/topics/hooks';
 import { currentView, topicPath } from './topicViews';
@@ -26,9 +29,11 @@ const ROW =
 
 export default function SidebarTopics({ org }: { readonly org: string }) {
   const { t } = useI18n();
+  const { app } = useAppEnv();
   const ids = useId();
   const { pathname } = useLocation();
   const list = useTopicList(org);
+  const scope = useStore(orgScope(org), app.store);
   const prefixes = usePrefixes(org);
   const views = useServedViews();
   const open = matchPath('/o/:org/topics/:topic/*', pathname)?.params.topic ?? null;
@@ -36,6 +41,8 @@ export default function SidebarTopics({ org }: { readonly org: string }) {
   const openTopic = list.topics.find((topic) => topic.id === open);
   const shown = openTopic !== undefined && !first.includes(openTopic) ? [...first, openTopic] : first;
   const view = currentView(pathname, views);
+  // a reader without the organization's scope has no topic and no page of them (invariant 16): no section
+  if (scope === 'none') return null;
   return (
     <section aria-labelledby={`${ids}-heading`} className="flex flex-col" data-testid="shell.sidebar.topics">
       <h2 id={`${ids}-heading`} className="px-4 pb-2 pt-4 text-xs font-normal text-theme-text-muted">

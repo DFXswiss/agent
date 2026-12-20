@@ -2,7 +2,7 @@
 // `/o/:org/topics/:topic`, the first view of the topic in the sidebar and the page bar. It names the topic and its key
 // prefix and leads to the one place of the topic's tasks - the task overview with the topic's filter (`?topic=`), whose
 // list, table and board stay the one view of tasks (E-61). "Create" in the header captures a task into this topic
-// (`ui/work/capturePreset.ts`). The views later packages add (board, backlog, timeline, reports, settings) stand beside
+// (`capturePreset` of `core/work/capture.ts`). The views later packages add (board, backlog, timeline, reports, settings) stand beside
 // this one in the sidebar and the page bar; this page repeats none of them.
 import { Link } from 'react-router-dom';
 import { Page, PageHead } from '../../calm/Page';

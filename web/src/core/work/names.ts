@@ -109,6 +109,18 @@ export const orgSealed =
     return user !== null && log !== null && log.state.canRead(user, ORG, org);
   };
 
+/** Whether the signed-in person can open the sealed events of `org` (invariant 16), told apart from not knowing yet:
+ *  `unknown` while the person or the verified log is not read, `readable` with the organization scope, `none` without
+ *  it (a support person of a released workgroup). */
+export const orgScope =
+  (org: string) =>
+  (state: StoreState): 'unknown' | 'readable' | 'none' => {
+    const user = state.me.userId;
+    const log = orgEntry(state.orgs, org).log;
+    if (user === null || log === null) return 'unknown';
+    return log.state.canRead(user, ORG, org) ? 'readable' : 'none';
+  };
+
 /**
  * Pulls the key prefixes, the names of the own types and the names of the workflows' statuses of `org` once per
  * sign-in. Called only while the hub has work management on and only for a reader of the organization's scope.

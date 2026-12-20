@@ -11,6 +11,7 @@ import { setActiveOrg, setPhase } from '../../../src/core/store/slices/session';
 import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { preloadScreens } from '../../../src/ui/lazy/screen';
+import { topicsHidden } from '../../../src/ui/screens/topics/nav';
 import { routes } from '../../../src/ui/screens/topics/routes';
 import { Nav } from '../../../src/ui/shell/Nav';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -52,6 +53,12 @@ function topics(t: WorkWorld, count: number): string[] {
     ),
   );
   return ids;
+}
+
+/** A reader whom the verified log of the organization gives no right on its scope - a support person of a released
+ *  workgroup (invariant 16): the signed-in person is no principal of the log. */
+function asStranger(t: WorkWorld): void {
+  t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-00000000beef' }));
 }
 
 /** The pulls of the organization's topics (the reads of its other kinds are the base's and the names' of WM-06). */
@@ -220,15 +227,46 @@ describe('the list of topics', () => {
     });
     await mount(t, `/o/${t.org}/topics`);
     expect(await screen.findByTestId('topics.failed')).toHaveTextContent('The topics could not be loaded');
-    const retry = screen.getByTestId('topics.retry');
+    expect(screen.getByTestId('topics.failed')).toHaveAttribute('data-kept', 'false');
+    const retry = screen.getByTestId('topics.failed.retry');
     retry.focus();
     fail = false;
     fireEvent.click(retry);
-    expect(screen.getByTestId('topics.retry')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByTestId('topics.retry')).toHaveFocus();
-    fireEvent.click(screen.getByTestId('topics.retry'));
+    expect(screen.getByTestId('topics.failed.retry')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('topics.failed.retry')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('topics.failed.retry'));
     expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
     expect(topicPulls(t)).toBe(2);
+  });
+
+  it('says a failed read of this visit above the topics of an earlier read, never as the current state', async () => {
+    for (const path of ['', '/all']) {
+      const { t } = await world();
+      let fail = true;
+      t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return { events: [], next_before: null };
+      });
+      await mount(t, `/o/${t.org}/topics${path}`);
+      const stale = await screen.findByTestId('topics.stale');
+      expect(stale).toHaveAttribute('data-kept', 'true');
+      expect(stale).toHaveAttribute('role', 'alert');
+      expect(screen.getByTestId('topics.stale.text')).toHaveTextContent(
+        'The topics could not be read again: Service unavailable. What you see is from the last read',
+      );
+      // the rows of the earlier read stay, the page is not marked read
+      expect(screen.getAllByTestId(path === '' ? 'topics.link' : 'topics.item').length).toBeGreaterThan(0);
+      const mark = path === '' ? screen.getByTestId('topics') : screen.getByTestId('topics.page.read');
+      expect(mark).toHaveAttribute('data-read', 'false');
+      const retry = screen.getByTestId('topics.stale.retry');
+      retry.focus();
+      fail = false;
+      fireEvent.click(retry);
+      await waitFor(() => expect(screen.queryByTestId('topics.stale')).toBeNull());
+      expect(mark).toHaveAttribute('data-read', 'true');
+      expect(document.activeElement).not.toBe(document.body);
+      cleanup();
+    }
   });
 
   it('shows the loading state while the topics are pulled, then the list', async () => {
@@ -284,13 +322,15 @@ describe('the shell of a topic', () => {
     });
     await mount(t, `/o/${t.org}/topics/${TOPIC}`);
     expect(await screen.findByTestId('topic.shell.failed')).toHaveAttribute('data-code', 'unavailable');
-    screen.getByTestId('topic.shell.retry').focus();
+    expect(screen.getByTestId('topic.shell.failure.text')).toHaveTextContent('The topics could not be loaded');
+    expect(screen.getByTestId('topic.shell.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
+    screen.getByTestId('topic.shell.failure.retry').focus();
     fail = false;
-    fireEvent.click(screen.getByTestId('topic.shell.retry'));
-    expect(screen.getByTestId('topic.shell.retry')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByTestId('topic.shell.retry')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('topic.shell.failure.retry'));
+    expect(screen.getByTestId('topic.shell.failure.retry')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('topic.shell.failure.retry')).toHaveFocus();
     // a press while the pull runs starts no second one
-    fireEvent.click(screen.getByTestId('topic.shell.retry'));
+    fireEvent.click(screen.getByTestId('topic.shell.failure.retry'));
     expect(topicPulls(t)).toBe(2);
     await act(async () => {
       topics(t, 1);
@@ -318,13 +358,88 @@ describe('the shell of a topic', () => {
     expect(screen.getByTestId('topic.views.summary')).not.toHaveAttribute('aria-current');
   });
 
-  it("pulls nothing for a reader who cannot open the organization's sealed events (invariant 16)", async () => {
+  it('says a failed read of this visit above the view of a topic known from an earlier read', async () => {
+    const { t } = await world();
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    const stale = await screen.findByTestId('topic.shell.stale');
+    expect(stale).toHaveAttribute('data-kept', 'true');
+    expect(screen.getByTestId('topic.shell.stale.text')).toHaveTextContent('may be out of date');
+    // the topic of the earlier read stays, its view below; the shell is not marked read
+    expect(screen.getByTestId('topic.summary')).toBeInTheDocument();
+    expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'false');
+    screen.getByTestId('topic.shell.stale.retry').focus();
+    fail = false;
+    fireEvent.click(screen.getByTestId('topic.shell.stale.retry'));
+    await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'true'));
+    expect(screen.queryByTestId('topic.shell.stale')).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('reads the topics again when the person goes from one topic to another', async () => {
+    const { t, ids } = await world();
+    const router = await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'true'));
+    expect(topicPulls(t)).toBe(1);
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/topics/${ids[1]}`);
+    });
+    await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-topic', ids[1]));
+    await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'true'));
+    expect(topicPulls(t)).toBe(2);
+  });
+
+  it('shows the frame while the verified log of the organization is not read yet, and reads nothing', async () => {
     const t = await workWorld();
     withoutOrgKey(t);
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     await mount(t, `/o/${t.org}/topics/${TOPIC}`);
     expect(await screen.findByTestId('screen.loading')).toBeInTheDocument();
     expect(topicPulls(t)).toBe(0);
+  });
+
+  it("reads nothing for a reader who cannot open the organization's sealed events, and says so (invariant 16)", async () => {
+    const t = await workWorld();
+    asStranger(t);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    // the shell: no such topic for this reader, with the way to the list - never "loading"
+    await mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    expect(await screen.findByTestId('topic.shell.unknown')).toHaveTextContent('This organization has no such topic.');
+    expect(screen.queryByTestId('screen.loading')).toBeNull();
+    cleanup();
+    // the list and its full list: the empty state
+    await mount(t, `/o/${t.org}/topics`);
+    expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
+    expect(screen.getByTestId('topics')).toHaveAttribute('data-read', 'true');
+    expect(screen.queryByTestId('topics.loading')).toBeNull();
+    cleanup();
+    await mount(t, `/o/${t.org}/topics/all`);
+    expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('topics.loading')).toBeNull();
+    expect(topicPulls(t)).toBe(0);
+  });
+
+  it('hides the entry of the topics for a reader without the organization scope, and until work management is on', async () => {
+    const { t } = await world();
+    setActiveOrg(t.store, t.org);
+    expect(topicsHidden(t.store.getState())).toBe(false);
+    act(() => setActiveOrg(t.store, null));
+    expect(topicsHidden(t.store.getState())).toBe(false);
+    const off = await world(false);
+    expect(topicsHidden(off.t.store.getState())).toBe(true);
+    // a log not read yet hides nothing; a log that gives no right on the organization's scope hides the entry
+    const unread = await workWorld();
+    withoutOrgKey(unread);
+    setActiveOrg(unread.store, unread.org);
+    expect(topicsHidden(unread.store.getState())).toBe(false);
+    const support = await workWorld();
+    asStranger(support);
+    setActiveOrg(support.store, support.org);
+    expect(topicsHidden(support.store.getState())).toBe(true);
   });
 
   it('shows the frame while the topics are first pulled', async () => {
@@ -394,6 +509,20 @@ describe('the topics in the sidebar', () => {
     await waitFor(() => expect(screen.queryByTestId('shell.sidebar.person.org')).toBeNull());
     expect(screen.queryByTestId('shell.sidebar.topics')).toBeNull();
     expect(screen.getByTestId('shell.sidebar.person')).toBeInTheDocument();
+  });
+
+  it("shows no section of topics and reads nothing for a reader without the organization's scope", async () => {
+    const t = await workWorld();
+    asStranger(t);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    await sidebar(t, `/o/${t.org}/tasks`);
+    expect(await screen.findByTestId('shell.sidebar.workgroups')).toBeInTheDocument();
+    // the section is loaded on first use; give it the time, then it shows nothing
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByTestId('shell.sidebar.topics')).toBeNull();
+    expect(topicPulls(t)).toBe(0);
   });
 
   it('shows no topic and reads nothing while work management is off or on a hub from before it', async () => {

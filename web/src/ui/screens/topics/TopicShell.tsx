@@ -7,8 +7,11 @@
 //
 // Calm (E-70): while the topics are pulled the page shows its frame (`ScreenLoading`), never an empty page; a topic the
 // reader's organization does not hold - an unknown ID, a mistyped address - is said in words with the way to the list
-// of topics, and a failed pull is said with "Try again", never as "no such topic".
-import { useRef, useState } from 'react';
+// of topics, and a failed read is said with "Try again", never as "no such topic"; a failed read while the topic is known
+// from an earlier read is said above the view, whose topic stays (`ReadFailed`). Each topic is a visit of its own: going
+// from one topic to another reads the topics again. A reader who cannot open the organization's sealed events has no
+// topic (invariant 16) and is told that the organization has no such topic.
+import { useRef } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 import { featureCheck } from '../../../core/work/features';
 import { Page } from '../../calm/Page';
@@ -20,6 +23,7 @@ import { currentView, servedViews, topicPath, topicViews, type TopicView } from 
 import { SCROLL_CUE, TONES, useScrollCue } from '../task/Tabs';
 import type { TopicViewContext } from './context';
 import { usePrefixes, useTopicList } from './hooks';
+import { ReadFailed, useFailure } from './ReadFailed';
 import '../../../core/i18n/lazy/worknav';
 
 const VIEWS = topicViews();
@@ -70,13 +74,16 @@ export function TopicViewsBar({
 
 export function TopicShell() {
   const { org, topic } = useParams() as { readonly org: string; readonly topic: string };
-  const { t, error } = useI18n();
-  const list = useTopicList(org, true);
+  // another topic is a visit of its own: the shell starts anew and reads the topics again (06-web.md section 12.2a)
+  return <TopicPage key={`${org} ${topic}`} org={org} topic={topic} />;
+}
+
+function TopicPage({ org, topic }: { readonly org: string; readonly topic: string }) {
+  const { t } = useI18n();
+  const list = useTopicList(org, true, topic);
+  const failure = useFailure(list);
   const prefixes = usePrefixes(org);
   const views = useServedViews();
-  // the failure a retry answers: "Try again" stays (focusable, ignoring activation) while the topics are pulled again,
-  // so its focus never falls to the page's body
-  const [retried, setRetried] = useState<string | null>(null);
   const found = list.topics.find((item) => item.id === topic) ?? null;
   if (found !== null) {
     const context: TopicViewContext = { org, topic, name: found.name, prefix: prefixes.get(topic) ?? null };
@@ -89,12 +96,17 @@ export function TopicShell() {
         data-read={list.status === 'ready'}
       >
         <TopicViewsBar context={context} views={views} />
+        {/* a failed read of this visit: the topic of the earlier read stays, said as such */}
+        {failure.failed !== null && (
+          <div className="px-4 pt-4 md:px-6 lg:px-8">
+            <ReadFailed failure={failure} kept testId="topic.shell.stale" />
+          </div>
+        )}
         <Outlet context={context} />
       </div>
     );
   }
-  const failed = list.status === 'error' ? list.code : list.status === 'loading' ? retried : null;
-  if (list.status === 'loading' && failed === null) return <ScreenLoading />;
+  if (list.status === 'loading') return <ScreenLoading />;
   const back = (
     <Link
       className="inline-flex min-h-11 items-center self-start text-theme-accent-text underline"
@@ -104,26 +116,10 @@ export function TopicShell() {
       {t('worknav.topic.back')}
     </Link>
   );
-  if (failed !== null) {
-    const busy = list.status === 'loading';
+  if (failure.failed !== null) {
     return (
-      <Page testId="topic.shell.failed" data={{ 'data-code': failed }}>
-        <p className="text-theme-danger-text" role="alert">
-          {t('worknav.topics.failed', { reason: error(failed).title })}
-        </p>
-        <button
-          type="button"
-          className="min-h-11 self-start rounded border border-theme-border px-4 text-theme-text aria-disabled:cursor-progress"
-          aria-disabled={busy || undefined}
-          onClick={() => {
-            if (busy) return;
-            setRetried(failed);
-            list.retry();
-          }}
-          data-testid="topic.shell.retry"
-        >
-          {t('worknav.retry')}
-        </button>
+      <Page testId="topic.shell.failed" data={{ 'data-code': failure.failed }}>
+        <ReadFailed failure={failure} kept={false} testId="topic.shell.failure" />
         {back}
       </Page>
     );
