@@ -148,14 +148,14 @@ test('"Create" captures a story under the epic in the topic of the page, with it
   await dialog.getByTestId('tickets.capture.title').fill('Pay by card');
   await expect(dialog.getByTestId('tickets.capture.type').locator('option')).toContainText(['Epic', 'Story', 'Task']);
   await checks(page);
-  await picture(page, info, '06-create-form', dialog);
+  await picture(page, info, '06-create-form', dialog.getByTestId('tickets.capture.work'));
   await dialog.getByTestId('tickets.capture.type').selectOption('story ');
   await dialog.getByTestId('tickets.capture.parent.change').click();
   await dialog.getByTestId('tickets.capture.parent.search').fill('PAY-1');
   const candidate = dialog.getByTestId('tickets.capture.parent.candidate');
   await expect(candidate).toHaveText('PAY-1 Payments revamp');
   await checks(page);
-  await picture(page, info, '07-create-parent', dialog);
+  await picture(page, info, '07-create-parent', candidate);
   await candidate.click();
   await expect(dialog.getByTestId('tickets.capture.parent.name')).toHaveText('PAY-1 Payments revamp');
   expect(await focused(page)).toBe('tickets.capture.parent.change');
@@ -178,7 +178,7 @@ test('"Create" captures a story under the epic in the topic of the page, with it
     'A sub-task takes the topic of its parent.',
   );
   await checks(page);
-  await picture(page, info, '09-create-subtask', dialog);
+  await picture(page, info, '09-create-subtask', dialog.getByTestId('tickets.capture.parent.name'));
   await dialog.getByTestId('tickets.capture.cancel').click();
   await expect(page.getByTestId('work.create.dialog')).toHaveCount(0);
   // "Cancel" gives the focus back to "Create", never to the body

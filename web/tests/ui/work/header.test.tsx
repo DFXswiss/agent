@@ -509,6 +509,24 @@ describe('"Create"', () => {
       [second, 'Unnamed workgroup'],
       [two.t.wg, 'Research'],
     ]);
+    // a sub-task under a story of the preset workgroup that has no topic: the topic is none and cannot change
+    const S2 = '0190f000-0000-7000-8000-00000000e0f2';
+    const story = task(two.t, S2, { issue_type: 'story', number: 41, wg_id: second, topic_id: null }, 'No topic');
+    two.t.client.on(`GET /v1/workgroups/${second}/tasks`, () => ({ tasks: [story], next_before: null }));
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.getByTestId('tickets.capture.parent.name')).toHaveAttribute('data-task', S2);
+    expect(screen.getByTestId('tickets.capture.topic')).toHaveValue('');
+    expect(screen.getByTestId('tickets.capture.topic')).toBeDisabled();
+    // another workgroup: a tree lives in one workgroup, so the parent goes and the topic is free again
+    fireEvent.change(screen.getByTestId('tickets.capture.wg'), { target: { value: two.t.wg } });
+    expect(screen.queryByTestId('tickets.capture.parent.name')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.parent.none')).toHaveTextContent('A sub-task needs a parent.');
+    expect(screen.getByTestId('tickets.capture.topic')).not.toBeDisabled();
+    // a workgroup changed without a parent changes nothing else
+    fireEvent.change(screen.getByTestId('tickets.capture.wg'), { target: { value: second } });
+    expect(screen.getByTestId('tickets.capture.wg')).toHaveValue(second);
     cleanup();
     const { t } = await world();
     capture(t);
@@ -541,6 +559,9 @@ describe('"Create"', () => {
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(posts).toBe(1));
+    // the sealing and the request of the first submit are done; no second one followed
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(posts).toBe(1);
     // the answer is lost: the retry sends the same request (the same task ID), so the hub captures one task
     await act(async () => answer.reject(new HubError('unavailable', 503)));
