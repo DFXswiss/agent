@@ -101,3 +101,24 @@ def test_an_older_runner_is_judged_by_its_free_disk_against_the_exact_need() -> 
 def test_the_disk_strain_comes_from_the_measured_room(figures: dict[str, int], strained: bool) -> None:
     assert (STRAIN_DISK in Capacity.of(figures).strain()) is strained
     assert WORK_DISK_MIN_MIB == 15 * GIB
+
+
+def test_a_session_beside_a_live_vm_needs_the_disk_of_the_vm_it_may_cause() -> None:
+    """#1855: the runner measures its VM's room and clones another when it is full, and the hub reserves that possible
+    VM for the placed session (`diskroom.RESERVED_SQL`). So a session beside the workgroup's running, stopped or pending
+    VM is placed only where that VM fits - also when another workgroup's pending VM was promised the room first (the
+    reverse order of review 1 at 0be2b9d: the container's last 15 GiB reserved for workgroup B, then workgroup A's
+    session beside its full running VM)."""
+    from agent_hub.scheduler.core import RUNNING, STOPPED, Vm  # noqa: PLC0415 - only this test
+
+    taken_by_b = Reserved(pending=(("b", 15 * GIB),))
+    for vms, pending in (((Vm("vm-a", RUNNING, 3),), 0), ((Vm("vm-a", STOPPED, 0),), 0), ((), 1)):
+        assert candidate(measured(15), vms=vms, pending=pending, reserved=taken_by_b).fit().level == 0
+        assert candidate(measured(30), vms=vms, pending=pending, reserved=taken_by_b).fit().level > 0
+    # an older runner names the room of its VMs itself: a VM with room takes the session without new disk
+    one = {"sessions_per_vm": 2}
+    assert candidate(measured(15, **one), vms=(Vm("vm-a", RUNNING, 1),), reserved=taken_by_b).fit().level == 1
+    # a session pinned to its own VM (a resume) never causes a new VM
+    assert (
+        candidate(measured(15), vms=(Vm("vm-a", RUNNING, 3),), pinned_vm="vm-a", reserved=taken_by_b).fit().level == 1
+    )

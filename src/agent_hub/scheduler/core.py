@@ -583,6 +583,12 @@ class Candidate:
             pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
+        # a runner that measures each VM's room (`sessions_per_vm` 0) may find the workgroup's VM full and clone another
+        # (05-runner.md section 3.3): the hub reserves that VM for every session placed there until the runner names its
+        # VM (`diskroom.RESERVED_SQL`, `pending_vms`), so it places one beside a live, stopped or pending VM only where
+        # that one new VM fits - the disk is promised once, whichever placement comes first (#1855)
+        if capacity.sessions_per_vm == 0 and self.pinned_vm is None and not self.disk_fits(max(pending_new, 1)):
+            return Fit(0, False, slots, pending_new)
         if left[RUNNING] > 0:
             return Fit(1, False, slots, pending_new)
         if left[STOPPED] > 0:

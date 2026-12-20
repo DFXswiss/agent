@@ -45,6 +45,9 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
   sessions' and its own, 15 GiB per core of the workgroup's session VM on the device's class -, of which a ready agent
   pool VM of the same cores needs none; the work image's base never binds it, and its own workgroup's pending session
   VM is not reserved a second time.
+  Beside a live, stopped or pending VM of the workgroup a session of a runner that measures each VM's room
+  (`sessions_per_vm` 0) needs the disk of the one new VM it may cause too, since the runner clones one when that VM is
+  full and the reservations hold it: the disk is promised once, whichever placement comes first.
 - A device's strain `disk` (`Capacity.strain`) comes from the measured room when the device reports it.
 
 A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk_free_mib` against the exact need).
