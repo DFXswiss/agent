@@ -16,7 +16,7 @@
 // refusal is said in words and "Save" writes them again, as for the custom values. It is the one capture form "Create" of
 // the header opens (`ui/work/CreateDialog.tsx`), preset with the topic of the page (`preset`) and told when it closes
 // (`onClosed`). Off, the form is as before.
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   EMPTY_SET,
@@ -103,6 +103,7 @@ export function CaptureForm({
   const ownTypes = useStore((state) => state.work.types[org]?.types ?? NO_OWN, app.store);
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const [code, setCode] = useState<string | null>(null);
   const [kept, setKept] = useState<Kept | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -139,6 +140,10 @@ export function CaptureForm({
     return set;
   };
   const submit = async () => {
+    // a second submit while one is on its way (a double click, Enter twice) starts nothing: `busy` disables the button
+    // only after the next render, the ref at once
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
     setCode(null);
     setLater(null);
@@ -225,6 +230,7 @@ export function CaptureForm({
     } catch (failure) {
       setCode(sendErrorCode(failure));
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };

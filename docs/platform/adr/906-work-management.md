@@ -2597,6 +2597,8 @@ of work management").
   No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
   check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 217.0
   KiB with this package, budget 225 KiB).
+- *Design acceptance.* [design-acceptance/WM-18](../design-acceptance/WM-18/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-18".
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -2964,6 +2966,33 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**Reused and added by WM-18** (pull request #1835; places as on its branch).
+
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:60`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+  - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
+- Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
+  - For: the parent of the capture form; it takes a task not captured yet (`task` null)
+- Reused: the key resolution `useKeyLookup` (`web/src/ui/screens/task/work/useKeyLookup.ts:32`), `typedKey` and `typedNumber` (`web/src/core/work/parents.ts:89`, `:81`)
+  - For: a key and a number in the header search
+- Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group` (`src/agent_hub/tasks/routes.py:567`, the field `workgroup` of `src/agent_hub/tasks/query_fields.py:79`), and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
+  - For: the number search in two requests at most
+- Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:273`)
+  - For: the type of the capture form and the write of type and parent after the capture
+- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` and `orgSealed` (`web/src/core/work/names.ts:92`, `:104`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
+  - For: the list of topics, their key prefixes, invariant 16 and the switch
+- Reused: the discovery of routes, navigation entries and header items (`web/src/ui/router.tsx:36` `servedRoutes`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
+  - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:146`), the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
+  - For: every new page, the full list, the dialogs, the lazy parts and the announcements
+- Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
+  - For: the look of the sidebar's topics and of the topic's page bar
+- Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:110`, `web/src/core/org/workgroups.ts:56`)
+  - For: the search's option, the chosen parent and the workgroups of the dialog
+- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx`, the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`), `web/src/ui/work/SidebarTopics.tsx`, `web/src/ui/shell/header/work.tsx`, `web/src/ui/work/HeaderWork.tsx`, `web/src/ui/work/CreateDialog.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts`, `web/src/core/work/capture.ts`, `readTopics` and `readTopicKeys` (the reads of every visit), the lazy text area `worknav`
+- New beside an existing element: the header search
+  - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
+  - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
 
 ## 14. Open decisions of the owner
 

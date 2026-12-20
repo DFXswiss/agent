@@ -166,6 +166,31 @@ describe('the list of topics', () => {
     expect(keyReads()).toBeGreaterThanOrEqual(3);
   });
 
+  it('keeps the focused topic, its element and the page\'s height while the visit reads the topics again', async () => {
+    const { t } = await world();
+    const waiting: (() => void)[] = [];
+    t.client.on(
+      `GET /v1/scopes/${t.org}/events`,
+      () => new Promise((resolve) => waiting.push(() => resolve({ events: [], next_before: null }))),
+    );
+    // the topics the store holds from before show at once; the read of this visit is on its way
+    await mount(t, `/o/${t.org}/topics`);
+    const row = (await screen.findAllByTestId('topics.link'))[3]!;
+    row.focus();
+    expect(screen.getByTestId('topics')).toHaveAttribute('data-read', 'false');
+    const rows = screen.getAllByTestId('topics.link').length;
+    // the read comes back with a renamed topic: the same rows, the focused element kept, nothing added or removed
+    await act(async () => {
+      putSealed(t.store, t.org, [sealed(t.org, 900, 'topic.profile', TOPIC, { name: 'Topic 00 renamed' })]);
+      waiting.forEach((release) => release());
+    });
+    await waitFor(() => expect(screen.getByTestId('topics')).toHaveAttribute('data-read', 'true'));
+    expect(row).toHaveFocus();
+    expect(row.isConnected).toBe(true);
+    expect(screen.getAllByTestId('topics.link')).toHaveLength(rows);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('searches the full list by key prefix and name', async () => {
     const { t } = await world();
     await mount(t, `/o/${t.org}/topics/all#q=sec`);

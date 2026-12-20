@@ -72,6 +72,13 @@ test('the topics, the shell of a topic with its views and its summary', async ({
   await expect(list.getByTestId('topics.link')).toHaveText(['PaymentsPAY']);
   await checks(page);
   await picture(page, info, '01-topics', list);
+  // the full list in the sub-page shell, read at this visit
+  await navigateInApp(page, `/o/${seed.org}/topics/all`);
+  await expect(page.getByTestId('topics.page.read')).toHaveAttribute('data-read', 'true');
+  await expect(page.getByTestId('topics.page.rows').getByTestId('topics.item')).toHaveCount(1);
+  await checks(page);
+  await picture(page, info, '02-topics-all');
+  await navigateInApp(page, `/o/${seed.org}/topics`);
   await list.getByTestId('topics.link').click();
   await expect(page.getByTestId('topic.summary.head.title')).toHaveText('Payments');
   await expect(page.getByTestId('topic.summary.prefix')).toHaveText('PAY');
@@ -87,7 +94,7 @@ test('the topics, the shell of a topic with its views and its summary', async ({
   // the category "Tasks" is current, with its page "Topics"
   await expect(page.getByTestId('shell.subnav.topics')).toHaveAttribute('aria-current', 'page');
   await checks(page);
-  await picture(page, info, '02-topic-summary');
+  await picture(page, info, '03-topic-summary');
   await page.getByTestId('topic.summary.tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/tasks\\?topic=${seed.topic}`));
 });
@@ -110,7 +117,7 @@ test('the header search opens a task by its key and leads a title to the task ov
   await expect(option).toHaveText('Open PAY-2 Checkout page');
   await expect(search).toHaveAttribute('aria-expanded', 'true');
   await checks(page);
-  await picture(page, info, '03-search-key');
+  await picture(page, info, '04-search-key');
   // the checks above move the focus: back to the field, whose listbox opens again with the same option
   await search.focus();
   await expect(option).toBeVisible();
@@ -122,7 +129,7 @@ test('the header search opens a task by its key and leads a title to the task ov
   await search.focus();
   await page.keyboard.type('Checkout');
   await expect(option).toHaveText('Search the titles of all tasks for "Checkout"');
-  await picture(page, info, '04-search-title');
+  await picture(page, info, '05-search-title');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/tasks#q=Checkout`));
 });
@@ -140,24 +147,43 @@ test('"Create" captures a story under the epic in the topic of the page, with it
   await expect(dialog.getByTestId('tickets.capture.topic')).toHaveValue(seed.topic);
   await dialog.getByTestId('tickets.capture.title').fill('Pay by card');
   await expect(dialog.getByTestId('tickets.capture.type').locator('option')).toContainText(['Epic', 'Story', 'Task']);
+  await checks(page);
+  await picture(page, info, '06-create-form', dialog);
   await dialog.getByTestId('tickets.capture.type').selectOption('story ');
   await dialog.getByTestId('tickets.capture.parent.change').click();
   await dialog.getByTestId('tickets.capture.parent.search').fill('PAY-1');
   const candidate = dialog.getByTestId('tickets.capture.parent.candidate');
   await expect(candidate).toHaveText('PAY-1 Payments revamp');
   await checks(page);
-  await picture(page, info, '05-create-parent', dialog);
+  await picture(page, info, '07-create-parent', dialog);
   await candidate.click();
   await expect(dialog.getByTestId('tickets.capture.parent.name')).toHaveText('PAY-1 Payments revamp');
   expect(await focused(page)).toBe('tickets.capture.parent.change');
   await dialog.getByTestId('tickets.capture.submit').click();
   await expect(dialog.getByTestId('work.create.done')).toHaveText('The task is captured.');
   expect(await focused(page)).toBe('work.create.show');
-  await picture(page, info, '06-create-done', dialog);
-  await dialog.getByTestId('work.create.show').click();
-  await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/t/`));
+  await picture(page, info, '08-create-done', dialog);
+  const first = (await dialog.getByTestId('work.create.show').getAttribute('href'))!;
+  // "Create another": a sub-task needs a parent and takes its parent's topic
+  await dialog.getByTestId('work.create.another').click();
+  await dialog.getByTestId('tickets.capture.title').fill('Card validation');
+  await dialog.getByTestId('tickets.capture.type').selectOption('subtask ');
+  await expect(dialog.getByTestId('tickets.capture.parent.none')).toHaveText('A sub-task needs a parent.');
+  await expect(dialog.getByTestId('tickets.capture.submit')).toBeDisabled();
+  await dialog.getByTestId('tickets.capture.parent.change').click();
+  await dialog.getByTestId('tickets.capture.parent.search').fill('PAY-2');
+  await dialog.getByTestId('tickets.capture.parent.candidate').click();
+  await expect(dialog.getByTestId('tickets.capture.topic')).toBeDisabled();
+  await expect(dialog.getByTestId('tickets.capture.topic.locked')).toHaveText(
+    'A sub-task takes the topic of its parent.',
+  );
+  await checks(page);
+  await picture(page, info, '09-create-subtask', dialog);
+  await dialog.getByTestId('tickets.capture.cancel').click();
   await expect(page.getByTestId('work.create.dialog')).toHaveCount(0);
-  await navigateInApp(page, `${new URL(page.url()).pathname}?tab=details`);
+  // "Cancel" gives the focus back to "Create", never to the body
+  expect(await focused(page)).toBe('work.create');
+  await navigateInApp(page, `${first}?tab=details`);
   // what the hub holds: the task's type and parent, as its page shows them
   await expect(page.getByTestId('task.type.name')).toHaveText('Story');
   await expect(page.getByTestId('task.parent.link')).toHaveText('PAY-1 Payments revamp');

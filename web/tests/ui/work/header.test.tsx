@@ -522,6 +522,37 @@ describe('"Create"', () => {
     expect(screen.getByTestId('tickets.capture.parent.name')).toHaveTextContent('#40 Loading title …');
   });
 
+  it('captures one task for a double click and for a retry after a lost answer', async () => {
+    const { t } = await world();
+    const answer = held<unknown>();
+    let posts = 0;
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      posts += 1;
+      const id = (body as { task_id: string }).task_id;
+      t.client.on(`PUT /v1/tasks/${id}/fields`, () => ({ task: taskRow(t, { task_id: id }) }));
+      if (lose) return answer.promise;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Once' } });
+    // two submits before the hub answers: one request
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(posts).toBe(1);
+    // the answer is lost: the retry sends the same request (the same task ID), so the hub captures one task
+    await act(async () => answer.reject(new HubError('unavailable', 503)));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    lose = false;
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it('leaves the capture form as before while work management is off', async () => {
     const { t } = await world(false);
     mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
