@@ -180,12 +180,11 @@ def _sprint_base(connection: Connection, user: UUID, org: UUID, sprint: UUID) ->
     return held, str(unit), readable_workgroups(connection, org, user)
 
 
-def _ideal(held: sprints.Sprint, committed: int, day: date) -> float | None:
-    """The ideal line at the end of `day`: the committed estimate, falling evenly to nothing at the last day."""
-    if held.state == sprints.PLANNED or held.start_date is None or held.end_date is None:
-        return None
-    total = (held.end_date - held.start_date).days + 1
-    left = (held.end_date - day).days
+def _ideal(start: date, end: date, committed: int, day: date) -> float:
+    """The ideal line at the end of `day` of a started sprint of the days `start` to `end`: the committed estimate,
+    falling evenly to nothing at the last day."""
+    total = (end - start).days + 1
+    left = (end - day).days
     return round(committed * left / total, 3)
 
 
@@ -224,7 +223,12 @@ def sprint_report(
             entry: dict[str, Any] = {"day": day.isoformat()}
             if kind == "burndown":
                 entry["remaining"] = scope - done if begun else None
-                entry["ideal"] = None if committed is None else _ideal(held, committed, day)
+                # a started sprint has its days (the CHECK `sprint_state_times`); a planned one has no ideal line
+                entry["ideal"] = (
+                    None
+                    if committed is None
+                    else _ideal(cast(date, held.start_date), cast(date, held.end_date), committed, day)
+                )
             else:
                 entry["scope"] = scope if begun else None
                 entry["completed"] = done if begun else None

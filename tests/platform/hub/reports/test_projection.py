@@ -15,7 +15,7 @@ from agent_hub.reports import projection
 from agent_hub.reports.projection import ALL, Row, TaskState, bucket_of, changed
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.reports.support import later, project
-from tests.platform.hub.sprints.support import act, fields, in_topic, ok, planned, scrum, sprint_of
+from tests.platform.hub.sprints.support import act, capture, fields, in_topic, ok, planned, scrum, sprint_of
 from tests.platform.hub.tasks.support import Desk
 
 WG, TOPIC, OTHER, STATUS = (UUID(new_id()) for _ in range(4))
@@ -205,6 +205,48 @@ def test_the_projection_is_no_part_of_the_locked_rebuild() -> None:
         "report_scope_wg",
     }
     assert tables <= backup_rebuild.NOT_PROJECTED
+
+
+def test_a_task_of_unknown_status_moves_between_topics_without_a_band() -> None:
+    """A task whose create row the job never met has no status yet: entering a topic counts it as created, and no band
+    of the cumulative flow, in the topic it leaves or the one it enters."""
+    deltas = projection.Deltas()
+    old = TaskState(wg_id=WG, topic_id=TOPIC)
+    new = TaskState(wg_id=WG, topic_id=OTHER)
+    projection.record(deltas, old, new, 0, AT)
+    bucket = bucket_of(AT)
+    assert deltas.topic[(OTHER, WG)] == {bucket: {projection.CREATED: 1}}
+    assert (TOPIC, WG) not in deltas.topic
+    assert projection.flow_key(new) is None
+
+
+def test_a_row_without_a_task_or_workgroup_changes_nothing(desk: Desk) -> None:
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        projection.apply(
+            connection,
+            [
+                Row(1, AT, "task.fields", None, UUID(new_id()), None, {"points": 1}),
+                Row(2, AT, "task.fields", WG, None, None, {"points": 1}),
+            ],
+        )
+        assert connection.execute("SELECT count(*) FROM hub.report_task").fetchone() == (0,)
+
+
+def test_a_step_ends_at_its_last_applied_row(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With `APPLY_ROWS` rows read, a step moves the cursor to the last of them, not to the end of its scan."""
+    capture(desk)
+    capture(desk)
+    monkeypatch.setattr(projection, "APPLY_ROWS", 1)
+    with desk.hub.pool.connection() as connection:
+        after = projection.cursor(connection)[0]
+        assert projection.step(connection, desk.hub.clock()) is True
+        through = projection.cursor(connection)[0]
+        (first,) = connection.execute(
+            "SELECT min(seq) FROM hub.audit WHERE seq > %s AND action = ANY(%s::text[]) AND result = 'ok'",
+            (after, list(projection.ACTIONS)),
+        ).fetchone()
+    assert through == first
+    project(desk)
 
 
 @pytest.mark.parametrize("action", ["sprint.start", "sprint.complete"])
