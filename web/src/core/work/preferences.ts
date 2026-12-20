@@ -25,29 +25,39 @@ export const preferenceOn = (preferences: Readonly<Record<string, boolean>>, key
   preferences[key] !== false;
 
 /**
- * Sets one switch (`PUT /v1/me/settings` with the stored model settings, `locale` the one the interface shows, and
- * `work_notifications: {key: on}`). The hub's answer is what the page then shows: an answer that does not carry the
- * value sent is `unavailable`, and nothing changes.
+ * Sets one switch: `PUT /v1/me/settings` with `work_notifications: {key: on}` - the hub keeps every other key - and the
+ * three fields the route requires (`model_access`, `model_id`, `locale`, `contracts/api/me-settings-put.request.json`),
+ * which it writes as sent. So that a choice made meanwhile in another tab or by the agent tool is not overwritten with
+ * this tab's copy, those three are the hub's own, read with `GET /v1/me` right before the write; a failed read writes
+ * nothing. The hub's answer is what the page then shows: an answer that does not carry the value sent is
+ * `unavailable`, and nothing changes.
  */
 export async function savePreference(
   context: Pick<TasksContext, 'client'> & { readonly store: Store },
   key: string,
   on: boolean,
-  locale: string,
 ): Promise<void> {
-  const profile = context.store.getState().me.profile;
-  const settings = isRecord(profile?.settings) ? profile.settings : {};
+  const generation = context.store.generation;
+  const me = await context.client.request('GET', '/v1/me');
+  const settings = isRecord(me) && isRecord(me.settings) ? me.settings : null;
+  if (
+    settings === null ||
+    typeof settings.model_access !== 'string' ||
+    !(settings.model_id === null || typeof settings.model_id === 'string') ||
+    typeof settings.locale !== 'string'
+  ) {
+    throw new HubError('unavailable', 200);
+  }
   const body = {
-    model_access: typeof settings.model_access === 'string' ? settings.model_access : 'auto',
-    model_id: typeof settings.model_id === 'string' ? settings.model_id : null,
-    locale,
+    model_access: settings.model_access,
+    model_id: settings.model_id,
+    locale: settings.locale,
     work_notifications: { [key]: on },
   };
-  const generation = context.store.generation;
   const saved = await context.client.request('PUT', '/v1/me/settings', { body });
   const answered = isRecord(saved) && isRecord(saved.work_notifications) ? saved.work_notifications[key] : undefined;
   if (answered !== on) throw new HubError('unavailable', 200);
   // an answer after a sign-out writes nothing into the next person's store
   if (context.store.generation !== generation) return;
-  setProfile(context.store, { ...profile, settings: saved });
+  setProfile(context.store, { ...context.store.getState().me.profile, settings: saved });
 }

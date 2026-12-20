@@ -6,9 +6,13 @@
 // - **The list** is the hub's (`GET /v1/tasks/{task}/watchers`): people only, by ID, with the hub's `total` - the
 //   client counts nothing (invariant 7). The hub lists a watcher only while that person reads the task (invariant 2).
 // - **Whom a person may name** (the watcher picker and the mention picker): the active people of the organization's
-//   verified log who read the task's workgroup (`OrgState.wgAccess`), the reader left out where it makes no sense. A
-//   support person is no person of the log and is never offered (invariant 16); a person the client offers by mistake
-//   is answered by the hub as `skipped` / `request_invalid` and is told nothing.
+//   verified log who read the task's workgroup (`OrgState.wgAccess`), without the writer: a person watches by the
+//   button "Watch", and the hub never tells the acting person of a mention. A support person is no person of the log
+//   and is never offered (invariant 16); a person the client offers by mistake is answered by the hub as `skipped` /
+//   `request_invalid` and is told nothing.
+// - **What the hub answers a mention**: `mentioned`, the named people who read the task - stored, watching from then on
+//   and told unless their preference is off -, and `skipped`, those who do not read it. The page says "Mentioned" and
+//   "Not mentioned", never that a person was told.
 // - **A mention** stands in the sealed text as `@[<name>](user:<user id>)`, the form both clients read; the writing
 //   client names the people to the hub in IDs after it stored the text (`POST /v1/tasks/{task}/mentions`).
 import { HubError } from '../net/signedFetch';
@@ -91,11 +95,11 @@ export async function addWatcher(context: Pick<TasksContext, 'client'>, task: st
   if (!isRecord(answer) || answer.user_id !== user || answer.watching !== true) throw new HubError('unavailable', 200);
 }
 
-/** The people a person may name for a task of workgroup `wg` (module comment), by ID in a stable order. */
-export function nameable(state: OrgState | null, wg: string): string[] {
+/** The people the writer `me` may name for a task of workgroup `wg` (module comment), by ID in a stable order. */
+export function nameable(state: OrgState | null, wg: string, me: string | null): string[] {
   if (state === null) return [];
   return [...state.principals.values()]
-    .filter((principal) => principal.kind === USER && state.member(principal.id) !== null)
+    .filter((principal) => principal.kind === USER && state.member(principal.id) !== null && principal.id !== me)
     .filter((principal) => state.wgAccess(principal.id, wg) !== null)
     .map((principal) => principal.id)
     .sort();

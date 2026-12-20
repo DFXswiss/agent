@@ -19,7 +19,7 @@ import { Avatar } from '../../../work/Avatar';
 import { personName } from '../../../names/names';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useTaskWords } from './parts';
-import { TaskOfPage } from './TaskOfPage';
+import { FailedRead, TaskOfPage } from './TaskOfPage';
 import '../../../../core/i18n/lazy/watching';
 
 /** One watcher; the organization is the page's (its address). */
@@ -51,7 +51,7 @@ type Read = {
 
 function WatchersPage({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const task = useTaskWords(row);
   const { state } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
@@ -97,25 +97,21 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
       onLoadMore={readOn}
       testId="task.watchers.page"
       rowAttributes={(item) => ({ 'data-testid': 'task.watchers.item', 'data-user': item.user_id })}
+      // a further page that failed: said above the list, "Read again" (or "Load more") reads it again
+      {...(read.status === 'error' &&
+        !failedFirst && {
+          intro: (
+            <FailedRead
+              textKey="watching.page.failed"
+              code={read.code!}
+              retry={readOn}
+              testId="task.watchers.page.more-failed"
+            />
+          ),
+        })}
       empty={
         failedFirst ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" role="alert">
-            <span data-testid="task.watchers.page.failed">
-              {t('watching.page.failed', { reason: error(read.code!).title })}
-            </span>
-            <button
-              type="button"
-              className="min-h-11 rounded border border-theme-border px-4 text-theme-text"
-              onClick={(event) => {
-                // the button goes while the list is read again: the focus waits on the search field, never the body
-                event.currentTarget.closest('main')?.querySelector<HTMLElement>('input[type="search"]')?.focus();
-                readOn();
-              }}
-              data-testid="task.watchers.page.retry"
-            >
-              {t('watching.retry')}
-            </button>
-          </p>
+          <FailedRead textKey="watching.page.failed" code={read.code!} retry={readOn} testId="task.watchers.page.failed" />
         ) : (
           <p className="text-sm text-theme-text-muted" data-testid="task.watchers.page.empty" data-state={read.status}>
             {read.status === 'loading' ? t('watching.page.loading') : t('watching.page.empty')}

@@ -194,7 +194,7 @@ test('a mention tells the person, whose bell says it; a preference switched off 
   await expect(prompt).toHaveValue(new RegExp(`@\\[Bob Member\\]\\(user:${bob.user.userId}\\)`));
   expect(await focused(page)).toBe('chat.composer.prompt');
   await page.getByTestId('chat.composer.send').click();
-  await expect(page.getByTestId('chat.mention.told.people')).toHaveText('Told: Bob Member.');
+  await expect(page.getByTestId('chat.mention.mentioned')).toHaveText('Mentioned: Bob Member.');
   await expect(page.getByTestId('chat.mention.inline').first()).toHaveText('@Bob Member');
 
   // Bob's bell names the mention; Bob switches the mentions off, the hub keeps the choice

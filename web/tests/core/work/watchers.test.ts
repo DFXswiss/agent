@@ -62,10 +62,11 @@ describe('whom a person may name', () => {
     wgAccess: (id: string, wg: string) => (wg === WG && (id === A || id === B || id === D) ? 'write' : null),
   } as unknown as OrgState;
 
-  it('offers only active people who read the task workgroup, in a stable order', () => {
-    expect(nameable(state, WG)).toEqual([A, B]);
-    expect(nameable(state, '01930009-0000-7000-8000-000000000009')).toEqual([]);
-    expect(nameable(null, WG)).toEqual([]);
+  it('offers only active people who read the task workgroup, in a stable order, without the writer', () => {
+    expect(nameable(state, WG, null)).toEqual([A, B]);
+    expect(nameable(state, WG, A)).toEqual([B]);
+    expect(nameable(state, '01930009-0000-7000-8000-000000000009', null)).toEqual([]);
+    expect(nameable(null, WG, A)).toEqual([]);
   });
 });
 

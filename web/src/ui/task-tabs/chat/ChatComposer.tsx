@@ -12,6 +12,7 @@ import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
 import { sendable, sendErrorCode } from '../../../core/tasks/send';
 import { workManagementOn } from '../../../core/work/features';
 import { mentionedIn, postMentions } from '../../../core/work/watchers';
+import { useFocusAfter } from '../../a11y/focusAfter';
 import { MentionNotice, type MentionOutcome, MentionPicker } from './Mentions';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -47,8 +48,8 @@ export interface Composer {
   readonly work: boolean;
   /** What the hub answered the mentions of the last prompt, null for none. */
   readonly mentions: MentionOutcome | null;
-  /** Tells the people of a failed mention again (the same prompt event). */
-  readonly tellAgain: () => void;
+  /** Names the people of a failed mention to the hub again (the same prompt event); settles with the hub's answer. */
+  readonly tellAgain: () => Promise<void>;
 }
 
 /** The state and actions of a prompt input of `task` (its main session `main`). */
@@ -66,13 +67,25 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   // the hub has work management on - off, a prompt is sent exactly as before and nothing more is sent
   const work = useStore(workManagementOn, app.store);
   const [mentions, setMentions] = useState<MentionOutcome | null>(null);
-  const tell = async (eventId: string, users: readonly string[]) => {
-    setMentions({ status: 'telling', eventId, users });
+  // the prompt event whose mentions the notice shows: an answer for an earlier prompt never replaces the later notice
+  const latest = useRef<string | null>(null);
+  /** Names `users` of the prompt `eventId` to the hub; `failed` is the code of the failure "Try again" answers, whose
+   *  notice keeps its place (and the focus on its button) while the hub has not answered. */
+  const tell = async (eventId: string, users: readonly string[], failed: string | null) => {
+    latest.current = eventId;
+    const shown = (outcome: MentionOutcome) => {
+      if (latest.current === eventId) setMentions(outcome);
+    };
+    shown(
+      failed === null
+        ? { status: 'naming', eventId, users }
+        : { status: 'failed', eventId, users, code: failed, again: true },
+    );
     try {
       const answer = await postMentions(app.tasks, task.task_id, eventId, users);
-      setMentions({ status: 'told', eventId, users, ...answer });
+      shown({ status: 'answered', eventId, users, ...answer });
     } catch (thrown) {
-      setMentions({ status: 'failed', eventId, users, code: sendErrorCode(thrown) });
+      shown({ status: 'failed', eventId, users, code: sendErrorCode(thrown), again: false });
     }
   };
 
@@ -80,6 +93,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     if (disabled) return;
     setSending(true);
     setFailure(null);
+    latest.current = null;
     setMentions(null);
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
@@ -88,7 +102,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
       const sent = await sendPromptEvent(app.tasks, task, text, refs);
       attachments.clear();
       setText('');
-      if (users.length > 0 && sent.eventId !== null) void tell(sent.eventId, users);
+      if (users.length > 0 && sent.eventId !== null) void tell(sent.eventId, users, null);
     } catch (thrown) {
       setFailure({ key: 'task.chat.send.failed', code: sendErrorCode(thrown) });
     }
@@ -121,7 +135,10 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     work,
     mentions,
     tellAgain: () => {
-      if (mentions !== null && mentions.status === 'failed') void tell(mentions.eventId, mentions.users);
+      if (mentions?.status === 'failed' && !mentions.again) {
+        return tell(mentions.eventId, mentions.users, mentions.code);
+      }
+      return Promise.resolve();
     },
   };
 }
@@ -133,6 +150,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
     composer;
   const label = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  const focusAfter = useFocusAfter();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -224,7 +242,20 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         </p>
       )}
       {composer.mentions !== null && (
-        <MentionNotice task={task} outcome={composer.mentions} retry={composer.tellAgain} />
+        <MentionNotice
+          task={task}
+          outcome={composer.mentions}
+          // the notice's button goes once the hub answered: the prompt takes the focus, never the body; after another
+          // failure the button stays and keeps it
+          retry={() => {
+            focusAfter(() => {
+              const button = form.current?.querySelector<HTMLElement>('[data-testid="chat.mention.retry"]') ?? null;
+              if (button === null) return field.current;
+              return button.getAttribute('aria-disabled') === 'true' ? null : button;
+            });
+            void composer.tellAgain();
+          }}
+        />
       )}
     </form>
   );

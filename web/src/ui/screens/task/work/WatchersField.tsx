@@ -73,28 +73,28 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
   const button = useRef<HTMLButtonElement>(null);
-  // the hub's answer to the person's own last change: shown while the reader is read again after it, so the button
-  // keeps its place and the focus (a stale reader is loading, never the value read before)
-  const [answered, setAnswered] = useState<boolean | undefined>(undefined);
+  // the hub's last known state: whenever the reader is stale - a `task` frame of anybody's change, the person's own
+  // change - the button keeps it, its place and the focus, marked pending, until the reader is read again (a stale
+  // reader is loading, never shown as the value read before)
+  const [known, setKnown] = useState<boolean | undefined>(undefined);
   const fresh = reader.status === 'ready' ? reader.reader.watching : undefined;
-  const watching = fresh ?? answered;
-  const reading = fresh === undefined && answered !== undefined;
+  if (fresh !== undefined && fresh !== known) setKnown(fresh);
+  const watching = fresh ?? known;
+  const reading = fresh === undefined && known !== undefined;
   const busy = pending || reading;
 
   const toggle = async () => {
     if (busy || watching === undefined) return;
     const on = !watching;
-    // the hub's state as it is known now: the button keeps it, and its place, while the reader is read again (a store
-    // update of the reader can commit before this part's own state)
-    setAnswered(watching);
     setRefused(null);
     setPending(true);
     say(t('watching.pending'));
     try {
       await setWatching(app.tasks, row.task_id, on);
-      setAnswered(on);
-      // the button shows the hub's answer: the reader is read again
+      // the button shows the hub's answer, and the reader is read again: stale first, so no render takes the reader of
+      // before for the hub's state
       staleReaders(app.store, [row.task_id]);
+      setKnown(on);
       setRound((was) => was + 1);
       say(t(on ? 'watching.watched' : 'watching.unwatched', { task }));
     } catch (failure) {
@@ -131,7 +131,7 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
         {writer && reads && (
           <AddWatcher
             row={row}
-            candidates={nameable(state, row.wg_id)}
+            candidates={nameable(state, row.wg_id, userId)}
             directory={directory}
             onAdded={() => setRound((was) => was + 1)}
           />

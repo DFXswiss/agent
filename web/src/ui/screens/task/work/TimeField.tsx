@@ -12,7 +12,8 @@
 // - **The logs**: the newest `WORKLOGS_SHOWN` of the hub's list, live, voided and replaced alike, each as the hub holds
 //   it - a voided log is struck through and named so, a replaced one names its correction; nothing is ever removed.
 //   "Correct" opens the form for a new log that replaces it, "Void" voids it (own logs; another person's for an admin).
-//   "Show all work logs" leads to the full list (`WorkLogsScreen.tsx`).
+//   The hub's answer to a log, a correction or a void is applied to the list in place (`useLogPages`): no list is read
+//   again, and a changed row keeps the focus. "Show all work logs" leads to the full list (`WorkLogsScreen.tsx`).
 import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatClock, localTimeZone } from '../../../../core/i18n';
@@ -21,6 +22,7 @@ import { sendErrorCode } from '../../../../core/tasks/send';
 import { pageRefusal } from '../../../../core/work/transitions';
 import {
   type Adjust,
+  applyLogChange,
   ESTIMATE_MAX,
   formatDuration,
   type LogInput,
@@ -39,7 +41,6 @@ import {
   type TaskTime,
   voidWorkLog,
   type WorkLog,
-  type WorkLogPage,
   WORKLOGS_SHOWN,
 } from '../../../../core/work/worklogs';
 import { useFocusAfter } from '../../../a11y/focusAfter';
@@ -66,27 +67,52 @@ const FIELD =
 const estimateText = (t: Translate, seconds: number | null): string =>
   seconds === null ? t('watching.time.none') : formatDuration(seconds);
 
-/** The first page of the logs, read again when `round` changes. */
-export function useWorkLogs(task: string, round: number, limit: number) {
+/** The pages of the logs read so far (newest first), the cursor of the next page - after a failed read the cursor it
+ *  failed with -, and the state of the newest read. */
+export interface LogPages {
+  readonly status: 'loading' | 'ready' | 'error';
+  readonly code: string | null;
+  readonly logs: readonly WorkLog[];
+  readonly next: string | null;
+}
+
+/**
+ * The logs of `task` in pages of `limit`: the first page at once, a further page (or the page whose read failed) on
+ * `readOn`. A change the hub answered (`logWork`, `voidWorkLog`) is applied in place (`applyLogChange`): the pages read
+ * stay, so a log of a later page and its focus stay where they are, and a failed read keeps what was read before.
+ */
+export function useLogPages(task: string, limit: number, enabled = true) {
   const { app } = useAppEnv();
-  type Read = { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | WorkLogPage;
-  const [read, setRead] = useState<Read>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const [pages, setPages] = useState<LogPages>({ status: 'loading', code: null, logs: [], next: null });
+  const [asked, setAsked] = useState<{ readonly cursor: string | null; readonly attempt: number }>({
+    cursor: null,
+    attempt: 0,
+  });
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
-    loadWorkLogs(app.tasks, task, null, limit).then(
-      (page) => live && setRead(page),
-      (failure: unknown) => live && setRead({ status: 'error', code: sendErrorCode(failure) }),
+    loadWorkLogs(app.tasks, task, asked.cursor, limit).then(
+      (page) =>
+        live && setPages((was) => ({ status: 'ready', code: null, logs: [...was.logs, ...page.logs], next: page.next })),
+      // the cursor stays the one that failed: "Read again" reads that page again
+      (failure: unknown) =>
+        live && setPages((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
     );
     return () => {
       live = false;
     };
-  }, [app, task, round, attempt, limit]);
-  const again = useCallback(() => {
-    setRead({ status: 'loading' });
-    setAttempt((was) => was + 1);
+  }, [app, task, asked, limit, enabled]);
+  /** Reads the next page, or the page whose read failed, again. */
+  const next = pages.next;
+  const readOn = useCallback(() => {
+    setPages((was) => ({ ...was, status: 'loading', code: null }));
+    setAsked((before) => ({ cursor: next, attempt: before.attempt + 1 }));
+  }, [next]);
+  /** Applies a change the hub answered in place (module comment). */
+  const apply = useCallback((log: WorkLog) => {
+    setPages((was) => ({ ...was, logs: applyLogChange(was.logs, log) }));
   }, []);
-  return { read, again };
+  return { pages, readOn, apply };
 }
 
 /** The notes of `logs` from the store, and whether they were read (`loadNotes`). */
@@ -99,7 +125,7 @@ export function useNotes(row: DetailSectionProps['row'], logs: readonly WorkLog[
   useEffect(() => {
     if (key === '') return;
     let live = true;
-    loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id).then(
+    loadNotes(app.tasks, row.org_id, row.wg_id, row.task_id, key.split(',')).then(
       () => live && setAnswered({ key, status: 'ready' }),
       () => live && setAnswered({ key, status: 'error' }),
     );
@@ -118,7 +144,8 @@ export function TimeSection({ row, writer, directory }: DetailSectionProps) {
   const time = rowTime(row);
   const reader = useReader(row.task_id);
   const { state, userId } = useOrgView(row.org_id);
-  const [round, setRound] = useState(0);
+  // the newest logs; read only while the hub sends the time (the switch on): every change applies in place
+  const logs = useLogPages(row.task_id, WORKLOGS_SHOWN, time !== null);
   // the hub sends no time while work management is off, and an older hub none at all: the section is not shown
   if (time === null) return null;
   const total = reader.status === 'ready' ? reader.reader.time_total : undefined;
@@ -138,15 +165,16 @@ export function TimeSection({ row, writer, directory }: DetailSectionProps) {
           </p>
         )}
         {writer && <EstimateEditor row={row} time={time} />}
-        {writer && <LogTime row={row} onLogged={() => setRound((was) => was + 1)} />}
+        {writer && <LogTime row={row} onLogged={logs.apply} />}
         <RecentLogs
           row={row}
-          round={round}
+          pages={logs.pages}
+          readOn={logs.readOn}
           directory={directory}
           me={userId}
           writer={writer}
           admin={admin}
-          onChanged={() => setRound((was) => was + 1)}
+          onChanged={logs.apply}
         />
       </div>
     </DetailItem>
@@ -362,7 +390,8 @@ export function LogForm({
 }: {
   readonly row: DetailSectionProps['row'];
   readonly replaces: WorkLog | null;
-  readonly onDone: (text: string) => void;
+  /** The hub accepted the log: what the form says, and the log as the hub holds it. */
+  readonly onDone: (text: string, log: WorkLog) => void;
   readonly onCancel: () => void;
   readonly testId: string;
 }) {
@@ -379,8 +408,10 @@ export function LogForm({
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
-  // the log's ID is chosen once: a send after a failure is the same log, which the hub takes once
-  const id = useRef<string | null>(null);
+  // the log's ID is chosen once per log as entered: a send after a failure with the same values is the same log, which
+  // the hub takes once; changed values are another log with an ID of its own (the hub refuses an ID it holds with other
+  // values, `409 id_conflict`)
+  const id = useRef<{ readonly id: string; readonly input: string } | null>(null);
   const ids = { duration: useId(), started: useId(), note: useId(), remaining: useId(), adjust: useId() };
   useEffect(() => first.current?.focus(), []);
   const submit = async (event: FormEvent) => {
@@ -405,14 +436,16 @@ export function LogForm({
     setRefused(null);
     setPending(true);
     say(t('watching.log.pending', { task }));
-    id.current ??= newLogId(app.tasks);
+    const entered = JSON.stringify(input);
+    if (id.current?.input !== entered) id.current = { id: newLogId(app.tasks), input: entered };
     try {
-      const answer = await logWork(app.tasks, row, input, id.current);
+      const answer = await logWork(app.tasks, row, input, id.current.id);
+      const log = answer.log!;
       const words = t(replaces === null ? 'watching.log.accepted' : 'watching.log.corrected', {
         task,
-        duration: formatDuration(answer.log!.seconds),
+        duration: formatDuration(log.seconds),
       });
-      onDone(answer.noted ? words : `${words} ${t('watching.log.note-failed')}`);
+      onDone(answer.noted ? words : `${words} ${t('watching.log.note-failed')}`, log);
     } catch (failure) {
       const reason = pageRefusal(failure);
       const text = refusedText(t, reason, task, '', 'field', { conflict: 'watching.log.refused.voided' });
@@ -539,7 +572,13 @@ export function LogForm({
 }
 
 /** "Log time" and its form (a writer). */
-function LogTime({ row, onLogged }: { readonly row: DetailSectionProps['row']; readonly onLogged: () => void }) {
+function LogTime({
+  row,
+  onLogged,
+}: {
+  readonly row: DetailSectionProps['row'];
+  readonly onLogged: (log: WorkLog) => void;
+}) {
   const { t } = useI18n();
   const opener = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -555,9 +594,9 @@ function LogTime({ row, onLogged }: { readonly row: DetailSectionProps['row']; r
         <LogForm
           row={row}
           replaces={null}
-          onDone={(text) => {
+          onDone={(text, log) => {
             say(text);
-            onLogged();
+            onLogged(log);
             close();
           }}
           onCancel={close}
@@ -585,7 +624,8 @@ function LogTime({ row, onLogged }: { readonly row: DetailSectionProps['row']; r
 /** The newest logs of the hub (module comment). */
 function RecentLogs({
   row,
-  round,
+  pages,
+  readOn,
   directory,
   me,
   writer,
@@ -593,41 +633,43 @@ function RecentLogs({
   onChanged,
 }: {
   readonly row: DetailSectionProps['row'];
-  readonly round: number;
+  readonly pages: LogPages;
+  readonly readOn: () => void;
   readonly directory: DetailSectionProps['directory'];
   readonly me: string | null;
   readonly writer: boolean;
   readonly admin: boolean;
-  readonly onChanged: () => void;
+  readonly onChanged: (log: WorkLog) => void;
 }) {
   const { t, error } = useI18n();
-  const { read, again } = useWorkLogs(row.task_id, round, WORKLOGS_SHOWN);
-  const logs = 'logs' in read ? read.logs : [];
-  const { notes, status } = useNotes(row, logs);
-  if (!('logs' in read)) {
-    if (read.status === 'loading') {
-      return (
-        <p className="min-h-6 text-sm text-theme-text-muted" data-testid="task.time.logs.loading">
-          {t('watching.logs.loading')}
-        </p>
-      );
-    }
+  // the newest few (calm pages C3): a log the person logged here stands first, the full list is the sub-page
+  const shown = useMemo(() => pages.logs.slice(0, WORKLOGS_SHOWN), [pages.logs]);
+  const { notes, status } = useNotes(row, shown);
+  if (pages.logs.length === 0 && pages.status === 'loading') {
+    return (
+      <p className="min-h-6 text-sm text-theme-text-muted" data-testid="task.time.logs.loading">
+        {t('watching.logs.loading')}
+      </p>
+    );
+  }
+  if (pages.logs.length === 0 && pages.status === 'error') {
     return (
       <p
         className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
         data-testid="task.time.logs.failed"
-        data-code={read.code}
+        data-code={pages.code}
       >
-        {t('watching.logs.failed', { reason: error(read.code).title })}
+        {t('watching.logs.failed', { reason: error(pages.code!).title })}
         <button
           type="button"
           className={BUTTON}
           onClick={(event) => {
+            // the button goes while the logs are read again: the focus stays in the section, never on the body
             event.currentTarget
               .closest<HTMLElement>('[data-testid="task.time"]')
               ?.querySelector<HTMLElement>('button')
               ?.focus();
-            again();
+            readOn();
           }}
           data-testid="task.time.logs.retry"
         >
@@ -636,7 +678,7 @@ function RecentLogs({
       </p>
     );
   }
-  if (read.logs.length === 0) {
+  if (pages.logs.length === 0) {
     return (
       <p className="text-sm text-theme-text-muted" data-testid="task.time.logs.empty">
         {t(writer ? 'watching.logs.empty.writer' : 'watching.logs.empty')}
@@ -646,13 +688,13 @@ function RecentLogs({
   return (
     <div className="flex flex-col gap-1">
       <h3 className="text-xs font-semibold text-theme-text-subtle">{t('watching.logs.title')}</h3>
-      <ul className="flex flex-col gap-2" data-testid="task.time.logs" data-shown={read.logs.length}>
-        {read.logs.map((log) => (
+      <ul className="flex flex-col gap-2" data-testid="task.time.logs" data-shown={shown.length}>
+        {shown.map((log) => (
           <LogRow
             key={log.worklog_id}
             row={row}
             log={log}
-            logs={read.logs}
+            logs={pages.logs}
             note={notes.get(log.worklog_id) ?? null}
             notesStatus={status}
             directory={directory}
@@ -661,7 +703,7 @@ function RecentLogs({
           />
         ))}
       </ul>
-      {read.next !== null && (
+      {(pages.next !== null || pages.logs.length > WORKLOGS_SHOWN) && (
         <Link
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}/worklogs`}
           className="min-h-11 text-sm text-theme-accent-text underline md:min-h-0"
@@ -692,7 +734,8 @@ export function LogRow({
   readonly notesStatus: 'loading' | 'ready' | 'error';
   readonly directory: DetailSectionProps['directory'];
   readonly correctable: boolean;
-  readonly onChanged: () => void;
+  /** The hub answered a change of this log: the voided log, or the log that corrects it. */
+  readonly onChanged: (log: WorkLog) => void;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -717,10 +760,11 @@ export function LogRow({
     say(t('watching.void.pending', { duration, task }));
     let accepted = false;
     try {
-      await voidWorkLog(app.tasks, row, log.worklog_id);
+      const answer = await voidWorkLog(app.tasks, row, log.worklog_id);
       accepted = true;
       say(t('watching.void.accepted', { duration, task }));
-      onChanged();
+      // the hub's voided log takes the place of the live one: no list is read again, none is dropped
+      onChanged(answer.log!);
     } catch (failure) {
       const found = pageRefusal(failure);
       const text = refusedText(t, found, task, '', 'field', { conflict: 'watching.log.refused.voided' });
@@ -810,12 +854,18 @@ export function LogRow({
         <LogForm
           row={row}
           replaces={log}
-          onDone={(text) => {
+          onDone={(text, correction) => {
             say(text);
             setEditing(false);
-            onChanged();
-            // the corrected log stays, replaced and without controls: its row takes the focus, never the body
-            focusAfter(() => item.current);
+            onChanged(correction);
+            // the corrected log stays, replaced and without controls: its row takes the focus, never the body - or,
+            // where the newest few no longer show it, the row of its correction
+            focusAfter(
+              () =>
+                item.current ??
+                // a log's ID is a UUID of the hub's form (`isWorkLog`): no quote to escape
+                document.querySelector<HTMLElement>(`[data-worklog="${correction.worklog_id}"]`),
+            );
           }}
           onCancel={() => {
             setEditing(false);

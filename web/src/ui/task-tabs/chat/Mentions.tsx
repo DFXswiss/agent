@@ -2,10 +2,13 @@
 //
 // - **The picker** ("Mention a person"): a search field over a list of the people who read the task's workgroup
 //   (`core/work/watchers.ts` `nameable`, from the verified log - nobody else, invariant 2; a support person is no person
-//   of the log). The arrow keys move through the list, Enter inserts `@[<name>](user:<id>)` at the caret of the prompt
-//   and gives the prompt the focus after it; Escape closes the picker and gives the focus back to its button.
-// - **The notice** below the prompt: whom the hub told (`mentioned`) and whom it skipped (they do not read the task), or
-//   that telling failed - the prompt was sent - with "Tell them again" for the same prompt event.
+//   of the log; the writer is left out). The arrow keys move through the list, Enter inserts `@[<name>](user:<id>)` at
+//   the caret of the prompt and gives the prompt the focus after it; Escape closes the picker and gives the focus back
+//   to its button.
+// - **The notice** below the prompt: whom the hub took as mentioned (`mentioned`: they read the task; whether each is
+//   told is their own preference, so the page never says "told") and whom it skipped (they do not read the task), or
+//   that naming them failed - the prompt was sent - with "Try again" for the same prompt event, which keeps its place
+//   and the focus while it waits.
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
 //   renders exactly as before.
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -20,15 +23,22 @@ import '../../../core/i18n/lazy/watching';
 
 /** What the hub answered the mentions of a prompt. */
 export type MentionOutcome =
-  | { readonly status: 'telling'; readonly eventId: string; readonly users: readonly string[] }
+  | { readonly status: 'naming'; readonly eventId: string; readonly users: readonly string[] }
   | {
-      readonly status: 'told';
+      readonly status: 'answered';
       readonly eventId: string;
       readonly users: readonly string[];
       readonly mentioned: readonly string[];
       readonly skipped: readonly string[];
     }
-  | { readonly status: 'failed'; readonly eventId: string; readonly users: readonly string[]; readonly code: string };
+  | {
+      readonly status: 'failed';
+      readonly eventId: string;
+      readonly users: readonly string[];
+      readonly code: string;
+      /** "Try again" waits for the hub: the notice keeps its place and its button. */
+      readonly again: boolean;
+    };
 
 /** The most people the list shows at once (a search narrows it). */
 const SHOWN = 8;
@@ -47,7 +57,7 @@ export function MentionPicker({
   readonly disabled: boolean;
 }) {
   const { t } = useI18n();
-  const { state } = useOrgView(task.org_id);
+  const { state, userId } = useOrgView(task.org_id);
   const directory = useDirectory(task.org_id, state !== null);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -59,10 +69,10 @@ export function MentionPicker({
   const id = useId();
   const people = useMemo(
     () =>
-      nameable(state, task.wg_id)
+      nameable(state, task.wg_id, userId)
         .map((user) => ({ user, name: personName(t, directory, user) }))
         .sort((a, b) => a.name.localeCompare(b.name) || Number(a.user > b.user) - Number(a.user < b.user)),
-    [state, task.wg_id, directory, t],
+    [state, task.wg_id, userId, directory, t],
   );
   const found = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -199,7 +209,7 @@ export function MentionPicker({
   );
 }
 
-/** Whom the hub told and skipped, or that telling failed (module comment). */
+/** Whom the hub took as mentioned and whom it skipped, or that naming them failed (module comment). */
 export function MentionNotice({
   task,
   outcome,
@@ -214,8 +224,7 @@ export function MentionNotice({
   const directory = useDirectory(task.org_id, state !== null);
   const list = (users: readonly string[]) =>
     new Intl.ListFormat(locale, { type: 'conjunction' }).format(users.map((user) => personName(t, directory, user)));
-  const button = useRef<HTMLButtonElement>(null);
-  if (outcome.status === 'telling') return null;
+  if (outcome.status === 'naming') return null;
   if (outcome.status === 'failed') {
     return (
       <p
@@ -226,10 +235,12 @@ export function MentionNotice({
       >
         {t('watching.mention.failed', { reason: error(outcome.code).title })}
         <button
-          ref={button}
           type="button"
           className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"
-          onClick={retry}
+          aria-disabled={outcome.again || undefined}
+          onClick={() => {
+            if (!outcome.again) retry();
+          }}
           data-testid="chat.mention.retry"
         >
           {t('watching.mention.retry')}
@@ -238,10 +249,10 @@ export function MentionNotice({
     );
   }
   return (
-    <p className="text-sm text-theme-text-muted" role="status" data-testid="chat.mention.told">
+    <p className="text-sm text-theme-text-muted" role="status" data-testid="chat.mention.answered">
       {outcome.mentioned.length > 0 && (
-        <span data-testid="chat.mention.told.people">
-          {t('watching.mention.told', { people: list(outcome.mentioned) })}{' '}
+        <span data-testid="chat.mention.mentioned">
+          {t('watching.mention.mentioned', { people: list(outcome.mentioned) })}{' '}
         </span>
       )}
       {outcome.skipped.length > 0 && (

@@ -274,27 +274,51 @@ export function notesOf(
   };
 }
 
+/** The most logs whose notes one read asks for by their ID (one request each): bounded by what a list shows at once. */
+export const NOTE_REFS_MAX = 20;
+
 /**
- * Reads the newest notes of the logs of `task` from the hub into the store (`task.worklog` of the workgroup's scope
- * with the task's header, one page of the newest; the hub's bound of a page). A note older than that page is read by
- * its log's ID (`ref`) when the list shows a log without one.
+ * Reads the notes of the logs `ids` a list shows from the hub into the store: one page of the newest notes of `task`
+ * (`task.worklog` of the workgroup's scope with the task's header, the hub's bound of a page), then, for a shown log
+ * whose note that page did not hold - a note older than the newest `PAGE_MAX` - its newest note by the log's ID
+ * (`ref`), at most `NOTE_REFS_MAX` of them. A log without any note stays without one.
  */
 export async function loadNotes(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
-  refs: readonly string[] = [],
+  ids: readonly string[],
 ): Promise<void> {
   const generation = context.store.generation;
-  const queries =
-    refs.length === 0 ? [{ kinds: [TASK_WORKLOG], task }] : refs.map((ref) => ({ kinds: [TASK_WORKLOG], task, ref }));
-  for (const query of queries) {
-    const read = await readEvents(context, wg, query, NEWEST, PAGE_MAX);
+  const read = async (query: { kinds: string[]; task: string; ref?: string }, limit: number) => {
+    const page = await readEvents(context, wg, query, NEWEST, limit);
     // an answer after a sign-out writes nothing into the next person's store
-    if (context.store.generation !== generation) return;
-    await context.ingest(org, wg, read.events);
-  }
+    if (context.store.generation !== generation) return false;
+    await context.ingest(org, wg, page.events);
+    return true;
+  };
+  if (!(await read({ kinds: [TASK_WORKLOG], task }, PAGE_MAX))) return;
+  const scope = context.store.getState().events[wg];
+  const missing = ids.filter((id) => noteOf(scope, id) === null).slice(0, NOTE_REFS_MAX);
+  for (const ref of missing) if (!(await read({ kinds: [TASK_WORKLOG], task, ref }, 1))) return;
+}
+
+/**
+ * The logs of a list after the hub answered a change of one of them (`logWork`, `voidWorkLog`): the answered log takes
+ * its place, or stands first when it is new (the list is newest first), and a log the answered one replaces is voided
+ * as the hub voided it in the same transaction (`replaces_id`; WM-16b). Every other log of the pages read so far stays
+ * as it is: a change never drops the pages read.
+ */
+export function applyLogChange(logs: readonly WorkLog[], log: WorkLog): WorkLog[] {
+  const known = logs.some((item) => item.worklog_id === log.worklog_id);
+  const next = known ? logs.map((item) => (item.worklog_id === log.worklog_id ? log : item)) : [log, ...logs];
+  if (log.replaces_id === null) return next;
+  return next.map((item) =>
+    item.worklog_id === log.replaces_id && item.voided_at === null
+      ? { ...item, voided_at: log.created_at, voided_by: log.created_by }
+      : item,
+  );
 }
 
 /** What a log is: live, voided, or voided because a correction replaced it (the replacing log names it). */

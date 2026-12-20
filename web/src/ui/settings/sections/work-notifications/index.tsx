@@ -28,7 +28,7 @@ type Status =
 
 export function WorkNotificationsSection() {
   const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
+  const { t, error } = useI18n();
   const preferences = useStore(selectPreferences, app.store);
   const config = useStore((state) => state.config.config, app.store);
   const [status, setStatus] = useState<Status>(null);
@@ -51,7 +51,7 @@ export function WorkNotificationsSection() {
     const label = t(`watching.preference.${key}`);
     say(t('watching.preferences.pending'));
     try {
-      await savePreference({ client: app.tasks.client, store: app.store }, key, on, locale);
+      await savePreference({ client: app.tasks.client, store: app.store }, key, on);
       setStatus(null);
       say(`${label}: ${t('watching.preferences.saved')}`);
     } catch (caught) {
