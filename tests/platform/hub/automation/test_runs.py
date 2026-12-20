@@ -195,6 +195,19 @@ def test_a_pass_ends_after_its_steps(desk: Desk, monkeypatch: pytest.MonkeyPatch
     assert runs(desk, second) == [(saved, "done", 0)]
 
 
+def test_the_throttle_counts_only_runs_that_set_out_to_act(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rule whose condition seldom holds is not stopped by the events it does not match: with a throttle of two, three
+    runs `not_matched` leave the rule free to act on the fourth task."""
+    monkeypatch.setattr(engine, "THROTTLE", 2)
+    saved = rule(desk, spec("field_changed", HIGH, field="points", where={"field": "points", "op": "=", "value": 8}))
+    tasks = [capture(desk) for _ in range(4)]
+    for task in tasks[:3]:
+        ok(fields(desk, task, {"points": 1}))
+    ok(fields(desk, tasks[3], {"points": 8}))
+    run(desk)
+    assert [runs(desk, task) for task in tasks] == [[(saved, "not_matched", 0)]] * 3 + [[(saved, "done", 0)]]
+
+
 # --- rights ---
 
 
