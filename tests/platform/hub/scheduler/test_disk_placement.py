@@ -179,6 +179,11 @@ def test_a_work_start_s_yield_and_a_session_never_share_the_pool_vm() -> None:
     assert placed(candidate(figures)) is True  # before any yield the pool VM is the session's
     assert placed(candidate(figures, reserved=Reserved(work_mib=15 * GIB))) is False  # yielded to the work start
     assert disk.judge(Capacity.of(figures), 15 * GIB, reserved=claimed("a")) == disk.LATER  # claimed by a session
+    # taken and named before the pool heartbeat (`hub.vm.taken_at`): its reservation cancels the stale pool figure, so
+    # a work start is judged by the room really left - none here, 15 GiB with 15 GiB more free
+    taken = Reserved(session_mib=15 * GIB)
+    assert disk.judge(Capacity.of(figures), 15 * GIB, reserved=taken) == disk.LATER
+    assert disk.judge(Capacity.of(measured(30, 15, **pool)), 15 * GIB, reserved=taken) != disk.LATER
 
 
 def test_incomplete_figures_place_nothing_also_from_the_pool() -> None:

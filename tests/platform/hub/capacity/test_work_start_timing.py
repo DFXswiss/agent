@@ -327,6 +327,7 @@ def _reservations(hub: Any) -> None:
             seconds.append(time.perf_counter() - started)
     print(f"WORK-START disk reservations ({len(ids)} devices): {max(seconds) * 1000:.1f} ms; plan\n{plan}")
     assert "Seq Scan on vm" not in plan, plan
+    assert "vm_device_counted" in plan, plan  # the live VMs created or taken since the measurement, by their index
     assert "Seq Scan on work_start" not in plan, plan
     assert len(found) == len(ids)
     assert all(item.work_mib >= RECENT_GRANTS * 30720 for item in found.values()), found

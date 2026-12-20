@@ -129,8 +129,10 @@ RESERVED_SQL = (
     "SELECT d.id::text,"
     " (SELECT coalesce(sum(w.disk_mib), 0) FROM hub.work_start w WHERE w.caller = d.id"
     f" AND w.granted_at > {_SINCE} AND w.granted_at > %(floor)s),"
+    # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
     " (SELECT coalesce(sum(coalesce(v.disk_gib, 0)), 0) * 1024 FROM hub.vm v WHERE v.device_id = d.id"
-    f" AND v.created_at > {_SINCE} AND v.created_at > %(floor)s AND v.state <> 'deleted'),"
+    f" AND coalesce(v.taken_at, v.created_at) > {_SINCE} AND coalesce(v.taken_at, v.created_at) > %(floor)s"
+    " AND v.state <> 'deleted'),"
     # per workgroup with sessions placed on the device whose VM is not known yet - also beside a live VM of the
     # workgroup, which the runner may find full and then clones another (05-runner.md section 3.3, `VmManager.ensure_vm`
     # step 4; migration 0018_vm_per_workgroup): its cores and how many such sessions (`pending_vms`)
@@ -143,7 +145,10 @@ RESERVED_SQL = (
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
 `work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it) and of its session VMs
-created since then with the disk they hold (`hub.vm.disk_gib`, index `vm_device_created` of the live rows).
+created or given a workgroup since then with the disk they hold (`hub.vm.disk_gib`; `taken_at`, the time a pool VM was
+taken by a session, else `created_at`; index `vm_device_counted` of the live rows): a ready pool VM is in the
+measurement as the pool's, so once a session took it the stale `pool_ready` of that measurement still offers it, and
+its reservation from the take is what keeps it from a second claim (`Candidate.disk_fits`).
 A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds what was granted or created before that
 time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but

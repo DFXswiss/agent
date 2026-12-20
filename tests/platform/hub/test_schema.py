@@ -972,6 +972,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("replaced_by", T),
         ("switch_requested_at", TS),
         ("switch_requested_by", U),
+        # 20261220024000_vm_taken_at (#1855): when the VM got its workgroup
+        ("taken_at", TS),
     ],
     # 2.5
     "operation": [

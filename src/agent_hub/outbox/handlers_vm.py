@@ -2,7 +2,8 @@
 
 A VM belongs to the device that reported it first; a report for a VM of another device is `403 forbidden`. A VM with
 a workgroup needs `device:wg` (the device is assigned to that workgroup in its verified view), a pool VM
-(`wg_id: null`) only the device itself. `created_at` is the hub time of the first report, `state_at` the device time
+(`wg_id: null`) only the device itself. `created_at` is the hub time of the first report, `taken_at` the hub time the
+VM got its workgroup (its first report with one, or a session taking a pool VM; #1855), `state_at` the device time
 of the reported state; the row is kept for `deleted` VMs (the scheduler and the monitoring ignore them).
 
 `session.vm_id`: a device with the feature `vm.choice` (ADR-075) names the VM in its `session_transition` items.
@@ -33,12 +34,16 @@ def handle(item: ItemContext, body: VmStateBody) -> None:
     if body.wg_id is not None and not item.view().reads_wg(body.wg_id):
         raise HubError("forbidden")
     at = moment(body.at)
+    # `taken_at`: the hub time the VM got its workgroup - at its first report with one, or when a pool VM (`wg_id`
+    # NULL) is taken by a session; the disk reservations count it from then (#1855, `diskroom.RESERVED_SQL`)
     row = item.connection.execute(
         "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
-        " state_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET"
+        " state_at, taken_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET"
         " wg_id = EXCLUDED.wg_id, state = EXCLUDED.state, golden_version = EXCLUDED.golden_version,"
         " cpus = EXCLUDED.cpus, memory_mib = EXCLUDED.memory_mib, disk_gib = EXCLUDED.disk_gib,"
-        " state_at = EXCLUDED.state_at WHERE hub.vm.device_id = EXCLUDED.device_id RETURNING id",
+        " state_at = EXCLUDED.state_at, taken_at = CASE WHEN EXCLUDED.wg_id IS NOT NULL"
+        " AND hub.vm.wg_id IS DISTINCT FROM EXCLUDED.wg_id THEN EXCLUDED.taken_at ELSE hub.vm.taken_at END"
+        " WHERE hub.vm.device_id = EXCLUDED.device_id RETURNING id",
         (
             body.vm_id,
             item.device,
@@ -50,6 +55,7 @@ def handle(item: ItemContext, body: VmStateBody) -> None:
             body.disk_gib,
             item.now,
             at,
+            None if body.wg_id is None else item.now,
         ),
     ).fetchone()
     if row is None:

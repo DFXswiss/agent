@@ -28,7 +28,8 @@ A volume's free space comes with its growth or not at all; incomplete figures ar
 
 The hub computes the room per volume: its free space less the growth of its disks less what the hub promised on the
 device that the measurement does not hold (`agent_hub.scheduler.diskroom.reservations`): the work starts granted
-(`hub.work_start.granted_at`) and the session VMs created (`hub.vm.disk_gib`) after `disk_measured_s` less a margin of
+(`hub.work_start.granted_at`) and the session VMs created or taken from the pool (`hub.vm.disk_gib`, `taken_at`) after
+`disk_measured_s` less a margin of
 60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
 capacity -, and for every workgroup with sessions placed on the device whose VM is not known yet the disk of the new
 session VMs they need by the placement's own count (one for a runner that measures each VM's room), also beside a live
@@ -51,8 +52,9 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
   The ready pool VMs serve the new VMs of their cores of every workgroup once until the next heartbeat: the other
   workgroups' pending VMs are reserved as clones, and only the claims beyond the pool need disk, so one pool VM is never
   promised to two placements.
-  A pool VM whose row exists holds its disk in the reservations, and a work start granted with the pool's disk
-  (`grant_yield`) leaves no room for a claim on it.
+  A pool VM a session took holds its disk in the reservations from the take (`hub.vm.taken_at`), while the
+  measurement's `pool_ready` may still offer it, and a work start granted with the pool's disk (`grant_yield`) leaves no
+  room for a claim on it.
 - A device's strain `disk` (`Capacity.strain`) comes from the measured room when the device reports it.
 
 A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk_free_mib` against the exact need).
@@ -60,6 +62,6 @@ A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk
 ## Roll-out
 
 The hub first: an older hub refuses a heartbeat that carries these counters.
-Hub migrations `20261219213156_work_start_granted_at` (a nullable column),
-`20261219213157_work_start_granted_at_index` and `20261219230541_vm_device_created_index` (two indexes built
+Hub migrations `20261219213156_work_start_granted_at` and `20261220024000_vm_taken_at` (nullable columns),
+`20261219213157_work_start_granted_at_index` and `20261220024001_vm_device_counted_index` (two indexes built
 concurrently).
