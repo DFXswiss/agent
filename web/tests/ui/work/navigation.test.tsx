@@ -384,6 +384,15 @@ describe('the topics in the sidebar', () => {
     expect(await screen.findByTestId('shell.sidebar.view.summary')).not.toHaveAttribute('aria-current');
   });
 
+  it('names no organization at the foot and lists no topic without an active organization', async () => {
+    const { t } = await world();
+    await sidebar(t, `/settings`);
+    setActiveOrg(t.store, null);
+    await waitFor(() => expect(screen.queryByTestId('shell.sidebar.person.org')).toBeNull());
+    expect(screen.queryByTestId('shell.sidebar.topics')).toBeNull();
+    expect(screen.getByTestId('shell.sidebar.person')).toBeInTheDocument();
+  });
+
   it('shows no topic and reads nothing while work management is off or on a hub from before it', async () => {
     for (const on of [false, null]) {
       const { t } = await world(on);

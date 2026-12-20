@@ -2983,13 +2983,17 @@ three; a package that adds another names it in its pull request.
   - For: the list of topics, their key prefixes, invariant 16 and the switch
 - Reused: the discovery of routes, navigation entries and header items (`web/src/ui/router.tsx:36` `servedRoutes`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
   - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
-- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:146`), the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
-  - For: every new page, the full list, the dialogs, the lazy parts and the announcements
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:146`)
+  - For: every new page and the full list of topics
+- Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
+  - For: the dialogs, the lazy parts and the announcements
 - Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
   - For: the look of the sidebar's topics and of the topic's page bar
 - Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:110`, `web/src/core/org/workgroups.ts:56`)
   - For: the search's option, the chosen parent and the workgroups of the dialog
-- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx`, the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`), `web/src/ui/work/SidebarTopics.tsx`, `web/src/ui/shell/header/work.tsx`, `web/src/ui/work/HeaderWork.tsx`, `web/src/ui/work/CreateDialog.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts`, `web/src/core/work/capture.ts`, `readTopics` and `readTopicKeys` (the reads of every visit), the lazy text area `worknav`
+- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx` and the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`)
+- Added: `web/src/ui/work/SidebarTopics.tsx`, `web/src/ui/shell/header/work.tsx`, `web/src/ui/work/HeaderWork.tsx`, `web/src/ui/work/CreateDialog.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`
+- Added: `web/src/core/work/search.ts`, `web/src/core/work/capture.ts`, `readTopics` and `readTopicKeys` (the reads of every visit), the lazy text area `worknav`
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
