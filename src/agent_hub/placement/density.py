@@ -181,7 +181,8 @@ def decide(vms: Iterable[VmFacts], *, new_vm: bool) -> dict[str, dict[str, list[
             return (0, -vm.open, vm.vm_id) if vm.open < target else (1, vm.open, vm.vm_id)
 
         def roomiest(vms: Iterable[VmFacts]) -> list[str]:
-            return [vm.vm_id for vm in sorted(vms, key=lambda vm: (vm.spare_mib is None, -(vm.spare_mib or 0), vm.vm_id))]
+            ranked = sorted(vms, key=lambda vm: (vm.spare_mib is None, -(vm.spare_mib or 0), vm.vm_id))
+            return [vm.vm_id for vm in ranked]
 
         order = [vm.vm_id for vm in sorted((vm for vm in listed if reasons[vm.vm_id] is None), key=key)]
         mild = roomiest(vm for vm in listed if reasons[vm.vm_id] in MILD)

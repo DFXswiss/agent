@@ -307,7 +307,7 @@ class VmEnv:
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     desired: Callable[[], Mapping[str, Any] | None] = _no_desired
     """The device state of the last reconcile (`SessionEnv.desired`), for the hub's order of the running VMs of a
-    workgroup (`session_vm_order`, `lifecycle.hub_vm_order`, ADR-1872); default: none, the order of running VMs by ID."""
+    workgroup (`session_vm_order`, `lifecycle.hub_vm_order`, ADR-1872); default: none, the running VMs by ID."""
     placements: dict[str, int] = field(default_factory=dict)
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)

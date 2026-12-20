@@ -829,17 +829,25 @@ class VmManager:
             # where it stays with the code (ADR-075 addendum 9)
             if exc.code != "capacity_exhausted":
                 raise
-            found = await self._withheld_last(placement, golden)
-            if found is not None:
-                return found
-            for row in placement.outdated:
-                room = placement.rooms[row.id] = await env.session_room(row)
-                if room.fits:
-                    return await self._stay(placement, row, exc.code)
-            for row in outdated:
-                if await self._room_on(row, placement):
-                    return row
-            raise
+            found = await self._withheld_last(placement, golden) or await self._outdated_last(
+                placement, outdated, exc.code
+            )
+            if found is None:
+                raise
+            return found
+
+    async def _outdated_last(self, placement: Placement, outdated: list[VmRow], code: str) -> VmRow | None:
+        """When steps 3 and 4 gave no VM: a new subagent's own preferred VM of an older golden with room (it stays there
+        with the code `code`, ADR-075 addendum 9), else a running VM of an older golden with room; None when none
+        has room."""
+        for row in placement.outdated:
+            room = placement.rooms[row.id] = await self.env.session_room(row)
+            if room.fits:
+                return await self._stay(placement, row, code)
+        for row in outdated:
+            if await self._room_on(row, placement):
+                return row
+        return None
 
     def _open(self, row: VmRow, placement: Placement) -> bool:
         """Whether steps 2 and 3 may give a new session the VM `row`: not a preferred VM left already (HOT-48: measured

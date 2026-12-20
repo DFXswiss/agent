@@ -107,25 +107,26 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
         owner.execute(
-            "UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1, \"pool_ready\": 0}'::jsonb WHERE id = %s",
+            'UPDATE hub.device SET capacity = \'{"vm_slots_free": 1, "pool_ready": 0}\'::jsonb WHERE id = %s',
             (desk.scene.device.id,),
         )
     owner.execute("ANALYZE " + ", ".join(TABLES))
 
 
-def _route_statements() -> dict[str, tuple[int, float]]:
-    """Per statement shape of the route: how many ran so far and the slowest, from the hub's own timing."""
-    found: dict[str, tuple[int, float]] = {}
+def _route_statements() -> dict[str, tuple[int, int, float]]:
+    """Per statement shape of the route: how many ran, how many of them over 100 ms and the slowest, from the hub's own
+    timing (a fresh recording per scene, so every figure is the scene's own)."""
+    found: dict[str, tuple[int, int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
         if ROUTE in item.owner:
-            found[f"{item.shape.digest} {item.shape.text}"] = (item.count, item.largest)
+            found[f"{item.shape.digest} {item.shape.text}"] = (item.count, item.over, item.largest)
     return found
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.parametrize("scene", ["original", "device_600"])
-def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_at_volume(
+def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_at_volume(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -165,9 +166,11 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         assert response.status_code == 200, response.text
     order = response.json()["session_vm_order"][desk.wg]
     assert len(order["order"]) + len(order["withheld"]) == OWN_VMS
+    # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
+    # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {
-        shape: (count - before.get(shape, (0, 0.0))[0], largest)
-        for shape, (count, largest) in _route_statements().items()
+        shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
+        for shape, (count, over, largest) in _route_statements().items()
     }
     lines = [
         f"{scene}: {listed} sessions listed for the measured device",
@@ -178,10 +181,12 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
     ]
     lines.extend(
-        f"{scene} statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape[:160]}"
-        for shape, (count, largest) in sorted(statements.items(), key=lambda item: -item[1][1])
+        f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
+        f" {shape[:160]}"
+        for shape, (count, over, largest) in sorted(statements.items(), key=lambda item: (-item[1][1], -item[1][2]))
+        if count
     )
     print("\n".join(lines))
-    slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
+    statements_over = sum(over for _, over, _ in statements.values())
     assert max(seconds) <= BOUND, "\n".join(lines)
-    assert (max(hub_time.seconds) <= BOUND, slowest_statement <= BOUND) == (True, True), "\n".join(lines)
+    assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)
