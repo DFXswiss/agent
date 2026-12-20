@@ -283,7 +283,8 @@ export const NOTE_REFS_MAX = 20;
  * Reads the notes of the logs `ids` a list shows from the hub into the store: one page of the newest notes of `task`
  * (`task.worklog` of the workgroup's scope with the task's header, the hub's bound of a page), then, for a shown log
  * whose note that page did not hold - a note older than the newest `PAGE_MAX` - its newest note by the log's ID
- * (`ref`), at most `NOTE_REFS_MAX` of them. A log without any note stays without one.
+ * (`ref`), at most `NOTE_REFS_MAX` of them, side by side. Where the first page held every note of the task (the hub
+ * names no older page) a log without a note there has none, and nothing more is read.
  */
 export async function loadNotes(
   context: TasksContext,
@@ -296,14 +297,15 @@ export async function loadNotes(
   const read = async (query: { kinds: string[]; task: string; ref?: string }, limit: number) => {
     const page = await readEvents(context, wg, query, NEWEST, limit);
     // an answer after a sign-out writes nothing into the next person's store
-    if (context.store.generation !== generation) return false;
+    if (context.store.generation !== generation) return null;
     await context.ingest(org, wg, page.events);
-    return true;
+    return page;
   };
-  if (!(await read({ kinds: [TASK_WORKLOG], task }, PAGE_MAX))) return;
+  const first = await read({ kinds: [TASK_WORKLOG], task }, PAGE_MAX);
+  if (first === null || first.nextBefore === null) return;
   const scope = context.store.getState().events[wg];
   const missing = ids.filter((id) => noteOf(scope, id) === null).slice(0, NOTE_REFS_MAX);
-  for (const ref of missing) if (!(await read({ kinds: [TASK_WORKLOG], task, ref }, 1))) return;
+  await Promise.all(missing.map((ref) => read({ kinds: [TASK_WORKLOG], task, ref }, 1)));
 }
 
 /**

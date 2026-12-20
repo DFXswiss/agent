@@ -166,8 +166,13 @@ describe('the log of work and its sealed note', () => {
 describe('the notes of the shown logs', () => {
   it('reads the newest page, then each shown log without a note by its ID, at most NOTE_REFS_MAX', async () => {
     const { t } = await world();
-    // the newest page of notes (the hub's bound) holds the note of the first log only; 24 more are shown
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    // the newest page of notes (the hub's bound) holds the note of the first log only, and older notes exist; 24 more
+    // logs are shown
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes('ref=')
+        ? { events: [], next_before: null, head: 0 }
+        : { events: [], next_before: 500, head: 900 },
+    );
     putSealed(t.store, t.wg, [{ ...sealed(t.wg, 1, 'task.worklog', id(100), { note: 'newest' }) }]);
     const shown = Array.from({ length: 25 }, (_, n) => id(100 + n));
     await loadNotes(t.context, t.org, t.wg, TASK, shown);
@@ -182,6 +187,13 @@ describe('the notes of the shown logs', () => {
     expect(NEWEST).toBeGreaterThan(0);
   });
 
+  it('reads nothing by ID where the first page held every note of the task', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 3 }));
+    await loadNotes(t.context, t.org, t.wg, TASK, [id(1), id(2), id(3)]);
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
+  });
+
   it('stops after a sign-out, also between the reads by ID', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
@@ -192,11 +204,13 @@ describe('the notes of the shown logs', () => {
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
     const second = await world();
     second.t.client.on(`GET /v1/scopes/${second.t.wg}/events`, (_body, target) => {
-      if (target.includes('ref=')) second.t.store.reset();
+      if (!target.includes('ref=')) return { events: [], next_before: 500, head: 900 };
+      second.t.store.reset();
       return { events: [], next_before: null, head: 0 };
     });
+    // the reads by ID go side by side: each answer after the sign-out writes nothing
     await loadNotes(second.t.context, second.t.org, second.t.wg, TASK, [id(1), id(2)]);
-    expect(second.t.client.of(`GET /v1/scopes/${second.t.wg}/events`)).toHaveLength(2);
+    expect(second.t.client.of(`GET /v1/scopes/${second.t.wg}/events`)).toHaveLength(3);
   });
 });
 

@@ -3,7 +3,7 @@
 // with its preference key (`agent_hub.notifications.kinds`); the client registers the same kind here, once, with
 //
 // - `preference`: the hub's preference key of the kind (`settings.work_notifications` of `GET /v1/me`), which names the
-//   switch of the kind on the page "Preferences" (`notifications.preference.<key>`); several kinds may share a key;
+//   switch of the kind on the page "Preferences" (`watching.preference.<key>`); several kinds may share a key;
 // - `feature`: the feature beside `work_management` the preference needs (the hub takes `conflict_fixes` only while
 //   `auto_fix_conflicts` is on as well), null for none;
 // - `message`: the sentence of a row from the hub's `detail` and the names the client opened (`core/notifications/text.ts`
@@ -159,7 +159,7 @@ export const WORK_KINDS: Readonly<Record<string, WorkKind>> = {
 };
 
 /** One switch of the page "Preferences": a preference key, the kinds it covers, the feature it needs beside work
- *  management, and its label (`notifications.preference.<key>`). */
+ *  management, and its label (`watching.preference.<key>`). */
 export interface Preference {
   readonly key: string;
   readonly kinds: readonly string[];
