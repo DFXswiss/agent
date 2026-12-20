@@ -75,6 +75,7 @@ NOT_PROJECTED = frozenset(
         "report_sprint_series",
         "report_sprint",
         "report_scope_wg",
+        "report_worklog",
     }
 )
 """Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild

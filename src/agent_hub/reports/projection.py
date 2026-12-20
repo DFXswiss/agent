@@ -44,6 +44,15 @@ whole history at a quarter hour, and fills the past from the audit.
 - `hub.report_sprint`: per sprint and workgroup what it held when it was started (`committed_*`) and the done tasks it
   held when it was completed (`completed_*`, null before).
 - `hub.report_scope_wg`: the workgroups that have rows of a topic or a sprint.
+- `hub.report_worklog`: per work log booked on a sprint, that sprint and the task's workgroup - where a later void or
+  edit of the log takes its seconds back. No report reads it.
+
+**Logged work** belongs to the sprint the task stood in when it was logged, at the quarter of the log's audit row. A
+void of the log, or an edit that replaces it, takes its seconds back from that same sprint - wherever the task stands
+by then - at the quarter of the void's or the edit's row; the edit's new log is booked on the task's sprint of that
+moment. So the logged work of a sprint, summed to any instant, is the hub's sum of the logs booked on it that were not
+voided by then, and the burnup of a completed sprint shows a later void on the day it happened (its `logged` falls
+after the sprint's end). A log of a task in no sprint is booked nowhere, and its void takes nothing back.
 
 Every row of the two series tables exists twice: for its workgroup and for `ALL` (the nil UUID), the sum over every
 workgroup. A report sums the rows of the workgroups the reader reads (ADR-906 section 12, invariant 2) and reads the
@@ -55,8 +64,13 @@ before it: one probe of the key, however long the history and however many tasks
 ADR-455) in `todo` when it was captured, else `inProgress` (`agent_hub.tasks.service.create_task`); `task.close`
 completes it; `task.fields` sets each of `status` (the category), `status_id`, `topic_id`, `sprint_id`, `points`,
 `estimate_seconds` and `remaining_seconds` it names; a change of the category or the topic that names no `status_id`
-leaves the own status (the trigger `task_workflow_status` clears it); `task.worklog` and `task.worklog_void` set the
-remaining estimate (`remaining_after`) and add or take back logged seconds; `sprint.start` and `sprint.complete` record
+leaves the own status (the trigger `task_workflow_status` clears it). A move to another topic that keeps an own status
+- valid in the target topic's workflow (`agent_hub.workflows.status.Place.keeps`) - names it in its row
+(`agent_hub.tasks.fields.update`, and `agent_hub.workitems.task_fields` for the sub-tasks that follow), so the audit
+alone decides it and a rebuild keeps it; rows written before #1834 named only the topic and leave it. `task.worklog`
+and `task.worklog_void` set the remaining estimate (`remaining_after`) and add or take back logged seconds ("Logged
+work" above);
+`sprint.start` and `sprint.complete` record
 what the sprint holds. A task whose first row the job meets is no `task.create` (created before the audit named it)
 counts in no status until a row names its category. Only rows with the result `ok` change anything.
 
@@ -222,10 +236,9 @@ def changed(old: TaskState | None, row: Row) -> tuple[TaskState, int]:
                 value = detail[name]
                 named[name] = _uuid(value) if name.endswith("_id") else _int(value)
         new = replace(state, **named)
-    else:  # task.worklog, task.worklog_void
+    else:  # task.worklog, task.worklog_void; what a void or an edit takes back is booked by `apply` (`_taken_back`)
         new = replace(state, remaining_seconds=_int(detail.get("remaining_after")))
-        seconds = int(detail.get("seconds") or 0)
-        logged = seconds - int(detail.get("replaced_seconds") or 0) if row.action == "task.worklog" else -seconds
+        logged = int(detail.get("seconds") or 0) if row.action == "task.worklog" else 0
     moved = new.category != state.category or new.topic_id != state.topic_id
     if moved and not (row.action == "task.fields" and "status_id" in detail):
         new = replace(new, status_id=None)
@@ -494,10 +507,42 @@ def _snapshot(connection: Connection, row: Row, states: Mapping[UUID, tuple[Task
     )
 
 
+def _taken_back(row: Row) -> tuple[UUID | None, int]:
+    """`(log, seconds)` a row takes back: a void its log, an edit the log it replaces (`replaces_id`)."""
+    if row.action == "task.worklog_void":
+        return _uuid(row.detail.get("worklog_id")), int(row.detail.get("seconds") or 0)
+    if row.action == "task.worklog":
+        return _uuid(row.detail.get("replaces_id")), int(row.detail.get("replaced_seconds") or 0)
+    return None, 0
+
+
+def _booked(connection: Connection, rows: Sequence[Row]) -> dict[UUID, tuple[UUID, UUID]]:
+    """Log -> `(sprint, workgroup)` it was booked on, of the logs the rows take back."""
+    logs = [log for log in (_taken_back(row)[0] for row in rows) if log is not None]
+    if not logs:
+        return {}
+    found = connection.execute(
+        "SELECT worklog_id, sprint_id, wg_id FROM hub.report_worklog WHERE worklog_id = ANY(%s::uuid[])", (logs,)
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in found}
+
+
+def _store_booked(connection: Connection, booked: Mapping[UUID, tuple[UUID, UUID]]) -> None:
+    if booked:
+        ordered = sorted(booked.items())
+        connection.execute(
+            "INSERT INTO hub.report_worklog (worklog_id, sprint_id, wg_id) SELECT * FROM unnest(%s::uuid[],"
+            " %s::uuid[], %s::uuid[]) ON CONFLICT (worklog_id) DO NOTHING",
+            ([log for log, _ in ordered], [held[0] for _, held in ordered], [held[1] for _, held in ordered]),
+        )
+
+
 def apply(connection: Connection, rows: Sequence[Row]) -> None:
     """Apply audit rows, in the order of their `seq`, to the projection (module docstring)."""
     states: dict[UUID, tuple[TaskState, int]] = {}
     loaded = _load(connection, {row.task_id for row in rows if row.task_id is not None})
+    booked = _booked(connection, rows)
+    new_logs: dict[UUID, tuple[UUID, UUID]] = {}
     deltas = Deltas()
     for row in rows:
         if row.action in ("sprint.start", "sprint.complete"):
@@ -511,7 +556,16 @@ def apply(connection: Connection, rows: Sequence[Row]) -> None:
         new, logged = changed(old, row)
         record(deltas, old, new, logged, row.at)
         states[row.task_id] = (new, row.seq)
+        taken, seconds = _taken_back(row)
+        origin = None if taken is None else booked.get(taken) or new_logs.get(taken)
+        if origin is not None and seconds:
+            # on the sprint the log was booked on, at the time of the void or the edit (module docstring)
+            deltas.add_sprint(origin[0], origin[1], bucket_of(row.at), {"logged_seconds": -seconds})
+        log = _uuid(row.detail.get("worklog_id")) if row.action == "task.worklog" else None
+        if log is not None and logged and new.sprint_id is not None:
+            new_logs[log] = (new.sprint_id, new.wg_id)
     _store_tasks(connection, states)
+    _store_booked(connection, new_logs)
     _write_series(connection, TOPIC_SERIES, deltas.topic)
     _write_series(connection, SPRINT_SERIES, deltas.sprint)
     _write_scopes(connection, deltas.scopes)
@@ -616,6 +670,7 @@ def _clear(connection: Connection) -> int:
         "DELETE FROM hub.report_sprint_series",
         "DELETE FROM hub.report_sprint",
         "DELETE FROM hub.report_scope_wg",
+        "DELETE FROM hub.report_worklog",
     ):
         deleted += connection.execute(statement).rowcount
     return deleted

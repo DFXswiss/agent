@@ -814,6 +814,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "report_sprint": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
         "report_scope_wg": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
+        "report_worklog": ("projection", "rebuilt from audit by the job reports.project (reports/projection.py)"),
         "report_cursor": (
             "cursor",
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"

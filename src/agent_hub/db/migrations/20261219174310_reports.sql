@@ -17,10 +17,12 @@
 --   of a board, and the seconds logged on its tasks.
 -- - `hub.report_sprint`: per sprint and workgroup what it held at its start and its done tasks at its completion.
 -- - `hub.report_scope_wg`: the workgroups that have rows of a topic or a sprint.
+-- - `hub.report_worklog`: per work log booked on a sprint, that sprint and the task's workgroup, where a later void or
+--   edit of the log takes its seconds back.
 --
 -- The nil UUID as `wg_id` of the two series tables is the sum over every workgroup of the scope.
 --
--- Cost: five new tables and the cursor, empty at the migration; no existing table, row or lock of a request is touched.
+-- Cost: six new tables and the cursor, empty at the migration; no existing table, row or lock of a request is touched.
 -- The job fills them from the existing audit rows after the deploy, in steps of at most 500 applied rows, each a short
 -- transaction of its own that takes no lock a request takes - no backfill in the migration and no long lock.
 -- Nothing is deleted by a request or the job (E-66); the reset deletes these derived rows, which the audit keeps, and
@@ -89,8 +91,14 @@ CREATE TABLE hub.report_scope_wg (
   PRIMARY KEY (scope_id, wg_id)
 );
 
+CREATE TABLE hub.report_worklog (
+  worklog_id uuid PRIMARY KEY,
+  sprint_id  uuid NOT NULL,
+  wg_id      uuid NOT NULL
+);
+
 REVOKE ALL ON hub.report_cursor, hub.report_task, hub.report_topic, hub.report_sprint_series, hub.report_sprint,
-  hub.report_scope_wg FROM PUBLIC;
+  hub.report_scope_wg, hub.report_worklog FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.report_cursor TO {writer};
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.report_task, hub.report_topic, hub.report_sprint_series,
-  hub.report_sprint, hub.report_scope_wg TO {writer};
+  hub.report_sprint, hub.report_scope_wg, hub.report_worklog TO {writer};

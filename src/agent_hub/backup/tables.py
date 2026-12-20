@@ -681,7 +681,15 @@ EXCLUDED: Mapping[str, str] = {
         " hub verifies its restored chain again from the start"
     ),
     **dict.fromkeys(
-        ("report_task", "report_topic", "report_sprint_series", "report_sprint", "report_scope_wg", "report_cursor"),
+        (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+            "report_cursor",
+        ),
         "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
         " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
         " again from the first row",

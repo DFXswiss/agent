@@ -14,9 +14,10 @@ from agent_hub.backup import rebuild as backup_rebuild
 from agent_hub.reports import projection
 from agent_hub.reports.projection import ALL, Row, TaskState, bucket_of, changed
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.reports.support import later, project
-from tests.platform.hub.sprints.support import act, capture, fields, in_topic, ok, planned, scrum, sprint_of
+from tests.platform.hub.reports.support import burnup, later, project
+from tests.platform.hub.sprints.support import act, capture, fields, in_topic, ok, planned, scrum, sprint_of, topic
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workflows.support import Flow, assign, move, status
 
 WG, TOPIC, OTHER, STATUS = (UUID(new_id()) for _ in range(4))
 AT = datetime(2026, 11, 21, 12, 7, 30, tzinfo=UTC)
@@ -52,10 +53,11 @@ def test_what_each_row_changes() -> None:
     assert unknown == TaskState(wg_id=WG, points=3)
     log = changed(unknown, _row("task.worklog", seconds=600, remaining_before=None, remaining_after=1200))
     assert (log[0].remaining_seconds, log[1]) == (1200, 600)
+    # the seconds an edit or a void takes back are booked on the sprint of the log they take back (`apply`)
     edited = changed(unknown, _row("task.worklog", seconds=900, replaced_seconds=600, remaining_after=None))
-    assert (edited[0].remaining_seconds, edited[1]) == (None, 300)
+    assert (edited[0].remaining_seconds, edited[1]) == (None, 900)
     voided = changed(unknown, _row("task.worklog_void", seconds=600, remaining_after=1800))
-    assert (voided[0].remaining_seconds, voided[1]) == (1800, -600)
+    assert (voided[0].remaining_seconds, voided[1]) == (1800, 0)
 
 
 def test_logged_work_counts_in_the_sprint_it_was_logged_in(desk: Desk) -> None:
@@ -83,6 +85,78 @@ def test_logged_work_counts_in_the_sprint_it_was_logged_in(desk: Desk) -> None:
         str(ALL),
     )
     assert rows == [(5400, 1800)]
+
+
+def _log(desk: Desk, task: str, seconds: int, replaces: str | None = None) -> str:
+    worklog = new_id()
+    body: dict[str, Any] = {
+        "worklog_id": worklog,
+        "started_at": "2026-11-21T10:00:00.000Z",
+        "seconds": seconds,
+        "adjust": "set",
+        "remaining_seconds": 3600,
+    }
+    if replaces is not None:
+        body["replaces_id"] = replaces
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/worklogs", json=body)
+    assert response.status_code == 200, response.text
+    return worklog
+
+
+def _void(desk: Desk, task: str, worklog: str) -> None:
+    response = desk.scene.writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={})
+    assert response.status_code == 200, response.text
+
+
+def _logged(desk: Desk, sprint: str) -> int:
+    found = desk.rows(
+        "SELECT logged_seconds FROM hub.report_sprint_series WHERE sprint_id = %s AND wg_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        sprint,
+        str(ALL),
+    )
+    return int(found[0][0]) if found else 0
+
+
+def test_a_void_or_an_edit_takes_back_from_the_sprint_of_the_log(desk: Desk) -> None:
+    """The seconds of a log stay with the sprint the task stood in when it was logged: a void or an edit after the task
+    moved to another sprint takes them back from that sprint, so per sprint the logged work is the hub's sum of the
+    logs booked on it that are not voided - also for a completed sprint, on the day of the void."""
+    board, topic_id = scrum(desk, unit="time")
+    first, second = sprint_of(desk, board), sprint_of(desk, board)
+    (task,) = in_topic(desk, topic_id, 1)
+    planned(desk, task, first, estimate_seconds=7200)
+    ok(act(desk, first, "start", start_date="2026-11-21", end_date="2026-11-27"))
+    logged = _log(desk, task, 3600)
+    project(desk)
+    assert (_logged(desk, first), _logged(desk, second)) == (3600, 0)
+    # moved to the next sprint, then voided: the first sprint gives the hour back, the second has nothing to give
+    planned(desk, task, second)
+    _void(desk, task, logged)
+    project(desk)
+    assert (_logged(desk, first), _logged(desk, second)) == (0, 0)
+    # logged in the second sprint, edited after the task came back: the replaced half hour leaves the second sprint,
+    # the new 40 minutes count in the first
+    later_log = _log(desk, task, 1800)
+    planned(desk, task, first)
+    edited = _log(desk, task, 2400, replaces=later_log)
+    project(desk)
+    assert (_logged(desk, first), _logged(desk, second)) == (2400, 0)
+    unvoided = desk.rows("SELECT sum(seconds) FROM hub.work_log WHERE task_id = %s AND voided_at IS NULL", task)
+    assert unvoided == [(2400,)]
+    # a void after the sprint's completion lands on that sprint at the time of the void
+    ok(act(desk, first, "complete", to_sprint_id=second))
+    later(desk)
+    _void(desk, task, edited)
+    project(desk)
+    assert (_logged(desk, first), _logged(desk, second)) == (0, 0)
+    found = burnup(desk, first)
+    assert found["figures"]["logged"] == 0
+    assert desk.rows("SELECT count(*) FROM hub.report_worklog") == [(3,)]  # every log booked on a sprint, kept
+    kept = _tables(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        projection.rebuild(connection)
+    assert _tables(desk) == kept
 
 
 def test_a_row_before_the_newest_quarter_reaches_every_later_quarter(desk: Desk) -> None:
@@ -159,7 +233,14 @@ def test_a_pass_ends_after_its_time(desk: Desk) -> None:
 def _tables(desk: Desk) -> dict[str, list[Any]]:
     return {
         table: desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2")
-        for table in ("report_task", "report_topic", "report_sprint_series", "report_sprint", "report_scope_wg")
+        for table in (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+        )
     }
 
 
@@ -193,6 +274,45 @@ def test_the_rebuild_equals_what_the_job_kept(desk: Desk) -> None:
     assert _tables(desk) == kept
 
 
+def test_a_move_between_two_topics_of_one_workflow_keeps_the_own_status(desk: Desk) -> None:
+    """The hub keeps an own status that is valid in the target topic's workflow (`Place.keeps`); the audit row of the
+    move names it, so the projection - and a rebuild from the audit - keeps it too."""
+    review = new_id()
+    flow = Flow(desk, statuses=[status(review, "inProgress")])
+    flow.transitions = [move(new_id(), None, review)]
+    flow.saved()
+    first, second, third = topic(desk), topic(desk), topic(desk)
+    for each in (first, second):
+        assert assign(desk, each, flow.id).status_code == 200
+    (task,) = in_topic(desk, first, 1)
+    assert fields(desk, task, {"status_id": review}).status_code == 200
+    assert fields(desk, task, {"topic_id": second}).status_code == 200
+    assert desk.rows("SELECT status, status_id::text FROM hub.task WHERE id = %s", task) == [("inProgress", review)]
+    project(desk)
+    assert desk.rows("SELECT category, status_id::text FROM hub.report_task WHERE task_id = %s", task) == [
+        ("inProgress", review)
+    ]
+
+    def bands(scope: str) -> dict[str, int]:
+        found = desk.rows(
+            "SELECT flow FROM hub.report_topic WHERE topic_id = %s AND wg_id = %s ORDER BY bucket DESC LIMIT 1",
+            scope,
+            str(ALL),
+        )
+        return dict(found[0][0]) if found else {}
+
+    assert (bands(first), bands(second)) == ({}, {f"inProgress/{review}": 1})
+    # a topic on the built-in default workflow: the default status of the category, as the hub stores it
+    assert fields(desk, task, {"topic_id": third}).status_code == 200
+    project(desk)
+    assert desk.rows("SELECT status_id FROM hub.task WHERE id = %s", task) == [(None,)]
+    assert (bands(second), bands(third)) == ({}, {"inProgress": 1})
+    kept = _tables(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        projection.rebuild(connection)
+    assert _tables(desk) == kept
+
+
 def test_the_projection_is_no_part_of_the_locked_rebuild() -> None:
     """`agent-hub rebuild-projections` neither locks nor digests nor rebuilds the tables of the reports."""
     assert "reports" not in backup_rebuild.rebuilders()
@@ -203,6 +323,7 @@ def test_the_projection_is_no_part_of_the_locked_rebuild() -> None:
         "report_sprint_series",
         "report_sprint",
         "report_scope_wg",
+        "report_worklog",
     }
     assert tables <= backup_rebuild.NOT_PROJECTED
 

@@ -502,6 +502,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "report_sprint": ("entity", "one per sprint and workgroup of its tasks (WM-12)"),
         "report_scope_wg": ("entity", "one per topic or sprint and workgroup of its tasks (WM-12)"),
+        "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (

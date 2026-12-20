@@ -1,9 +1,9 @@
 """U-HUB-reports (ADR-906 section 7; work package WM-12): what a reader sees while the job catches up or rebuilds, and
 that the job, a second job and `agent-hub reports-reset` at once leave the tables as one of them alone would.
 
-While the job has not reached the head of the audit chain the answers say so: `current` is false, and after a reset
-`projected_at` is null until the job stood at the head again - no figure of a projection that is behind is presented
-as complete.
+While the oldest audit row the job has not applied is over a minute old the answers say so: `current` is false, and
+after a reset `projected_at` is null until the job stood at the head again - no figure of a projection that is behind
+is presented as complete.
 """
 
 from __future__ import annotations
@@ -29,7 +29,14 @@ def _created(desk: Desk, topic_id: str) -> dict[str, Any]:
 def _tables(desk: Desk) -> dict[str, list[Any]]:
     return {
         table: desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2")
-        for table in ("report_task", "report_topic", "report_sprint_series", "report_sprint", "report_scope_wg")
+        for table in (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+        )
     }
 
 
@@ -61,17 +68,22 @@ def test_current_while_at_the_head_and_not_while_behind(desk: Desk, monkeypatch:
     monkeypatch.setattr(projection, "SCAN_ROWS", 5000)
     again = created(desk, main, **DAY)
     assert (again["current"], again["figures"]) == (True, {"created": 3, "resolved": 0, "net": 3})
-    # behind again after it stood at the head: the time it stood there stays, and the answer is not current
-    desk.hub.clock.advance(60)
+    # rows the job has not applied yet, younger than a minute: still current, the time of the last step
     in_topic(desk, main, 3)
     monkeypatch.setattr(projection, "SCAN_ROWS", 1)
     with desk.hub.pool.connection() as connection:
         assert projection.step(connection, desk.hub.clock()) is True
+    young = _created(desk, main)
+    assert (young["projected_at"], young["current"]) == ("2026-11-21T12:00:00.123Z", True)
+    # the oldest of them over a minute old: not current, whatever the step found
+    desk.hub.clock.advance(61)
+    with desk.hub.pool.connection() as connection:
+        assert projection.step(connection, desk.hub.clock()) is True
     behind = _created(desk, main)
-    assert (behind["projected_at"], behind["current"]) == ("2026-11-21T12:00:00.123Z", False)
+    assert (behind["projected_at"], behind["current"]) == ("2026-11-21T12:01:01.123Z", False)
     monkeypatch.setattr(projection, "SCAN_ROWS", 5000)
     last = created(desk, main, **DAY)
-    assert (last["projected_at"], last["current"]) == ("2026-11-21T12:01:00.123Z", True)
+    assert (last["projected_at"], last["current"]) == ("2026-11-21T12:01:01.123Z", True)
 
 
 def test_a_reset_waits_for_a_step_and_a_step_skips_a_reset(desk: Desk) -> None:
