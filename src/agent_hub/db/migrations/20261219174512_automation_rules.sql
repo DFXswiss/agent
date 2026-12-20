@@ -85,7 +85,9 @@ CREATE TABLE hub.automation_run (
 CREATE UNIQUE INDEX automation_run_once ON hub.automation_run (rule_id, task_id, event_key);
 CREATE INDEX automation_run_task ON hub.automation_run (task_id, id DESC);
 CREATE INDEX automation_run_rule ON hub.automation_run (rule_id, wg_id, id DESC);
-CREATE INDEX automation_run_recent ON hub.automation_run (rule_id, wg_id, at);
+-- the throttle reads the runs that set out to act alone (`agent_hub.automation.engine.ACTED`), at most its bound
+CREATE INDEX automation_run_recent ON hub.automation_run (rule_id, wg_id, at)
+  WHERE outcome IN ('done', 'unchanged', 'skipped', 'failed');
 CREATE INDEX automation_run_chain ON hub.automation_run (chain_id, rule_id, task_id);
 
 CREATE TABLE hub.automation_offer (

@@ -32,7 +32,14 @@ is (`_closed_by_fields`).
 
 **One run never holds up the others.** A deadlock, a serialization failure or a busy workflow rolls the run back and
 tries it again, at most `RETRIES` times, the last try records it `failed`; every other refusal of the database or the
-hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
+hub, and a stored condition the catalog no longer takes, records the run `failed` at once, in the run's
+transaction. Any other error - of an action (a stored `field` action naming a field no longer registered), of the loop
+protection, the rights, the condition, the task's read or the record - aborts that transaction, and the run is
+recorded `failed` in a fresh one, after at most `RETRIES` tries of a transient error (`run_one`, `_fail`). So the
+cursor always moves past an event.
+
+**Children done** is one event per transition "the last open child was completed": the completing row of a child
+after which no child of the parent is open and no other child's completing row follows (`_children`).
 
 **One at a time.** Every run's transaction takes the cursor's row `FOR UPDATE` first (before any lock of
 `agent_hub.workitems.store.LOCK_ORDER`; no request takes it) and checks that the cursor has not passed the event: two
@@ -155,8 +162,13 @@ def _person(row: Mapping[str, Any]) -> UUID | None:
 
 
 def _cause(detail: Mapping[str, Any]) -> UUID | None:
+    """The run whose change the row records; None without one, or for a value that is no ID (the detail schema refuses
+    it; an event never stops the job, `run_one`)."""
     found = detail.get("run_id")
-    return UUID(found) if isinstance(found, str) else None
+    try:
+        return UUID(found) if isinstance(found, str) else None
+    except ValueError:
+        return None
 
 
 def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:  # noqa: PLR0911 - one per audit action
@@ -227,12 +239,27 @@ def _closed_by_fields(connection: Connection, row: Mapping[str, Any]) -> bool:
     return found is not None
 
 
+COMPLETIONS = (
+    "(a.action = 'task.fields' AND a.detail ->> 'status' = 'completed' AND NOT a.detail ? 'cause')"
+    " OR a.action = 'task.close'"
+)
+"""The audit rows that complete a task and are events: a `task.fields` row whose category became `completed` (not a
+consequence of the hub, `cause`), and a `task.close`. The fields route appends its `task.close` before its
+`task.fields` row (`agent_hub.tasks.fields.update`), so the last row of such a request is its `task.fields` row."""
+
+
 def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str, Any]) -> list[Event]:
-    """`children_done` on the parent of a completed task whose direct children are all completed now."""
+    """`children_done` on the parent of a completed task, once per transition "the last open child was completed": the
+    event is the completing row after which no child of the parent is open - every direct child is completed now, and
+    no child's completing row comes later in the chain. Children completed one after another before a pass are one
+    event (the last row's), a child reopened and completed again is a new transition with a row of its own, and a
+    repeated request that changes nothing writes no row (`agent_hub.audit.recorder.unchanged`)."""
     found = connection.execute(
         "SELECT p.id FROM hub.task c JOIN hub.task p ON p.id = c.parent_id WHERE c.id = %s"
-        " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = p.id AND s.status <> 'completed')",
-        (row["task_id"],),
+        " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = p.id AND s.status <> 'completed')"
+        f" AND NOT EXISTS (SELECT 1 FROM hub.task s JOIN hub.audit a ON a.task_id = s.id WHERE s.parent_id = p.id"
+        f" AND a.seq > %s AND a.action IN ('task.fields', 'task.close') AND a.result = 'ok' AND ({COMPLETIONS}))",
+        (row["task_id"], row["seq"]),
     ).fetchone()
     if found is None:
         return []
@@ -378,6 +405,15 @@ def _chain(connection: Connection, event: Event, run: UUID) -> tuple[UUID, int]:
 ACTED = (DONE, UNCHANGED, SKIPPED, FAILED)
 """The outcomes of runs that set out to act: the throttle counts these alone, so a rule that seldom matches is not
 stopped by the events it does not match."""
+_ACTED_SQL = ", ".join(f"'{outcome}'" for outcome in ACTED)
+"""`ACTED` as SQL literals, the predicate of the partial index `automation_run_recent` of the migration."""
+THROTTLE_SQL = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.automation_run WHERE rule_id = %s AND wg_id = %s AND at > %s"
+    f" AND outcome IN ({_ACTED_SQL}) LIMIT %s) r"
+)
+"""The throttle's count (`_stopped`): the outcomes are literals, so the planner proves the predicate of the partial
+index `automation_run_recent` from the statement's text and reads at most the bound of its entries, whatever number of
+runs that did not act the window holds."""
 
 
 def _stopped(connection: Connection, rule: Rule, task: TaskRow, chain: tuple[UUID, int], now: datetime) -> str | None:
@@ -394,11 +430,7 @@ def _stopped(connection: Connection, rule: Rule, task: TaskRow, chain: tuple[UUI
         return LOOP
     recent = cast(
         tuple[int],
-        connection.execute(
-            "SELECT count(*) FROM (SELECT 1 FROM hub.automation_run WHERE rule_id = %s AND wg_id = %s AND at > %s"
-            " AND outcome = ANY(%s::text[]) LIMIT %s) r",
-            (rule.id, task.wg_id, now - THROTTLE_WINDOW, list(ACTED), THROTTLE),
-        ).fetchone(),
+        connection.execute(THROTTLE_SQL, (rule.id, task.wg_id, now - THROTTLE_WINDOW, THROTTLE)).fetchone(),
     )[0]
     return THROTTLED if recent >= THROTTLE else None
 
@@ -574,15 +606,30 @@ def _record(  # noqa: PLR0917 - the parts of one run
     now: datetime,
 ) -> None:
     """The run's record, in the transaction of its actions; a record that exists already rolls it back (`_Repeat`)."""
+    if not _store(connection, rule, run, event, (task.row.org_id, task.row.wg_id), chain, outcome, now):
+        raise _Repeat
+
+
+def _store(  # noqa: PLR0917 - the parts of one record
+    connection: Connection,
+    rule: Rule,
+    run: UUID,
+    event: Event,
+    scope: tuple[UUID, UUID],
+    chain: tuple[UUID, int],
+    outcome: str,
+    now: datetime,
+) -> bool:
+    """Insert the record of a run (`scope`: the task's organization and workgroup); False when the run is recorded
+    already (`automation_run_once`)."""
     stored = connection.execute(
         "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq, event_key,"
         " chain_id, depth, outcome, acted_as, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (rule_id, task_id, event_key) DO NOTHING RETURNING id",
-        (run, rule.id, rule.version, task.row.org_id, task.row.wg_id, task.row.id, event.trigger, event.seq, event.key,
-         chain[0], chain[1], outcome, rule.saved_by, now),
+        (run, rule.id, rule.version, scope[0], scope[1], event.task, event.trigger, event.seq, event.key, chain[0],
+         chain[1], outcome, rule.saved_by, now),
     ).fetchone()  # fmt: skip
-    if stored is None:
-        raise _Repeat
+    return stored is not None
 
 
 def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
@@ -658,13 +705,46 @@ def _again(last: bool) -> str:
 def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule) -> str | None:
     """One run of `rule` on the event's task in a transaction of its own (module docstring), tried at most `RETRIES`
     times; its outcome, None when nothing was recorded (the cursor passed the event meanwhile, the rule changed, the
-    task is not the rule's, or the run is recorded already)."""
+    task is not the rule's, or the run is recorded already).
+
+    An error outside the actions' savepoint - in the loop protection, the rights, the condition, the record, an
+    operational error of the database - aborts the run's transaction: a transient one (`psycopg.errors.
+    OperationalError`: a deadlock, a serialization failure, a lock or a statement that timed out) tries the run again,
+    at most `RETRIES` times; after that, and at once for every other error, the run is recorded `failed` in a fresh
+    transaction (`_fail`), so one poisonous event never stops the job."""
     attempt = 1
     while True:
         try:
             return _try(pool, switches, clock, event, rule, last=attempt >= RETRIES)
         except _Retry:
             attempt += 1
+        except psycopg.errors.OperationalError:
+            if attempt >= RETRIES:
+                LOG.exception("automation.rules: the run of rule %s on task %s failed", rule.id, event.task)
+                return _fail(pool, clock, event, rule)
+            attempt += 1
+        except Exception:
+            LOG.exception("automation.rules: the run of rule %s on task %s failed", rule.id, event.task)
+            return _fail(pool, clock, event, rule)
+
+
+def _fail(pool: Any, clock: Any, event: Event, rule: Rule) -> str | None:
+    """Record the run `failed` in a transaction of its own after its own was aborted (`run_one`), on the same terms as
+    a run: the cursor has not passed the event, the rule is enabled, the task exists, the run is not recorded yet. It
+    reads no more than those rows (none of the steps that may have failed); its chain is its own, depth 0."""
+    with transaction(pool) as connection:
+        if _cursor(connection, lock=True) >= event.seq:
+            return None
+        current = connection.execute(
+            f"SELECT {_RULE} FROM hub.automation_rule WHERE id = %s AND state = 'enabled'", (rule.id,)
+        ).fetchone()
+        scope = connection.execute("SELECT org_id, wg_id FROM hub.task WHERE id = %s", (event.task,)).fetchone()
+        if current is None or scope is None:
+            return None
+        now = clock()
+        run = new_id(now)
+        stored = _store(connection, Rule(*current), run, event, (scope[0], scope[1]), (run, 0), FAILED, now)
+    return FAILED if stored else None
 
 
 def _try(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule, *, last: bool) -> str | None:

@@ -31,6 +31,11 @@ from tests.platform.hub.tasks.support import Desk
 DONE = {"kind": "status", "status": "completed"}
 
 
+class Ended(BaseException):
+    """The end of the hub's process (a signal, a lost machine): nothing of the job catches it, unlike an error of one
+    run (`engine.run_one`)."""
+
+
 def _audit(desk: Desk, task: str, action: str) -> list[tuple[str, str | None, dict[str, Any]]]:
     found = desk.rows(
         "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE task_id = %s AND action = %s ORDER BY seq",
@@ -188,11 +193,11 @@ def test_a_crash_before_the_record_leaves_nothing_and_the_next_pass_acts_once(
     before = cursor(desk)
 
     def crash(*_args: Any, **_kwargs: Any) -> None:
-        raise RuntimeError("the process ended")
+        raise Ended("the process ended")
 
     with monkeypatch.context() as patch:
         patch.setattr(engine, "_record", crash)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(Ended):
             engine.run(context(desk))
     assert (task_row(desk, task)["urgency"], runs(desk, task), cursor(desk)) == ("normal", [], before)
     assert _audit(desk, task, "task.fields") == []
@@ -212,11 +217,11 @@ def test_a_crash_after_the_run_before_the_cursor_moves_repeats_nothing(
     before = cursor(desk)
 
     def crash(*_args: Any, **_kwargs: Any) -> None:
-        raise RuntimeError("the process ended")
+        raise Ended("the process ended")
 
     with monkeypatch.context() as patch:
         patch.setattr(engine, "_move", crash)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(Ended):
             engine.run(context(desk))
     assert cursor(desk) == before
     assert runs(desk, task) == [(saved, "done", 0)]

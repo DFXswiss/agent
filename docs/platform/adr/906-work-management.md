@@ -1963,6 +1963,14 @@ What it settled beyond the decision above:
 - **One run never holds up the others:** a deadlock, a serialization failure or a busy workflow rolls the run back
   and tries it again, at most three times, the last try records it `failed`; any other refusal of the database or the
   hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
+  Any other error - of an action, the loop protection, the rights, the condition, the task's read or the record -
+  aborts the run's transaction; the run is recorded `failed` in a fresh one, after at most three tries of a transient
+  error, so the cursor always moves past an event and no event stops the job.
+- **Children done** is one event per transition "the last open child was completed": the completing row of a child
+  after which no child of the parent is open and no other child's completing row follows.
+  Children completed before one pass are one event; a child reopened and completed again is a new one.
+  A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
+  never stands in a chain of runs on tasks of another workgroup.
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
   and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
   Its notifications leave nobody out.
@@ -1972,6 +1980,7 @@ What it settled beyond the decision above:
   without acting.
   The throttle counts per workgroup, so an outcome a reader sees on a task never depends on runs on tasks of a
   workgroup the reader cannot read (invariant 2), and runs that did not match count for nothing.
+  It reads a partial index of the runs that acted (`automation_run_recent`), at most 100 of its entries.
 - **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
   topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
   `throttled`.

@@ -236,6 +236,61 @@ def test_every_call_holds_the_bound_at_volume(desk: Desk) -> None:
     assert job_over == 0
 
 
+IDLE_RUNS = 500_000
+
+
+def test_the_throttle_reads_at_most_its_bound_however_many_runs_did_not_act(desk: Desk) -> None:
+    """The throttle's count (`engine.THROTTLE_SQL`) over a rule with `IDLE_RUNS` runs `not_matched` and 2 x `THROTTLE`
+    runs that acted, all within the last hour in one workgroup: the plan reads the partial index `automation_run_recent`
+    and at most `THROTTLE` of its entries, not the runs that did not act."""
+    saved = rule(desk, spec("task_created", {"kind": "field", "field": "urgency", "value": "high"}))
+    task = capture(desk)
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        database = connection.execute("SELECT current_database()").fetchone()[0]
+    dsn = psycopg.conninfo.make_conninfo(os.environ["AGENT_HUB_TEST_POSTGRES"], dbname=database)
+    with psycopg.connect(dsn) as owner, owner.transaction():
+        owner.execute("SET LOCAL session_replication_role = replica")
+        owner.execute(
+            "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq,"
+            " event_key, chain_id, depth, outcome, acted_as, at)"
+            " SELECT gen_random_uuid(), %s, 1, %s, %s, %s, 'task_created', g, 'seq:' || g, gen_random_uuid(), 0,"
+            " CASE WHEN g <= %s THEN 'done' ELSE 'not_matched' END, %s, %s - (g || ' ms')::interval"
+            " FROM generate_series(1, %s) g",
+            (
+                saved,
+                desk.org,
+                desk.wg,
+                task,
+                2 * engine.THROTTLE,
+                desk.scene.admin.id,
+                now,
+                IDLE_RUNS + 2 * engine.THROTTLE,
+            ),
+        )
+    with psycopg.connect(dsn, autocommit=True) as owner:
+        owner.execute("VACUUM (ANALYZE) hub.automation_run")
+    values = (saved, desk.wg, now - engine.THROTTLE_WINDOW, engine.THROTTLE)
+    with desk.hub.pool.connection() as connection:
+        plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {engine.THROTTLE_SQL}", values).fetchone()
+        text = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {engine.THROTTLE_SQL}", values).fetchall()
+        (count,) = connection.execute(engine.THROTTLE_SQL, values).fetchone() or (None,)
+    print("\n".join(row[0] for row in text))
+    scans: list[dict[str, Any]] = []
+
+    def walk(node: dict[str, Any]) -> None:
+        if "Index Name" in node:
+            scans.append(node)
+        for child in node.get("Plans", []):
+            walk(child)
+
+    root = plan[0][0]["Plan"]
+    walk(root)
+    assert count == engine.THROTTLE
+    assert [(scan["Index Name"], scan["Actual Rows"]) for scan in scans] == [("automation_run_recent", engine.THROTTLE)]
+    assert root["Shared Hit Blocks"] + root.get("Shared Read Blocks", 0) < 50
+
+
 SPREAD_RUNS = 200_000
 
 
