@@ -5463,6 +5463,8 @@ covers that.
   - Items: none - carries out `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`TYPES`): relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound)
 - Module: `src/agent_runner/httpshare.py`
   - Items: none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
+- Module: `src/agent_runner/hub_binding.py`
+  - Items: none - refuses every GitHub request while the hub the device is enrolled to and the hub its configuration names are of different environments (ADR-1778): a fail-closed check of the device's own configuration that grants nothing, the repositories and credentials stay the hub's; the environment of a hub URL is the rule of EB-02 (`approval_policy.environment_of`), which it calls
 - Module: `src/agent_runner/identity.py`
   - Items: CR-54
 - Module: `src/agent_runner/inbox/__init__.py`
