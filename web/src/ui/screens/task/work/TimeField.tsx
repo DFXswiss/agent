@@ -886,7 +886,7 @@ export function LogRow({
           reason={refused.reason}
           onDismiss={() => {
             setRefused(null);
-            (voidButton.current ?? item.current)?.focus();
+            focusBack(voidButton.current, item.current);
           }}
           testId="task.time.log.refused"
         />

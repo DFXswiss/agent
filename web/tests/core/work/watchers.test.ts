@@ -115,6 +115,11 @@ describe('a mention in a sealed text', () => {
       { kind: 'text', text: ' now' },
     ]);
     expect(mentionParts('no mention')).toEqual([{ kind: 'text', text: 'no mention' }]);
+    // two mentions side by side, nothing before or after them
+    expect(mentionParts(`${mentionText('Ada', A)}${mentionText('Bob', B)}`)).toEqual([
+      { kind: 'mention', name: 'Ada', user: A },
+      { kind: 'mention', name: 'Bob', user: B },
+    ]);
   });
 
   it('names the people to the hub in IDs only, and nothing for nobody', async () => {

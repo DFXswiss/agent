@@ -2539,7 +2539,8 @@ of work management").
   The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
 - *Mentions.*
   The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
-  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says whom the hub told and whom it skipped.
+  The writer is left out of the picker; the hub would skip a person naming themselves.
+  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says "Mentioned" for whom the hub took and "Not mentioned" for whom it skipped; it does not claim that a person was notified, which their preferences decide.
   A prompt and a Markdown text show a mention as `@<name>`.
 - *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
 - *Settled here because the design left it open.*
@@ -2554,6 +2555,8 @@ of work management").
   Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full lists use the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-17](../design-acceptance/WM-17/README.md).
+- *Reused and added:* section 13, "WM-17".
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -2921,6 +2924,29 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**WM-17** (the web side of section 9; places of the branch `feature/wm-17-watchers-time`, named with their function).
+
+- Reused:
+  - the hub routes of WM-16a and WM-16b: `src/agent_hub/watchers/routes.py:104` (`put_watch`), `:139` (`post_mentions`), `src/agent_hub/worklogs/routes.py:128` (`post_worklog`), `src/agent_hub/me/routes.py:499` (`put_user_settings`, which takes `work_notifications`);
+  - the one write of the ticket fields for the estimates: `web/src/core/tasks/tickets.ts:276` (`putFields`, now with `estimate_seconds` and `remaining_seconds`);
+  - the sealed write of a workgroup for the note of a work log: `web/src/core/tasks/send.ts:161` (`sealWg`, now with the kind `task.worklog` and a `ref`);
+  - the send of a prompt, which now gives the stored event's ID to the mention: `web/src/core/chat/actions.ts:119` (`sendPromptEvent`);
+  - the per-reader object and its read: `web/src/ui/work/hooks.ts:127` (`useReader`);
+  - the sentence of a notification: `web/src/core/notifications/text.ts:401` (`notificationNames`, now with the acting person and the sprint);
+  - the detail column: `web/src/ui/screens/task/work/DetailColumn.tsx:124` (`DETAIL_SECTIONS`);
+  - the calm parts and lists: `web/src/ui/calm/FullListPage.tsx:146`, `NameWithId.tsx:26`, `StateLabel.tsx:42`, `TimeLabel.tsx:43`, `web/src/ui/lists/WindowedList.tsx:186`, `web/src/ui/lists/Picker.tsx:29`, `web/src/ui/a11y/LiveRegion.tsx:14`;
+  - the renderers of sealed text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (a prompt, through `MentionText`), `web/src/ui/task-tabs/chat/Markdown.tsx:74` (a mention in Markdown);
+  - the profile of a person: `web/src/core/store/slices/me.ts:38` (`setProfile`).
+- Added:
+  - the registry of the notification kinds: `web/src/core/notifications/work-kinds.ts:88` (`WORK_KINDS`), `:170` (`preferencesOf`), `:179` (`PREFERENCES`);
+  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:134` (`mentionedIn`), `:146` (`mentionParts`), `:168` (`postMentions`);
+  - time: `web/src/core/work/worklogs.ts:119` (`loadWorkLogs`), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`), `:288` (`loadNotes`), `:315` (`applyLogChange`), `:337` (`mayCorrect`), `:352` (`formatDuration`), `:367` (`parseDuration`);
+  - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:29`;
+  - the sections and pages: `web/src/ui/screens/task/work/WatchersField.tsx:62` (`WatchersSection`), `TimeField.tsx:84` (`useLogPages`), `:143` (`TimeSection`), `:386` (`LogForm`), `:731` (`LogRow`), `WatchersScreen.tsx:130`, `WorkLogsScreen.tsx:131`, `TaskOfPage.tsx:19` (`FailedRead`), `:54` (`TaskOfPage`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:49` (`MentionPicker`), `:217` (`MentionNotice`), `MentionText.tsx:10`;
+  - focus after a commit: `web/src/ui/a11y/focusAfter.ts:8` (`useFocusAfter`).
+- New beside an existing element: none.
 
 ## 14. Open decisions of the owner
 

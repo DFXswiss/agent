@@ -166,6 +166,9 @@ describe('the edges of the forms and the logs', () => {
     fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '1h' } });
     fireEvent.click(screen.getByTestId('task.time.estimate.save'));
     fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    // Escape while the hub has not answered keeps the form
+    fireEvent.keyDown(screen.getByTestId('task.time.estimate.form'), { key: 'Escape' });
+    expect(screen.getByTestId('task.time.estimate.form')).toBeInTheDocument();
     await act(async () => answer.resolve(null));
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(1);
   });
@@ -196,6 +199,9 @@ describe('the edges of the forms and the logs', () => {
     refuse = false;
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    // Escape while the hub has not answered keeps the form
+    fireEvent.keyDown(screen.getByTestId('task.time.log.form'), { key: 'Escape' });
+    expect(screen.getByTestId('task.time.log.form')).toBeInTheDocument();
     await act(async () => answer.resolve(null));
     await waitFor(() => expect(screen.getByTestId('task.time.log.open')).toHaveFocus());
     const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => call.body as { started_at: string });
