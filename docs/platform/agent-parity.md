@@ -1272,7 +1272,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-mentions
-  - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt, among the people who read the workgroup; after the hub stored the prompt the page names them to the hub and says whom it mentioned and skipped; a mention reads as `@<name>` in a prompt and in Markdown; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17; open gap: the web names the mentions of a prompt only, not those of a whiteboard entry written before, which the command can with `--event`)
+  - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
   - Command: `task mention --task --user --text|--event`
   - State: done
 - Action: notification-preferences
@@ -1280,7 +1280,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `notifications settings --set`
   - State: done
 - Action: task-time
-  - Screen: screens/task (the detail column of the tab "Details": the hub's estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; work management, behind its switch; ADR-906 §9, work packages WM-16b and WM-17; open gap: the web logs work only for the signed-in person, not for another person as an admin can with `--user`)
+  - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
