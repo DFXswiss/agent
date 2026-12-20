@@ -61,6 +61,17 @@ def test_current_while_at_the_head_and_not_while_behind(desk: Desk, monkeypatch:
     monkeypatch.setattr(projection, "SCAN_ROWS", 5000)
     again = created(desk, main, **DAY)
     assert (again["current"], again["figures"]) == (True, {"created": 3, "resolved": 0, "net": 3})
+    # behind again after it stood at the head: the time it stood there stays, and the answer is not current
+    desk.hub.clock.advance(60)
+    in_topic(desk, main, 3)
+    monkeypatch.setattr(projection, "SCAN_ROWS", 1)
+    with desk.hub.pool.connection() as connection:
+        assert projection.step(connection, desk.hub.clock()) is True
+    behind = _created(desk, main)
+    assert (behind["projected_at"], behind["current"]) == ("2026-11-21T12:00:00.123Z", False)
+    monkeypatch.setattr(projection, "SCAN_ROWS", 5000)
+    last = created(desk, main, **DAY)
+    assert (last["projected_at"], last["current"]) == ("2026-11-21T12:01:00.123Z", True)
 
 
 def test_a_reset_waits_for_a_step_and_a_step_skips_a_reset(desk: Desk) -> None:
