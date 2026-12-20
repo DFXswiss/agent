@@ -14,6 +14,13 @@ its own change on it; the SQL below is copied from there unchanged. Two scenes, 
 Both have `OTHER_VMS` running VMs spread over the other devices, and a sample of every VM and of every occupying
 session every `STEP` seconds over `HISTORY` samples, with `hub.metric_latest` kept as the outbox handler keeps it.
 
+On top of that fixture (`_CHECKPOINTS` to `_FAILURES`, not part of #1872's): a complete checkpoint of every one of the
+100,000 tasks, and the listed main sessions spread over every branch of the checkpoint offer
+(`agent_hub.contexts.start_failures.offered`) by their rank - a pinned checkpoint (complete, gone, or of a session that
+overflowed), a checkpoint whose session crossed families, two failed starts, one failed previous start, one failed
+earlier start, the newest as it is - so each statement of `start_failures.offered_many` runs for hundreds of sessions;
+the test asserts that each of them ran.
+
 Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section 2: the first request cold, then
 `TRIES` more) and every statement of those requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per
 statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
@@ -34,7 +41,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime, _estate
+from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _estate
 from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
@@ -91,6 +98,81 @@ ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts WHERE hub.me
 """
 TABLES = ("hub.vm", "hub.session", "hub.metric_sample", "hub.metric_latest", "hub.device")
 
+BRANCHES = 8
+"""The listed main sessions are spread over the branches of the checkpoint offer by their rank modulo this
+(`_CHECKPOINTS`)."""
+_CHECKPOINTS = f"""
+INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size, epoch, digest,
+  manifest_text, sig, created_at, updated_at, completed_at)
+SELECT DISTINCT ON (s.task_id) {V7}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, 'complete', 1, 64, 1, 'digest',
+  '{{}}', '\\x00', %(now)s, %(now)s, %(now)s
+FROM hub.session s WHERE s.state = 'stopped' AND s.depth = 0 ORDER BY s.task_id, s.created_at DESC, s.id DESC
+"""
+"""A complete checkpoint of every task, of its newest ended main session (the hub keeps one per task)."""
+_LISTED = (
+    f"SELECT s.id, s.task_id, s.created_at, row_number() OVER (ORDER BY s.id) %% {BRANCHES} AS b FROM hub.session s"
+    " WHERE s.device_id = %(device)s AND s.depth = 0 AND s.state NOT IN ('stopped', 'failed')"
+)
+"""The measured device's listed main sessions with their branch `b` (`_CHECKPOINTS`)."""
+_PINS = f"""
+UPDATE hub.session s SET restore_object = CASE WHEN l.b = 1 THEN {V7} ELSE o.id END
+FROM ({_LISTED}) l JOIN hub.context_object o ON o.task_id = l.task_id WHERE s.id = l.id AND l.b IN (0, 1, 2)
+"""
+"""Branches 0 to 2 pin their task's checkpoint (0: complete, 1: gone, 2: its session overflowed)."""
+_OWNERS = f"""
+UPDATE hub.session s SET state = 'failed', state_reason = CASE WHEN l.b = 2 THEN 'context_overflow'
+  ELSE 'model_not_allowed' END
+FROM ({_LISTED}) l JOIN hub.context_object o ON o.task_id = l.task_id WHERE s.id = o.session_id AND l.b IN (2, 3)
+"""
+"""Branch 2: the checkpoint's session overflowed; branch 3: it crossed families."""
+_FAILED_STARTS = """
+INSERT INTO hub.context_start_failure (session_id, task_id, object_id, failed_at)
+SELECT f.id, l.task_id, o.id, %(now)s FROM ({listed}) l JOIN hub.context_object o ON o.task_id = l.task_id
+CROSS JOIN LATERAL (SELECT p.id FROM hub.session p WHERE p.task_id = l.task_id AND p.depth = 0
+  AND (p.created_at, p.id) < (l.created_at, l.id) ORDER BY p.created_at {order}, p.id {order} LIMIT {limit}) f
+WHERE l.b = {branch}
+ON CONFLICT (session_id) DO NOTHING
+"""
+"""Starts of the task before the listed session that failed from its checkpoint."""
+_FAILURES = tuple(
+    _FAILED_STARTS.format(listed=_LISTED, order=order, limit=limit, branch=branch)
+    for branch, order, limit in ((4, "DESC", 2), (5, "DESC", 1), (6, "ASC", 1))
+)
+"""Branch 4: the two previous starts failed from the checkpoint (never offered again); branch 5: the previous start did
+(refused); branch 6: the oldest start did once (offered unless that was the previous one). Branch 7 keeps the newest
+checkpoint as it is."""
+CHECKPOINT_TABLES = ("hub.context_object", "hub.context_start_failure", "hub.session")
+OFFER_STATEMENTS = (
+    "SELECT o.task_id::text, o.id::text, o.session_id",
+    "SELECT w.task_id::text, n.id, n.session_id",
+    "SELECT id::text, bound_family, bound_model_id",
+    "SELECT f.task_id::text, f.object_id::text, count(*)",
+    "SELECT w.session_id::text, w.object_id::text, EXISTS",
+)
+"""The starts of the statements of `start_failures.offered_many` (pinned, newest, sessions, failures, previous starts):
+the measurement asserts that each of them ran."""
+
+
+def _checkpoints(owner: psycopg.Connection[Any], desk: Desk) -> None:
+    """The checkpoints, pins and failed starts of `_CHECKPOINTS` to `_FAILURES` (seeded after the fixture of #1872)."""
+    values = {"now": desk.hub.clock(), "device": desk.scene.device.id}
+    with owner.transaction():
+        for statement in (_CHECKPOINTS, _PINS, _OWNERS, *_FAILURES):
+            owner.execute(statement, values)
+    owner.execute("ANALYZE " + ", ".join(CHECKPOINT_TABLES))
+
+
+def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
+    """How many listed main sessions the answer offers a checkpoint, refuses one (by reason) or neither."""
+    found: dict[str, int] = {}
+    for item in sessions:
+        if item["depth"] != 0:
+            continue
+        refused = item.get("context_refused")
+        kind = "context" if "context" in item else "none" if refused is None else f"refused {refused.get('reason', '')}"
+        found[kind.strip()] = found.get(kind.strip(), 0) + 1
+    return found
+
 
 def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None:
     """The VMs, their occupying sessions and their samples of the module docstring (the SQL of #1872)."""
@@ -138,7 +220,8 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     desk = Desk(org_device_scene(world))
     _estate(desk, owner)
     _vms(owner, desk, elsewhere=scene == "device_600")
-    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES)))
+    _checkpoints(owner, desk)
+    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES)))
     hub = desk.hub
     listed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')",
@@ -157,6 +240,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     sessions = response.json()["sessions"]
     assert len(sessions) == listed
     assert len(response.json()["agent_profiles"]["sessions"]) == listed
+    offers = _offers(sessions)
     # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
     # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {
@@ -170,6 +254,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
         f"{scene} statements of the route: {sum(count for count, _, _ in statements.values())} runs in"
         f" {1 + TRIES} requests",
+        f"{scene} checkpoint offers of the listed main sessions: {dict(sorted(offers.items()))}",
     ]
     lines.extend(
         f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
@@ -178,5 +263,11 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         if count
     )
     print("\n".join(lines))
+    # every branch of the offer was answered, so every statement behind it ran at this volume
+    assert {"context", "refused", "refused model_family", "refused context_overflow"} <= set(offers), offers
+    ran = {
+        start for start in OFFER_STATEMENTS for shape, (count, _, _) in statements.items() if count and start in shape
+    }
+    assert ran == set(OFFER_STATEMENTS), "\n".join(lines)
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)
