@@ -1,17 +1,24 @@
 """U-HUB-density (timing, rule E-87, ADR-1191 sections 2 and 6): the statement of the hub's order of the running session
-VMs (`agent_hub.placement.density.STATEMENT`, ADR-1872) and `GET /v1/device/state` that runs it, every single call, at
-a volume far larger than production's.
+VMs (`agent_hub.placement.density.STATEMENT`, ADR-1872) and `GET /v1/device/state` that runs it, every single call and
+every statement behind it, at a volume far larger than production's.
 
-The estate: the estate of `test_runner_version_timing.py` (`DEVICES` online devices, 100,000 tasks, 500,000 ended and
-20,000 resting main sessions, moved to the other device of the scene), `OWN_VMS` running 4-core VMs on the measured
-device with `PER_VM` occupying sessions each (600 sessions on one device), `OTHER_VMS` running VMs spread over the
-other devices, and a sample of every VM and of every occupying session
-every `STEP` seconds over `HISTORY` samples, with `hub.metric_latest` kept as the outbox handler keeps it.
+Two scenes, each measured on its own:
 
-Measured: the statement on the hub's own pool (`density.facts`, cold then `TRIES` times), and the device state of the
-device at the hub (`HubTime`, `TRIES` requests). The statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
-The bound holds for the slowest single call."""
+- `original`: the estate of `test_runner_version_timing.py` (`DEVICES` online devices, 100,000 tasks, 500,000 ended
+  and 20,000 resting main sessions, all resting on the measured device), and on that device `OWN_VMS` running 4-core
+  VMs with `PER_VM` occupying sessions each;
+- `device_600`: the same estate with the resting sessions on the scene's other device, so the measured device holds
+  only the 600 sessions on its VMs (an additional case, never a substitute for `original`).
+
+Both have `OTHER_VMS` running VMs spread over the other devices, and a sample of every VM and of every occupying
+session every `STEP` seconds over `HISTORY` samples, with `hub.metric_latest` kept as the outbox handler keeps it.
+
+Measured: the statement on the hub's own pool (`density.facts`, the first call cold, then `TRIES` more), the device
+state of the device at the hub (`HubTime`, the first request cold, then `TRIES` more), and every statement of those
+requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement budget
+of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well.
+Printed: every figure. The bound holds for every single call and statement, the first ones included; nothing is
+retried, averaged or skipped."""
 
 from __future__ import annotations
 
@@ -21,6 +28,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import timing
 from agent_hub.placement import density
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -31,9 +39,9 @@ from tests.platform.hub.tasks.support import Desk
 
 BOUND = 0.1
 """ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+ROUTE = "/v1/device/state"
 TRIES = 20
-OWN_VMS = 12
-"""Running 4-core VMs on the measured device: a large device (the largest of 2026-12 ran 10)."""
+OWN_VMS = 40
 PER_VM = 15
 OTHER_VMS = 600
 STEP = 15
@@ -57,12 +65,15 @@ UPDATE hub.session s SET vm_id = 'vm-' || lpad(to_hex(%(first)s + (n.r - 1) / %(
 FROM (SELECT id, row_number() OVER (ORDER BY id) AS r FROM hub.session WHERE state = 'idle' AND vm_id IS NULL) n
 WHERE s.id = n.id AND n.r <= %(own)s * %(per)s
 """
+_ELSEWHERE = """
+UPDATE hub.session SET device_id = %(other_device)s WHERE device_id = %(device)s AND vm_id IS NULL AND state = 'idle'
+"""
 _VM_SAMPLES = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, mem_used_bytes, mem_limit_bytes, reachable,
   state, cpus, guest_mem_total_bytes, guest_mem_available_bytes, mem_reserve_bytes, load1, mem_psi_some_avg60,
   mem_psi_full_avg60)
 SELECT 'vm', v.id, %(now)s - make_interval(secs => k * %(step)s + 1), v.device_id, 4 * 2^30, 8 * 2^30, true, 'running',
-  4, 8 * 2^30, (2 + (v.id > 'vm-f') :: int) * 2^30, 2 * 2^30, 1.5, 0, 0
+  4, 8 * 2^30, (2 + (v.id > 'vm-f') :: int) * 2^30, 793 * 2^20, 1.5, 0, 0
 FROM hub.vm v, generate_series(0, %(history)s - 1) k
 """
 _SESSION_SAMPLES = """
@@ -81,23 +92,17 @@ ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts WHERE hub.me
 TABLES = ("hub.vm", "hub.session", "hub.metric_sample", "hub.metric_latest", "hub.device")
 
 
-def _vms(owner: psycopg.Connection[Any], desk: Desk) -> None:
+def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None:
     values: dict[str, Any] = {
         "now": desk.hub.clock(), "device": desk.scene.device.id, "other_device": desk.scene.other_device.id,
-        "wg": desk.wg, "first": OWN_FIRST, "own": OWN_VMS,
-        "other": OTHER_VMS, "per": PER_VM, "step": STEP, "history": HISTORY,
+        "wg": desk.wg, "first": OWN_FIRST, "own": OWN_VMS, "other": OTHER_VMS, "per": PER_VM, "step": STEP,
+        "history": HISTORY,
     }  # fmt: skip
     with owner.transaction():
         owner.execute(_VMS, values)
         owner.execute(_OCCUPY, values)
-        # the other resting sessions of the estate rest on the other device: the measured device holds its 600 sessions
-        # on its VMs (the estate's 20,000 resting sessions on one device make the route's known violation V1 of
-        # docs/platform/hub-call-inventory.md, `profiles.store.effective_many`, which this change does not touch)
-        owner.execute(
-            "UPDATE hub.session SET device_id = %(other_device)s WHERE device_id = %(device)s AND vm_id IS NULL"
-            " AND state = 'idle'",
-            values,
-        )
+        if elsewhere:
+            owner.execute(_ELSEWHERE, values)
         owner.execute(_VM_SAMPLES, values)
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
@@ -108,20 +113,35 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk) -> None:
     owner.execute("ANALYZE " + ", ".join(TABLES))
 
 
+def _route_statements() -> dict[str, tuple[int, float]]:
+    """Per statement shape of the route: how many ran so far and the slowest, from the hub's own timing."""
+    found: dict[str, tuple[int, float]] = {}
+    for item in timing.TIMINGS.snapshot().statements:
+        if ROUTE in item.owner:
+            found[f"{item.shape.digest} {item.shape.text}"] = (item.count, item.largest)
+    return found
+
+
 @pytest.mark.timing
-@pytest.mark.timeout(1200)
-def test_the_hubs_order_of_session_vms_stays_within_100_ms_at_volume(
+@pytest.mark.timeout(1800)
+@pytest.mark.parametrize("scene", ["original", "device_600"])
+def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_at_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
     owner: psycopg.Connection[Any],
     monkeypatch: pytest.MonkeyPatch,
+    scene: str,
 ) -> None:
     desk = Desk(org_device_scene(world))
     _estate(desk, owner)
-    _vms(owner, desk)
+    _vms(owner, desk, elsewhere=scene == "device_600")
     quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES)))
     hub = desk.hub
+    listed = desk.rows(
+        "SELECT count(*) FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')",
+        desk.scene.device.id,
+    )[0][0]
 
     def statement() -> list[density.VmFacts]:
         with hub.pool.connection() as connection:
@@ -139,17 +159,29 @@ def test_the_hubs_order_of_session_vms_stays_within_100_ms_at_volume(
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     client = fleet.client(desk.scene.device)
-    for _ in range(TRIES):
-        response = client.get("/v1/device/state")
+    before = _route_statements()
+    for _ in range(1 + TRIES):  # the first one cold
+        response = client.get(ROUTE)
         assert response.status_code == 200, response.text
     order = response.json()["session_vm_order"][desk.wg]
     assert len(order["order"]) + len(order["withheld"]) == OWN_VMS
+    statements = {
+        shape: (count - before.get(shape, (0, 0.0))[0], largest)
+        for shape, (count, largest) in _route_statements().items()
+    }
     lines = [
-        f"density statement: slowest {max(seconds) * 1000:.1f} ms, cold {seconds[0] * 1000:.1f} ms, every call ms"
-        f" {[round(value * 1000, 1) for value in seconds]}",
-        f"device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms, every request ms"
-        f" {[round(value * 1000, 1) for value in hub_time.seconds]}",
+        f"{scene}: {listed} sessions listed for the measured device",
+        f"{scene} density statement: slowest {max(seconds) * 1000:.1f} ms, cold {seconds[0] * 1000:.1f} ms,"
+        f" every call ms {[round(value * 1000, 1) for value in seconds]}",
+        f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
+        f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
+        f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
     ]
+    lines.extend(
+        f"{scene} statement: {count} runs, slowest {largest * 1000:.1f} ms: {shape[:160]}"
+        for shape, (count, largest) in sorted(statements.items(), key=lambda item: -item[1][1])
+    )
     print("\n".join(lines))
+    slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
     assert max(seconds) <= BOUND, "\n".join(lines)
-    assert max(hub_time.seconds) <= BOUND, "\n".join(lines)
+    assert (max(hub_time.seconds) <= BOUND, slowest_statement <= BOUND) == (True, True), "\n".join(lines)
