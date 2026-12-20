@@ -2468,6 +2468,7 @@
    "MAX_SKEW": "time"
   },
   "src/agent_hub/reports/view.py": {
+   "PROBES_MAX": "page",
    "VELOCITY_MAX": "page"
   }
  },
@@ -4885,11 +4886,13 @@
    "/properties/report/properties/days/items/properties/resolved_sum/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/maxItems": "page",
    "/properties/report/properties/figures/properties/created/maximum": "integer",
+   "/properties/report/properties/figures/properties/net/maximum": "integer",
    "/properties/report/properties/figures/properties/resolved/maximum": "integer"
   },
   "contracts/api/org-topic-cumulative-flow.response.json": {
    "/properties/report/properties/days/items/properties/bands/anyOf/0/items/properties/count/maximum": "integer",
-   "/properties/report/properties/days/maxItems": "page"
+   "/properties/report/properties/days/maxItems": "page",
+   "/properties/report/properties/figures/properties/open/anyOf/0/maximum": "integer"
   }
  }
 }

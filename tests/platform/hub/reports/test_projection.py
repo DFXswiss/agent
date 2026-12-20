@@ -249,6 +249,26 @@ def test_a_step_ends_at_its_last_applied_row(desk: Desk, monkeypatch: pytest.Mon
     project(desk)
 
 
+def test_a_step_commits_without_waiting_for_the_disk_and_only_itself(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step's transaction has `synchronous_commit` off; the connection has it on again after the step."""
+    seen: list[tuple[Any, ...] | None] = []
+    original = projection.apply
+
+    def watched(inner: Any, rows: Any) -> None:
+        seen.append(inner.execute("SHOW synchronous_commit").fetchone())
+        original(inner, rows)
+
+    capture(desk)
+    monkeypatch.setattr(projection, "apply", watched)
+    with desk.hub.pool.connection() as connection:
+        assert projection.step(connection, desk.hub.clock()) is True
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
+    assert seen == [("off",)]
+    project(desk)
+
+
 @pytest.mark.parametrize("action", ["sprint.start", "sprint.complete"])
 def test_a_sprint_row_without_a_target_changes_nothing(desk: Desk, action: str) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():

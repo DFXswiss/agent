@@ -92,7 +92,8 @@ def test_a_reader_of_many_workgroups_gets_shorter_pages(desk: Desk, monkeypatch:
         ("2026-11-21", 3, 3),
         ("2026-11-22", 2, 5),
     ]
-    rest = created(desk, scene["topic"], **{"from": "2026-11-23", "to": "2026-11-23"})
+    window: dict[str, Any] = {"from": "2026-11-23", "to": "2026-11-23"}
+    rest = created(desk, scene["topic"], **window)
     assert (rest["from"], rest["to"], rest["next_from"]) == ("2026-11-23", "2026-11-23", None)
     monkeypatch.setattr(view, "PROBES_MAX", 4000)
     assert [view.page_days(count) for count in (1, 43, 44, 400, 1000)] == [92, 92, 89, 9, 3]

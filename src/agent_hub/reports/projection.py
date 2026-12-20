@@ -67,6 +67,13 @@ quarter and to every later one, so each stored row stays the state at the end of
 runs steps until none moves or `PASS_SECONDS` are over, with a pause after each, as `agent_hub.audit.verification`
 does. While the feature `work_management` is off the job does nothing (invariant 10); switched on, it goes on from its
 cursor and so fills the time it was off.
+
+**No wait for the disk.** A step commits with `synchronous_commit` off for its transaction only, set in the statement
+that tries the lock, as `agent_hub.http.nonces` records a nonce: its commit does not wait for the flush of the
+write-ahead log, which a concurrent writer's flush could hold for over 100 ms. It loses nothing that matters: the
+tables and the cursor change in that one transaction, so a crash of the database inside the next flush (at most three
+times `wal_writer_delay`) forgets the step as a whole, and the job applies the same audit rows again from the cursor
+it finds.
 """
 
 from __future__ import annotations
@@ -541,11 +548,19 @@ def _store_cursor(connection: Connection, seq: int, now: datetime, reached: date
     )
 
 
+_TRY_LOCK = (
+    "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+"""Tries `REPORT_LOCK` and sets `synchronous_commit` off for the step's transaction only, in one statement (module
+docstring, "No wait for the disk")."""
+
+
 def step(connection: Connection, now: datetime) -> bool:
     """One step of the job (module docstring) in a transaction of its own; whether it moved the cursor. False when
     another process holds `REPORT_LOCK` or the cursor stands at the head (then it records that it stood there)."""
     with connection.transaction():
-        locked = connection.execute("SELECT pg_catalog.pg_try_advisory_xact_lock(%s)", (REPORT_LOCK,)).fetchone()
+        locked = connection.execute(_TRY_LOCK, (REPORT_LOCK,)).fetchone()
         if locked != (True,):
             return False
         after, reached = cursor(connection)
