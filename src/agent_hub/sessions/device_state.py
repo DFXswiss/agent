@@ -16,6 +16,11 @@
   device creates a VM only for a request and gives back the ready reserve VMs it holds; the runner reads an absent
   field as false. A constant of the configuration: no statement reads it.
 
+- `work_max_cpus` (ADR-1836): the most cores of an ordinary work VM (`agent_hub.sessions.work_cap`), 1 while the switch
+  `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
+  `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
+  metric samples.
+
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the model a child's
@@ -140,7 +145,7 @@ from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, test_rule
+from agent_hub.sessions import controls, prompts, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -423,6 +428,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "test_rule": test_rule.rule(request.config.features),
         # ADR-1824: whether the device keeps warm reserve VMs (the switch `warm_vm_pool`; false: VMs only on demand)
         "warm_pool": request.config.features.enabled(WARM_VM_POOL),
+        # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
+        "work_max_cpus": work_cap.work_max_cpus(request.config.features),
+        "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
+        "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -440,6 +449,9 @@ SECTION = Section(
         "default_cpus",
         "test_rule",
         "warm_pool",
+        "work_max_cpus",
+        "work_cap_scopes",
+        "report_vm_purpose",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

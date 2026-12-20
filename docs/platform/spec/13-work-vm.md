@@ -459,6 +459,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   image builds of ADR-865), Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755).
+  Further pinned Node.js runtimes lie side by side in `/opt/node-v<version>` (today `node24`), never on `PATH`, and a job chooses one with `/usr/local/bin/workvm-node` (`images/README.md`, "Node.js runtimes").
+  The CI toolchains are PostgreSQL 16 with contrib (no cluster, service disabled, the step fails closed on existing PostgreSQL data and never drops a cluster), the pinned Rust in `/opt/rust` and the hash-checked Python wheels in `/opt/workvm-python/wheels` (`images/README.md`, "CI toolchains").
   Nothing is restricted for root.
   No automatic package update (HOT-60): `apt-daily*` and
   `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
@@ -506,6 +508,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   `images/no-auto-updates-check.sh`, installed by the provisioning as `/usr/local/sbin/no-auto-updates-check`: the
   reboot empties `/tmp` with the bundle) → stop → rename `<prefix>wimg-<yyyymmdd>-<source tag>`; record
   `runner.workvm_image` `ready`.
+  Between `node --version` and the write-through check the smoke test also runs `workvm-node selftest` (`image.NODE_RUNTIMES_CHECK`) and the check of the CI toolchains (`image.TOOLCHAINS_CHECK`).
   Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
@@ -1298,6 +1301,22 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
   session's guest hands the runner a digest over these fields next to the sealed parameters, and the runner joins by
   that digest.
+
+### 12.0a Ordinary work VMs at one core (ADR-1836)
+- The hub names the cap of an ordinary work VM in the device state (`work_max_cpus`, `agent_hub.sessions.work_cap`):
+  1 while the switch `work_vm_one_core` is on, else null, with the scopes it holds for (`work_cap_scopes`); the runner
+  applies both and has neither of its own (`workvm/work_cap.py`).
+  Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
+  start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
+- The hub caps the scopes `task`, `session` and `browser`; the test VM of one `test.run` (scope `run`) and the VM of
+  one CI check (scope `ci`) keep the class table's sizes; login VMs are not touched.
+- A larger `cpus` or resource declaration of a capped request is refused naming each source and its cores, before any
+  VM is used: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`; `obtain`
+  and every try of the capacity queue check the cap again.
+- An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
+  `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
+- While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and
+  an ended test or CI VM gets one sample of state `deleted`; the hub records test VMs in `hub.test_vm`.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch

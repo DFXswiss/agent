@@ -3,7 +3,14 @@
 // key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
 // (rule E-58).
 import { vmMemory } from '../monitoring/memory';
-import { type Fleet, type FleetDevice, type FleetVm, type VmGroupEntry } from './fleet';
+import {
+  type Fleet,
+  type FleetDevice,
+  type FleetVm,
+  runnerOutdated,
+  type TestCounts,
+  type VmGroupEntry,
+} from './fleet';
 
 /** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
  *  never shown as its code. */
@@ -23,11 +30,17 @@ export const groupNeedsAttention = (entry: VmGroupEntry): boolean =>
   (entry.group === 'broken' && entry.count > 0) || entry.vms.some(vmNeedsAttention);
 
 /** A device needs attention for its physical host only (08-monitoring.md section 1.2): it is offline or not certified,
- *  its hub cannot reach it, or the hub flags its capacity as low. A VM set aside after a failed restart and a VM's
- *  memory alarm are events of that VM: they open its group on the device's page (`groupNeedsAttention`), never the
- *  device's attention, its place in the order "needs attention first" or the filter "needs attention". */
+ *  its hub cannot reach it, the hub flags its capacity as low, or the hub judged its runner below the minimum runner
+ *  version (KONZEPT E-89: "Outdated", it gets no new work until its runner is updated). A VM set aside after a failed
+ *  restart and a VM's memory alarm are events of that VM: they open its group on the device's page
+ *  (`groupNeedsAttention`), never the device's attention, its place in the order "needs attention first" or the
+ *  filter "needs attention". */
 export const deviceNeedsAttention = (device: FleetDevice): boolean =>
-  !device.online || device.state !== 'active' || device.latest?.reachable === false || device.capacity_low;
+  !device.online ||
+  device.state !== 'active' ||
+  device.latest?.reachable === false ||
+  device.capacity_low ||
+  runnerOutdated(device) !== null;
 
 /** The figures the page opens with (rule E-58: each a value of the hub, no count or sum of the page's own): the hub's
  *  counts of the whole platform – the inventory of VMs (`vms`) apart from the work they carry now (`activeVms`,
@@ -42,6 +55,10 @@ export interface FleetCounts {
   readonly vms: number;
   readonly activeVms: number | null;
   readonly activeSessions: number | null;
+  /** The test VMs per kind (ADR-1836): of the inventory and active now, apart from `activeVms`; null from an older
+   *  hub. */
+  readonly testVms: TestCounts | null;
+  readonly activeTestVms: TestCounts | null;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -53,6 +70,8 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     vms,
     activeVms: fleet.summary.active_vms,
     activeSessions: fleet.summary.active_sessions,
+    testVms: fleet.summary.test_vms,
+    activeTestVms: fleet.summary.active_test_vms,
   };
 }
 

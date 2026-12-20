@@ -267,6 +267,10 @@
           "type": "boolean",
           "description": "ADR-1594 (contracts/changes/ADR-1594.md): agent tests run in a test VM of test.run, not in the development VM - the device state names test_rule and the runner refuses a workvm_exec of a command it names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "work_vm_one_core": {
+          "type": "boolean",
+          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "merge_requests": {
           "type": "boolean",
           "description": "ADR-1660 (contracts/changes/ADR-1660.md): the routes of merge grants, merge requests and the merge freeze; absent from a hub older than the feature, which a client reads as off"

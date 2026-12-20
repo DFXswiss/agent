@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-central-builds-reports-post.request.json",
   "title": "POST /v1/device/central-builds/reports request",
-  "description": "The runner device's report of a central image build placed on it (ADR-538 section 4c point 3, agent_hub.centralbuilds): started; built with the size and SHA-256 of the OCI archive, which it then uploads to the executor; or failed with its reason - exit (the build's own exit), timeout (the rule's time limit), oversized (the rule's max_bytes) or error (the head's download or the VM failed outside the build's command).",
+  "description": "The runner device's report of a central image build placed on it (ADR-538 section 4c point 3, agent_hub.centralbuilds): started; built with the size and SHA-256 of the OCI archive, which it then uploads to the executor; or failed with its reason - exit (the build's own exit), timeout (the rule's time limit), oversized (the rule's max_bytes), error (the head's download or the VM failed outside the build's command) or refused with the placement it was ordered (ADR-1774 section 1.4: the device refused the VM before it existed, nothing ran; the hub places just that VM on another eligible device, and a refusal of another placement changes nothing). placement comes with refused and only with it; a device sends refused only to a hub whose order names replace_refused.",
   "type": "object",
   "properties": {
     "build_id": {
@@ -24,7 +24,8 @@
             "exit",
             "timeout",
             "oversized",
-            "error"
+            "error",
+            "refused"
           ]
         },
         {
@@ -49,6 +50,18 @@
         {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "placement": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
         },
         {
           "type": "null"
