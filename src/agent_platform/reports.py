@@ -6,18 +6,27 @@ hub's (`agent_hub.reports.view`), computed from its projections of the audit row
 computes none and sends the time zone of this machine (`agent_platform.querydays.machine_zone`), so the days of a report
 are the days of this machine.
 
-- **`report burndown`** and **`report burnup`** answer a sprint's report over all its days: the hub's pages of at most
-  92 days are read one after the other (`next_from`) and joined; `--from` starts at a later day of the sprint.
+- **`report burndown`** and **`report burnup`** answer a sprint's report over all its days: the hub's pages are read
+  one after the other (`next_from`) and joined; `--from` starts at a later day of the sprint.
 - **`report velocity`** answers the closed sprints of a board, newest first, `--limit` per page (1 to 20, default 7)
   before the sprint number `--before`, and the hub's `next_before`.
 - **`report flow`** (cumulative flow) and **`report created`** (created against resolved) answer a topic's days from
-  `--from` to `--to` (at most 92 days; without both the last 30 days of this machine).
+  `--from` to `--to` (at most 92 days; without both the last 30 days of this machine), likewise joined from the hub's
+  pages.
+
+**Pages.** The hub's page is shorter the more workgroups of the scope you read (`agent_hub.reports.view.page_days`: 92
+days up to 43 workgroups, 3 at 1,000, 1 at 2,000). The tool reads at most `PAGES_MAX` pages of one report - every
+day of the longest sprint (366 days) while a page holds at least 19 days, up to 209 workgroups. Where the hub's pages
+are shorter still, the answer says so plainly: `complete` false, `next_from` the first day missing and `continue` the
+command that reads on from there; a complete answer has `complete` true. The figures of a joined report are those of
+its last page (the topic's sums then start at that page's first day, as the hub computes them per page).
 
 The hub's refusals keep their form (`hub_refused` with `hub_error`).
 """
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -27,8 +36,11 @@ from agent_platform.commands import Tree
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 
-PAGES_MAX = 5
-"""The most pages of a sprint's report read: a sprint has at most 366 days, pages of 92 days."""
+PAGES_MAX = 20
+"""The most pages of one report read (module docstring, "Pages"): 20 pages of at least 19 days hold the longest sprint
+(366 days)."""
+WINDOW_DEFAULT = 30
+"""The days of a topic's report without `--from` and `--to` (`agent_hub.reports.view.WINDOW_DEFAULT`)."""
 SPRINT_KINDS = ("burndown", "burnup")
 
 
@@ -47,12 +59,12 @@ def _get(account: Account, path: str, params: dict[str, str | None]) -> dict[str
     return _object(_object(account.call("GET", path + ("?" + urlencode(query) if query else ""))).get("report"))
 
 
-def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: str | None = None) -> dict[str, Any]:
-    """`report burndown` and `report burnup` (module docstring): every page of the sprint's report, joined."""
-    zone = querydays.machine_zone()
-    path = _path(org, "sprints", segment(uuid_argument(sprint)), "reports", kind)
-    params: dict[str, str | None] = {"tz": zone, "from": start}
-    found = _get(account, path, params)
+def _joined(
+    account: Account, path: str, params: dict[str, str | None], command: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`(report, completeness)`: the pages of a report from `params` on, at most `PAGES_MAX`, joined (module docstring,
+    "Pages"); `command` is the command that reads on, without `--from`."""
+    first = found = _get(account, path, params)
     days = list(found.get("days") or [])
     for _ in range(PAGES_MAX - 1):
         following = found.get("next_from")
@@ -60,7 +72,20 @@ def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: 
             break
         found = _get(account, path, {**params, "from": following})
         days += list(found.get("days") or [])
-    return {"org_id": org, "tz": zone, "report": {**found, "days": days, "next_from": found.get("next_from")}}
+    following = found.get("next_from")
+    report = {**found, "days": days, "from": first.get("from"), "next_from": following}
+    if not isinstance(following, str):
+        return report, {"complete": True}
+    return report, {"complete": False, "continue": f"{command} --from {following}"}
+
+
+def sprint_report(account: Account, org: str, sprint: str, kind: str, *, start: str | None = None) -> dict[str, Any]:
+    """`report burndown` and `report burnup` (module docstring): the pages of the sprint's report, joined."""
+    zone = querydays.machine_zone()
+    path = _path(org, "sprints", segment(uuid_argument(sprint)), "reports", kind)
+    command = f"agent-platform report {kind} --org {org} --sprint {sprint}"
+    report, completeness = _joined(account, path, {"tz": zone, "from": start}, command)
+    return {"org_id": org, "tz": zone, **completeness, "report": report}
 
 
 def velocity(
@@ -74,10 +99,20 @@ def velocity(
 def topic_report(
     account: Account, org: str, topic: str, name: str, *, start: str | None = None, end: str | None = None
 ) -> dict[str, Any]:
-    """`report flow` and `report created` (module docstring)."""
+    """`report flow` and `report created` (module docstring): the pages of the window, joined."""
     zone = querydays.machine_zone()
     path = _path(org, "topics", segment(uuid_argument(topic)), "reports", name)
-    return {"org_id": org, "tz": zone, "report": _get(account, path, {"tz": zone, "from": start, "to": end})}
+    first = _get(account, path, {"tz": zone, "from": start, "to": end})
+    following = first.get("next_from")
+    if not isinstance(following, str):
+        return {"org_id": org, "tz": zone, "complete": True, "report": first}
+    # the window's last day: the one asked, or the end of the default window the hub chose
+    last = end or (date.fromisoformat(str(first.get("from"))) + timedelta(days=WINDOW_DEFAULT - 1)).isoformat()
+    short = "flow" if name == "cumulative-flow" else "created"
+    command = f"agent-platform report {short} --org {org} --topic {topic} --to {last}"
+    rest, completeness = _joined(account, path, {"tz": zone, "from": following, "to": last}, command)
+    report = {**rest, "days": [*(first.get("days") or []), *rest["days"]], "from": first.get("from")}
+    return {"org_id": org, "tz": zone, **completeness, "report": report}
 
 
 def _command(tree: Tree, group: Any, name: str, run: Any, text: str, **options: Any) -> Any:
