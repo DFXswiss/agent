@@ -69,14 +69,26 @@ def test_the_array_literal_holds_the_ids_as_postgresql_reads_them(migrated_db: H
     with migrated_db.connect(migrated_db.writer_role) as writer:
         assert writer.execute("SELECT %s::uuid[]", (literal,)).fetchone() == (ids,)
         assert writer.execute("SELECT %s::uuid[]", (uuid_array([]),)).fetchone() == ([],)
-        # a text of 36 characters with a comma in it holds an element that is no UUID: the cast fails, it never adds
-        # an element
-        with pytest.raises(psycopg.DataError):
-            writer.execute("SELECT %s::uuid[]", (uuid_array(["0195c000-0000-7000-8000-00000000000,"]),))
+    # a text of 36 hexadecimal digits and hyphens that is no UUID stays one element, which the cast refuses
+    for no_uuid in ("0195c000000070008000000000000000000a", "-" * 36):
+        with migrated_db.connect(migrated_db.writer_role) as writer, pytest.raises(psycopg.DataError):
+            writer.execute("SELECT %s::uuid[]", (uuid_array([uuid4(), no_uuid]),))
 
 
 @pytest.mark.parametrize(
-    "wrong", ["", "x", "0195c000-0000-7000-8000-0000000000,", "{0195c000-0000-7000-8000-00000000}"]
+    "wrong",
+    [
+        "",
+        "x",
+        "0195c000-0000-7000-8000-0000000000,",
+        "{0195c000-0000-7000-8000-00000000}",
+        # 36 characters PostgreSQL would read as several elements, a second dimension or NULL
+        "0195c000-0000-7000-8000-00000000000,",
+        "NULL,NULL,NULL,NULL,NULL,NULL,NULL  ",
+        "{NULL,NULL},{NULL,NULL}             ",
+        "NULL" + " " * 32,
+        "0195c000-0000-7000-8000-00000000000ä",
+    ],
 )
 def test_the_array_literal_takes_no_text_but_a_canonical_uuid(wrong: str) -> None:
     with pytest.raises(ValueError, match="canonical"):
