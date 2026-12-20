@@ -66,6 +66,7 @@ def test_grants_and_new_session_vms_count_once_until_the_device_measures_them(sc
     grant(scene, session, 3, gib=60, granted=measured_at - timedelta(seconds=1), closed=now)  # in the measurement
     grant(scene, session, 4, gib=120, granted=None)  # judged again: its grant is void, it never counts itself
     vm = scene.desk.vm(scene.short, "running")  # a session VM created now with its 20 GiB
+    scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)  # the runner named it
     assert reserved(scene) == diskroom.Reserved(work_mib=45 * GIB, session_mib=20 * GIB)
 
     # the next heartbeat measures them: its changed capacity moves `updated_at`, and nothing counts twice
@@ -107,20 +108,69 @@ def test_a_heartbeat_measured_before_a_grant_never_ends_its_reservation(scene: M
     assert reserved(scene).work_mib == 15 * GIB
 
 
-def test_placed_sessions_without_a_vm_reserve_their_session_vm(scene: Moves) -> None:
-    """Review 2 of #1855: a workgroup with sessions placed on the device but no VM there yet reserves the disk of its
-    session VM until the VM's row exists; its own placement counts that VM itself (`Reserved.without`)."""
-    _task, _session = scene.task()
+def test_placed_sessions_reserve_their_session_vm_until_the_runner_names_it(scene: Moves) -> None:
+    """Review 2 of #1855: a session placed on the device whose VM the runner has not named yet reserves the disk of a
+    session VM of its workgroup; its own placement counts it itself (`Reserved.without`)."""
+    _task, session = scene.task()
     found = reserved(scene)
     [(wg, mib)] = found.pending
     assert mib > 0
     assert found.container_mib == mib
     assert found.without(wg) == diskroom.Reserved()
     assert found.without("another") == found
-    scene.desk.vm(scene.short, "running")
+    vm = scene.desk.vm(scene.short, "running")
+    scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)
     assert reserved(scene).pending == ()
 
 
+def test_a_session_placed_beside_a_full_live_vm_of_its_workgroup_reserves_the_vm_it_may_need(scene: Moves) -> None:
+    """The workgroup has a live session VM on the device; the hub cannot tell whether it still has room (the runner
+    measures it and clones a second VM when it is full, migration 0018_vm_per_workgroup). So its sessions placed there
+    whose VM is not named yet keep the disk of the new session VMs the placement counts for them reserved - one for a
+    runner that measures each VM's room - and no other workgroup or work start is promised that disk meanwhile (before:
+    nothing was reserved once the workgroup had a live VM there)."""
+    scene.desk.vm(scene.short, "running")  # the workgroup's live VM, full as far as the hub knows nothing
+    scene.task()
+    scene.task()
+    found = reserved(scene)
+    [(wg, mib)] = found.pending  # two sessions of one workgroup: one new VM by the placement's count
+    assert found.container_mib == mib > 0
+    assert found.without(wg).container_mib == 0  # its own placement counts it in its own fit
+
+
+def test_the_new_vms_follow_the_placement_s_count() -> None:
+    """`pending_vms`: one new VM for a runner that measures each VM's room, else one per `sessions_per_vm` sessions -
+    the number `Candidate.fit` counts as `pending_new`; `_pending` names the disk of the workgroup's session VM."""
+    assert [diskroom.pending_vms(n, 0) for n in (0, 1, 5)] == [0, 1, 1]
+    assert [diskroom.pending_vms(n, 2) for n in (1, 2, 3, 4)] == [1, 1, 2, 2]
+    assert diskroom._pending(["wg:4:3"], "M6", 0) == (("wg", 60 * GIB),)
+    assert diskroom._pending(["wg:4:3"], "M6", 1) == (("wg", 3 * 60 * GIB),)
+
+
+def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene: Moves) -> None:
+    """The candidates of a placement are read before the placement lock; what another transaction promised meanwhile
+    - here a work start granted on the device - counts in the decision, because `refreshed` reads the reservations
+    again after the lock."""
+    from agent_hub.scheduler import load  # noqa: PLC0415 - only this test
+
+    now = scene.now()
+    scene.desk.execute(
+        "UPDATE hub.device SET updated_at = %s WHERE id = %s", now - timedelta(seconds=30), scene.short.id
+    )
+    _task, session = scene.task()
+    online = scene.context.config.device_online_seconds
+    with scene.desk.hub.pool.connection() as connection:
+        wg = connection.execute("SELECT wg_id::text FROM hub.session WHERE id = %s", (session,)).fetchone()[0]
+        before = {item.device_id: item for item in load.candidates(connection, wg, now, online)}
+    device = str(scene.short.id)
+    assert before[device].reserved.work_mib == 0
+    grant(scene, session, 1, gib=45, granted=now, closed=now)  # committed by another transaction meanwhile
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        after = {item.device_id: item for item in load.refreshed(connection, list(before.values()))}
+    assert after[device].reserved.work_mib == 45 * GIB
+    assert after[device].reserved.pending == ()  # its own workgroup's placed session stays its own fit's
+
+
 def test_a_device_without_a_class_reserves_no_session_vm() -> None:
-    assert diskroom._pending(["wg:4"], None) == ()
-    assert diskroom._pending(["wg:4"], "M6") == (("wg", 60 * GIB),)
+    assert diskroom._pending(["wg:4:1"], None, 0) == ()
+    assert diskroom._pending(["wg:4:1"], "M6", 0) == (("wg", 60 * GIB),)

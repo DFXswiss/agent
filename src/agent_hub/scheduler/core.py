@@ -536,7 +536,12 @@ class Candidate:
     """The disk of one new session VM of the workgroup on this device: 15 GiB per core of its class
     (`agent_hub.vm_size.disk_gib`); 0 when unknown (then the former bound `NEW_VM_DISK_MIB` applies)."""
     reserved: diskroom.Reserved = diskroom.NONE
-    """What the hub granted on the device since its capacity last changed (`diskroom.reservations`)."""
+    """What the hub promised on the device that its last measurement does not hold (`diskroom.reservations`), less
+    the pending sessions of the candidate's own workgroup; read again after the placement lock (`load.refreshed`)."""
+    wg_id: str = ""
+    """The workgroup of the placement (`load.candidates`): its own pending sessions are left out of `reserved`."""
+    read_at: datetime | None = None
+    """The hub clock of `load.candidates`: `load.refreshed` reads `reserved` again at it; None: kept as given."""
 
     def disk_fits(self, new_vms: int) -> bool:
         """Whether the device's disk holds the session VMs a placement here adds (#1855): `new_vms` new VMs - the

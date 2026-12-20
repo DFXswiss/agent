@@ -77,8 +77,8 @@ def volume_rooms(
 class Reserved:
     """The disk the hub promised on a device that its last measurement does not hold (`reservations`), in MiB: the
     work starts granted there (they land on the work volume and in the container), the session VMs created there and
-    the session VMs its placed sessions still need (`pending`: per workgroup without a VM there, the disk of its session
-    VM; both the container alone)."""
+    the session VMs its placed sessions may still need (`pending`: per workgroup the disk of the new session VMs its
+    placed sessions need, `pending_vms`; both the container alone)."""
 
     work_mib: int = 0
     session_mib: int = 0
@@ -89,8 +89,8 @@ class Reserved:
         return self.work_mib + self.session_mib + sum(mib for _, mib in self.pending)
 
     def without(self, wg_id: object) -> Reserved:
-        """The same less the pending session VM of the workgroup `wg_id`: its placement counts that one itself
-        (`Candidate.disk_fits`, the pending sessions' new VMs)."""
+        """The same less the pending session VMs of the workgroup `wg_id`: its placement counts those itself
+        (`Candidate.fit`, the pending sessions' new VMs)."""
         return replace(self, pending=tuple(item for item in self.pending if item[0] != str(wg_id)))
 
 
@@ -112,12 +112,14 @@ RESERVED_SQL = (
     f" AND w.granted_at > {_SINCE} AND w.granted_at > %(floor)s),"
     " (SELECT coalesce(sum(coalesce(v.disk_gib, 0)), 0) * 1024 FROM hub.vm v WHERE v.device_id = d.id"
     f" AND v.created_at > {_SINCE} AND v.created_at > %(floor)s AND v.state <> 'deleted'),"
-    # the workgroups whose sessions are placed on the device without a VM there yet: the session VM each still needs
-    " (SELECT coalesce(array_agg(g.id::text || ':' || g.session_vm_cpus), '{}') FROM hub.wg g WHERE g.id IN"
-    " (SELECT s.wg_id FROM hub.session s WHERE s.device_id = d.id AND s.vm_id IS NULL"
-    f" AND s.state IN ({_PENDING}))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.vm v WHERE v.device_id = d.id AND v.wg_id = g.id AND v.state <> 'deleted')),"
-    f" {vm_size.class_sql('d')}"
+    # per workgroup with sessions placed on the device whose VM is not known yet - also beside a live VM of the
+    # workgroup, which the runner may find full and then clones another (05-runner.md section 3.3, `VmManager.ensure_vm`
+    # step 4; migration 0018_vm_per_workgroup): its cores and how many such sessions (`pending_vms`)
+    " (SELECT coalesce(array_agg(p.wg || ':' || p.cpus || ':' || p.n), '{}') FROM (SELECT s.wg_id::text AS wg,"
+    " g.session_vm_cpus AS cpus, count(*) AS n FROM hub.session s JOIN hub.wg g ON g.id = s.wg_id"
+    f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
+    " GROUP BY s.wg_id, g.session_vm_cpus) p),"
+    f" {vm_size.class_sql('d')}, (d.capacity->>'sessions_per_vm')::int"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
@@ -127,9 +129,13 @@ A device that says when it measured (`MEASURED_AT`, review 2 of #1855) holds wha
 time less `SKEW`; one that does not, what came before the hub received its capacity (`hub.device.updated_at`, which
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
 received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
-and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device but no
-VM there yet (index `session_device_pending`) reserves the disk of its session VM on the device's class until the
-VM's row exists. A grant whose
+and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions placed on the device whose
+VM is not known yet (`vm_id` NULL, index `session_device_pending`) reserves the new session VMs those sessions need by
+the placement's own model (`pending_vms`, as `Candidate.fit` counts `pending_new`), each with the disk of the
+workgroup's session VM on the device's class, until the runner names their VM: also beside a live VM of the
+workgroup, since the hub cannot tell whether that one still has room (the runner measures it and clones another VM
+when it has none). A session that then takes a ready pool VM or room on a live VM only overstates it for those
+seconds. A grant whose
 start never cloned counts until that next change - on the safe side -, but never longer than `WINDOW`: the floor
 `%(floor)s` is also what keeps the statement within 100 ms (ADR-1191) - against the correlated bound alone the planner
 guessed a thousand grants per device, and at 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of
@@ -147,17 +153,30 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
-    return {str(row[0]): Reserved(int(row[1]), int(row[2]), _pending(row[3], row[4])) for row in rows}
+    return {str(row[0]): Reserved(int(row[1]), int(row[2]), _pending(row[3], row[4], row[5] or 0)) for row in rows}
 
 
-def _pending(found: Iterable[str], vm_class: object) -> tuple[tuple[str, int], ...]:
-    """`Reserved.pending` from `wg:cores` of the statement on a device of `vm_class`: the disk of each session VM
-    (`vm_size.disk_gib`); none on a device without a class, which takes no placement."""
+def pending_vms(sessions: int, per_vm: int) -> int:
+    """The new session VMs `sessions` placed sessions of one workgroup need on a device, as the placement counts them
+    (`agent_hub.scheduler.core.Candidate.fit`, `pending_new`): one for a runner that measures each VM's room
+    (`sessions_per_vm` 0: a new VM takes them all), else one per `per_vm` sessions."""
+    if sessions <= 0:
+        return 0
+    return 1 if per_vm <= 0 else -(-sessions // per_vm)
+
+
+def _pending(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[str, int], ...]:
+    """`Reserved.pending` from `wg:cores:sessions` of the statement on a device of `vm_class`: per workgroup the disk of
+    its new session VMs (`pending_vms`, `vm_size.disk_gib`); none on a device without a class, which takes no
+    placement."""
     if vm_class not in vm_size.CLASSES:
         return ()
-    return tuple(
-        (wg, vm_size.disk_gib(int(cpus), str(vm_class)) * 1024) for wg, cpus in (item.split(":", 1) for item in found)
-    )
+    found_pending: list[tuple[str, int]] = []
+    for item in found:
+        wg, cpus, sessions = item.split(":", 2)
+        vms = pending_vms(int(sessions), per_vm)
+        found_pending.append((wg, vms * vm_size.disk_gib(int(cpus), str(vm_class)) * 1024))
+    return tuple(found_pending)
 
 
 def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | None:

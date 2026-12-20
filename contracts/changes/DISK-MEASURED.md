@@ -30,7 +30,11 @@ The hub computes the room per volume: its free space less the growth of its disk
 device that the measurement does not hold (`agent_hub.scheduler.diskroom.reservations`): the work starts granted
 (`hub.work_start.granted_at`) and the session VMs created (`hub.vm.disk_gib`) after `disk_measured_s` less a margin of
 60 seconds (clocks, the time from a grant to the runner's row) - for a runner without it, after the hub received its
-capacity -, and for every workgroup with sessions placed on the device but no VM there yet the disk of its session VM.
+capacity -, and for every workgroup with sessions placed on the device whose VM is not known yet the disk of the new
+session VMs they need by the placement's own count (one for a runner that measures each VM's room), also beside a live
+VM of the workgroup: the runner clones a new VM when that one is full, which the hub cannot see.
+A placement reads them again after the placement lock (`scheduler.load.refreshed`), so nothing placed meanwhile is
+promised twice.
 The smaller room of the volumes a disk lands on binds: a work VM on a legacy work volume needs both, a session VM only
 the container.
 No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is already out of the measured free space.

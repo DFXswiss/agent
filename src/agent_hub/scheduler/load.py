@@ -333,6 +333,8 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             session_disk_mib=_session_disk_mib(row[13], row[14]),
             # its own workgroup's pending session VMs count in its placement itself (`pending_new`)
             reserved=reserved.get(str(row[0]), diskroom.NONE).without(wg_id),
+            wg_id=str(wg_id),
+            read_at=now,
         )
         for row in found
     ]
@@ -347,7 +349,8 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
 
 
 def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
-    """`found` with the occupancy of every candidate read after the placement lock (ADR-1452,
+    """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
+    after the placement lock (ADR-1452,
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
@@ -357,7 +360,21 @@ def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = 
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
     round_ = occupancy.next_turn(connection) if locked else -1
-    return [replace(item, occupancy=units.get(item.device_id, 0), turn=round_) for item in found]
+    # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
+    # transaction placed since `candidates` read them is never promised the same disk again
+    at = found[0].read_at
+    reserved = {} if at is None else diskroom.reservations(connection, [item.device_id for item in found], at)
+    return [
+        replace(
+            item,
+            occupancy=units.get(item.device_id, 0),
+            turn=round_,
+            reserved=item.reserved
+            if item.read_at is None
+            else reserved.get(item.device_id, diskroom.NONE).without(item.wg_id),
+        )
+        for item in found
+    ]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:
