@@ -116,6 +116,11 @@ def test_placed_sessions_reserve_their_session_vm_until_the_runner_names_it(scen
     [(wg, mib)] = found.pending
     assert mib > 0
     assert found.container_mib == mib
+    # the claim a ready pool VM of its cores may serve instead (review 1 of #1855 at 8dc1bfc)
+    [(claim_wg, cpus, vms)] = found.claims
+    assert (claim_wg, vms) == (wg, 1)
+    assert found.pool_claims(cpus) == (1, mib)
+    assert found.pool_claims(cpus + 1) == (0, 0)
     assert found.without(wg) == diskroom.Reserved()
     assert found.without("another") == found
     vm = scene.desk.vm(scene.short, "running")
@@ -174,3 +179,6 @@ def test_a_placement_reads_the_reservations_again_after_the_placement_lock(scene
 def test_a_device_without_a_class_reserves_no_session_vm() -> None:
     assert diskroom._pending(["wg:4:1"], None, 0) == ()
     assert diskroom._pending(["wg:4:1"], "M6", 0) == (("wg", 60 * GIB),)
+    assert diskroom._claims(["wg:4:1"], None, 0) == ()
+    assert diskroom._claims(["wg:4:3"], "M6", 0) == (("wg", 4, 1),)
+    assert diskroom._claims(["wg:4:3"], "M6", 2) == (("wg", 4, 2),)

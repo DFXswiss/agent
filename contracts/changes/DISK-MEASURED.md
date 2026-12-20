@@ -48,6 +48,11 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
   Beside a live, stopped or pending VM of the workgroup a session of a runner that measures each VM's room
   (`sessions_per_vm` 0) needs the disk of the one new VM it may cause too, since the runner clones one when that VM is
   full and the reservations hold it: the disk is promised once, whichever placement comes first.
+  The ready pool VMs serve the new VMs of their cores of every workgroup once until the next heartbeat: the other
+  workgroups' pending VMs are reserved as clones, and only the claims beyond the pool need disk, so one pool VM is never
+  promised to two placements.
+  A pool VM whose row exists holds its disk in the reservations, and a work start granted with the pool's disk
+  (`grant_yield`) leaves no room for a claim on it.
 - A device's strain `disk` (`Capacity.strain`) comes from the measured room when the device reports it.
 
 A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk_free_mib` against the exact need).

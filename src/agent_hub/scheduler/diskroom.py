@@ -83,6 +83,9 @@ class Reserved:
     work_mib: int = 0
     session_mib: int = 0
     pending: tuple[tuple[str, int], ...] = ()
+    claims: tuple[tuple[str, int, int], ...] = ()
+    """The new session VMs behind `pending`, per workgroup its cores and how many (`pending_vms`): a ready pool VM of
+    those cores may serve one of them instead of a clone (`Candidate.disk_fits` counts the pool once for all)."""
 
     @property
     def container_mib(self) -> int:
@@ -91,7 +94,23 @@ class Reserved:
     def without(self, wg_id: object) -> Reserved:
         """The same less the pending session VMs of the workgroup `wg_id`: its placement counts those itself
         (`Candidate.fit`, the pending sessions' new VMs)."""
-        return replace(self, pending=tuple(item for item in self.pending if item[0] != str(wg_id)))
+        wg = str(wg_id)
+        return replace(
+            self,
+            pending=tuple(item for item in self.pending if item[0] != wg),
+            claims=tuple(item for item in self.claims if item[0] != wg),
+        )
+
+    def pool_claims(self, cpus: int) -> tuple[int, int]:
+        """The pending new VMs of `cpus` cores (other workgroups' after `without`) and the disk `pending` reserves
+        for them in MiB: the VMs a ready pool VM of those cores may serve instead of a clone."""
+        vms = mib = 0
+        reserved = dict(self.pending)
+        for wg, found_cpus, count in self.claims:
+            if found_cpus == cpus and count > 0:
+                vms += count
+                mib += reserved.get(wg, 0)
+        return vms, mib
 
 
 NONE = Reserved()
@@ -153,7 +172,12 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
-    return {str(row[0]): Reserved(int(row[1]), int(row[2]), _pending(row[3], row[4], row[5] or 0)) for row in rows}
+    return {
+        str(row[0]): Reserved(
+            int(row[1]), int(row[2]), _pending(row[3], row[4], row[5] or 0), _claims(row[3], row[4], row[5] or 0)
+        )
+        for row in rows
+    }
 
 
 def pending_vms(sessions: int, per_vm: int) -> int:
@@ -177,6 +201,17 @@ def _pending(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple
         vms = pending_vms(int(sessions), per_vm)
         found_pending.append((wg, vms * vm_size.disk_gib(int(cpus), str(vm_class)) * 1024))
     return tuple(found_pending)
+
+
+def _claims(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[str, int, int], ...]:
+    """`Reserved.claims` from the same `wg:cores:sessions` as `_pending`: per workgroup its cores and new VMs."""
+    if vm_class not in vm_size.CLASSES:
+        return ()
+    found_claims: list[tuple[str, int, int]] = []
+    for item in found:
+        wg, cpus, sessions = item.split(":", 2)
+        found_claims.append((wg, int(cpus), pending_vms(int(sessions), per_vm)))
+    return tuple(found_claims)
 
 
 def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | None:

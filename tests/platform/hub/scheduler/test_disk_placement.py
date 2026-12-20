@@ -122,3 +122,65 @@ def test_a_session_beside_a_live_vm_needs_the_disk_of_the_vm_it_may_cause() -> N
     assert (
         candidate(measured(15), vms=(Vm("vm-a", RUNNING, 3),), pinned_vm="vm-a", reserved=taken_by_b).fit().level == 1
     )
+
+
+POOL_ONE = {"pool_ready": 1, "vm_pool_cpus": 1}
+
+
+def claimed(*wgs: str, per_vm_gib: int = 15) -> Reserved:
+    """What `diskroom.reservations` holds for 1-core workgroups each with one pending new session VM."""
+    return Reserved(pending=tuple((wg, per_vm_gib * GIB) for wg in wgs), claims=tuple((wg, 1, 1) for wg in wgs))
+
+
+def test_one_ready_pool_vm_is_claimed_by_one_placement_only() -> None:
+    """Review 1 of #1855 at 8dc1bfc: one ready 1-core pool VM, 10 GiB free, and two workgroups that each need a new VM
+    before the next heartbeat. Before, each placement found the pool covering its VM and never read the room, so both
+    (and any third) were placed and the runner had to clone for all but one on disk the hub never had. Now the pool
+    serves one claim; every further one needs the disk of its clone."""
+    assert placed(candidate(measured(10, **POOL_ONE))) is True  # workgroup A takes the pool VM, no new disk
+    assert placed(candidate(measured(10, **POOL_ONE), reserved=claimed("a"))) is False  # B would clone 15 of 10 GiB
+    assert placed(candidate(measured(15, **POOL_ONE), reserved=claimed("a"))) is True  # one pool VM, one clone
+    assert placed(candidate(measured(15, **POOL_ONE), reserved=claimed("a", "b"))) is False  # C: no second clone
+    assert placed(candidate(measured(30, **POOL_ONE), reserved=claimed("a", "b"))) is True
+
+
+def test_each_ready_pool_vm_serves_one_claim_and_no_claim_pays_disk_the_pool_covers() -> None:
+    """Two ready pool VMs serve two workgroups without any disk, and only the third needs a clone: the pending
+    reservations of the others are full clones (`Reserved.pending`), of which what the pool takes comes back once."""
+    two = {"pool_ready": 2, "vm_pool_cpus": 1}
+    assert placed(candidate(measured(0, **two), reserved=claimed("a"))) is True
+    assert placed(candidate(measured(0, **two), reserved=claimed("a", "b"))) is False
+    assert placed(candidate(measured(15, **two), reserved=claimed("a", "b"))) is True
+    # claims of other cores never take a pool VM of these cores, and a session of other cores never takes the pool
+    other_cores = Reserved(pending=(("a", 30 * GIB),), claims=(("a", 2, 1),))
+    assert placed(candidate(measured(30, **POOL_ONE), reserved=other_cores)) is True  # B takes the pool, A clones
+    assert placed(candidate(measured(29, **POOL_ONE), reserved=other_cores)) is False
+    assert placed(candidate(measured(15, **POOL_ONE), cores=2, reserved=claimed("a"))) is False  # 30 GiB, A the pool
+    assert placed(candidate(measured(30, **POOL_ONE), cores=2, reserved=claimed("a"))) is True
+
+
+def test_a_pool_vm_named_before_the_pool_heartbeat_is_not_claimed_again() -> None:
+    """Workgroup A's session took the pool VM and the runner named it (the VM's row exists, no pending session), but
+    no heartbeat reported the emptied pool yet: `pool_ready` still says 1. The named VM holds its whole disk in the
+    reservations (`hub.vm.disk_gib`, created after the measurement), so B's claim on that pool VM is only placed where
+    its clone fits."""
+    named = Reserved(session_mib=15 * GIB)
+    assert placed(candidate(measured(10, **POOL_ONE), reserved=named)) is False
+    assert placed(candidate(measured(15, **POOL_ONE), reserved=named)) is True
+
+
+def test_a_work_start_s_yield_and_a_session_never_share_the_pool_vm() -> None:
+    """A work start granted with the ready agent pool's disk (`grant_yield`) and a session that would take that pool VM
+    count it once, whichever comes first: after the yield the grant's reservation leaves no room for a claim; after the
+    claim (reserved as a clone) the yield no longer finds the disk it needs."""
+    pool = {**POOL_ONE, disk.POOL: 15 * GIB}
+    figures = measured(15, 15, **pool)  # 15 GiB free, the pool VM's growth 15 GiB: no room without the yield
+    assert disk.judge(Capacity.of(figures), 15 * GIB) == disk.YIELD
+    assert placed(candidate(figures)) is True  # before any yield the pool VM is the session's
+    assert placed(candidate(figures, reserved=Reserved(work_mib=15 * GIB))) is False  # yielded to the work start
+    assert disk.judge(Capacity.of(figures), 15 * GIB, reserved=claimed("a")) == disk.LATER  # claimed by a session
+
+
+def test_incomplete_figures_place_nothing_also_from_the_pool() -> None:
+    incomplete = {**ROOM, **POOL_ONE, disk.CONTAINER_FREE: 500 * GIB}
+    assert placed(candidate(incomplete)) is False

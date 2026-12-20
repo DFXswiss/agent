@@ -549,15 +549,28 @@ class Candidate:
         (the runner hands them out only when their cores are the session VM's, `vm_pool_cpus`). A device that reports
         the measured figures is judged by the container's room less what the hub granted there since
         (`diskroom.session_room_mib`: no work image base, no legacy work volume); an older runner by its free disk
-        against the exact need, and without a known need by `NEW_VM_DISK_MIB`."""
+        against the exact need, and without a known need by `NEW_VM_DISK_MIB`.
+
+        The ready pool VMs serve every workgroup's new VMs of their cores once, until the next heartbeat names what is
+        left (`pool_ready`): the other workgroups' pending new VMs are reserved as clones (`reserved.pending`), so of
+        all those claims and this placement's only the ones beyond the pool need disk - what the pool takes of theirs
+        comes back here, and one pool VM is never counted for two placements. A VM taken from the pool whose row
+        exists holds its whole disk in `reserved` until a measurement holds it, and a work start's `grant_yield`
+        promises the pool's disk to itself (`reserved.work_mib`): both leave no room for a claim on that pool VM."""
         capacity = self.capacity
+        disk = self.session_disk_mib or NEW_VM_DISK_MIB
         pooled = capacity.optional.get("vm_pool_cpus")
-        taken = min(capacity.pool_ready, new_vms) if pooled is not None and pooled == self.session_cpus else 0
-        cloned = max(new_vms - taken, 0)
-        if cloned == 0:
-            return True
-        need = cloned * (self.session_disk_mib or NEW_VM_DISK_MIB)
-        room = diskroom.session_room_mib(capacity.optional, self.reserved)
+        need = new_vms * disk
+        if pooled is not None:
+            mine = new_vms if pooled == self.session_cpus else 0
+            other_vms, other_mib = self.reserved.pool_claims(pooled)
+            per_vm = other_mib // other_vms if other_vms else disk
+            cloned = max(mine + other_vms - capacity.pool_ready, 0)
+            need = (new_vms - mine) * disk + cloned * per_vm - other_mib
+        figures = capacity.optional
+        if any(key in figures for key in diskroom.MEASURED) and diskroom.incomplete(figures):
+            return False  # incomplete figures are never read as room
+        room = diskroom.session_room_mib(figures, self.reserved)
         if room is not None:
             return need <= room
         return capacity.disk_free_mib is None or need <= capacity.disk_free_mib - self.reserved.container_mib
