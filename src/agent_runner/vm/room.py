@@ -65,7 +65,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
@@ -98,12 +98,7 @@ HOLD_S = 300.0
 """The longest a placed resume holds room on its VM before its guest reports it (`held`): a resume takes seconds to
 a minute; by then it runs (its memory is measured) or it failed."""
 GUEST_TIMEOUT_S = 2.0
-HEAVY_SESSION_MIB = 400
-"""A session that uses this much or more counts as heavy (`Room.heavy`, `vm.density`): working sessions used 274 MiB
-in the median and 400-450 MiB when heavy, idle ones 219 MiB (4-core VMs, 2026-11-29 to 2026-12-19)."""
 ENDED = frozenset({"stopped", "failed"})
-SUSPENDED = "suspended"
-"""A session that is suspended holds no open place (`Room.open`); its room is held while it resumes (`held`)."""
 STARTING = frozenset(
     {"requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "resuming"}
 )
@@ -133,13 +128,6 @@ class Room:
     """The VM's kernel reports memory pressure (`stalls`): no session starts or resumes there."""
     disk_free_mib: int | None = None
     disk_low: bool = False
-    open: int = field(default=0, compare=False)
-    """The open sessions of the VM (`judge`): every session its guest reports that has neither ended nor been
-    suspended - main sessions and subagents each on its own, a starting one included -, every session placed there
-    that its guest does not report yet and every resume held there (`held`), each counted once. It orders and holds
-    back by the hub's soft target only (`vm.density`), it is no gate."""
-    heavy: int = field(default=0, compare=False)
-    """The open sessions the guest reports that use `HEAVY_SESSION_MIB` or more each (`vm.density`)."""
 
     @property
     def measured(self) -> bool:
@@ -264,11 +252,7 @@ def judge(
         for session in metrics.sessions
         if session.state in STARTING and (session.values.get("mem_current_bytes") or 0) < PENDING_MIB * MIB
     )
-    unreported = sum(1 for session_id in known if session_id not in reported)
-    pending = unreported + loading + held
-    # the open sessions (`Room.open`): a loading session is reported and counted once among them, not again as pending
-    running = [session for session in metrics.sessions if session.state not in ENDED and session.state != SUSPENDED]
-    heavy = sum(1 for session in running if (session.values.get("mem_current_bytes") or 0) >= HEAVY_SESSION_MIB * MIB)
+    pending = sum(1 for session_id in known if session_id not in reported) + loading + held
     largest = max(memory, key=lambda task: (memory[task], count[task]), default=None)
     need = 0 if largest is None else memory[largest]
     share = 0.0 if largest is None else metrics.load1 / sum(count.values()) * count[largest]
@@ -294,8 +278,6 @@ def judge(
         stalls(metrics),
         disk_free_mib=disk.free_bytes // MIB,
         disk_low=disk.low,
-        open=len(running) + unreported + held,
-        heavy=heavy,
     )
 
 

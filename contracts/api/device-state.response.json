@@ -51,33 +51,39 @@
           ],
           "description": "rule E-84 point 2 (owner decision of 2026-12-15, ADR-1085 addendum): the cores the hub gives a workvm.request, a test.run or the implicit start of workvm_exec/workvm_browse that names no size (no cpus and no resource declaration), for every guest - 1 core; null for a device without a class; absent from an older hub, and then the runner refuses such a start visibly instead of choosing a size"
         },
-        "session_vm_open_targets": {
-          "type": "array",
-          "maxItems": 16,
-          "items": {
+        "session_vm_order": {
+          "type": "object",
+          "maxProperties": 10000,
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
             "type": "object",
             "properties": {
-              "cpus": {
-                "$ref": "../common.json#/$defs/vm_cpus"
+              "order": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/vm_id"
+                },
+                "maxItems": 1000,
+                "uniqueItems": true
               },
-              "memory_mib": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "open": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 64
+              "withheld": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/vm_id"
+                },
+                "maxItems": 1000,
+                "uniqueItems": true
               }
             },
             "required": [
-              "cpus",
-              "memory_mib",
-              "open"
+              "order",
+              "withheld"
             ],
             "additionalProperties": false
           },
-          "description": "ADR-1872: the hub's soft target of open sessions (main sessions and subagents that have neither ended nor been suspended) per running session VM of exactly cpus cores and memory_mib MiB - today one entry, 4 cores, 8192 MiB, 12 open. The runner orders the running VMs of that package that pass its room check by it (below the target the fullest first, then the least full) and holds back one that its measurements show crowded, as the last resort (agent_runner.vm.density). It is no limit: no session is refused and no VM is started for the count alone, and every room check stays. A VM of another package keeps the order by VM ID; absent from an older hub, and then every package keeps it"
+          "description": "ADR-1872: the hub's decision, by workgroup ID, which running session VMs of this device take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8192 MiB; agent_hub.placement.density). order: the runner takes these running VMs first, in this order, each only through its room check; a running VM of the workgroup named in neither list follows by VM ID. withheld: the runner passes these over for a new session (passed_over=<vm>:withheld), so a stopped or a new VM takes it - the hub withholds a crowded VM only while the device reports a free VM slot or a ready pool VM, else it names it last in order. The preferences of a session (its own VM, a pinned VM, a parent's VM) are not affected. Empty while the device has no session; absent from an older hub, and then every workgroup keeps the order by VM ID"
         },
         "test_rule": {
           "anyOf": [

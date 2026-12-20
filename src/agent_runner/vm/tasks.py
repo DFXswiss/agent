@@ -169,7 +169,7 @@ def build_manager(context: Any) -> VmManager:
 
 def desired_of(context: Any) -> Mapping[str, Any] | None:
     """The device state of the last reconcile (`SessionEnv.desired`), None before the first one (no session service
-    yet): the hub's soft targets of open sessions per session VM come from it (`vm.density`)."""
+    yet): the hub's order of the running VMs of a workgroup comes from it (`session_vm_order`, ADR-1872)."""
     from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports the VM area
 
     service = running_service(context)

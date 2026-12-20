@@ -192,7 +192,7 @@ async def _room_unmeasured(_row: VmRow) -> Room:
 
 
 def _no_desired() -> Mapping[str, Any] | None:
-    """Without the session service's device state (`vm.tasks` sets it) no soft target applies (`vm.density`)."""
+    """Without the session service's device state (`vm.tasks` sets it) the hub names no order of the VMs (ADR-1872)."""
     return None
 
 
@@ -306,8 +306,8 @@ class VmEnv:
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     desired: Callable[[], Mapping[str, Any] | None] = _no_desired
-    """The device state of the last reconcile (`SessionEnv.desired`), for the hub's soft targets of open sessions per
-    session VM (`vm.density.targets`); default: none, the order of running VMs by ID."""
+    """The device state of the last reconcile (`SessionEnv.desired`), for the hub's order of the running VMs of a
+    workgroup (`session_vm_order`, `lifecycle.hub_vm_order`, ADR-1872); default: none, the order of running VMs by ID."""
     placements: dict[str, int] = field(default_factory=dict)
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)
