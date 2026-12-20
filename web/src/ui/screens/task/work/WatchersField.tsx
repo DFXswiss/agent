@@ -7,9 +7,10 @@
 // - **Who watches**: the hub's count (`total`) and the first `WATCHERS_SHOWN` people of its list, each named by the
 //   verified directory; "Show all {n} watchers" leads to the full list (`WatchersScreen.tsx`, calm pages C3/C4). A
 //   failed read is said as a failure with "Read again", never as "nobody".
-// - **Add a watcher** (a writer): a person who reads the task's workgroup (`nameable`), chosen in a list and added with
-//   its own button, so the arrow keys never write; the hub judges again.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+// - **Add a watcher** (a writer): a person who reads the task's workgroup (`nameable`), chosen in the shared searchable
+//   picker of a person (`PersonPicker` of the merge views on `lists/Picker.tsx`: at most 20 rows shown, a search beyond)
+//   and added with its own button, so the arrow keys never write; the hub judges again.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { staleReaders } from '../../../../core/store/slices/readers';
 import { sendErrorCode } from '../../../../core/tasks/send';
@@ -25,6 +26,7 @@ import {
 } from '../../../../core/work/watchers';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
+import { PersonPicker } from '../../../merges/parts';
 import { personName } from '../../../names/names';
 import { useAppEnv } from '../../../shell/context';
 import { Avatar } from '../../../work/Avatar';
@@ -255,13 +257,19 @@ function AddWatcher({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const task = useTaskWords(row);
-  const id = useId();
-  const select = useRef<HTMLSelectElement>(null);
+  const picker = useRef<HTMLSpanElement>(null);
   const named = useMemo(() => byName(candidates, (user) => personName(t, directory, user)), [candidates, directory, t]);
+  const ordered = useMemo(() => named.map((item) => item.user), [named]);
   const [chosen, setChosen] = useState('');
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
+  /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person). */
+  const focusPicker = () =>
+    (
+      picker.current!.querySelector<HTMLElement>('input[type="radio"]:checked') ??
+      picker.current!.querySelector<HTMLElement>('input')
+    )?.focus();
   if (named.length === 0) return null;
   const add = async () => {
     // "Add" is disabled until a person is chosen, and one of the offered people is
@@ -282,30 +290,24 @@ function AddWatcher({
       say(text);
     } finally {
       setPending(false);
-      select.current?.focus();
+      focusPicker();
     }
   };
   return (
     <span className="flex flex-col gap-1" data-testid="task.watchers.add">
-      <label htmlFor={id} className="text-xs text-theme-text-subtle">
-        {t('watching.add.label')}
-      </label>
-      <span className="flex flex-wrap items-center gap-2">
-        <select
-          id={id}
-          ref={select}
-          className="min-h-11 min-w-0 rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text md:min-h-8"
+      {/* the shared searchable picker of a person (`Picker`, bounded: ADR-086 section 1), sorted by name */}
+      <span ref={picker} className="flex min-w-0 flex-col">
+        <PersonPicker
+          org={row.org_id}
+          candidates={ordered}
           value={chosen}
-          onChange={(event) => setChosen(event.target.value)}
-          data-testid="task.watchers.add.person"
-        >
-          <option value="">{t('watching.add.choose')}</option>
-          {named.map((item) => (
-            <option key={item.user} value={item.user}>
-              {item.name}
-            </option>
-          ))}
-        </select>
+          onChange={setChosen}
+          legend={t('watching.add.label')}
+          search={t('watching.add.search')}
+          testId="task.watchers.add.person"
+        />
+      </span>
+      <span className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="min-h-11 rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text disabled:opacity-50 md:min-h-8"
@@ -324,7 +326,7 @@ function AddWatcher({
           reason={refused.reason}
           onDismiss={() => {
             setRefused(null);
-            select.current?.focus();
+            focusPicker();
           }}
           testId="task.watchers.add.refused"
         />

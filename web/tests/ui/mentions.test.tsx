@@ -16,9 +16,21 @@ import { appStandIn } from './app-stand-in';
 import { held, named, stored, TASK } from './task-page/kit';
 import { mountWork, type WorkWorld } from './work/world';
 
+/** People a test adds to those who read the workgroup (a large organization). */
+const more = vi.hoisted(() => ({ people: [] as string[] }));
+
+vi.mock('../../src/core/work/watchers', async (original) => {
+  const real = await original<typeof import('../../src/core/work/watchers')>();
+  return {
+    ...real,
+    nameable: (...args: Parameters<typeof real.nameable>) => [...real.nameable(...args), ...more.people],
+  };
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  more.people = [];
 });
 
 async function world(on = true) {
@@ -55,6 +67,19 @@ describe('the mention picker', () => {
     expect(prompt().value).toBe(`Please ${mention} look`);
     expect(prompt().selectionStart).toBe(`Please ${mention} `.length);
     expect(screen.getByTestId('chat.mention.live')).toHaveTextContent(/is mentioned in your prompt\./);
+  });
+
+  it('shows at most eight people with the shared note of how many match, and a search narrows them', async () => {
+    const { t, row } = await world();
+    // eleven more people who read the workgroup (`nameable` gives them beside the verified log's)
+    more.people = Array.from({ length: 11 }, (_, n) => `0190f000-0000-7000-8000-${String(700 + n).padStart(12, '0')}`);
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.click(screen.getByTestId('chat.mention.open'));
+    const search = await screen.findByTestId('chat.mention.search');
+    expect(screen.getAllByTestId('chat.mention.person')).toHaveLength(8);
+    expect(screen.getByTestId('chat.mention.more')).toHaveTextContent('Showing 8 of 12');
+    fireEvent.change(search, { target: { value: 'Ada' } });
+    expect(screen.queryByTestId('chat.mention.more')).toBeNull();
   });
 
   it('closes by Escape with the focus on its button, says when nobody matches, and chooses by pointer', async () => {

@@ -322,9 +322,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the three figures of the time, the newest five work logs (calm pages C3) and the three ways of a log',
   },
   'src/ui/screens/task/work/WatchersField.tsx': {
-    count: 2,
-    reason:
-      'the first five watchers (calm pages C3) and the options of the person picker (the people of the workgroup)',
+    count: 1,
+    reason: 'the first five watchers (calm pages C3); the person to add is chosen in the shared Picker',
   },
   'src/ui/settings/sections/work-notifications/index.tsx': {
     count: 1,

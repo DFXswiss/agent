@@ -12,7 +12,7 @@
   "count": "Watchers: {count}",
   "all": "Show all {count} watchers",
   "add.label": "Add a watcher",
-  "add.choose": "Choose a person",
+  "add.search": "Search the people who read this workgroup",
   "add.submit": "Add",
   "add.pending": "Adding {person} …",
   "add.accepted": "{person} now watches {task}.",

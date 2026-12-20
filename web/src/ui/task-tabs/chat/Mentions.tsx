@@ -4,7 +4,11 @@
 //   (`core/work/watchers.ts` `nameable`, from the verified log - nobody else, invariant 2; a support person is no person
 //   of the log; the writer is left out). The arrow keys move through the list, Enter inserts `@[<name>](user:<id>)` at
 //   the caret of the prompt and gives the prompt the focus after it; Escape closes the picker and gives the focus back
-//   to its button.
+//   to its button. At most `SHOWN` people stand in the list, with the shared picker's note of how many match.
+//   It is not `lists/Picker.tsx` (REVIEW.md "Deviation", named in ADR-906 section 13): that picker is a dialog's list of
+//   choices, its search shown only beyond its bound and each row a control of its own; this one completes at the caret
+//   of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option
+//   (`aria-activedescendant`) and Enter inserts it.
 // - **The notice** below the prompt: whom the hub took as mentioned (`mentioned`: they read the task; whether each is
 //   told is their own preference, so the page never says "told") and whom it skipped (they do not read the task), or
 //   that naming them failed - the prompt was sent - with "Try again" for the same prompt event, which keeps its place
@@ -12,6 +16,7 @@
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
 //   renders exactly as before.
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { formatNumber } from '../../../core/i18n';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { byName, mentionText, nameable } from '../../../core/work/watchers';
 import { useFocusAfter } from '../../a11y/focusAfter';
@@ -19,6 +24,7 @@ import { LiveRegion } from '../../a11y/LiveRegion';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
+import '../../../core/i18n/lazy/lists';
 import '../../../core/i18n/lazy/watching';
 
 /** Naming the people of a prompt to the hub failed. */
@@ -59,7 +65,7 @@ export function MentionPicker({
   readonly field: RefObject<HTMLTextAreaElement>;
   readonly disabled: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { state, userId } = useOrgView(task.org_id);
   const directory = useDirectory(task.org_id, state !== null);
   const [open, setOpen] = useState(false);
@@ -74,10 +80,11 @@ export function MentionPicker({
     () => byName(nameable(state, task.wg_id, userId), (user) => personName(t, directory, user)),
     [state, task.wg_id, userId, directory, t],
   );
-  const found = useMemo(() => {
+  const matches = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return people.filter((person) => person.name.toLowerCase().includes(needle)).slice(0, SHOWN);
+    return people.filter((person) => person.name.toLowerCase().includes(needle));
   }, [people, search]);
+  const found = matches.slice(0, SHOWN);
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open]);
@@ -205,6 +212,15 @@ export function MentionPicker({
                 </li>
               ))}
             </ul>
+          )}
+          {matches.length > found.length && (
+            // bounded as the shared picker is (`lists/Picker.tsx`, ADR-086 section 1): its note and words
+            <p className="text-sm text-theme-text-muted" data-testid="chat.mention.more">
+              {t('lists.picker.more', {
+                shown: formatNumber(found.length, locale),
+                total: formatNumber(matches.length, locale),
+              })}
+            </p>
           )}
         </div>
       )}

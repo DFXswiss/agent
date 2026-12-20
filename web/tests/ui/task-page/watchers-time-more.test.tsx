@@ -95,14 +95,17 @@ describe('adding a watcher', () => {
       return { task_id: TASK, user_id: (body as { user_id: string }).user_id, watching: true };
     });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
-    const select = await screen.findByTestId('task.watchers.add.person');
-    const options = within(select)
-      .getAllByRole('option')
-      .map((option) => option.getAttribute('value'));
-    expect(options).toEqual(['', admin]);
+    // the shared searchable picker of a person: one radio choice per person, the writer left out
+    const picker = await screen.findByTestId('task.watchers.add.person');
+    const choices = within(picker).getAllByTestId('task.watchers.add.person.choice');
+    expect(choices).toHaveLength(1);
+    expect(picker).toHaveTextContent(admin!);
+    // one person: no search, nothing hidden
+    expect(within(picker).queryByTestId('task.watchers.add.person.search')).toBeNull();
+    expect(within(picker).queryByTestId('task.watchers.add.person.more')).toBeNull();
     const submit = screen.getByTestId('task.watchers.add.submit');
     expect(submit).toBeDisabled();
-    fireEvent.change(select, { target: { value: admin } });
+    fireEvent.click(choices[0]!);
     fireEvent.click(submit);
     expect(screen.getByTestId('task.watchers.add.pending')).toBeInTheDocument();
     // a second click while it waits sends nothing more
@@ -111,7 +114,9 @@ describe('adding a watcher', () => {
     await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Watchers: 7'));
     expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`).map((call) => call.body)).toEqual([{ user_id: admin }]);
     expect(screen.getByTestId('task.watchers.add.live')).toHaveTextContent(/now watches #9 Fix the login\./);
-    expect(select).toHaveFocus();
+    // the choice is cleared, the picker keeps the focus
+    expect(within(picker).getByTestId('task.watchers.add.person.choice')).not.toBeChecked();
+    expect(within(picker).getByTestId('task.watchers.add.person.choice')).toHaveFocus();
     // more watchers than shown: the way to the full list
     expect(screen.getByTestId('task.watchers.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/watchers`);
     expect(screen.getByTestId('task.watchers.all')).toHaveTextContent('Show all 7 watchers');
@@ -126,14 +131,17 @@ describe('adding a watcher', () => {
       throw new HubError('quota_exceeded', 413);
     });
     mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
-    const select = await screen.findByTestId('task.watchers.add.person');
-    fireEvent.change(select, { target: { value: admin } });
+    const choice = await screen.findByTestId('task.watchers.add.person.choice');
+    fireEvent.click(choice);
     fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
     const refused = await screen.findByTestId('task.watchers.add.refused');
     expect(refused).toHaveAttribute('data-reason', 'quota');
     expect(refused).toHaveTextContent(/was not added\./);
+    expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`).map((call) => call.body)).toEqual([{ user_id: admin }]);
     fireEvent.click(within(refused).getByTestId('task.watchers.add.refused.dismiss'));
-    expect(select).toHaveFocus();
+    // the chosen person stays chosen and takes the focus
+    expect(choice).toBeChecked();
+    expect(choice).toHaveFocus();
     expect(screen.queryByTestId('task.watchers.add.refused')).toBeNull();
   });
 

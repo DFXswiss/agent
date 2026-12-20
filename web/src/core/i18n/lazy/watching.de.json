@@ -12,7 +12,7 @@
   "count": "Beobachter: {count}",
   "all": "Alle {count} Beobachter zeigen",
   "add.label": "Beobachter hinzufügen",
-  "add.choose": "Person wählen",
+  "add.search": "Personen suchen, die diese Arbeitsgruppe lesen",
   "add.submit": "Hinzufügen",
   "add.pending": "{person} wird hinzugefügt …",
   "add.accepted": "{person} beobachtet jetzt {task}.",
