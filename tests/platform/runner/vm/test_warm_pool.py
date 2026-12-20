@@ -102,7 +102,8 @@ def test_an_unreadable_value_keeps_no_reserve_and_is_reported(harness: Harness) 
     assert ("vm.warm_pool", {"state": "unreadable", "cause": "decision_missing"}) in harness.logs
     with psycopg.connect(harness.dsn, autocommit=True) as conn:
         row = conn.execute("SELECT value FROM runner.sync_state WHERE key = %s", (WARM_POOL_KEY,)).fetchone()
-    assert row is not None and row[0] == "unreadable"
+    assert row is not None
+    assert row[0] == "unreadable"
 
 
 def test_the_recorded_state_gives_the_size() -> None:
