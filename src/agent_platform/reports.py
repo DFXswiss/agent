@@ -119,9 +119,19 @@ def register(tree: Tree) -> None:
     sub.add_argument("--board", required=True)
     sub.add_argument("--limit", help="1 to 20 closed sprints, default 7")
     sub.add_argument("--before", help="the next_before of the page before")
-    for name, route, text in (
-        ("flow", "cumulative-flow", "the cumulative flow of a topic: per day its tasks per status"),
-        ("created", "created-resolved", "created against resolved of a topic: per day the tasks that came and went"),
+    for name, route, text, window in (
+        (
+            "flow",
+            "cumulative-flow",
+            "the cumulative flow of a topic: per day its tasks per status",
+            " --from 2026-11-01 --to 2026-11-30",
+        ),
+        (
+            "created",
+            "created-resolved",
+            "created against resolved of a topic: per day the tasks that came and went",
+            "",
+        ),
     ):
         sub = _command(
             tree,
@@ -131,7 +141,7 @@ def register(tree: Tree) -> None:
                 account, args.org, args.topic, route, start=args.start, end=args.end
             ),
             text,
-            example=f"agent-platform report {name} --org <org_id> --topic <topic_id> --from 2026-11-01 --to 2026-11-30",
+            example=f"agent-platform report {name} --org <org_id> --topic <topic_id>{window}",
             words=f"report {name} {route} bericht thema topic",
             then="agent-platform task overview --org <org_id>",
         )
