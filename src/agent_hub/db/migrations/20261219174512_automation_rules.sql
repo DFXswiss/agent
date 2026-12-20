@@ -26,7 +26,9 @@
 -- `hub.automation_cursor`: the one row of the job's place in the audit chain (`seq`): the job reads the audit rows after
 -- it, in the order of `seq`, which is the order of their commits (every audit row takes the next `seq` under the
 -- audit lock, held to its commit, `agent_hub.audit.chain`), so it misses no event. It starts at the newest audit row
--- of the database this migration runs on: no event before the rules existed is replayed.
+-- of the database this migration runs on: no event before the rules existed is replayed. `paused` marks that the
+-- feature `work_management` was off at the job's last pass; the first pass after it is on again starts at the newest
+-- audit row, so no event of the time off is run.
 --
 -- The task, its organization and workgroup are plain IDs without a foreign key, as in `hub.task_mention` and
 -- `hub.task_due_day`: a foreign key to `hub.task` would take the task's row `FOR KEY SHARE` before the job's own row
@@ -83,7 +85,7 @@ CREATE TABLE hub.automation_run (
 CREATE UNIQUE INDEX automation_run_once ON hub.automation_run (rule_id, task_id, event_key);
 CREATE INDEX automation_run_task ON hub.automation_run (task_id, id DESC);
 CREATE INDEX automation_run_rule ON hub.automation_run (rule_id, wg_id, id DESC);
-CREATE INDEX automation_run_recent ON hub.automation_run (rule_id, at);
+CREATE INDEX automation_run_recent ON hub.automation_run (rule_id, wg_id, at);
 CREATE INDEX automation_run_chain ON hub.automation_run (chain_id, rule_id, task_id);
 
 CREATE TABLE hub.automation_offer (
@@ -107,8 +109,9 @@ CREATE UNIQUE INDEX automation_offer_open ON hub.automation_offer (task_id) WHER
 
 CREATE TABLE hub.automation_cursor (
   id   smallint    PRIMARY KEY CONSTRAINT automation_cursor_one CHECK (id = 1),
-  seq  bigint      NOT NULL CONSTRAINT automation_cursor_seq CHECK (seq >= 0),
-  at   timestamptz NOT NULL
+  seq     bigint      NOT NULL CONSTRAINT automation_cursor_seq CHECK (seq >= 0),
+  at      timestamptz NOT NULL,
+  paused  boolean     NOT NULL DEFAULT FALSE
 );
 INSERT INTO hub.automation_cursor (id, seq, at)
   SELECT 1, COALESCE((SELECT max(seq) FROM hub.audit), 0), now();

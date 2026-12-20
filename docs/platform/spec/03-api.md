@@ -2723,7 +2723,8 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Right: org:member
-  - Body / response: `?before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks the caller reads, newest first (`automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`); `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
+  - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.
+    `automation_run {run_id, rule_id, rule_version, task_id, trigger, outcome, depth, at}`; `before` a run ID - a position, never a run the hub looks up -, `limit` 1 to 200 (default 50)
 - Endpoint: `GET /v1/tasks/{task}/rule-runs`
   - Right: task:read
   - Body / response: `?before=&limit=` → `{runs, next_before}`: the runs of every rule on the task, newest first
@@ -2732,7 +2733,7 @@ The contracts are `contracts/changes/WM-14.md`.
   - Body / response: `?before=&limit=` → `{offers:[automation_offer], next_before}`: the offers to start an agent on the task, newest first (default 20)
 - Endpoint: `POST /v1/tasks/{task}/offers/{offer}/answer`
   - Right: task:write
-  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered offer); the hub starts nothing
+  - Body / response: `{answer}` → `{offer}`: `taken` or `dismissed`, once (`409 conflict` `state` for an answered offer), by the person the offer was made to (`403 forbidden` for anybody else; an offer made to nobody by whoever may write the task); the hub starts nothing
 
 A rule's change goes through the write of `PUT /v1/tasks/{task}/fields` under the hub as the actor: its audit rows
 `task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`, and a close of a rule has `by` `hub`.

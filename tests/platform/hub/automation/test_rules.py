@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automation import catalog, store
+from agent_hub.automation import catalog, engine, store
 from tests.platform.hub.automation.support import capture, ok, rule, run, save, spec
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
@@ -152,29 +152,46 @@ def test_an_id_of_another_organization_is_a_taken_id(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize("hidden", [0, 1, 50])
-def test_runs_tell_nothing_of_tasks_a_reader_cannot_read(desk: Desk, hidden: int) -> None:
-    """The reader reads the scene's workgroup only; the rule ran on `hidden` tasks of a second workgroup too. The
-    reader's pages, cursors and refusals are the same for 0, 1 and 50 such tasks."""
+def test_runs_tell_nothing_of_tasks_a_reader_cannot_read(
+    desk: Desk, hidden: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader reads the scene's workgroup only; the rule ran first on `hidden` tasks of a second workgroup, with a
+    throttle of 3. What the reader sees - the outcomes of the runs on its tasks, the pages, the cursors and the
+    refusals - is the same for 0, 1 and 50 such tasks: the throttle counts per workgroup."""
+    monkeypatch.setattr(engine, "THROTTLE", 3)
     scene = desk.scene
     wg = second_wg(desk, scene.writer)
     saved = rule(desk, spec("task_created", {"kind": "field", "field": "urgency", "value": "high"}))
-    seen = [capture(desk) for _ in range(3)]
     unseen = [capture(desk, wg=wg) for _ in range(hidden)]
+    run(desk)
+    seen = [capture(desk) for _ in range(3)]
     run(desk)
     assert desk.rows("SELECT count(*) FROM hub.automation_run WHERE rule_id = %s", saved)[0][0] == 3 + hidden
     path = f"/v1/orgs/{desk.org}/rules/{saved}/runs"
-    first = ok(scene.reader.browser.get(path, params={"limit": "2"}))
+    first = ok(scene.reader.browser.get(path, params={"workgroup": desk.wg, "limit": "2"}))
     assert len(first["runs"]) == 2
-    rest = ok(scene.reader.browser.get(path, params={"limit": "2", "before": first["next_before"]}))
+    params = {"workgroup": desk.wg, "limit": "2", "before": first["next_before"]}
+    rest = ok(scene.reader.browser.get(path, params=params))
     assert (len(rest["runs"]), rest["next_before"]) == (1, None)
-    assert sorted(item["task_id"] for item in first["runs"] + rest["runs"]) == sorted(seen)
+    shown = first["runs"] + rest["runs"]
+    assert sorted(item["task_id"] for item in shown) == sorted(seen)
+    assert [item["outcome"] for item in shown] == ["done", "done", "done"]
+    for task in seen:
+        assert [item["outcome"] for item in ok(scene.reader.browser.get(f"/v1/tasks/{task}/rule-runs"))["runs"]] == [
+            "done"
+        ]
+    # the workgroup the reader cannot read is answered like an unknown one, also with tasks and runs in it
+    refused = scene.reader.browser.get(path, params={"workgroup": wg})
+    never = scene.reader.browser.get(path, params={"workgroup": new_id()})
+    assert (refused.status_code, refused.content) == (never.status_code, never.content)
+    assert refused.status_code == 404
     for task in unseen[:1]:
         refused = scene.reader.browser.get(f"/v1/tasks/{task}/rule-runs")
         never = scene.reader.browser.get(f"/v1/tasks/{new_id()}/rule-runs")
         assert (refused.status_code, refused.content) == (never.status_code, never.content)
-    # a cursor of a run the reader cannot read is a position like any other: it tells nothing of that run
-    own = ok(scene.reader.browser.get(path, params={"limit": "200"}))
-    assert [item["task_id"] for item in own["runs"]] == [item["task_id"] for item in first["runs"] + rest["runs"]]
+    # the hidden tasks' own workgroup throttles them alone: 3 acted there, the rest was throttled
+    hidden_outcomes = sorted(row[0] for row in desk.rows("SELECT outcome FROM hub.automation_run WHERE wg_id = %s", wg))
+    assert hidden_outcomes == sorted(["done"] * min(hidden, 3) + ["throttled"] * max(hidden - 3, 0))
 
 
 def test_a_support_person_reads_no_run_and_no_offer(desk: Desk) -> None:

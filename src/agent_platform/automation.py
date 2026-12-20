@@ -17,7 +17,8 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   `--disabled`, `--name` and `--description` (sealed). The rule acts with your rights; the hub checks them at every
   run.
 - **`automation archive`** archives a rule; it runs no more.
-- **`automation runs`** the runs of a rule on the tasks you read, newest first; **`task rule-runs`** those on a task.
+- **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first;
+  **`task rule-runs`** those on a task.
   The history of a task names a change a rule made by the rule and the run (`agent_platform.taskhistory`).
 - **`task offers`** the offers to start an agent on a task; **`task offer-answer`** answers one (`taken` - then start
   the agent with a prompt - or `dismissed`). The hub never starts an agent from a rule.
@@ -238,8 +239,8 @@ def rule_archive(account: Account, org: str, rule: str) -> dict[str, Any]:
     return {"org_id": org, "rule": named(_object(_object(found).get("rule")), profiles(account, org))}
 
 
-def _pages(account: Account, path: str, key: str) -> list[Any]:
-    params: dict[str, str] = {"limit": "200"}
+def _pages(account: Account, path: str, key: str, **fixed: str) -> list[Any]:
+    params: dict[str, str] = {**fixed, "limit": "200"}
     found: list[Any] = []
     for _ in range(PAGES_MAX):
         page = _object(account.call("GET", path + "?" + urlencode(params)))
@@ -251,10 +252,11 @@ def _pages(account: Account, path: str, key: str) -> list[Any]:
     return found
 
 
-def rule_runs(account: Account, org: str, rule: str) -> dict[str, Any]:
-    """`automation runs`: the runs of a rule on the tasks you read, newest first."""
-    runs = _pages(account, _path(org, "rules", segment(uuid_argument(rule)), "runs"), "runs")
-    return {"org_id": org, "rule_id": rule, "runs": runs}
+def rule_runs(account: Account, org: str, rule: str, workgroup: str) -> dict[str, Any]:
+    """`automation runs`: the runs of a rule on the tasks of one workgroup you read, newest first."""
+    path = _path(org, "rules", segment(uuid_argument(rule)), "runs")
+    runs = _pages(account, path, "runs", workgroup=uuid_argument(workgroup))
+    return {"org_id": org, "rule_id": rule, "workgroup_id": workgroup, "runs": runs}
 
 
 def task_runs(account: Account, task: str) -> dict[str, Any]:
@@ -380,14 +382,15 @@ def register(tree: Tree) -> None:
         tree,
         group,
         "runs",
-        lambda account, args, _context: rule_runs(account, args.org, args.rule),
-        "the runs of a rule on the tasks you read",
-        example="agent-platform automation runs --org <org_id> --rule <rule_id>",
+        lambda account, args, _context: rule_runs(account, args.org, args.rule, args.workgroup),
+        "the runs of a rule on the tasks of one workgroup you read",
+        example="agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>",
         words="automation runs ausführungen log history",
         then="agent-platform task rule-runs --task <task_id>",
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--rule", required=True)
+    sub.add_argument("--workgroup", required=True, help="a workgroup you read")
     tasks = tree.group("task", "tasks")
     sub = _command(
         tree,

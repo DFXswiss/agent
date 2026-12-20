@@ -15,14 +15,24 @@ of `hub.audit`, then a filter by action), only of organizations that have an ena
 anywhere it moves the cursor to the newest row at once. For each event and each enabled rule of its organization whose
 trigger it is - and, for a rule of a topic, whose task is in that topic now - the job makes one run, each in a
 transaction of its own (`run_one`), then moves the cursor past the event. **A pass** (`run`) makes at most
-`PASS_STEPS` steps. While the feature `work_management` is off the job does nothing and writes nothing (invariant 10).
+`PASS_STEPS` steps.
+
+**Off and on again** (invariant 10). While the feature `work_management` is off the job runs no rule and moves no
+cursor; its one write is the mark `paused` of its own cursor row, once. The first pass after the feature is on again
+moves the cursor to the newest audit row: the events of the time off are not run, so a rule never acts late on a
+change made while rules were switched off.
 
 **Once, across a crash.** A run's record, every change its actions make and their audit rows commit in one
 transaction, and the record is unique per rule, task and event (`automation_run_once`): a run after a crash finds the
 record and leaves the run alone, so no action is carried out twice. The cursor moves after the runs of an event; a
-crash before it only repeats the look-up of the runs already recorded. The event's identity (`event_key`) is the audit
-row (`seq:<seq>`) except for a status change, which is the task and the time of its request (`status:<time>`): a close
-by the fields route writes `task.close` and `task.fields` in one request, and one change is one event.
+crash before it only repeats the look-up of the runs already recorded. The event's identity (`event_key`) is its audit
+row (`seq:<seq>`; `children:<seq>` for the parent of a completed task), so no two changes are one event. A close by the
+fields route writes `task.close` and `task.fields` in one request: its `task.close` is no event, the `task.fields` row
+is (`_closed_by_fields`).
+
+**One run never holds up the others.** A deadlock, a serialization failure or a busy workflow rolls the run back and
+tries it again, at most `RETRIES` times, the last try records it `failed`; every other refusal of the database or the
+hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
 
 **One at a time.** Every run's transaction takes the cursor's row `FOR UPDATE` first (before any lock of
 `agent_hub.workitems.store.LOCK_ORDER`; no request takes it) and checks that the cursor has not passed the event: two
@@ -42,8 +52,9 @@ write_checked`, `agent_hub.watchers.store.add`) under the hub as the actor, with
 
 **Loop protection.** A change a run made names the run in its audit row; the run it triggers belongs to the same chain
 (`chain_id`, the first run) one step deeper (`depth`). A run deeper than `DEPTH_MAX` is recorded `depth`, a rule that
-ran on the task in the chain already `loop`, and a rule that ran `THROTTLE` times within `THROTTLE_WINDOW` `throttled`
-- each without acting.
+ran on the task in the chain already `loop`, and a rule that set out to act (`ACTED`) `THROTTLE` times within
+`THROTTLE_WINDOW` in the task's workgroup `throttled` - each without acting. The throttle counts per workgroup, so what
+a reader sees on a task never depends on runs on tasks the reader cannot read (invariant 2).
 
 **Outcomes** of a run: `done` (an action changed something), `unchanged`, `not_matched` (the condition is false),
 `skipped` (a status the topic's workflow does not have, or a value the task does not take), `no_access`, `failed` (an
@@ -63,7 +74,6 @@ import psycopg
 
 from agent_hub.automation import catalog
 from agent_hub.automation.notification_kinds import AUTOMATION_NOTICE, TASK_AGENT_OFFER, reference
-from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT, Switches
@@ -161,11 +171,10 @@ def events_of(connection: Connection, row: Mapping[str, Any]) -> list[Event]:  #
     if action == "task.fields":
         return _fields_events(connection, row, detail, base)
     if action == "task.close":
-        at = format_time(row["at"])
-        return [
-            Event(trigger=catalog.STATUS_CHANGED, key=f"status:{at}", **base),
-            *_children(connection, task, at, base),
-        ]
+        if _closed_by_fields(connection, row):
+            # the same request wrote its `task.fields` row with the status: that row is the event
+            return []
+        return [Event(trigger=catalog.STATUS_CHANGED, key=own, **base), *_children(connection, row, base)]
     if action == "session.pr_linked":
         return [Event(trigger=catalog.PULL_OPENED, key=own, **base)]
     if action == "pr.outcome" and detail.get("outcome") == "merged":
@@ -188,29 +197,46 @@ def _fields_events(
         # a move under the container rule or a sub-task that followed its parent: the hub's consequence of a change of
         # configuration or of the parent, which tells no watcher either (ADR-906 section 9)
         return []
-    at = format_time(row["at"])
+    own = f"seq:{row['seq']}"
     found = [
-        Event(trigger=catalog.FIELD_CHANGED, key=f"seq:{row['seq']}", field=name, **base)
+        Event(trigger=catalog.FIELD_CHANGED, key=own, field=name, **base)
         for name in catalog.trigger_fields()
         if name in detail
     ]
     if "status" in detail or "status_id" in detail:
-        found.append(Event(trigger=catalog.STATUS_CHANGED, key=f"status:{at}", **base))
+        found.append(Event(trigger=catalog.STATUS_CHANGED, key=own, **base))
     if detail.get("status") == fields.COMPLETED:
-        found += _children(connection, row["task_id"], at, base)
+        found += _children(connection, row, base)
     return found
 
 
-def _children(connection: Connection, child: UUID, at: str, base: Mapping[str, Any]) -> list[Event]:
+SAME_REQUEST = 200
+"""The audit rows around a `task.close` in which the `task.fields` row of the same request stands: the rows of one
+transaction are consecutive in the chain (the audit lock is held to the commit), and one request of the fields route
+writes far fewer."""
+
+
+def _closed_by_fields(connection: Connection, row: Mapping[str, Any]) -> bool:
+    """Whether the request of a `task.close` row also wrote the task's `task.fields` row with its status - the fields
+    route closes a task that way, so the change is one event, never two (one probe of `audit_task_action`)."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.fields' AND seq BETWEEN %s AND %s AND at = %s"
+        " AND detail ? 'status' LIMIT 1",
+        (row["task_id"], row["seq"] - SAME_REQUEST, row["seq"] + SAME_REQUEST, row["at"]),
+    ).fetchone()
+    return found is not None
+
+
+def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str, Any]) -> list[Event]:
     """`children_done` on the parent of a completed task whose direct children are all completed now."""
     found = connection.execute(
         "SELECT p.id FROM hub.task c JOIN hub.task p ON p.id = c.parent_id WHERE c.id = %s"
         " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = p.id AND s.status <> 'completed')",
-        (child,),
+        (row["task_id"],),
     ).fetchone()
     if found is None:
         return []
-    return [Event(trigger=catalog.CHILDREN_DONE, key=f"children:{at}:{child}", **{**base, "task": found[0]})]
+    return [Event(trigger=catalog.CHILDREN_DONE, key=f"children:{row['seq']}", **{**base, "task": found[0]})]
 
 
 def _rules(connection: Connection, orgs: Sequence[UUID]) -> dict[UUID, list[Rule]]:
@@ -284,10 +310,32 @@ def step(pool: Any, switches: Switches, clock: Any) -> int:
     return upto - cursor
 
 
+def _switch(pool: Any, switches: Switches, clock: Any) -> bool:
+    """The switch of the feature, as the cursor keeps it (module docstring, "Off and on again"): while the feature is
+    off the job marks the cursor paused once and does nothing else; the first pass after it is on again moves the
+    cursor to the newest audit row, so no event of the time off is run. Whether to go on."""
+    on = switches.enabled(WORK_MANAGEMENT)
+    with transaction(pool) as connection:
+        paused = bool(cast(tuple[bool], connection.execute(
+            "SELECT paused FROM hub.automation_cursor WHERE id = 1 FOR UPDATE"
+        ).fetchone())[0])  # fmt: skip
+        if not on:
+            if not paused:
+                connection.execute("UPDATE hub.automation_cursor SET paused = TRUE, at = %s WHERE id = 1", (clock(),))
+            return False
+        if paused:
+            newest = cast(tuple[int | None], connection.execute("SELECT max(seq) FROM hub.audit").fetchone())[0] or 0
+            connection.execute(
+                "UPDATE hub.automation_cursor SET paused = FALSE, seq = GREATEST(seq, %s), at = %s WHERE id = 1",
+                (newest, clock()),
+            )
+    return True
+
+
 def run(context: Any) -> int:
     """One pass of the job `automation.rules` (module docstring); the audit rows it passed."""
     switches: Switches = context.config.features
-    if not switches.enabled(WORK_MANAGEMENT):
+    if not _switch(context.pool, switches, context.clock):
         return 0
     total = 0
     for _ in range(PASS_STEPS):
@@ -327,22 +375,29 @@ def _chain(connection: Connection, event: Event, run: UUID) -> tuple[UUID, int]:
     return run, 0
 
 
-def _stopped(connection: Connection, rule: Rule, task: UUID, chain: tuple[UUID, int], now: datetime) -> str | None:
-    """The loop protection's outcome for a run, None when it may act (module docstring)."""
+ACTED = (DONE, UNCHANGED, SKIPPED, FAILED)
+"""The outcomes of runs that set out to act: the throttle counts these alone, so a rule that seldom matches is not
+stopped by the events it does not match."""
+
+
+def _stopped(connection: Connection, rule: Rule, task: TaskRow, chain: tuple[UUID, int], now: datetime) -> str | None:
+    """The loop protection's outcome for a run, None when it may act (module docstring). The throttle counts the runs
+    of the rule in the task's own workgroup: an outcome a reader sees on a task never depends on runs on tasks of
+    another workgroup, which the reader may not read (invariant 2)."""
     if chain[1] > DEPTH_MAX:
         return DEPTH
     again = connection.execute(
         "SELECT 1 FROM hub.automation_run WHERE chain_id = %s AND rule_id = %s AND task_id = %s LIMIT 1",
-        (chain[0], rule.id, task),
+        (chain[0], rule.id, task.id),
     ).fetchone()
     if again is not None:
         return LOOP
     recent = cast(
         tuple[int],
         connection.execute(
-            "SELECT count(*) FROM (SELECT 1 FROM hub.automation_run WHERE rule_id = %s AND at > %s"
-            " AND outcome NOT IN ('depth', 'loop', 'throttled') LIMIT %s) r",
-            (rule.id, now - THROTTLE_WINDOW, THROTTLE),
+            "SELECT count(*) FROM (SELECT 1 FROM hub.automation_run WHERE rule_id = %s AND wg_id = %s AND at > %s"
+            " AND outcome = ANY(%s::text[]) LIMIT %s) r",
+            (rule.id, task.wg_id, now - THROTTLE_WINDOW, list(ACTED), THROTTLE),
         ).fetchone(),
     )[0]
     return THROTTLED if recent >= THROTTLE else None
@@ -530,7 +585,7 @@ def _record(  # noqa: PLR0917 - the parts of one run
         raise _Repeat
 
 
-def _decide(  # noqa: PLR0917 - the parts of one run
+def _decide(  # noqa: PLR0917, PLR0911 - the parts of one run, one outcome each
     connection: Connection,
     switches: Switches,
     rule: Rule,
@@ -540,15 +595,25 @@ def _decide(  # noqa: PLR0917 - the parts of one run
     chain: tuple[UUID, int],
     now: datetime,
     effects: Effects,
+    *,
+    last: bool = True,
 ) -> str:
-    """The outcome of one run, its actions carried out where they may (module docstring)."""
-    stopped = _stopped(connection, rule, task.row.id, chain, now)
+    """The outcome of one run, its actions carried out where they may (module docstring). A run whose actions met a
+    deadlock, a serialization failure or a busy workflow is tried again (`_Retry`), at most `RETRIES` times; the
+    last try records it `failed`. Every other refusal of the database or of the hub fails the run alone: one rule
+    never holds up the others."""
+    stopped = _stopped(connection, rule, task.row, chain, now)
     if stopped is not None:
         return stopped
     access = _access(connection, rule, task)
     if access is None:
         return NO_ACCESS
-    if not _matches(connection, rule, event, task, now):
+    try:
+        matched = _matches(connection, rule, event, task, now)
+    except HubError:
+        # a stored condition the catalog no longer takes (a field of a feature that is off, a removed field)
+        return FAILED
+    if not matched:
         return NOT_MATCHED
     if access != rights.WRITE:
         return NO_ACCESS
@@ -559,10 +624,15 @@ def _decide(  # noqa: PLR0917 - the parts of one run
     try:
         with connection.transaction():
             outcome = _act(connection, switches, rule, run, event, task, now, acted)
+    except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        return _again(last)
+    except psycopg.Error:
+        # a check of the database refused the change (`task_key_exhausted`, a sprint that closed meanwhile, ...)
+        return FAILED
     except HubError as error:
         if error.code == "unavailable":
-            # a change of the topic's workflow holds it: the run is left to the next pass, unrecorded
-            raise
+            # a change of the topic's workflow holds it
+            return _again(last)
         return SKIPPED if error.code in _SKIPPING else FAILED
     finally:
         RULE_RUN.reset(token)
@@ -570,10 +640,34 @@ def _decide(  # noqa: PLR0917 - the parts of one run
     return outcome
 
 
+RETRIES = 3
+"""The tries of a run whose actions met a deadlock, a serialization failure or a busy workflow."""
+
+
+class _Retry(Exception):
+    """The run's transaction is rolled back and the run tried again."""
+
+
+def _again(last: bool) -> str:
+    """`failed` on the last try, else the signal to try again."""
+    if last:
+        return FAILED
+    raise _Retry
+
+
 def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule) -> str | None:
-    """One run of `rule` on the event's task in a transaction of its own (module docstring); its outcome, None when
-    nothing was recorded (the cursor passed the event meanwhile, the rule changed, the task is not the rule's, or the
-    run is recorded already)."""
+    """One run of `rule` on the event's task in a transaction of its own (module docstring), tried at most `RETRIES`
+    times; its outcome, None when nothing was recorded (the cursor passed the event meanwhile, the rule changed, the
+    task is not the rule's, or the run is recorded already)."""
+    attempt = 1
+    while True:
+        try:
+            return _try(pool, switches, clock, event, rule, last=attempt >= RETRIES)
+        except _Retry:
+            attempt += 1
+
+
+def _try(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule, *, last: bool) -> str | None:
     effects = Effects()
     try:
         with transaction(pool) as connection:
@@ -597,7 +691,7 @@ def run_one(pool: Any, switches: Switches, clock: Any, event: Event, rule: Rule)
             now = clock()
             run = new_id(now)
             chain = _chain(connection, event, run)
-            outcome = _decide(connection, switches, held, run, event, task, chain, now, effects)
+            outcome = _decide(connection, switches, held, run, event, task, chain, now, effects, last=last)
             _record(connection, held, run, event, task, chain, outcome, now)
     except _Repeat:
         return None

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-rule-runs.response.json",
   "title": "GET /v1/orgs/{org}/rules/{rule}/runs response",
-  "description": "The runs of the rule on the tasks the caller reads (invariant 2), newest first.",
+  "description": "The runs of the rule on the tasks of the workgroup, newest first.",
   "type": "object",
   "properties": {
     "runs": {

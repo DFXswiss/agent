@@ -464,7 +464,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("answered_by", U),
         ("answered_at", TS),
     ],
-    "automation_cursor": [("id", SI), ("seq", BI), ("at", TS)],
+    "automation_cursor": [("id", SI), ("seq", BI), ("at", TS), ("paused", "boolean")],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)

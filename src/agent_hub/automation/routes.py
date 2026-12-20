@@ -9,9 +9,9 @@ served_routes`), so each path is answered like an unknown one.
 | `GET /v1/orgs/{org}/rules/{rule}` | `org:member` | → `{rule}` |
 | `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
-| `GET /v1/orgs/{org}/rules/{rule}/runs?before&limit` | `org:member` | → `{runs, next_before}` |
+| `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before}` |
 
-The runs of a rule are those on the tasks the caller reads (invariant 2).
+The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2).
 | `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/offers?before&limit` | `task:read` | → `{offers, next_before}` |
 | `POST /v1/tasks/{task}/offers/{offer}/answer` | `task:write` | `{answer: taken \\| dismissed}` → `{offer}` |
@@ -192,9 +192,14 @@ async def rule_runs(
     org: str,
     rule: str,
     *,
+    workgroup: str | None = None,
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
+    try:
+        named = path_id(workgroup or "")
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": ["/workgroup"]}) from None
     return await asyncio.to_thread(
         _read,
         context,
@@ -202,6 +207,7 @@ async def rule_runs(
         _user(principal),
         path_id(org),
         path_id(rule),
+        workgroup=named,
         before=_cursor(before),
         limit=_count(limit, store.RUNS_DEFAULT, store.RUNS_MAX),
     )

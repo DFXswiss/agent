@@ -1949,28 +1949,40 @@ What it settled beyond the decision above:
   A trigger therefore adds nothing to the write it rides on.
   A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
   it moves the cursor to the newest row.
+- **Off and on again** (invariant 10): while the feature is off the job runs no rule and moves no cursor; its one write
+  is the mark `paused` of its own cursor row, once.
+  The first pass after the feature is on again moves the cursor to the newest audit row: the events of the time off are
+  not run, so no rule acts late on a change made while rules were switched off.
 - **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
   together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
   on no run twice.
-  A status change is one event per task and request time (a close writes `task.close` and `task.fields`).
+  An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
+  `task.close` and `task.fields` in one request, and its `task.close` is no event.
   Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
   two hub processes run rules one at a time and the loop protection reads every earlier run.
+- **One run never holds up the others:** a deadlock, a serialization failure or a busy workflow rolls the run back
+  and tries it again, at most three times, the last try records it `failed`; any other refusal of the database or the
+  hub, and a stored condition the catalog no longer takes, records the run `failed` at once.
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
-  and its audit rows `task.fields`, `task.close` and `task.watch` name `rule_id` and `run_id`.
+  and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
   Its notifications leave nobody out.
 - **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
-  `depth`, a rule that ran on the task in the chain already is `loop`, a rule that ran 100 times within an hour is
-  `throttled`, each recorded without acting.
+  `depth`, a rule that ran on the task in the chain already is `loop`, and a rule that set out to act (`done`,
+  `unchanged`, `skipped`, `failed`) 100 times within an hour in the task's workgroup is `throttled`, each recorded
+  without acting.
+  The throttle counts per workgroup, so an outcome a reader sees on a task never depends on runs on tasks of a
+  workgroup the reader cannot read (invariant 2), and runs that did not match count for nothing.
 - **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
   topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
   `throttled`.
-  `GET /v1/orgs/{org}/rules/{rule}/runs` lists the runs on the tasks the caller reads, one index probe per workgroup
-  the caller reads; `GET /v1/tasks/{task}/rule-runs` those on a task.
+  `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup=` lists the runs on the tasks of one workgroup the caller reads as a
+  member, one range of one index, whatever else the organization holds; `GET /v1/tasks/{task}/rule-runs` those on a
+  task.
   The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
   run on a task the caller cannot read (invariant 2).
 - **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
   else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
-  (`taken` or `dismissed`, once).
+  (`taken` or `dismissed`, once, by the person it was made to; an offer made to nobody by whoever may write the task).
   The hub starts nothing: after `taken` the person starts the agent with a prompt.
 - **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
   `<rule>:<offer>` and `<rule>:<run>`.

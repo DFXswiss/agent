@@ -12,11 +12,12 @@ ID or replaces its trigger, condition, actions and state; each save counts its `
 (a topic of the organization, active members of the organization); a status is judged at run time, per topic
 (ADR-906 section 8).
 
-**Runs** (`hub.automation_run`) are listed newest first, only on the tasks the reader reads (invariant 2): the
-workgroups the reader reads are joined into the statement, so neither a page nor its cursor tells of another run.
+**Runs** (`hub.automation_run`) are listed newest first, per workgroup the reader reads as a member (invariant 2):
+neither a page nor its cursor tells of a run on a task of another workgroup.
 
-**Offers** (`hub.automation_offer`): a task has at most one open offer; a person who may write the task answers it
-once, `taken` - the person starts the agent the way every agent is started, with a prompt - or `dismissed`.
+**Offers** (`hub.automation_offer`): a task has at most one open offer; the person it was made to answers it once
+(`403 forbidden` for anybody else; an offer made to nobody, whoever may write the task), `taken` - the person starts
+the agent the way every agent is started, with a prompt - or `dismissed`.
 
 Every stored change is an audit row (invariant 5): `rule.put` and `rule.archive` of the organization for the rule, and
 `task.offer_answer` of the task.
@@ -32,10 +33,10 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.attention.read import READABLE
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automation import catalog
+from agent_hub.boards.store import lock_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -237,6 +238,9 @@ def put_rule(
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/rules/{rule}` (module docstring)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    # the organization's lock of its configuration (`agent_hub.workitems.store.LOCK_ORDER`, the writes of
+    # configuration): the bounds are counted under it, so two saves at once never pass them together
+    lock_config(connection, org)
     _check_names(connection, org, topic, spec)
     state = ENABLED if enabled else DISABLED
     held = connection.execute(
@@ -320,30 +324,30 @@ def _before(before: UUID | None) -> tuple[str, dict[str, Any]]:
 
 
 def rule_runs(
-    connection: Connection, user: UUID, org: UUID, rule: UUID, *, before: UUID | None, limit: int
+    connection: Connection, user: UUID, org: UUID, rule: UUID, *, workgroup: UUID, before: UUID | None, limit: int
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/rules/{rule}/runs?before&limit`: the runs of the rule on the tasks the caller reads, newest
-    first (module docstring)."""
+    """`GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit`: the runs of the rule on the tasks of one
+    workgroup of the organization the caller reads as a member, newest first (module docstring). A workgroup the
+    caller does not read, of another organization or unknown is `404 not_found` alike (invariant 2).
+
+    One statement whatever the organization holds: one range of the index `automation_run_rule` (`rule_id`, `wg_id`,
+    `id` DESC), the workgroup's ID a value the planner sees (never prepared: with a workgroup as a parameter the planner
+    took the primary key backwards and read every run of the rule for a workgroup that had none, 307,000 buffers). A
+    list over every workgroup the caller reads cost one probe per workgroup (400 workgroups: up to 135.9 ms), a cost
+    that grew with the data (ADR-1191)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if find(connection, org, rule) is None:
         raise HubError("not_found")
+    if rights.wg_org(connection, workgroup) != org or rights.wg_access(connection, workgroup, user) is None:
+        raise HubError("not_found")
     page, values = _before(before)
-    # one probe of the index `automation_run_rule` per workgroup the caller reads, each at most a page, with the
-    # workgroup's ID as a value the planner sees (never prepared): with a workgroup as a parameter of a join the
-    # planner took the primary key backwards and filtered, which read every run of the rule for a workgroup that has
-    # none (307 000 buffers, 50 ms at 500 000 runs). The work is the caller's workgroups times a page, never the runs
-    # of the rule the caller cannot read (ADR-1191)
-    readable = [row[0] for row in connection.execute(READABLE + " ORDER BY a.wg_id", (org, user)).fetchall()]
-    rows: list[Any] = []
-    for wg in readable:
-        rows += connection.execute(
-            f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
-            " ORDER BY id DESC LIMIT %(limit)s",
-            {"rule": rule, "wg": wg, "limit": limit + 1, **values},
-            prepare=False,
-        ).fetchall()
-    rows.sort(key=lambda row: row[0], reverse=True)
-    runs, after = _page(rows[: limit + 1], limit, run_json)
+    rows = connection.execute(
+        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
+        " ORDER BY id DESC LIMIT %(limit)s",
+        {"rule": rule, "wg": workgroup, "limit": limit + 1, **values},
+        prepare=False,
+    ).fetchall()
+    runs, after = _page(rows, limit, run_json)
     return {"runs": runs, "next_before": after}
 
 
@@ -385,6 +389,10 @@ def answer_offer(
     ).fetchone()
     if held is None:
         raise HubError("not_found")
+    if held[4] is not None and held[4] != user:
+        # the person the offer was made to answers it (ADR-906 section 8); an offer to nobody (no person of the task
+        # wrote it then) is answered by whoever may write the task
+        raise HubError("forbidden")
     if held[6] != OPEN:
         raise HubError("conflict", detail={"reason": "state"})
     connection.execute(

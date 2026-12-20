@@ -212,7 +212,8 @@ def test_show_archive_runs_offers_and_answers(monkeypatch: pytest.MonkeyPatch) -
     assert automation.catalog(hub, ORG)["catalog"] == {"triggers": []}  # type: ignore[arg-type]
     assert automation.rule_show(hub, ORG, RULE)["rule"]["rule_id"] == RULE  # type: ignore[arg-type]
     assert automation.rule_archive(hub, ORG, RULE)["rule"]["state"] == "archived"  # type: ignore[arg-type]
-    assert automation.rule_runs(hub, ORG, RULE)["runs"] == []  # type: ignore[arg-type]
+    assert automation.rule_runs(hub, ORG, RULE, TOPIC)["runs"] == []  # type: ignore[arg-type]
+    assert f"workgroup={TOPIC}" in next(call for call in hub.calls if "/runs" in call[1])[1]
     assert automation.task_offers(hub, TASK)["offers"] == [{"offer_id": OFFER}]  # type: ignore[arg-type]
     assert automation.offer_answer(hub, TASK, OFFER, "dismissed")["offer"]["state"] == "dismissed"  # type: ignore[arg-type]
     assert hub.calls[-1][1] == f"/v1/tasks/{TASK}/offers/{OFFER}/answer"
