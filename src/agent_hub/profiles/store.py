@@ -93,37 +93,62 @@ def effective(connection: Connection, session_id: UUID | str, *, computed: bool 
 def effective_many(
     connection: Connection, session_ids: Sequence[UUID | str], *, computed: bool = True
 ) -> dict[str, Profile | None]:
-    """The effective profile of each of `session_ids` (module docstring) in one query, by session ID as text; an
-    unknown session is left out. A main session of a task whose handling is `orchestrator` (ADR-1012 section 2) gets
-    the built-in `task_orchestrator` as its innermost snapshot, computed from the task's handling when it is read and
-    never stored, so no child inherits it; `computed` False leaves it out. The task of each session of a chain is read
-    by its key (`OFFSET 0` keeps the subquery from becoming a join the planner may answer with a scan of every task: it
-    takes a recursive chain for thousands of rows, ADR-1191)."""
-    rows = connection.execute(
-        "WITH RECURSIVE chain AS ("
-        " SELECT id AS start, id, parent_session_id, task_id, agent_profile, 0 AS up FROM hub.session"
-        " WHERE id = ANY(%s::uuid[])"
-        " UNION ALL SELECT c.start, p.id, p.parent_session_id, p.task_id, p.agent_profile, c.up + 1"
-        " FROM hub.session p JOIN chain c ON p.id = c.parent_session_id)"
-        " SELECT c.start, c.agent_profile, t.agent_profile,"
-        " c.up = 0 AND c.parent_session_id IS NULL AND t.handling = 'orchestrator'"
-        " FROM chain c JOIN LATERAL (SELECT agent_profile, handling FROM hub.task WHERE id = c.task_id OFFSET 0) t"
-        " ON true ORDER BY c.start, c.up",
-        ([str(item) for item in session_ids],),
-    ).fetchall()
-    chains: dict[str, list[tuple[Any, Any, bool]]] = {}
-    for start, own, task, orchestrating in rows:
-        chains.setdefault(str(start), []).append((own, task, orchestrating))
+    """The effective profile of each of `session_ids` (module docstring), by session ID as text; an unknown session is
+    left out. A main session of a task whose handling is `orchestrator` (ADR-1012 section 2) gets the built-in
+    `task_orchestrator` as its innermost snapshot, computed from the task's handling when it is read and never stored,
+    so no child inherits it; `computed` False leaves it out.
+
+    The sessions with their tasks are one statement (`_STARTS`), their ancestors one statement per level of the
+    deepest chain (`_PARENTS`), whatever the number of sessions; each is an index probe per named ID, and the planner
+    estimates it at the number of IDs. Before, one recursive statement read the chains: the planner takes ten steps of
+    ten times the start rows for a recursive union, so for the 664 sessions of a device (`GET /v1/device/state`) it
+    estimated 67,064 rows at a cost of about 568,000, above `jit_optimize_above_cost`, and the statement spent 69.5
+    ms of its 70.5 ms compiling its plan (ADR-1191, the violation V1 of `docs/platform/hub-call-inventory.md`)."""
+    starts = connection.execute(_STARTS, ([str(item) for item in session_ids],)).fetchall()
+    # every ancestor by its ID: its parent and its own snapshot; a chain ends at a session without a parent (or at a
+    # parent the hub no longer holds, as the recursive read did)
+    ancestors: dict[str, tuple[str | None, Any]] = {str(row[0]): (row[1], row[2]) for row in starts}
+    asked: set[str] = set()
+    wanted = {parent for parent, _own in ancestors.values() if parent is not None and parent not in ancestors}
+    while wanted:
+        asked |= wanted
+        level = connection.execute(_PARENTS, (sorted(wanted),)).fetchall()
+        ancestors.update({str(row[0]): (None if row[1] is None else str(row[1]), row[2]) for row in level})
+        wanted = {
+            parent
+            for parent, _own in ancestors.values()
+            if parent is not None and parent not in ancestors and parent not in asked
+        }
     found: dict[str, Profile | None] = {}
-    for start, chain in chains.items():
+    for start, first, own, task, orchestrating in starts:
         # the computed profile of an orchestrator session first (its name wins), every snapshot along the chain
         # (innermost first), then the snapshot of the session's own task
-        snapshots: list[Mapping[str, Any]] = [BUILTIN[TASK_ORCHESTRATOR].as_json()] if computed and chain[0][2] else []
-        snapshots += [own for own, _task, _orchestrating in chain if own is not None]
-        if chain[0][1] is not None:
-            snapshots.append(chain[0][1])
-        found[start] = intersect(profile for profile in map(from_json, snapshots) if profile is not None)
+        snapshots: list[Mapping[str, Any]] = (
+            [BUILTIN[TASK_ORCHESTRATOR].as_json()] if computed and orchestrating else []
+        )
+        snapshots += [] if own is None else [own]
+        parent, seen = first, set[str]()
+        while parent is not None and parent in ancestors and parent not in seen:
+            seen.add(parent)
+            parent, above = ancestors[parent]
+            snapshots += [] if above is None else [above]
+        if task is not None:
+            snapshots.append(task)
+        found[str(start)] = intersect(profile for profile in map(from_json, snapshots) if profile is not None)
     return found
+
+
+_STARTS = (
+    "SELECT s.id, s.parent_session_id::text, s.agent_profile, t.agent_profile,"
+    " s.parent_session_id IS NULL AND t.handling = 'orchestrator'"
+    " FROM hub.session s JOIN LATERAL (SELECT agent_profile, handling FROM hub.task WHERE id = s.task_id OFFSET 0) t"
+    " ON true WHERE s.id = ANY(%s::uuid[])"
+)
+"""The named sessions of `effective_many` with the snapshot of each one's task and whether it is the main session of an
+orchestrator task; the task is read by its key (`OFFSET 0` keeps the subquery from becoming a join the planner may
+answer with a scan of every task)."""
+_PARENTS = "SELECT id, parent_session_id, agent_profile FROM hub.session WHERE id = ANY(%s::uuid[])"
+"""One level of ancestors of `effective_many`: each session's parent and its own snapshot."""
 
 
 def orchestrating(connection: Connection, session_id: UUID | str) -> bool:
