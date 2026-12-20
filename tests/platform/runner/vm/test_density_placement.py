@@ -228,7 +228,8 @@ def test_a_withheld_vm_without_room_leaves_the_eviction_as_on_develop(harness: H
 
 def test_a_withheld_vm_the_runner_does_not_run_is_left_out(harness: Harness) -> None:
     """A withheld VM ID that is no running VM of the workgroup here (stopped, unknown, not yet reported) is no last
-    resort: the session gets a new VM, and the running VM the hub does not name takes nothing withheld."""
+    resort: with no new VM possible and the running VM full, the session is refused `capacity_exhausted`, and only the
+    running VM is measured."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
