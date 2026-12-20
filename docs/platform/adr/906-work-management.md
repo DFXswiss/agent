@@ -2606,6 +2606,11 @@ of work management").
      a type of the read list, never while it is read or after a failed read (which offers "Try again").
      The dialog of "Create" ignores Escape while a capture is on its way or a prepared request is kept, and "Create
      another" gives the focus to the first field of the new form.
+     A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
+     same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, so the
+     dialog opened again offers to finish it with the same task ID ("Start a new task" lets it go, said truthfully).
+     A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
+     hanging read is said as failed, so none is invented here.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
   header item do not render, nothing of this package is read, and the capture form is as before (type and parent are
@@ -3008,7 +3013,10 @@ three; a package that adds another names it in its pull request.
   - For: the look of the sidebar's topics and of the topic's page bar
 - Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:110`, `web/src/core/org/workgroups.ts:56`)
   - For: the search's option, the chosen parent and the workgroups of the dialog
-- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx` and the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`)
+- Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx` and the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`, `ReadFailed.tsx`, `focusHeading.ts`)
+- New beside an existing element: `focusHeadingAfter` (`web/src/ui/screens/topics/focusHeading.ts`)
+  - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
+  - Its different job: after "Try again" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
 - Added: `web/src/ui/work/SidebarTopics.tsx`, `web/src/ui/shell/header/work.tsx`, `web/src/ui/work/HeaderWork.tsx`, `web/src/ui/work/CreateDialog.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`
 - Added: `web/src/core/work/search.ts`, `web/src/core/work/capture.ts`, `readTopics` and `readTopicKeys` (the reads of every visit), the lazy text area `worknav`
 - New beside an existing element: the header search

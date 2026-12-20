@@ -5172,7 +5172,7 @@ and nothing of it is read.
   and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
   A topic the organization does not hold is said in words with the way to the list; a failed pull with "Try again",
   which keeps the focus while the topics are pulled again; once a read is back the focus of "Try again" moves to the
-  page's heading.
+  heading of the page that replaced it, after that page rendered (to its content while the heading is not there yet).
   Going from one topic to another is a visit of its own and reads the topics again.
 - **Sidebar and page bar.**
   From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
@@ -5215,6 +5215,10 @@ and nothing of it is read.
   A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
   without a second capture.
   The dialog ignores Escape while the capture is on its way or a prepared request is kept.
+  After a lost answer the task may be captured already: "Cancel" first says so ("Try again" sends the same request,
+  "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed; opened again, the
+  dialog says that the last capture may have gone through and the form finishes it with the same task ID, or "Start a
+  new task" lets it go.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
