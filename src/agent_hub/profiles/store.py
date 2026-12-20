@@ -88,7 +88,9 @@ def resolve(connection: Connection, org_id: UUID | str, wg_id: UUID | str, name:
 def effective(connection: Connection, session_id: UUID | str, *, computed: bool = True) -> Profile | None:
     """The effective profile of a session (module docstring); `computed` False leaves out the profile the hub computes
     for an orchestrator session (`effective_many`): the ceiling of the children it starts."""
-    return effective_many(connection, [session_id], computed=computed).get(str(session_id))
+    # the ID of a request in any form PostgreSQL reads, as the canonical text `effective_many`'s literal takes
+    # (`UUID`); the answer is looked up by the ID as given, as before
+    return effective_many(connection, [UUID(str(session_id))], computed=computed).get(str(session_id))
 
 
 def effective_many(

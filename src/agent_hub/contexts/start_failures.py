@@ -226,19 +226,14 @@ def offered_many(
     newest; refused for a crossed family, then for an overflow, then for failed starts."""
     pins = sorted({(task, str(pin)) for task, _session, pin in mains if pin is not None})
     pinned = {
-        (str(row[0]), str(row[1])): _checkpoint(row[1:])
-        for row in _rows(connection, _PINNED_MANY, pins, _pairs(pins))
+        (str(row[0]), str(row[1])): _checkpoint(row[1:]) for row in _rows(connection, _PINNED_MANY, pins, _pairs(pins))
     }
     tasks = sorted({task for task, _session, _pin in mains})
-    newest = {
-        str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (uuid_array(tasks),))
-    }
+    newest = {str(row[0]): _checkpoint(row[1:]) for row in _rows(connection, _NEWEST_MANY, tasks, (uuid_array(tasks),))}
     owners = sorted({str(found["session_id"]) for found in (*pinned.values(), *newest.values())})
     facts = {
         str(row[0]): row[1:]
-        for row in _rows(
-            connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners))
-        )
+        for row in _rows(connection, _SESSIONS_MANY, owners, (MODEL_NOT_ALLOWED, CONTEXT_OVERFLOW, uuid_array(owners)))
     }
 
     def overflow(session: str) -> bool:
@@ -301,8 +296,7 @@ def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]])
     # each pair once: a pair named twice would count its failures twice
     pairs = sorted({(task, object_id) for task, _session, object_id in asked})
     counts = {
-        (str(row[0]), str(row[1])): int(row[2])
-        for row in _rows(connection, _FAILURES_MANY, pairs, _pairs(pairs))
+        (str(row[0]), str(row[1])): int(row[2]) for row in _rows(connection, _FAILURES_MANY, pairs, _pairs(pairs))
     }
     found = {session: counts.get((task, object_id), 0) >= FAILURES_MAX for task, session, object_id in asked}
     once = sorted(
@@ -313,8 +307,7 @@ def _refused_many(connection: Connection, asked: Sequence[tuple[str, str, str]])
         }
     )
     previous = {
-        (str(row[0]), str(row[1])): bool(row[2])
-        for row in _rows(connection, _PREVIOUS_MANY, once, _pairs(once))
+        (str(row[0]), str(row[1])): bool(row[2]) for row in _rows(connection, _PREVIOUS_MANY, once, _pairs(once))
     }
     found.update({session: previous.get((session, object_id), False) for session, object_id in once})
     return found

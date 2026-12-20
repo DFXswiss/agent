@@ -316,8 +316,7 @@ millions of rows, and reading every audit row of every main session of a device'
 2026-12-14, the hub's pool exhausted), its `working` transitions through `session_transition_working` and the reason
 of its first transition through `session_transition_first`, both read from the index alone."""
 _RETRY = (
-    "COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
-    " false)"
+    "COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s), false)"
 )
 """The session is the hub's next attempt after a refusal (`Main.retry`): the reason of its first transition."""
 MAIN_SESSIONS_FROM_SQL = (
