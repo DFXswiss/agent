@@ -140,7 +140,8 @@ def test_a_vm_crowded_only_by_the_target_is_named_last_never_withheld() -> None:
     work), only after every VM that is not crowded."""
     vms = [vm("vm-0000000a", 20, 2650), vm("vm-0000000b", 22, 2600, largest=200), vm("vm-0000000c", 5, 6000)]
     assert [density.crowded(item) for item in vms] == ["dense", "dense", None]
-    expected = {WG: {"order": ["vm-0000000c", "vm-0000000a", "vm-0000000b"], "withheld": []}}
+    # among them the most room above the reserve first: 352 MiB on vm-b, 302 on vm-a
+    expected = {WG: {"order": ["vm-0000000c", "vm-0000000b", "vm-0000000a"], "withheld": []}}
     assert density.decide(vms, new_vm=True) == expected
     assert density.decide(vms, new_vm=False) == expected
 

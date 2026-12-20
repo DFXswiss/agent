@@ -34,10 +34,15 @@ It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order
 2. **Open sessions**: the occupying sessions of a VM - neither ended nor suspended -, each main session and each subagent on its own; a starting or resuming session once (it has one row).
    A session placed on the device but not yet on a VM is counted on no VM: the runner's room check holds its room (`pending`) on the VM it is placed on.
 3. **Crowded** (from the VM's newest sample): `pressure` (memory pressure, as the runner's gate); `full` (less than the reserve after one more largest task); `heavy` (8 or more sessions of 400 MiB or more and less than one more largest task above the reserve after one more largest task - whatever its CPU); `dense` (at or above the target and less than 64 MiB per open session from the target on above the reserve after one more largest task: 13 open ask 128 MiB, 16 ask 320 MiB, 20 ask 576 MiB); `load` (at or above the target and a load per vCPU above 70 % after one more session's share); `unmeasured` (at or above the target without a fresh sample, fail safe).
-   The largest task sums the sessions of a task on the VM (main session and subagents together), as the runner's reserve does; the reserve is the one the VM reports, else the larger of 25 % and 2 GiB.
+   The largest task sums the sessions of a task on the VM (main session and subagents together), as the runner's reserve does.
+   The reserve is always the placement's: the larger of 2 GiB and 25 % of the VM's RAM, raised by a larger reserve a sample names but never lowered by it (`VmFacts.floor_mib`).
+   The `mem_reserve_bytes` of a sample is the monitoring light's `VM_FREE_FRACTION` of 10 % (about 793 MiB of a 4-core guest's 7923 MiB), not the placement's reserve.
 4. **Order**: the VMs that are not crowded, below the target the fullest first (one VM is filled toward 12 before another one is opened), then at or above it the least full first; ties by VM ID.
-5. **Withheld or last**: the crowded VMs are withheld while the device's stored capacity reports a free VM slot or a ready pool VM, so a stopped or a new VM takes the session; when it does not, they follow the others in the order (the most room above the reserve first), so the target never refuses a session.
-6. **The runner carries it out** (`lifecycle.hub_vm_order`, 05-runner.md §3.3.3): the VMs of `order` first, then every other running VM of the workgroup by ID; `withheld` passed over.
+5. **Last or withheld**: a VM crowded only by the target (`dense`, `load`) follows the others in the order, so a running VM with room is taken before a cold start.
+   A VM under real pressure or full of heavy work (`pressure`, `full`, `heavy`, `unmeasured`) is withheld while the device's stored capacity reports a free VM slot or a ready pool VM, so a stopped or new VM is started earlier; without one it follows the others.
+   Within each group the VM with the most room above the reserve comes first.
+6. **The runner carries it out** (`lifecycle.hub_vm_order`, 05-runner.md §3.3.3): the VMs of `order` first, then every other running VM of the workgroup by ID; `withheld` passed over in step 2.
+   When steps 3 and 4 give no VM (the slot the hub saw is gone, a clone or restart is refused), the runner takes the withheld VMs in the hub's order (`_withheld_last`), and while one is there it stops no VM of another workgroup for a slot: the target never refuses a session that a running VM could take, and never evicts one.
    Each VM still passes the room check before it is taken - the reserve after one more largest task, pending starts and held resumes, pressure, swap, load, disk, an unmeasured guest - and the size, golden and cordon rules stay.
    The preferences of step 1 (a resume's own VM, a pinned VM, a parent's VM) and the test workgroups' own VMs are not affected.
 7. **What stays**: the hub's device choice (`agent_hub.scheduler`: least occupied eligible device; its fit counts no open sessions against the target, so no device is passed over for it), the legacy `sessions_per_vm` of an older runner (not set to 12), the device admission, checkpoints, resumes and moves.
@@ -50,16 +55,36 @@ For the 4-core package, with a largest task of 300-450 MiB and the median memory
 - below 12 open a VM is filled before a second one is opened, as long as the room check passes;
 - 13-16 open keep 650-1000 MiB above the reserve in the median and stay in the order;
 - 17-18 open stay in the order while their sessions are light (a largest task of about 250 MiB and 2.9 GiB available);
-- 20 open with about 2.6 GiB available (the sustained example) are crowded: withheld while the device can start a VM, else last;
-- the two low-memory samples of 2026-12-19 (16 open at 1934 MiB, 22 open at 1899 MiB) fail the runner's reserve and take nothing, before and after this decision; the hub names them `full`;
-- 8-10 heavy sessions keep room for one more of them to grow before a VM takes more.
+- 20 open with about 2.6 GiB available (the sustained example) are `dense`: named last, after every VM with room below the soft signals, but before a cold start;
+- the two low-memory samples of 2026-12-19 (16 open at 1934 MiB, 22 open at 1899 MiB) fail the runner's reserve and take nothing, before and after this decision; the hub names them `full`, also with the sample's 793 MiB reserve;
+- 8-10 heavy sessions keep room for one more of them to grow: such a VM is withheld and a VM starts earlier.
 
 ## Observable difference to before
 
 Two running 4-core VMs of a workgroup: `vm-0000000a` with 14 open sessions and 3.3 GiB available, `vm-0000000b` with 3 open and 6 GiB.
 Before, the next session went to `vm-0000000a` (smallest ID, room check passed) and kept going there until its reserve gave out at about 20-22 open.
 Now the hub orders `vm-0000000b` first (below the target), and the runner places the session there (`hub_order=1`).
-A VM at 20 open with 2.6 GiB available is withheld while the device can start a VM (`passed_over=<vm>:withheld`, then `reason=new_vm`); before, it took the session.
+A VM with 8 heavy sessions and little room above its reserve is withheld while the device can start a VM (`passed_over=<vm>:withheld`, then `reason=new_vm`); before, it took the session.
+
+## Replay (synthetic, not a live measurement)
+
+`tests/platform/hub/placement/test_density_replay.py` replays 400 arrivals per seed with the runner's real room check and the hub's decision from samples with the real 793 MiB light, eight fixed seeds per workload (the original 1872 and 1873 first):
+
+| workload, start possible | starts develop | starts hub | max open develop / hub | max heavy develop / hub | unsafe | refused with room |
+|---|---|---|---|---|---|---|
+| light mixed (10 % heavy) | 16 | 16 | 20 / 19 | 6 / 8 | 0 | 0 |
+| heavy mixed (70 % heavy) | 24 | 24 | 16 / 16 | 11 / 10 | 0 | 0 |
+
+The first form withheld every crowded VM and started 3 VMs instead of 2 on the original light seed - one VM withheld as `dense`, one as `load`, both with room; naming them last removed it.
+On the heavy workload 11 of the 24 starts come earlier than on develop, all for `heavy`, with the same total.
+With room for only two VMs (a start that cannot proceed) no session is refused while a running VM passes the room check.
+These are figures of a synthetic model; the PR claims no measured saving of the live fleet, which only production placements after the release can show.
+
+## Tradeoff
+
+- Light work packs a little denser below the target (at most 8 heavy sessions on one VM instead of 6 in the light replay), still within the plan of 8-10.
+- Heavy work may start a VM earlier than develop did; the replay shows no more starts in total, but the earlier start is real capacity used sooner.
+- The order is as fresh as the device state and its samples (15 s): between two device states the runner's room check alone protects a VM.
 
 ## Bounds
 

@@ -1165,7 +1165,7 @@ It names the result in the device state as `session_vm_order`: per workgroup ID 
 The runner carries it out in step 2 of the placement (`VmManager._choose_once`, `lifecycle.hub_vm_order`) and decides nothing of it:
 
 - the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
-- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
+- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session; while one is there they stop no VM of another workgroup for a slot, and when they give no VM the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`) - so the hub's order never refuses or evicts what a running VM could take;
 - every VM still passes the room check of §3.3.1 before it is taken, and the size, golden and cordon rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
 
 Without the field (an older hub), or for a workgroup it does not name, step 2 keeps the order by VM ID.

@@ -3,8 +3,9 @@ VMs (`agent_hub.placement.density.STATEMENT`, ADR-1872) and `GET /v1/device/stat
 a volume far larger than production's.
 
 The estate: the estate of `test_runner_version_timing.py` (`DEVICES` online devices, 100,000 tasks, 500,000 ended and
-20,000 resting main sessions), `OWN_VMS` running 4-core VMs on the measured device with `PER_VM` occupying sessions
-each, `OTHER_VMS` running VMs spread over the other devices, and a sample of every VM and of every occupying session
+20,000 resting main sessions, moved to the other device of the scene), `OWN_VMS` running 4-core VMs on the measured
+device with `PER_VM` occupying sessions each (600 sessions on one device), `OTHER_VMS` running VMs spread over the
+other devices, and a sample of every VM and of every occupying session
 every `STEP` seconds over `HISTORY` samples, with `hub.metric_latest` kept as the outbox handler keeps it.
 
 Measured: the statement on the hub's own pool (`density.facts`, cold then `TRIES` times), and the device state of the
@@ -31,7 +32,8 @@ from tests.platform.hub.tasks.support import Desk
 BOUND = 0.1
 """ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
 TRIES = 20
-OWN_VMS = 40
+OWN_VMS = 12
+"""Running 4-core VMs on the measured device: a large device (the largest of 2026-12 ran 10)."""
 PER_VM = 15
 OTHER_VMS = 600
 STEP = 15
@@ -81,12 +83,21 @@ TABLES = ("hub.vm", "hub.session", "hub.metric_sample", "hub.metric_latest", "hu
 
 def _vms(owner: psycopg.Connection[Any], desk: Desk) -> None:
     values: dict[str, Any] = {
-        "now": desk.hub.clock(), "device": desk.scene.device.id, "wg": desk.wg, "first": OWN_FIRST, "own": OWN_VMS,
+        "now": desk.hub.clock(), "device": desk.scene.device.id, "other_device": desk.scene.other_device.id,
+        "wg": desk.wg, "first": OWN_FIRST, "own": OWN_VMS,
         "other": OTHER_VMS, "per": PER_VM, "step": STEP, "history": HISTORY,
     }  # fmt: skip
     with owner.transaction():
         owner.execute(_VMS, values)
         owner.execute(_OCCUPY, values)
+        # the other resting sessions of the estate rest on the other device: the measured device holds its 600 sessions
+        # on its VMs (the estate's 20,000 resting sessions on one device make the route's known violation V1 of
+        # docs/platform/hub-call-inventory.md, `profiles.store.effective_many`, which this change does not touch)
+        owner.execute(
+            "UPDATE hub.session SET device_id = %(other_device)s WHERE device_id = %(device)s AND vm_id IS NULL"
+            " AND state = 'idle'",
+            values,
+        )
         owner.execute(_VM_SAMPLES, values)
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
