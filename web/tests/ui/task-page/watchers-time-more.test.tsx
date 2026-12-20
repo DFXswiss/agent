@@ -1,0 +1,346 @@
+// U-WEB-task-watchers-time, the rest (ADR-906 sections 9 and 10; WM-17): the watch button through a `task` frame of
+// anybody's change; adding a watcher among the people of the workgroup (not the writer); the estimates in their form;
+// a log with "set" for the remaining estimate, a corrected log in place, a retry with changed values as a new log; the
+// notes that cannot be opened or read in words; the sums with the children; the ways to the full lists.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { frames, putReaders } from '../../../src/core/store/slices/readers';
+import { selectDirectory } from '../../../src/core/tasks/directory';
+import type { WorkLog } from '../../../src/core/work/worklogs';
+import type { WorkRow } from '../../../src/core/work/naming';
+import { TimeSection } from '../../../src/ui/screens/task/work/TimeField';
+import { WatchersSection } from '../../../src/ui/screens/task/work/WatchersField';
+import { putSealed, sealed, setSwitch, TOPIC } from '../../core/work/fixtures';
+import { taskWorld } from '../../core/tasks/world';
+import { appStandIn } from '../app-stand-in';
+import { mountWork, type WorkWorld } from '../work/world';
+import { held, named, stored, TASK } from './kit';
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const time = { original: 28800, remaining: 21600, spent: 3600 };
+
+/** The world of a member (Bob) beside the organization's admin (Ada), work management on. */
+async function world(fields: Record<string, unknown> = {}) {
+  const base = await taskWorld({ member: true });
+  setSwitch(base.store, true);
+  const t: WorkWorld = { ...base, app: appStandIn({ store: base.store, tasks: base.context }) };
+  named(t);
+  const row = stored(t, { topic_id: TOPIC, ...fields }) as WorkRow;
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  return { t, row };
+}
+
+const log = (t: WorkWorld, n: number, over: Partial<WorkLog> = {}): WorkLog => ({
+  worklog_id: id(n),
+  user_id: t.me.id,
+  started_at: '2026-12-14T08:00:00.000Z',
+  seconds: 3600,
+  created_at: '2026-12-14T10:00:00.000Z',
+  created_by: t.me.id,
+  voided_at: null,
+  voided_by: null,
+  replaces_id: null,
+  ...over,
+});
+
+describe('the watch button through a change of anybody', () => {
+  it('keeps its place, its state and the focus, marked pending, while a task frame made the reader stale', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: true }]);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const toggle = await screen.findByTestId('task.watchers.toggle');
+    toggle.focus();
+    // another person changed the task: the hub's frame makes the reader stale
+    act(() => frames.task!(t.store, { task_id: TASK }));
+    expect(screen.getByTestId('task.watchers.toggle')).toBe(toggle);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('task.watchers.pending')).toBeInTheDocument();
+    // a click while it waits changes nothing
+    fireEvent.click(toggle);
+    expect(t.client.of(`DELETE /v1/tasks/${TASK}/watch`)).toHaveLength(0);
+    act(() => putReaders(t.store, [{ task_id: TASK, watching: false }]));
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('task.watchers.pending')).toBeNull();
+  });
+});
+
+describe('adding a watcher', () => {
+  it('offers the people who read the workgroup but the writer, adds one through the hub and reads the list again', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    let added = false;
+    const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () =>
+      added
+        ? { watchers: [{ user_id: admin, since: '2026-12-11T10:00:00.000Z', source: 'manual' }], next_before: null, total: 7 }
+        : { watchers: [], next_before: null, total: 0 },
+    );
+    const answer = held<unknown>();
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, async (body) => {
+      await answer.promise;
+      added = true;
+      return { task_id: TASK, user_id: (body as { user_id: string }).user_id, watching: true };
+    });
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const select = await screen.findByTestId('task.watchers.add.person');
+    const options = within(select).getAllByRole('option').map((option) => option.getAttribute('value'));
+    expect(options).toEqual(['', admin]);
+    const submit = screen.getByTestId('task.watchers.add.submit');
+    expect(submit).toBeDisabled();
+    fireEvent.change(select, { target: { value: admin } });
+    fireEvent.click(submit);
+    expect(screen.getByTestId('task.watchers.add.pending')).toBeInTheDocument();
+    // a second click while it waits sends nothing more
+    fireEvent.click(submit);
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Watchers: 7'));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`).map((call) => call.body)).toEqual([{ user_id: admin }]);
+    expect(screen.getByTestId('task.watchers.add.live')).toHaveTextContent(/now watches #9 Fix the login\./);
+    expect(select).toHaveFocus();
+    // more watchers than shown: the way to the full list
+    expect(screen.getByTestId('task.watchers.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/watchers`);
+    expect(screen.getByTestId('task.watchers.all')).toHaveTextContent('Show all 7 watchers');
+  });
+
+  it('says a refusal in words and gives the focus back to the person picker on dismissal', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, () => {
+      throw new HubError('quota_exceeded', 413);
+    });
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const select = await screen.findByTestId('task.watchers.add.person');
+    fireEvent.change(select, { target: { value: admin } });
+    fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
+    const refused = await screen.findByTestId('task.watchers.add.refused');
+    expect(refused).toHaveAttribute('data-reason', 'quota');
+    expect(refused).toHaveTextContent(/was not added\./);
+    fireEvent.click(within(refused).getByTestId('task.watchers.add.refused.dismiss'));
+    expect(select).toHaveFocus();
+    expect(screen.queryByTestId('task.watchers.add.refused')).toBeNull();
+  });
+
+  it('shows no picker to a reader who writes nothing, and none when nobody else reads the workgroup', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer={false} directory={selectDirectory(t.org)(t.store.getState())} />);
+    await screen.findByTestId('task.watchers.count');
+    expect(screen.queryByTestId('task.watchers.add')).toBeNull();
+  });
+});
+
+describe('the estimates', () => {
+  it('open in place, refuse a duration out of form in words, send only what changed, and give the focus back', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    const answer = held<unknown>();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, async () => {
+      await answer.promise;
+      return { task: { ...row, time: { ...time, original: 57600 } } };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const opener = screen.getByTestId('task.time.estimate.open');
+    fireEvent.click(opener);
+    const original = screen.getByTestId('task.time.estimate.original');
+    await waitFor(() => expect(original).toHaveFocus());
+    expect(original).toHaveValue('1d');
+    expect(screen.getByTestId('task.time.estimate.remaining')).toHaveValue('6h');
+    // unchanged: nothing is sent, the form closes and the opener takes the focus
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('task.time.estimate.open'));
+    fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: 'two days' } });
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    expect(screen.getByTestId('task.time.estimate.problem')).toHaveTextContent('Write each estimate as a duration');
+    fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '2d' } });
+    fireEvent.change(screen.getByTestId('task.time.estimate.remaining'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    expect(screen.getByTestId('task.time.estimate.pending')).toBeInTheDocument();
+    await act(async () => answer.resolve(null));
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({
+      estimate_seconds: 57600,
+      remaining_seconds: null,
+    });
+    expect(screen.getByTestId('task.time.estimate.live')).toHaveTextContent('The estimates of #9 Fix the login are saved.');
+  });
+
+  it('says a refusal in words with the form kept, and closes by Escape and Cancel with the focus on the opener', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('request_invalid', 400);
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(screen.getByTestId('task.time.estimate.open'));
+    fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '3d' } });
+    fireEvent.click(screen.getByTestId('task.time.estimate.save'));
+    const refused = await screen.findByTestId('task.time.estimate.refused');
+    expect(refused).toHaveAttribute('data-reason', 'invalid');
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.original')).toHaveFocus());
+    fireEvent.click(within(refused).getByTestId('task.time.estimate.refused.dismiss'));
+    expect(screen.getByTestId('task.time.estimate.original')).toHaveFocus();
+    fireEvent.keyDown(screen.getByTestId('task.time.estimate.form'), { key: 'Escape' });
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+    fireEvent.click(screen.getByTestId('task.time.estimate.open'));
+    fireEvent.click(screen.getByTestId('task.time.estimate.cancel'));
+    await waitFor(() => expect(screen.getByTestId('task.time.estimate.open')).toHaveFocus());
+  });
+});
+
+describe('logs, corrections and notes', () => {
+  it('sends set for the remaining estimate, a retry with changed values as a new log, and puts the log first', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
+    let fail = true;
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      if (fail) throw new HubError('unavailable', 503);
+      const sent = body as { worklog_id: string; seconds: number };
+      return { worklog: { ...log(t, 2), worklog_id: sent.worklog_id, seconds: sent.seconds }, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await screen.findAllByTestId('task.time.log.item');
+    fireEvent.click(screen.getByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '2h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.adjust.set'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: 'soon' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    expect(screen.getByTestId('task.time.log.form.problem')).toHaveTextContent('new remaining estimate');
+    fireEvent.change(screen.getByTestId('task.time.log.form.remaining'), { target: { value: '1h' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await screen.findByTestId('task.time.log.form.refused');
+    // the same values again: the same log; changed values: a log of its own
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '3h' } });
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() => expect(screen.getByTestId('task.time.log.open')).toHaveFocus());
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/worklogs`).map((call) => call.body as Record<string, unknown>);
+    expect(sent.map((body) => [body.seconds, body.adjust, body.remaining_seconds])).toEqual([
+      [7200, 'set', 3600],
+      [7200, 'set', 3600],
+      [10800, 'set', 3600],
+    ]);
+    expect(sent[1]!.worklog_id).toBe(sent[0]!.worklog_id);
+    expect(sent[2]!.worklog_id).not.toBe(sent[0]!.worklog_id);
+    const items = screen.getAllByTestId('task.time.log.item');
+    expect(items.map((item) => item.dataset.worklog)).toEqual([sent[2]!.worklog_id, id(1)]);
+    // no list was read again
+    expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(1);
+  });
+
+  it('corrects a log in place: the correction first, the old log replaced and focused, never removed', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({
+      worklogs: [1, 2, 3, 4, 5].map((n) => log(t, n)),
+      next_before: null,
+      time,
+    }));
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string; seconds: number; replaces_id: string };
+      return {
+        worklog: { ...log(t, 9), worklog_id: sent.worklog_id, seconds: sent.seconds, replaces_id: sent.replaces_id },
+        time,
+      };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(5));
+    const third = document.querySelector<HTMLElement>(`[data-worklog="${id(3)}"]`)!;
+    fireEvent.click(within(third).getByTestId('task.time.log.correct'));
+    fireEvent.change(screen.getByTestId('task.time.correct.form.duration'), { target: { value: '45m' } });
+    fireEvent.click(screen.getByTestId('task.time.correct.form.save'));
+    await waitFor(() => expect(document.querySelector(`[data-worklog="${id(3)}"]`)).toHaveAttribute('data-state', 'replaced'));
+    expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(3)}"]`));
+    const items = screen.getAllByTestId('task.time.log.item');
+    expect(items).toHaveLength(5);
+    expect(within(items[0]!).getByTestId('task.time.log.replaces')).toHaveTextContent('Corrects a log of 1h');
+    expect(screen.getByTestId('task.time.logs.all')).toBeInTheDocument();
+  });
+
+  it('gives the focus to the correction where the newest five no longer show the corrected log', async () => {
+    const { t, row } = await world({ time });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({
+      worklogs: [1, 2, 3, 4, 5].map((n) => log(t, n)),
+      next_before: null,
+      time,
+    }));
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
+      const sent = body as { worklog_id: string; replaces_id: string };
+      return { worklog: { ...log(t, 9), worklog_id: sent.worklog_id, replaces_id: sent.replaces_id }, time };
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.item')).toHaveLength(5));
+    const fifth = document.querySelector<HTMLElement>(`[data-worklog="${id(5)}"]`)!;
+    fireEvent.click(within(fifth).getByTestId('task.time.log.correct'));
+    // Escape and the form's Cancel give the focus back to "Correct"
+    fireEvent.click(screen.getByTestId('task.time.correct.form.cancel'));
+    await waitFor(() => expect(within(fifth).getByTestId('task.time.log.correct')).toHaveFocus());
+    fireEvent.click(within(fifth).getByTestId('task.time.log.correct'));
+    fireEvent.click(screen.getByTestId('task.time.correct.form.save'));
+    await waitFor(() => expect(document.querySelector(`[data-worklog="${id(5)}"]`)).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId('task.time.log.item')[0]));
+  });
+
+  it('says a note that cannot be opened, one whose read failed, and one that could not be stored', async () => {
+    const { t, row } = await world({ time });
+    putSealed(t.store, t.wg, [
+      { ...sealed(t.wg, 1, 'task.worklog', id(1), null, 'locked'), header: { id: 'e1', kind: 'task.worklog', ref: id(1) } },
+    ]);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1), log(t, 2)], next_before: null, time }));
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => ({
+      worklog: { ...log(t, 3), worklog_id: (body as { worklog_id: string }).worklog_id },
+      time,
+    }));
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const notes = await screen.findAllByTestId('task.time.log.note');
+    expect(notes[0]).toHaveTextContent('The note cannot be opened in this browser.');
+    await waitFor(() => expect(screen.getAllByTestId('task.time.log.note')[1]).toHaveTextContent('The note could not be read.'));
+    fireEvent.click(screen.getByTestId('task.time.log.open'));
+    fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
+    fireEvent.change(screen.getByTestId('task.time.log.form.note'), { target: { value: 'kept apart' } });
+    fireEvent.click(screen.getByTestId('task.time.log.form.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.time.log.live')).toHaveTextContent(
+        '1h logged on #9 Fix the login. The note could not be saved; the log stands without it.',
+      ),
+    );
+  });
+
+  it('names the sums with the children from the per-reader object, and reads nothing without the time', async () => {
+    const { t, row } = await world({ time });
+    putReaders(t.store, [
+      {
+        task_id: TASK,
+        children: { total: 2, todo: 1, inProgress: 0, completed: 1 },
+        time_total: { original: 57600, remaining: null, spent: 7200 },
+      },
+    ]);
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: 'c1', time }));
+    mountWork(t, <TimeSection row={row} writer={false} directory={selectDirectory(t.org)(t.store.getState())} />);
+    expect(screen.getByTestId('task.time.total')).toHaveTextContent(
+      'With its children: 2h logged, none remaining of 2d',
+    );
+    expect(await screen.findByTestId('task.time.logs.empty')).toHaveTextContent('No time is logged on this task.');
+    expect(screen.queryByTestId('task.time.log.open')).toBeNull();
+  });
+});

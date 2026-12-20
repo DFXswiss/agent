@@ -1,0 +1,214 @@
+// U-WEB-task-sub-pages (ADR-906 sections 9 and 10; WM-17): the full lists of the watchers and of the work logs of a
+// task - read in pages by the cursor ("Load more"), a failed first read said instead of the list and a failed further
+// read said above it, each with "Read again"; a void on a later page applied in place, the pages read kept and the
+// focus on the row; the task of a page opened directly read first, its failure said with "Try again".
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import type { WorkLog } from '../../../src/core/work/worklogs';
+import { I18nProvider } from '../../../src/ui/i18n';
+import { WatchersScreen } from '../../../src/ui/screens/task/work/WatchersScreen';
+import { WorkLogsScreen } from '../../../src/ui/screens/task/work/WorkLogsScreen';
+import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { type WorkWorld, workWorld } from '../work/world';
+import { named, stored, TASK } from './kit';
+
+afterEach(() => vi.restoreAllMocks());
+
+const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const time = { original: null, remaining: null, spent: 0 };
+
+function mountPage(t: WorkWorld, page: 'watchers' | 'worklogs') {
+  const router = createMemoryRouter(
+    [
+      { path: '/o/:org/t/:task/watchers', element: <WatchersScreen /> },
+      { path: '/o/:org/t/:task/worklogs', element: <WorkLogsScreen /> },
+    ],
+    { initialEntries: [`/o/${t.org}/t/${TASK}/${page}`] },
+  );
+  render(
+    <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+}
+
+async function world(store = true) {
+  const t = await workWorld();
+  named(t);
+  const row = store ? stored(t, { time }) : null;
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  return { t, row };
+}
+
+/** Moves the list's window to its end, where "Load more" stands. */
+function toEnd() {
+  for (let step = 0; step < 30 && screen.queryByTestId(/load-more$/) === null; step += 1) {
+    const older = screen.queryByTestId(/\.older$/);
+    if (older === null) return;
+    fireEvent.click(older);
+  }
+}
+
+describe('the full list of the watchers', () => {
+  it('reads the pages by the cursor, names each person with since when and why, and says a failed page', async () => {
+    const { t } = await world();
+    let failSecond = true;
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, (_body, target) => {
+      if (!target.includes('before=')) {
+        return {
+          watchers: Array.from({ length: 200 }, (_, n) => ({
+            user_id: n === 0 ? t.me.id : id(n),
+            since: '2026-12-11T10:00:00.000Z',
+            source: n === 0 ? 'creator' : 'manual',
+          })),
+          next_before: 'c1',
+          total: 201,
+        };
+      }
+      if (failSecond) throw new HubError('unavailable', 503);
+      return { watchers: [{ user_id: id(900), since: '2026-12-11T09:00:00.000Z', source: 'mention' }], next_before: null, total: 201 };
+    });
+    mountPage(t, 'watchers');
+    await waitFor(() => expect(screen.getByTestId('task.watchers.page.title')).toHaveTextContent('Watchers of #9 Fix the login'));
+    const first = await screen.findAllByTestId('task.watchers.item');
+    expect(within(first[0]!).getByTestId('task.watchers.page.row')).toHaveTextContent(/Ada Lovelace.*created the task/);
+    toEnd();
+    fireEvent.click(screen.getByTestId(/load-more$/));
+    // the failed further page: said above the list, what was read stays
+    const failed = await screen.findByTestId('task.watchers.page.more-failed');
+    expect(failed).toHaveTextContent('The watchers could not be read');
+    expect(screen.getAllByTestId('task.watchers.item').length).toBeGreaterThan(0);
+    failSecond = false;
+    fireEvent.click(within(failed).getByTestId('task.watchers.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.watchers.page.more-failed')).toBeNull());
+    const asked = t.client.of(`GET /v1/tasks/${TASK}/watchers`).map((call) => call.target.split('?')[1]);
+    expect(asked).toEqual(['limit=200', 'limit=200&before=c1', 'limit=200&before=c1']);
+  });
+
+  it('says a failed first read instead of the list, and reads again on request', async () => {
+    const { t } = await world();
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { watchers: [], next_before: null, total: 0 };
+    });
+    mountPage(t, 'watchers');
+    const failed = await screen.findByTestId('task.watchers.page.failed');
+    expect(screen.queryByTestId('task.watchers.page.empty')).toBeNull();
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.watchers.page.failed.retry'));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toHaveTextContent('Nobody watches'));
+  });
+});
+
+describe('the full list of the work logs', () => {
+  const logs = (t: WorkWorld, from: number, count: number): WorkLog[] =>
+    Array.from({ length: count }, (_, n) => ({
+      worklog_id: id(from + n),
+      user_id: t.me.id,
+      started_at: '2026-12-14T08:00:00.000Z',
+      seconds: 3600,
+      created_at: '2026-12-14T10:00:00.000Z',
+      created_by: t.me.id,
+      voided_at: null,
+      voided_by: null,
+      replaces_id: null,
+    }));
+
+  it('keeps the 250 logs of both pages when a log of the second page is voided, and the focus on its row', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) =>
+      target.includes('before=')
+        ? { worklogs: logs(t, 200, 50), next_before: null, time }
+        : { worklogs: logs(t, 0, 200), next_before: 'c1', time },
+    );
+    t.client.on(`POST /v1/tasks/${TASK}/worklogs/${id(249)}/void`, () => ({
+      worklog: { ...logs(t, 249, 1)[0], voided_at: '2026-12-14T11:00:00.000Z', voided_by: t.me.id },
+      time,
+    }));
+    mountPage(t, 'worklogs');
+    await screen.findAllByTestId('task.worklogs.item');
+    toEnd();
+    fireEvent.click(screen.getByTestId(/load-more$/));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
+    toEnd();
+    const last = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(`[data-worklog="${id(249)}"]`);
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const button = within(last).getByTestId('task.time.log.void');
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.querySelector(`[data-worklog="${id(249)}"]`)).toHaveAttribute('data-state', 'voided'));
+    expect(document.activeElement).toBe(document.querySelector(`[data-worklog="${id(249)}"]`));
+    // no list was read again: both pages stay
+    expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2);
+    expect(screen.getByTestId('task.worklogs.page.rows')).toBeInTheDocument();
+  });
+
+  it('says a failed further page above the list, a failed first read instead of it, each with Read again', async () => {
+    const { t } = await world();
+    let failFirst = true;
+    let failSecond = true;
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) => {
+      if (!target.includes('before=')) {
+        if (failFirst) throw new HubError('unavailable', 503);
+        return { worklogs: logs(t, 0, 200), next_before: 'c1', time };
+      }
+      if (failSecond) throw new HubError('unavailable', 503);
+      return { worklogs: logs(t, 200, 1), next_before: null, time };
+    });
+    mountPage(t, 'worklogs');
+    const first = await screen.findByTestId('task.worklogs.page.failed');
+    expect(first).toHaveTextContent('The work logs could not be read');
+    failFirst = false;
+    fireEvent.click(within(first).getByTestId('task.worklogs.page.failed.retry'));
+    await screen.findAllByTestId('task.worklogs.item');
+    toEnd();
+    fireEvent.click(screen.getByTestId(/load-more$/));
+    const more = await screen.findByTestId('task.worklogs.page.more-failed');
+    failSecond = false;
+    fireEvent.click(within(more).getByTestId('task.worklogs.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.worklogs.page.more-failed')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=200',
+      'limit=200',
+      'limit=200&before=c1',
+      'limit=200&before=c1',
+    ]);
+  });
+
+  it('shows the empty list in words', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
+    mountPage(t, 'worklogs');
+    await waitFor(() =>
+      expect(screen.getByTestId('task.worklogs.page.empty')).toHaveTextContent('No time is logged on this task.'),
+    );
+  });
+});
+
+describe('the task of a sub-page opened directly', () => {
+  it('reads the task first, says a failure with Try again, and shows the page once the task is read', async () => {
+    const { t } = await world(false);
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      const { row } = { row: stored(t, { time }) };
+      return { task: row };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountPage(t, 'watchers');
+    expect(screen.getByTestId('task.watchers.page.loading')).toHaveTextContent(/Loading/);
+    const error = await screen.findByTestId('task.watchers.page.error');
+    fail = false;
+    await act(async () => fireEvent.click(within(error).getByRole('button')));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
+  });
+});

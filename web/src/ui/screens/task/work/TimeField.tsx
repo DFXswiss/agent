@@ -644,6 +644,15 @@ function RecentLogs({
   const { t, error } = useI18n();
   // the newest few (calm pages C3): a log the person logged here stands first, the full list is the sub-page
   const shown = useMemo(() => pages.logs.slice(0, WORKLOGS_SHOWN), [pages.logs]);
+  const focusAfter = useFocusAfter();
+  const row$ = (worklog: string) => document.querySelector<HTMLElement>(`[data-worklog="${worklog}"]`);
+  /** A correction pushes the newest few on: where the corrected log is no longer shown (its row, and the focus in it,
+   *  went), the row of the correction takes the focus, never the body. */
+  const changed = (log: WorkLog) => {
+    onChanged(log);
+    const replaced = log.replaces_id;
+    if (replaced !== null) focusAfter(() => row$(replaced) ?? row$(log.worklog_id));
+  };
   const { notes, status } = useNotes(row, shown);
   if (pages.logs.length === 0 && pages.status === 'loading') {
     return (
@@ -699,7 +708,7 @@ function RecentLogs({
             notesStatus={status}
             directory={directory}
             correctable={mayCorrect(log, me, writer, admin)}
-            onChanged={onChanged}
+            onChanged={changed}
           />
         ))}
       </ul>
@@ -858,14 +867,9 @@ export function LogRow({
             say(text);
             setEditing(false);
             onChanged(correction);
-            // the corrected log stays, replaced and without controls: its row takes the focus, never the body - or,
-            // where the newest few no longer show it, the row of its correction
-            focusAfter(
-              () =>
-                item.current ??
-                // a log's ID is a UUID of the hub's form (`isWorkLog`): no quote to escape
-                document.querySelector<HTMLElement>(`[data-worklog="${correction.worklog_id}"]`),
-            );
+            // the corrected log stays, replaced and without controls: its row takes the focus, never the body (where
+            // the list no longer shows it, the list gives the focus to the correction's row: `RecentLogs`)
+            focusAfter(() => item.current);
           }}
           onCancel={() => {
             setEditing(false);

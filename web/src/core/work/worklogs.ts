@@ -83,7 +83,9 @@ export const rowTime = (row: TaskRow): TaskTime | null => parseTaskTime((row as 
 export function isWorkLog(value: unknown): value is WorkLog {
   return (
     isRecord(value) &&
-    isText(value.worklog_id) &&
+    // the log's ID is a UUID (`common.json` `uuid`): the page names a row by it in a selector
+    typeof value.worklog_id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.worklog_id) &&
     isText(value.user_id) &&
     isText(value.started_at) &&
     Number.isSafeInteger(value.seconds) &&

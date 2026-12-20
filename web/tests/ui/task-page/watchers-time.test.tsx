@@ -270,24 +270,49 @@ describe('the notification preferences', () => {
         work_notifications: { assigned: true, mentioned: true, status: true, changed: true, due: true, sprint: true },
       },
     });
-    t.client.on('PUT /v1/me/settings', (body) => ({
-      model_access: 'auto',
-      model_id: null,
-      locale: 'en',
-      work_notifications: { assigned: true, mentioned: false, status: true, changed: true, due: true, sprint: true },
-      echo: body,
-    }));
+    t.client.on('GET /v1/me', () => ({ settings: { model_access: 'auto', model_id: null, locale: 'en' } }));
+    let refuse = false;
+    t.client.on('PUT /v1/me/settings', () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      return {
+        model_access: 'auto',
+        model_id: null,
+        locale: 'en',
+        work_notifications: { assigned: true, mentioned: false, status: true, changed: true, due: true, sprint: true },
+      };
+    });
     mountWork(t, <WorkNotificationsSection />);
+    const said = heard(screen.getByTestId('settings.work-notifications.live'));
     const mentioned = screen.getByTestId('settings.work-notifications.mentioned.switch');
     expect(mentioned).toHaveAttribute('aria-checked', 'true');
     mentioned.focus();
     fireEvent.click(mentioned);
+    expect(screen.getByTestId('settings.work-notifications.mentioned.pending')).toHaveTextContent('Saving');
+    // while it waits, a second change of any switch is not sent
+    fireEvent.click(screen.getByTestId('settings.work-notifications.due.switch'));
     await waitFor(() => expect(mentioned).toHaveAttribute('aria-checked', 'false'));
-    expect(t.client.of('PUT /v1/me/settings')[0]!.body).toMatchObject({ work_notifications: { mentioned: false } });
-    expect(
-      Object.keys((t.client.of('PUT /v1/me/settings')[0]!.body as { work_notifications: object }).work_notifications),
-    ).toEqual(['mentioned']);
+    expect(t.client.of('PUT /v1/me/settings')).toHaveLength(1);
+    expect(t.client.of('PUT /v1/me/settings')[0]!.body).toEqual({
+      model_access: 'auto',
+      model_id: null,
+      locale: 'en',
+      work_notifications: { mentioned: false },
+    });
     expect(mentioned).toHaveFocus();
+    // a refusal keeps the hub's value, says it in words, and the switch keeps the focus
+    refuse = true;
+    const due = screen.getByTestId('settings.work-notifications.due.switch');
+    fireEvent.click(due);
+    await screen.findByTestId('settings.work-notifications.due.error');
+    expect(due).toHaveAttribute('aria-checked', 'true');
+    expect(due).toHaveFocus();
+    said.stop();
+    expect(said.texts).toEqual([
+      'Saving …',
+      'Someone mentioned me: Saved',
+      'Saving …',
+      expect.stringMatching(/^A task of mine is due: /),
+    ]);
   });
 
   it('shows no value while the hub answered none', async () => {
