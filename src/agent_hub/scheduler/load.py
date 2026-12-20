@@ -247,12 +247,15 @@ def _capacity(stored: Any, *, stale: bool) -> Capacity:
 def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
     """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
     found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions in connection.execute(
+    for device, vm_id, state, sessions, disk_gib in connection.execute(
         "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted' ORDER BY v.id",
+        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
+        " ORDER BY v.id",
         (list(OCCUPYING), wg_id),
     ):
-        found.setdefault(str(device), []).append(Vm(str(vm_id), _state(str(state)), int(sessions)))
+        found.setdefault(str(device), []).append(
+            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
+        )
     return found
 
 

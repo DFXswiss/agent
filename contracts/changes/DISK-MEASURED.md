@@ -55,6 +55,9 @@ No headroom is subtracted on top (`HEADROOM_MIB` 0): what the host holds is alre
   A pool VM a session took holds its disk in the reservations from the take (`hub.vm.taken_at`), while the
   measurement's `pool_ready` may still offer it, and a work start granted with the pool's disk (`grant_yield`) leaves no
   room for a claim on it.
+  A stopped session VM is out of the measured growth (its restart grows it again): while an occupying session names
+  it - placed onto it or resumed - the hub reserves its disk, a placement that restarts it needs that disk unless it is
+  reserved already, and once it leaves `stopped` it counts from then (`hub.vm.taken_at`) until a measurement holds it.
 - A device's strain `disk` (`Capacity.strain`) comes from the measured room when the device reports it.
 
 A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk_free_mib` against the exact need).
@@ -63,5 +66,5 @@ A runner before these figures is judged as before (`workvm_disk_room_mib`, `disk
 
 The hub first: an older hub refuses a heartbeat that carries these counters.
 Hub migrations `20261219213156_work_start_granted_at` and `20261220024000_vm_taken_at` (nullable columns),
-`20261219213157_work_start_granted_at_index` and `20261220024001_vm_device_counted_index` (two indexes built
-concurrently).
+`20261219213157_work_start_granted_at_index`, `20261220024001_vm_device_counted_index` and
+`20261220024002_vm_device_stopped_index` (three indexes built concurrently).

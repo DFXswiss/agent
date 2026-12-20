@@ -92,6 +92,45 @@ def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> 
     assert taken_at(cold) is not None
 
 
+def test_a_stopped_vm_an_occupying_session_names_is_reserved_until_a_measurement_holds_its_restart(
+    outbox: Outbox,
+) -> None:
+    """Review 2 of #1855 at bbb33c6: a stopped session VM is out of the measured figures. While an occupying session
+    names it (placed onto it, or resumed) the hub reserves its disk (`Reserved.restarts`); once it runs again it counts
+    from its restart (`taken_at`) until a measurement holds it - also when it was created long before."""
+    from agent_hub.scheduler import diskroom  # noqa: PLC0415 - only this test
+
+    device = str(outbox.scene.device.id)
+
+    def reserved() -> diskroom.Reserved:
+        with outbox.desk.hub.pool.connection() as connection:
+            return diskroom.reservations(connection, [device], outbox.hub.clock())[device]
+
+    vm = new_vm()
+    outbox.ok(outbox.vm(1, vm, "stopped"))
+    _task, session = outbox.session()
+    now = outbox.hub.clock()
+    measured = now - timedelta(minutes=1)
+    created = now - timedelta(hours=1)
+    outbox.desk.execute("UPDATE hub.vm SET created_at = %s, taken_at = NULL WHERE id = %s", created, vm)
+    outbox.desk.execute(
+        "UPDATE hub.device SET updated_at = %s, capacity = coalesce(capacity, '{}'::jsonb)"
+        " || jsonb_build_object('disk_measured_s', %s::bigint) WHERE id = %s",
+        measured,
+        int(measured.timestamp()),
+        device,
+    )
+    outbox.desk.execute("UPDATE hub.session SET vm_id = NULL, state = 'suspended' WHERE id = %s", session)
+    assert reserved().restarts == ()  # a resting session's stopped VM: nothing promised
+    outbox.desk.execute("UPDATE hub.session SET vm_id = %s, state = 'requested' WHERE id = %s", vm, session)
+    found = reserved()
+    assert found.restarts == ((vm, 20 * 1024),)  # named by an occupying session: its restart is reserved
+    assert found.without(outbox.desk.wg).restarts == found.restarts  # its own workgroup counts it too
+    outbox.ok(outbox.vm(2, vm, "running"))  # restarted, before a measurement holds it
+    found = reserved()
+    assert (found.restarts, found.session_mib) == ((), 20 * 1024)
+
+
 def _choose_vms(outbox: Outbox) -> None:
     """The device announced the feature `vm.choice` (several VMs per workgroup, ADR-075)."""
     outbox.desk.execute(

@@ -86,10 +86,23 @@ class Reserved:
     claims: tuple[tuple[str, int, int], ...] = ()
     """The new session VMs behind `pending`, per workgroup its cores and how many (`pending_vms`): a ready pool VM of
     those cores may serve one of them instead of a clone (`Candidate.disk_fits` counts the pool once for all)."""
+    restarts: tuple[tuple[str, int], ...] = ()
+    """The stopped session VMs an occupying session names, each `(vm_id, disk MiB)`: the measured figures leave a
+    stopped VM out, and the session restarts it (review 2 of #1855). Every placement counts them, its own workgroup's
+    too (`without` keeps them): a restart of such a VM needs nothing more (`Candidate.restart_fits`)."""
 
     @property
     def container_mib(self) -> int:
-        return self.work_mib + self.session_mib + sum(mib for _, mib in self.pending)
+        return (
+            self.work_mib
+            + self.session_mib
+            + sum(mib for _, mib in self.pending)
+            + sum(mib for _, mib in self.restarts)
+        )
+
+    def restarting(self, vm_id: str) -> bool:
+        """The restart of the VM `vm_id` is reserved already (`restarts`)."""
+        return any(found == vm_id for found, _ in self.restarts)
 
     def without(self, wg_id: object) -> Reserved:
         """The same less the pending session VMs of the workgroup `wg_id`: its placement counts those itself
@@ -140,7 +153,13 @@ RESERVED_SQL = (
     " g.session_vm_cpus AS cpus, count(*) AS n FROM hub.session s JOIN hub.wg g ON g.id = s.wg_id"
     f" WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
     " GROUP BY s.wg_id, g.session_vm_cpus) p),"
-    f" {vm_size.class_sql('d')}, (d.capacity->>'sessions_per_vm')::int"
+    f" {vm_size.class_sql('d')}, (d.capacity->>'sessions_per_vm')::int,"
+    # the stopped session VMs an occupying session names - placed onto it or resumed: its restart grows the disk the
+    # measured figures leave out (review 2 of #1855); the device's few stopped VMs (`vm_device_stopped`), each probed
+    # for an occupying session by its own index (`session_vm_occupying`)
+    " (SELECT coalesce(array_agg(v.id || ':' || coalesce(v.disk_gib, 0)), '{}') FROM hub.vm v WHERE v.device_id = d.id"
+    " AND v.state = 'stopped' AND EXISTS (SELECT 1 FROM hub.session s WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL"
+    f" AND s.state IN ({_PENDING})))"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
@@ -179,10 +198,19 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
     rows = connection.execute(RESERVED_SQL, params).fetchall()
     return {
         str(row[0]): Reserved(
-            int(row[1]), int(row[2]), _pending(row[3], row[4], row[5] or 0), _claims(row[3], row[4], row[5] or 0)
+            int(row[1]),
+            int(row[2]),
+            _pending(row[3], row[4], row[5] or 0),
+            _claims(row[3], row[4], row[5] or 0),
+            _restarts(row[6]),
         )
         for row in rows
     }
+
+
+def _restarts(found: Iterable[str]) -> tuple[tuple[str, int], ...]:
+    """`Reserved.restarts` from `vm_id:disk_gib` of the statement, in MiB."""
+    return tuple((vm, int(gib) * 1024) for vm, gib in (item.rsplit(":", 1) for item in found))
 
 
 def pending_vms(sessions: int, per_vm: int) -> int:

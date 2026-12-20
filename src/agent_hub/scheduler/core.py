@@ -460,6 +460,8 @@ class Vm:
     vm_id: str
     state: str
     sessions: int = 0
+    disk_mib: int = 0
+    """Its disk (`hub.vm.disk_gib`); 0 when unknown. A restart of a stopped VM grows it again (`Candidate.fit`)."""
 
 
 def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
@@ -567,6 +569,22 @@ class Candidate:
             per_vm = other_mib // other_vms if other_vms else disk
             cloned = max(mine + other_vms - capacity.pool_ready, 0)
             need = (new_vms - mine) * disk + cloned * per_vm - other_mib
+        return self._disk_holds(need)
+
+    def restart_fits(self, vm: Vm) -> bool:
+        """Whether the device's disk holds the restart of the workgroup's stopped VM `vm` (review 2 of #1855): a stopped
+        session VM is not in the measured growth (`agent_runner.vm.diskfit.session_disks`), so its restart grows its
+        disk again - its whole disk, the blocks it holds counted as possibly shared - and never from the pool. Nothing
+        more when the hub already reserves that restart for an occupying session that names the VM
+        (`Reserved.restarts`): the disk is promised once."""
+        if self.reserved.restarting(vm.vm_id):
+            return self._disk_holds(0)
+        return self._disk_holds(vm.disk_mib or self.session_disk_mib or NEW_VM_DISK_MIB)
+
+    def _disk_holds(self, need: int) -> bool:
+        """`need` MiB fit the container's room less every reservation (`diskroom.session_room_mib`), an older runner's
+        free disk less them; incomplete figures never; a device that reports no disk always."""
+        capacity = self.capacity
         figures = capacity.optional
         if any(key in figures for key in diskroom.MEASURED) and diskroom.incomplete(figures):
             return False  # incomplete figures are never read as room
@@ -605,7 +623,10 @@ class Candidate:
         if left[RUNNING] > 0:
             return Fit(1, False, slots, pending_new)
         if left[STOPPED] > 0:
-            return Fit(2, False, slots, pending_new)
+            # the session restarts the first stopped VM with room (the order of `considered`): its disk must fit, since
+            # the measured figures leave a stopped VM out (review 2 of #1855)
+            restarted = next(vm for vm in self.considered() if vm.state == STOPPED and capacity.room(vm.sessions) > 0)
+            return Fit(2 if self.restart_fits(restarted) else 0, False, slots, pending_new)
         if left[OTHER] > 0:
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot

@@ -328,6 +328,8 @@ def _reservations(hub: Any) -> None:
     print(f"WORK-START disk reservations ({len(ids)} devices): {max(seconds) * 1000:.1f} ms; plan\n{plan}")
     assert "Seq Scan on vm" not in plan, plan
     assert "vm_device_counted" in plan, plan  # the live VMs created or taken since the measurement, by their index
+    assert "vm_device_stopped" in plan, plan  # the restarts by the device's stopped VMs
+    assert "JIT" not in plan, plan  # no compilation in the request path (ADR-1191)
     assert "Seq Scan on work_start" not in plan, plan
     assert len(found) == len(ids)
     assert all(item.work_mib >= RECENT_GRANTS * 30720 for item in found.values()), found
