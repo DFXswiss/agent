@@ -264,12 +264,13 @@ function AddWatcher({
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<{ readonly reason: string; readonly text: string } | null>(null);
   const [said, say] = useSaid();
-  /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person). */
+  /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person - the
+   *  picker always shows one, `named` is not empty). */
   const focusPicker = () =>
     (
       picker.current!.querySelector<HTMLElement>('input[type="radio"]:checked') ??
-      picker.current!.querySelector<HTMLElement>('input')
-    )?.focus();
+      picker.current!.querySelector<HTMLElement>('input')!
+    ).focus();
   if (named.length === 0) return null;
   const add = async () => {
     // "Add" is disabled until a person is chosen, and one of the offered people is

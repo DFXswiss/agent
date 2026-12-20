@@ -852,7 +852,7 @@ export function LogRow({
   const [said, say] = useSaid();
   const replacement = log.replaces_id === null ? null : logs.find((other) => other.worklog_id === log.replaces_id);
   /** The row's menu button: where the focus goes back after a closed correction form. */
-  const menuButton = () => item.current?.querySelector<HTMLElement>('[data-testid="task.time.log.menu.more"]') ?? null;
+  const menuButton = () => item.current!.querySelector<HTMLElement>('[data-testid="task.time.log.menu.more"]');
   // voiding cannot be undone (calm pages C13): asked in the shared confirmation dialog of destructive changes, whose
   // only confirm button acts; a refusal is said there in the page's words
   const voidIt = async () => {

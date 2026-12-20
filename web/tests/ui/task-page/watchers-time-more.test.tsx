@@ -17,9 +17,21 @@ import { appStandIn } from '../app-stand-in';
 import { mountWork, type WorkWorld, workWorld as workWorldOf } from '../work/world';
 import { chooseLogAction, held, logMenu, named, stored, TASK } from './kit';
 
+/** People a test adds to those who read the workgroup (a large organization). */
+const more = vi.hoisted(() => ({ people: [] as string[] }));
+
+vi.mock('../../../src/core/work/watchers', async (original) => {
+  const real = await original<typeof import('../../../src/core/work/watchers')>();
+  return {
+    ...real,
+    nameable: (...args: Parameters<typeof real.nameable>) => [...real.nameable(...args), ...more.people],
+  };
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  more.people = [];
 });
 
 const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -143,6 +155,32 @@ describe('adding a watcher', () => {
     expect(choice).toBeChecked();
     expect(choice).toHaveFocus();
     expect(screen.queryByTestId('task.watchers.add.refused')).toBeNull();
+  });
+
+  it('offers a large workgroup searched and bounded, and keeps the focus in the picker when a search hid the choice', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    more.people = Array.from({ length: 30 }, (_, n) => id(800 + n));
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    t.client.on(`POST /v1/tasks/${TASK}/watchers`, (body) => ({
+      task_id: TASK,
+      user_id: (body as { user_id: string }).user_id,
+      watching: true,
+    }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const picker = await screen.findByTestId('task.watchers.add.person');
+    // 31 people: at most 20 shown, a search, and the note of how many match
+    expect(within(picker).getAllByTestId('task.watchers.add.person.choice')).toHaveLength(20);
+    expect(within(picker).getByTestId('task.watchers.add.person.more')).toHaveTextContent('Showing 20 of 31');
+    const search = within(picker).getByTestId('task.watchers.add.person.search');
+    fireEvent.click(within(picker).getAllByTestId('task.watchers.add.person.choice')[0]!);
+    // a search that matches nobody hides the chosen person; "Add" still adds the choice
+    fireEvent.change(search, { target: { value: 'nobody of that name' } });
+    expect(within(picker).queryAllByTestId('task.watchers.add.person.choice')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/watchers`)).toHaveLength(1));
+    // the picker keeps the focus: its search, as no choice is shown
+    await waitFor(() => expect(search).toHaveFocus());
   });
 
   it('shows no picker to a reader who writes nothing, and none when nobody else reads the workgroup', async () => {
@@ -548,8 +586,10 @@ describe('logs, corrections and notes', () => {
       time,
     }));
     let failNote = true;
-    t.client.on('POST /v1/events', () => {
+    const stored = held<unknown>();
+    t.client.on('POST /v1/events', async () => {
       if (failNote) throw new HubError('unavailable', 503);
+      await stored.promise;
       return { results: [{ id: 'x', scope_id: t.wg, scope_seq: 7 }] };
     });
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
@@ -560,6 +600,10 @@ describe('logs, corrections and notes', () => {
     await screen.findByTestId('task.time.log.form.note-kept');
     failNote = false;
     fireEvent.click(screen.getByTestId('task.time.log.form.note-kept.retry'));
+    // a second click while the note is on its way seals nothing more
+    expect(screen.getByTestId('task.time.log.form.note-kept.pending')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.time.log.form.note-kept.retry'));
+    await act(async () => stored.resolve(null));
     await waitFor(() =>
       expect(screen.getByTestId('task.time.log.live')).toHaveTextContent('1h logged on #9 Fix the login.'),
     );
