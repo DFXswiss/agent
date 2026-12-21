@@ -1,0 +1,10 @@
+{
+  "mode": "coordinator",
+  "step": "start",
+  "reason": "read_throttled",
+  "read_code": "rate_limited",
+  "read_status": 403,
+  "read_at": "2026-12-21T07:40:00.000Z",
+  "read_remaining": 0,
+  "read_reset_at": "2026-12-21T08:00:00.000Z"
+}
