@@ -20,7 +20,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import machine, store
+from agent_hub.coordinator import carry, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
@@ -340,3 +340,75 @@ def _kept_and_started(
     _timed(((f"step ({OPEN} open pull requests, a start)", started, without_session),))
     [(woken,)] = ops.desk.rows("SELECT driver_state -> 'order' ->> 'woken' FROM hub.task_mode WHERE task_id = %s", task)
     assert woken is not None
+
+
+KEPT = 20
+"""Pull requests kept under the driver state's `others` of the measured task (the carried runs' timing test)."""
+_CARRIED_BEFORE = (
+    "SELECT tm.driver_state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+    " AND ct.number = p.number JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
+    " WHERE p.repo_id = %s AND p.number = %s AND tm.driver_state->>'head' = p.head_sha"
+    " AND tm.driver_state->>'number' = p.number::text"
+)
+"""`carry._CARRIED` before #1958 (the driver state's own pull request only), measured beside it for the figures before
+and after of the call behind it (`POST /v1/device/pr-outcomes`, V9 of `docs/platform/hub-call-inventory.md`)."""
+
+
+@pytest.mark.timing
+def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`carry.carried_runs` (`carry._CARRIED`, behind `POST /v1/device/pr-outcomes` through `carry.covered` and
+    `agent_hub.tasks.obligations`, V9) of a merged pull request kept under `others` of a task in the mode with `KEPT`
+    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below 100 ms
+    in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver state's own
+    pull request only) measured the same way for comparison (ADR-1191 section 6)."""
+    task, _session_id = _on(ops)
+    repo = _tied(ops, task)  # the link of the task's pull request 41, the measured one
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 41,"
+        " 'Invented change', 'dev-one', false, 'merged', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        (str(uuid7()), ops.desk.org, repo, "c" * 40),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    now = _now(ops)
+    carried = [
+        machine.Carry(run, "carried", "a" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40).json() for run in (1, 2)
+    ]
+
+    def kept(number: int, head: str) -> dict[str, Any]:
+        state = machine.State(step="closed", repo=REPO, number=number, head=head, since=store.in_ms(now))
+        return {**state.json(now), "carry": carried}
+
+    others = {store.key_of(REPO, 41 + n): kept(41 + n, f"{41 + n:040x}") for n in range(1, KEPT)}
+    others[store.key_of(REPO, 41)] = kept(41, "c" * 40)
+    newest = machine.State(step="review_1", repo=REPO, number=99, head="9" * 40, since=store.in_ms(now))
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s",
+        Jsonb({**newest.json(now), store.OTHERS: others}),
+        task,
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode")))
+    pool, repo_id = ops.hub.pool, UUID(repo)
+
+    def runs() -> None:
+        with transaction(pool) as connection:
+            assert carry.carried_runs(connection, repo_id, 41) == frozenset({1, 2})
+
+    def before() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(_CARRIED_BEFORE, (store.MODE, repo_id, 41)).fetchall() == []  # kept: not found
+
+    def unchanged() -> None:
+        return None
+
+    _timed(
+        (("carried_runs (before #1958)", before, unchanged), ("carried_runs (a kept pull request)", runs, unchanged))
+    )
