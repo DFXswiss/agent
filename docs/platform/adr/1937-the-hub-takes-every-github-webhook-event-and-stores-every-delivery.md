@@ -208,8 +208,11 @@ The runbook of W2 lists each step with its check.
 ## 7. Open points
 
 - The size of a payload is not measured; W1 measures it, and sections 4.6 and 4.8 are decided on its figures.
+  Measured by W1 ([measurements/github-webhooks.md](../measurements/github-webhooks.md), "W1 of ADR-1937"): GitHub's example payloads are 1 KB to 27 KB; the sizes of production's deliveries are recorded per row from W1's release on, their bytes per day are W4.
 - Whether one statement stores a body of 25 MB within 100 ms is not measured; W1 measures it before the limit is raised.
+  Measured by W1: no - 305 ms with PostgreSQL's default compression and 76 ms with lz4 for the insert alone on one core, beside 153 ms for the 20 HMACs; the limit stays 1 MiB, where the route's own work is about 21 ms.
 - Whether a body of up to 25 MB is received within 100 ms (E-87 counts the receipt of the body) is not measured; W1 measures the receipt time per size before the limit is raised.
+  Measured by W1 on loopback only (25 MB in 5 ms to 12 ms): the receipt from GitHub is bound by the network's bandwidth, which is still to be measured on the production hub.
 - The redelivery job of section 4.7 writes at GitHub: for the organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to E-62 and KM-36, for the owner to decide; for the webhook of "DFX Agent" it uses the App's JWT, a use of the existing key that ADR-1759's catalogue must add.
 - Whether the webhook of the reader App of ADR-1137 stays active until that App is retired (ADR-1759), and so delivers its own copies, is not decided.
 - Step 2, the use of the stored deliveries, has no decision yet: which jobs stop asking GitHub, in which order, and who may read a stored body.
