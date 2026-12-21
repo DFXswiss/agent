@@ -903,6 +903,20 @@ function RecentLogs({
   );
 }
 
+/**
+ * The refusal of a void as the shared dialog says it (its alert, said once). The dialog shows it in the same commit that
+ * enables its confirm button again, so it gives that button the focus when it is shown - to try once more, never the
+ * body - and needs no other state change to do so.
+ */
+function VoidRefusal({ text }: { readonly text: string }) {
+  useEffect(() => {
+    document
+      .querySelector<HTMLElement>('[data-testid="task.time.void"] [data-testid="task.time.void.confirm"]')!
+      .focus();
+  }, []);
+  return <>{text}</>;
+}
+
 /** One log as the hub holds it, with its sealed note, and "Correct" and "Void" where allowed (module comment). */
 export function LogRow({
   row,
@@ -960,13 +974,8 @@ export function LogRow({
         conflict: 'watching.log.refused.voided',
         not_found: 'watching.log.refused.gone',
       });
-      // the dialog's confirm button was disabled while the hub answered: once the refusal stands it takes the focus
-      // again, to try once more, never the body
-      focusAfter(() =>
-        document.querySelector<HTMLElement>(
-          '[data-testid="task.time.void"] [data-testid="task.time.void.confirm"]:enabled',
-        ),
-      );
+      // the dialog's confirm button was disabled while the hub answered: the refusal it shows takes the focus back to
+      // it (`VoidRefusal`), to try once more, never the body
       throw failure;
     }
   };
@@ -1070,7 +1079,7 @@ export function LogRow({
           confirmLabel={t('watching.void.confirm')}
           danger
           run={voidIt}
-          errorText={() => refusal.current}
+          errorText={() => <VoidRefusal text={refusal.current} />}
           onDone={() => {
             setAsking(false);
             // the row stays (a voided log is never removed) but loses its menu: the row itself takes the focus
