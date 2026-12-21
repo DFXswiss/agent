@@ -22,7 +22,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator, ValidationError, validators
+from jsonschema import Draft202012Validator, ValidationError, _keywords, validators
 from jsonschema.protocols import Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -193,6 +193,69 @@ def fixture_dir(root: Path, rel: str) -> Path:
     return root / "fixtures" / rel.removesuffix(".json")
 
 
+ELEMENTS_MAX = 16384
+"""The most array elements `ElementMemo` keeps as valid; then it starts again with none."""
+JSON_TYPES = frozenset({dict, list, str, int, float, bool, type(None)})
+"""The exact Python types `json.loads` builds: an element of other types (a tuple, a subclass) is never reused."""
+
+
+def json_native(value: object) -> bool:
+    """`value` is built only of the exact types `json.loads` gives (dict keys are strings): two such values with the
+    same compact `json.dumps` text are equal in type and value everywhere (`1`, `1.0` and `true` differ in text)."""
+    kind = type(value)
+    if kind is dict:
+        return all(type(key) is str and json_native(item) for key, item in value.items())  # type: ignore[attr-defined]
+    if kind is list:
+        return all(json_native(item) for item in value)  # type: ignore[attr-defined]
+    return kind in JSON_TYPES
+
+
+@dataclass
+class ElementMemo:
+    """The array elements found valid against their `items` schema, so a later check of an equal element skips its
+    descent: exact, never a hash alone.
+
+    The key is the `items` schema object, the base URI its references resolve against and the element's compact JSON
+    text, compared in full. Under the keyword whitelist (`ALLOWED_KEYWORDS`: no dynamic references, no `unevaluated*`,
+    no `prefixItems` or `contains`) an element's errors against its `items` schema depend on exactly these: the
+    validator, its type checker and `pattern` are deterministic and keep no state, and the registry and the schemas of a
+    `Contracts` are never changed. Only a descent that ended with no error is kept, so a reused element contributes no
+    error, as its full descent would; every other element is checked in full with the validator's own `descend`, so
+    the errors, their order, paths and messages are those of `StrictValidator`. Only containers built of the exact
+    types of `json.loads` are kept (`json_native`); keywords beside `items` (`minItems`, `uniqueItems`, ...) always
+    run. At most `ELEMENTS_MAX` elements."""
+
+    kept: set[tuple[int, str, str]] = field(default_factory=set)
+
+    def validator_class(self) -> type[Validator]:
+        memo = self
+
+        def items(validator: Any, items: Any, instance: Any, schema: Schema) -> Iterator[ValidationError]:
+            if not isinstance(items, dict) or not validator.is_type(instance, "array"):
+                yield from _keywords.items(validator, items, instance, schema)
+                return
+            prefix = len(schema.get("prefixItems", []))
+            base = getattr(getattr(validator, "_resolver", None), "_base_uri", None)
+            for index in range(prefix, len(instance)):
+                element = instance[index]
+                key = None
+                if base is not None and type(element) in (dict, list) and json_native(element):
+                    key = (id(items), base, json.dumps(element, ensure_ascii=False, separators=(",", ":")))
+                    if key in memo.kept:
+                        continue
+                failed = False
+                for error in validator.descend(instance=element, schema=items, path=index):
+                    failed = True
+                    yield error
+                if key is not None and not failed:
+                    if len(memo.kept) >= ELEMENTS_MAX:
+                        memo.kept.clear()
+                    memo.kept.add(key)
+
+        found: type[Validator] = validators.extend(StrictValidator, validators={"items": items})  # type: ignore[no-untyped-call]
+        return found
+
+
 @dataclass
 class Contracts:
     """All schemas of one contracts directory, resolvable by path or `$id`."""
@@ -209,16 +272,27 @@ class Contracts:
     validator keeps no state, so its check again would find it valid again (ADR-1191: the 4000 requests of `test_room`
     answer 35 distinct texts). At most `PASSED_MAX` of them; a failure is never kept."""
 
+    elements: ElementMemo | None = field(default=None, repr=False, compare=False)
+    """The array elements found valid against their `items` schema (`ElementMemo`); None when a schema of the directory
+    uses a keyword outside the whitelist, so that an element's validity could depend on more than itself."""
+
     @classmethod
     def load(cls, root: Path = CONTRACTS) -> Contracts:
         schemas = schema_files(root)
         resources = [(ID_BASE + rel, DRAFT202012.create_resource(schema)) for rel, schema in schemas.items()]
-        return cls(root=root, schemas=schemas, registry=Registry().with_resources(resources))
+        reusable = not any(keyword_violations(schema) for schema in schemas.values())
+        return cls(
+            root=root,
+            schemas=schemas,
+            registry=Registry().with_resources(resources),
+            elements=ElementMemo() if reusable else None,
+        )
 
     def validator(self, rel: str) -> Validator:
         found = self.validators.get(rel)
         if found is None:
-            found = self.validators[rel] = StrictValidator(self.schemas[rel], registry=self.registry)
+            kind = StrictValidator if self.elements is None else self.elements.validator_class()
+            found = self.validators[rel] = kind(self.schemas[rel], registry=self.registry)
         return found
 
     def errors(self, rel: str, instance: Any) -> list[ValidationError]:
