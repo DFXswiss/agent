@@ -346,6 +346,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   This overrun is #1907's own: one private organization adds up the releases of several organizations, a volume none of them has alone; no decision of the owner covers it, and it is neither held nor granted.
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
+  Of the calls that run the decision only `POST /v1/tasks` (V7) was measured as a request at 180 candidates (0 of 160 at 100 ms or more with #1942, V7); `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` (V33) were not, only the decision they run; all three remain known violations.
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
@@ -392,8 +393,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   This overrun is #1907's own: one private organization adds up the releases of several organizations, a volume none of them has alone; no decision of the owner covers it, and it is neither held nor granted.
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
+  Of the calls that run the decision only `POST /v1/tasks` (V7) was measured as a request at 180 candidates (0 of 160 at 100 ms or more with #1942, V7); `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` (V33) were not, only the decision they run; all three remain known violations.
 - While the switch is on, the call also reads the default access kind of the new task through the rule (`agent_hub.agents.defaults._pooled`, `shared.serving`: one statement more) and a wider `released_in` over the private organization and its admin organizations, besides the decision of its session over their released subscriptions.
-  With #1942, merged before #1907, that task holds 100 ms at 180 candidates, also at this call's volume (below); without it, it does not reliably.
+  With #1942, merged before #1907, that task was measured to hold 100 ms at 180 candidates: 0 of 160 single requests at 100 ms or more (below: 60 in the committed test, 80 at this call's volume after the signature warm-up, 20 at that volume without it); no state right after a full restart of the hub and its database was measured, and without #1942 it does not hold reliably.
+  This call stays a known violation; 180 candidates is the only volume measured to hold for it, the threshold of `admin_private_accesses` (ADR-1907, Consequences).
   At 1,000 candidates it does not hold, also warm: on #1907 merged locally with #1942 at 3f6dc25, 5 x 200, `verdict.warm` over all 1,000 records first, 20 single requests per run timed at the client, six runs on a one-core work VM: 3 of 120 at 100 ms or more (100.5, 105.3 and 120.5 ms).
   The slowest per run took 99.1, 120.5, 96.2, 100.5, 94.4 and 99.5 ms, the median per run 76 to 80 ms; the decision inside 49 to 50 ms at the median and up to 66.0 ms, `_pooled` about 5 ms and up to 8.3 ms.
   A review of a3debfa measured the same way 6 of 40 at 100 ms or more (112.8 to 158.6 ms, typically 73 to 99 ms).
@@ -1131,6 +1134,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   This overrun is #1907's own: one private organization adds up the releases of several organizations, a volume none of them has alone; no decision of the owner covers it, and it is neither held nor granted.
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
+  Of the calls that run the decision only `POST /v1/tasks` (V7) was measured as a request at 180 candidates (0 of 160 at 100 ms or more with #1942, V7); `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` (V33) were not, only the decision they run; all three remain known violations.
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
 - Repair: none yet.
 - Measured: by #1384, #1478 and #1842; until #1734 held as M31.
@@ -1376,6 +1380,22 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk of the online devices with a fresh sample in one pass with at most five dictionary reads and three additions per device.
 - The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
 - V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
+- #1945 (2026-12-21) leaves the central executor's hosts out of the route: one new statement reads them once per answer (`agent_hub.platform.fleet.CENTRAL_HOSTS_SQL`, 22 statements per request instead of 21).
+  The device read and both counts of `_summary` leave them out by their IDs (`NOT (d.id = ANY(...))`, an empty array while there is none), so their plans stay those of the base.
+  A first form with the rule as a predicate per row took the summary's read of the VMs to 120.2 and 110.7 ms where the base had 84.3 and 84.0 ms; it was replaced before the merge.
+  Measured at the hub with `test_fleet_timing.py` at the volume above, on a work VM with 1 core and PostgreSQL 16, three rounds of base and head alternating, the normal answer and one cut at 100 devices (`DEVICES_MAX`, so `_summary` counts in the database).
+  The base is develop ea4135d with its own test; the head's estate has two central hosts more.
+  The test's closing check `_complete` failed on the base after its figures were printed: it still counted the active CI VMs in `active_vms`, which ADR-1836 counts apart; #1945 repairs that assertion, and the figures are not affected.
+  The slowest single figure of each round, base then head, in ms; normal answer: warm request 78.0, 84.5, 84.8 and 79.2, 87.7, 107.7; 8 clients at once 101.6, 95.9, 107.0 and 98.1, 105.3, 116.7.
+  Normal answer, the changed device read: 2.7, 2.8, 3.4 and 2.6, 2.6, 2.9.
+  Cut answer: warm request 60.9, 57.9, 120.8 and 56.7, 56.9, 60.9; 8 clients at once 77.4, 67.3, 139.9 and 77.7, 69.5, 93.4.
+  Cut answer, the changed statements: the summary's read of the VMs 77.7, 111.6, 207.2 and 113.1, 53.2, 87.4; its device count 0.2 to 0.3 on both.
+  The new read of the central hosts: at most 1.2 ms; the slowest statement of the normal answer is the unchanged read of the work VMs (101.3, 109.9, 121.0 and 71.4, 77.0, 82.1).
+  That unchanged read was faster on the head in all three rounds; the change does not explain it, and base and head ran from two checkouts on the same work VM, so the runs differ in something besides the change, which this measurement does not isolate.
+  The changed statements stay within the base's spread, and the new read adds at most 1.2 ms.
+  The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the cut answer's warm request of the base: 57.9 to 120.8 ms), so they show no difference beyond that scatter.
+  Overruns this measurement saw on the head: the normal answer's warm request at 107.7 ms (the base stayed at most 84.8 ms there), 8 clients at once up to 116.7 ms (base 107.0 ms) and the summary's read of the VMs at 113.1 ms (base up to 207.2 ms).
+  On one core the route and two of its statements exceed the bound with and without the change: it stays this violation until a run of CI measures it within the bound.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).

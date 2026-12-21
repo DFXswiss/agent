@@ -315,7 +315,7 @@
     },
     "admin_private_accesses": {
       "environments": {
-        "dev": true,
+        "dev": false,
         "stg": false,
         "prd": false,
         "local": true

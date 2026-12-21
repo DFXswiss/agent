@@ -236,9 +236,13 @@ of the relay announced it as well (`agent_hub.subscriptions.shared.RELAY_ADMITS`
 organization only while one of its devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an
 older runner or executor would refuse the order, and its refusal would bar the record for every session
 (`runner_refused`, `agent_hub.models.limits`)."""
-MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 45 since `model.admin_private`, ADR-1907, one more of
-`agent_runner.sync.ws.FEATURES` than counted below; at most 44 since `central.revocation`, ADR-538 step P4,
+CENTRAL_HOST = "host.central_executor"
+"""The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
+VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""
+MAX_FEATURES = 56
+"""Room for every token a runner announces (56 since `model.admin_private`, ADR-1907, one more of
+`agent_runner.sync.ws.FEATURES`: a fully configured central executor announces 48 tokens with it, as many as the
+former bound, which must stay above them; at most 44 since `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
 `profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 to P4:

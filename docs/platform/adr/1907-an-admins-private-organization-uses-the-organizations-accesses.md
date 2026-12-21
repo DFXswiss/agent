@@ -112,7 +112,11 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
   The slowest per run took 99.1, 120.5, 96.2, 100.5, 94.4 and 99.5 ms, the median per run 76 to 80 ms; inside them the decision took 49 to 50 ms at the median and up to 66.0 ms, the default access kind (`agents.defaults._pooled`) about 5 ms and up to 8.3 ms.
   A review measured the same way 6 of 40 at 100 ms or more (112.8 to 158.6 ms).
   Without the warm-up the decision took 101.3 and 97.3 ms and the call 163.3 and 155.7 ms (the slowest of 20, two runs).
-  What holds: with #1942 the calls that run the decision hold 100 ms for a private organization at 180 candidates (3 of 60, also at the volume of V7); at 1,000 they do not; between them nothing is measured.
+  What was measured to hold: `POST /v1/tasks` (V7) of a private organization at 180 candidates (3 admin organizations of 60) with #1942, 0 of 160 single requests at 100 ms or more.
+  Of them 60 were in the committed timing test (3 runs, the signature checks made by the first requests), 80 at the volume of V7 after the warm-up (4 runs) and 20 at that volume without it (1 run); no state right after a full restart of the hub and its database was measured.
+  `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` (V33) were not measured as requests at that volume, only the decision they run (38.2 ms at 180 candidates, before #1942).
+  V6, V7 and V33 remain known violations on develop; 180 candidates is the only volume measured to hold for V7, and so the threshold of the Consequences.
+  At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
   No decision of the owner covers it; it is neither held nor granted.
   It is recorded in `docs/platform/hub-call-inventory.md` under the calls that run the decision (V6, V7, V33) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
@@ -137,11 +141,13 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
-- When the switch may be on: it holds for a whole environment, so it may be on in an environment only while no private organization there has more than 180 candidates: further subscriptions released for it and its admin organizations together (the measured volume that holds, section 7).
+- When the switch may be on: it holds for a whole environment, so it is switched on in an environment only while no private organization there has more than 180 candidates - further subscriptions released for it and its admin organizations together, the only volume measured to hold for `POST /v1/tasks` (section 7).
   Until option C (#1963) is merged, no other figure lets it be on.
   The figure of an environment is the first row of the read-only statement below, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
   It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any decision sees.
-  This pull request has no figure of production: the person who changes the switch's line checks the figure of that environment before the line changes.
+  No session of the task that built this feature can read a hub database, so no figure of any environment was known when it was merged: switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`, made only after the owner or an operator with read access to that environment's hub database has run the statement below there.
+  The condition is checked at that change only, and releases grow without bound: a private organization that later passes 180 candidates falls under this feature's recorded overrun (section 7; V6, V7 and V33 of the inventory) until option C (#1963) is merged.
+  Until then, whoever switched an environment on runs the statement there again before each release of that environment (`staging` to `main`), as part of the release review.
 
 ```sql
 WITH pairs AS (
