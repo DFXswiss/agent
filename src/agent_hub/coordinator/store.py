@@ -21,8 +21,8 @@
   auto-merge's reasons of a link without facts), and a new reason is audited `task.mode_driver {mode, step, reason,
   read_code?}`, so a task that stays in `start` says why (second live test of the mode, 2026-12-21).
   Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
-  restarts `review_1`), and a job that stays unconfirmed for `machine.DELIVERY_WAIT` gets one row `undelivered` and is
-  told to the device again (second live test of the mode, 2026-12-21).
+  restarts `review_1`), and a job that stays unconfirmed for `supervision.rules.DELIVERY_BOUND` gets one row
+  `undelivered` and is told to the device again (second live test of the mode, 2026-12-21).
 - `wake`: a job no session can take - not delivered, while the task's newest main session ended at least ADR-1517's
   `GUARD_AFTER` ago or it has none - starts
   one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
@@ -264,8 +264,8 @@ def in_ms(now: datetime) -> datetime:
 
 
 UNDELIVERED, SESSION_ENDED = "undelivered", "session_ended"
-"""The reasons of a job's own audit row (`step`): it stayed unconfirmed for `machine.DELIVERY_WAIT`, or the hub started
-a main session for it (`wake`)."""
+"""The reasons of a job's own audit row (`step`): it stayed unconfirmed for `supervision.rules.DELIVERY_BOUND`, or the
+hub started a main session for it (`wake`)."""
 
 
 def _job(order: machine.Order) -> dict[str, str]:

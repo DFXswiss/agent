@@ -29,6 +29,7 @@ from agent_hub.openpulls import store as openpulls
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.operations.support import Ops
@@ -351,7 +352,7 @@ def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
     ops: Ops, published: MemoryPublisher
 ) -> None:
     """The second live test of the mode (2026-12-21): a device handed the job and went away without reporting it, and
-    the driver waited silently. Every new job is audited with its kind and head; after `DELIVERY_WAIT` the job is
+    the driver waited silently. Every new job is audited with its kind and head; after `DELIVERY_BOUND` the job is
     audited `undelivered` once and told again; once the task's newest main session ended, the hub starts one main
     session for the job (ADR-1517's start), which takes it."""
     now = _now(ops)
@@ -364,8 +365,8 @@ def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
     assert order.kind == "review_1"
     jobs_audited = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert jobs_audited[-1] == {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD}
-    assert _sweep(ops, now + machine.DELIVERY_WAIT) == 0  # within the wait: nothing
-    later = now + machine.DELIVERY_WAIT + timedelta(seconds=1)
+    assert _sweep(ops, now + DELIVERY_BOUND) == 0  # within the wait: nothing
+    later = now + DELIVERY_BOUND + timedelta(seconds=1)
     published.clear()
     assert _sweep(ops, later) == 1  # overdue: told again
     assert _hinted(published) == [str(ops.device.id)]
@@ -425,7 +426,7 @@ def test_an_unconfirmed_job_whose_result_is_there_is_no_undelivered_job(ops: Ops
     order = _state(ops, task).order
     assert order is not None
     _review(ops, repo, 1, "no_defect", comment=701, at=now + timedelta(minutes=5))
-    assert _sweep(ops, now + machine.DELIVERY_WAIT + timedelta(seconds=1)) == 1
+    assert _sweep(ops, now + DELIVERY_BOUND + timedelta(seconds=1)) == 1
     state = _state(ops, task)
     assert state.order is not None
     assert (state.order.kind, state.order.overdue) == ("review_2", False)

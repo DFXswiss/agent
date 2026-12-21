@@ -10,6 +10,7 @@ from uuid import UUID
 
 from agent_hub.coordinator import machine, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -109,19 +110,19 @@ def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
 
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
-    `DELIVERY_WAIT`; then a review comment of its run posted after the job counts as its delivery, else it is
+    `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is
     overdue."""
     ordered = step(facts(), State())
     order = ordered.order
     assert order is not None
     assert (order.overdue, order.woken) == (False, None)
     answered = facts(review1=clean(1, NOW + timedelta(minutes=5)))
-    assert step(answered, ordered, machine.DELIVERY_WAIT) == ordered  # within the wait: nothing
-    moved = step(answered, ordered, machine.DELIVERY_WAIT + timedelta(seconds=1))
+    assert step(answered, ordered, DELIVERY_BOUND) == ordered  # within the wait: nothing
+    moved = step(answered, ordered, DELIVERY_BOUND + timedelta(seconds=1))
     assert moved.order is not None
     assert (moved.step, moved.order.kind, moved.order.run) == ("review_2", "review_2", 2)  # decided on
     older = facts(review1=Review(machine.INVALID, 5, NOW - timedelta(minutes=1)))  # from before the job: no result
-    overdue = step(older, ordered, machine.DELIVERY_WAIT + timedelta(seconds=1))
+    overdue = step(older, ordered, DELIVERY_BOUND + timedelta(seconds=1))
     assert overdue.order is not None
     assert (overdue.step, overdue.order.id, overdue.order.overdue, overdue.waiting) == (
         "review_1",
@@ -136,7 +137,7 @@ def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     old = {key: value for key, value in order.json().items() if key not in ("overdue", "woken")}
     assert Order.of(old) == order  # a job stored before the delivery wait reads as before
     fix = step(facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW + timedelta(minutes=1))), State())
-    fixed = step(facts(), fix, machine.DELIVERY_WAIT * 2)  # a fix job's result is a new head: no answer read here
+    fixed = step(facts(), fix, DELIVERY_BOUND * 2)  # a fix job's result is a new head: no answer read here
     assert fixed.order is not None
     assert (fixed.order.kind, fixed.order.overdue, fixed.waiting) == (
         "fix_review",

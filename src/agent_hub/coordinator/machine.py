@@ -36,11 +36,12 @@ from the start of its wait, never ordered a second time (`State.running`); the j
 Every wait counts from the delivery of the job that started its step (`_began`).
 
 **An unconfirmed job** (second live test of the mode, 2026-12-21: a device went away after it handed a job without
-reporting it, and point 3 held the machine for over an hour): a job not confirmed within `DELIVERY_WAIT` no longer holds
-it silently. When the head carries the job's result - a review comment of its run posted after the job - that counts as
-the delivery and the machine decides on (`_answered`); otherwise the job becomes `overdue` once (`Order.overdue`), which
-the hub audits and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has
-ended (`store.wake`).
+reporting it, and point 3 held the machine for over an hour): a job not confirmed within `DELIVERY_BOUND` - the delivery
+bound of the hub's supervision (`agent_hub.supervision.rules`, ADR-1490), reused - no longer holds it silently. When
+the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery and
+the machine decides on (`_answered`); otherwise the job becomes `overdue` once (`Order.overdue`), which the hub audits
+and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has ended
+(`store.wake`).
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
@@ -72,6 +73,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
@@ -111,9 +113,6 @@ PREPARE_WAIT = timedelta(minutes=10)
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
-DELIVERY_WAIT = timedelta(minutes=15)
-"""How long a job may stay unconfirmed (`Order.delivered_at` None) before the hub treats it as overdue (module
-docstring, "An unconfirmed job"): the job's result counts as its delivery, else the job is offered again."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
 
@@ -305,7 +304,7 @@ class Order:
     branch: str | None = None
     base: str | None = None
     overdue: bool = False
-    """The job stayed unconfirmed for `DELIVERY_WAIT` (module docstring, "An unconfirmed job"): set once, audited once
+    """The job stayed unconfirmed for `DELIVERY_BOUND` (module docstring, "An unconfirmed job"): set once, audited once
     `undelivered` by the hub (`store.step`), which tells the device again."""
     woken: UUID | None = None
     """The main session the hub started for this job because the task's newest main session had ended
@@ -524,11 +523,11 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
 
 def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
-    `DELIVERY_WAIT` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
+    `DELIVERY_BOUND` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
     time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
     the job is `overdue` once."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
-    if now - order.at <= DELIVERY_WAIT:
+    if now - order.at <= DELIVERY_BOUND:
         return state
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
