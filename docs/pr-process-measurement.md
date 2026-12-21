@@ -57,6 +57,7 @@ Every round after the first is a later head.
 - `guard_review2_final_head`: merged pull requests with a Review 2 comment on their final head, and the share of them whose Review 2 there reported defects.
 - `merge_base_operations` (platform): the operations `github.merge_base` by state and error code.
 - `coordinator_records` (platform): the steps of the audit action `task.mode_driver` of the mode, and the hooks.
+  A row with a `reason` (the hub's reason of `start`, ADR-1417 section 2) counts under `mode_driver_reasons` by its reason, not as a step.
 
 The reads of A38 comments are lighter than the guard's: a comment counts when its block holds one JSON fence with a head, an integer `defects` and lanes.
 

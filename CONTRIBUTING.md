@@ -81,9 +81,11 @@ The review does not change files.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
-  Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects exactly that one (`agent_hub.device.runner_version.MINIMUM`, kept equal by a test).
-  When a change makes the hub need something an older runner does not carry out, raise both in the same change.
-  Such a release releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
+  Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
+  A change that gives the runner something new raises `RUNNER_VERSION` and records why in `runner_version.RAISES`, with the kind `vm` or `rule`.
+  The minimum rises only for VM operation, in the owner's words of 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm laufen“ ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+  It rises when a runner that ignores a new order would run, stop, size or connect a Lima VM wrong; a business rule never raises it, and `tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a minimum of the kind `rule`.
+  A release that raises `MINIMUM` releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
   The runner only reports the number; the hub decides: every path that gives a device work takes its candidates from `agent_hub.scheduler.load` or checks the minimum, never places work on a device below it as a fallback, and never stops running work because of it.
   No setting, no feature switch and no second number holds the minimum.
 - **A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else** ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
@@ -270,15 +272,17 @@ The review does not change files.
   The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
   While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
   The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
-- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` on its merge result with the newest `develop` before it lands; `static` stays outside the queue.
-  `platform-pr-check` alone runs on the event `merge_group` of that queue; its first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
+- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` and `static` on its merge result with the newest `develop` before it lands ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+  `platform-pr-check` and `platform-static` run on the event `merge_group` of that queue; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
   The queue is a ruleset of `develop` of its own ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) section 5): a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The newest staging head is no exception any more: the release gate requires every heavy suite there and starts none ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
   Since [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
-  The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names: here `check` of `platform-pr-check` (`lifecycle`), which needs a run, and `static` of `platform-static` (`workflow_approval`), which counts once it ran, since the gate starts it only for its paths.
+  The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+  The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
+  `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
   Every other head is refused with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
@@ -532,6 +536,12 @@ No workflow runs it yet; until one does, a person runs it before a merge that ch
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 `platform-pr-check` also runs on the merge queue of `develop`, on the merge result of a pull request that enters it at its merge ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
+Both light jobs, `check` and `static`, are required before every merge into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before `develop`; the heavy suites run by hand and are judged on `staging` by the release gate, and they are no check of a pull request into `develop`.
+**No automatic CI on staging that is not automatic on develop** (owner rule of 2026-12-21, ADR-1921), in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
+In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
+`tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
+Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
 Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in the required job `check` of `platform-pr-check` before a merge into develop, so a pull request that breaks one cannot be merged.
@@ -555,7 +565,9 @@ There a person starts them as the called workflows of `release suites`, whose jo
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
-The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order:
+The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+The one exception is the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`: there the controller starts every heavy check by itself, once per head ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+The command:
 
 ```text
 /agent-ci run <40-hex head sha> [<check> ...]
@@ -593,10 +605,11 @@ Required checks remain required even when run manually.
 
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
-- Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static` on matching paths.
+- Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
 - Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
 - Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
 - Push to `main` — 5 for `check` and 3 for `static`.
+- Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.
@@ -616,8 +629,10 @@ The manual `release suites` workflow on `staging` remains the entry point for th
 The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
-The files require no base update and enable no merge queue.
-The conditional `static` job on feature branches remains subject to the review gate's path filter and the requirement to pass every started check.
+The file of develop requires `check` and `static` (ADR-1921); none of the three files requires a base update (strict is false), and none enables a merge queue.
+The merge result of a pull request with the newest develop is checked by the merge queue of develop instead ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md)), where `check` and `static` both run on `merge_group`.
+Its ruleset, [develop-merge-queue](docs/platform/runbooks/ci-rules/develop-merge-queue.json), is applied by a person only once the hub's merge enqueues, since GitHub refuses the direct merge call on a base that requires the queue.
+A ruleset that requires checks has no bypass actor, so no account merges a head without them.
 
 ## Local CI report (A38)
 
@@ -711,7 +726,7 @@ Ready for review requires all of:
    A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
    No workflow of this repository moves a pull request between Draft and Ready any more (ADR-871 phase 3): a pull request marked Ready without a green run of its light checks on its head must not be merged.
    The hub's Ready step of auto-merge is the one exception ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): it marks a draft ready whose Review 1 and Review 2 are clean on its head and on which no check is red, so that its light checks can run, and it merges only once they passed.
-   The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`).
+   The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The heavy suites run only by hand and are no check of the pull request.
    On the newest staging head a person starts them by hand (the release gate starts none); they count for the release gate of `staging` -> `main` only ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).

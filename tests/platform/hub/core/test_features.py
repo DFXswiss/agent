@@ -70,6 +70,7 @@ ALL = frozenset(
         "merge_criteria_hub",
         "warm_vm_pool",
         "org_subscriptions",
+        "fleet_device_hardware",
         "admin_private_accesses",
     }
 )
@@ -158,6 +159,7 @@ def test_the_features_the_hub_knows() -> None:
         "merge_criteria_hub",
         "warm_vm_pool",
         "org_subscriptions",
+        "fleet_device_hardware",
         "admin_private_accesses",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -213,6 +215,14 @@ def test_the_admin_private_accesses_feature_names_no_sealed_event_kind() -> None
     assert features.ADMIN_PRIVATE_ACCESSES == "admin_private_accesses"
     assert features.ADMIN_PRIVATE_ACCESSES in features.FEATURES
     assert features.ADMIN_PRIVATE_ACCESSES not in features.KIND_FEATURES.values()
+
+
+def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
+    """contracts/changes/FLEET-HARDWARE.md: the real RAM and disk of the fleet table is a switch of its own; it names no
+    sealed event kind and the hub only publishes it."""
+    assert features.FLEET_DEVICE_HARDWARE == "fleet_device_hardware"
+    assert features.FLEET_DEVICE_HARDWARE in features.FEATURES
+    assert features.FLEET_DEVICE_HARDWARE not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -275,7 +285,8 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, coordinator_base_merge,"
             " coordinator_check_triage, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
             " cost_monitoring,"
-            " device_capacity_charts, device_retirement, direct_messages, hub_pr_live, hub_pr_merge_handoff,"
+            " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware, hub_pr_live,"
+            " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
@@ -284,6 +295,7 @@ def test_switches_of_an_environment() -> None:
             " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
+        (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
         (changed(("features", "device_capacity_charts"), drop=True), "features misses keys: device_capacity_charts"),
@@ -449,6 +461,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "merge_criteria_hub",
                 "warm_vm_pool",
                 "org_subscriptions",
+                "fleet_device_hardware",
                 "admin_private_accesses",
             }
         ),
