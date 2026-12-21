@@ -105,6 +105,7 @@ class Ops:
         label_ci: Json | object | None = LABELS_UNTOUCHED,
         review_once: Json | object | None = LABELS_UNTOUCHED,
         merge_release: Json | object | None = LABELS_UNTOUCHED,
+        ready_target: Json | object | None = LABELS_UNTOUCHED,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -140,6 +141,12 @@ class Ops:
             merge_release = no_release if op_type == "github.merge" and local_check == "passed" else None
         if merge_release is not None:
             body["merge_release"] = merge_release
+        if ready_target is LABELS_UNTOUCHED:
+            # a current runner names the target of a Ready of every update of a pull request (WP-29b of ADR-1932)
+            wanted = op_type == "github.update_pull_request" and local_check == "passed"
+            ready_target = {"wanted": False} if wanted else None
+        if ready_target is not None:
+            body["ready_target"] = ready_target
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

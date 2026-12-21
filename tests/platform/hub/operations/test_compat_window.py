@@ -120,15 +120,17 @@ def _announce(ops: Ops, *tokens: str) -> None:
 
 
 def _without(ops: Ops, session: str, name: str, op_type: str) -> dict[str, Any]:
-    """A registration of `op_type` without the field `name`: `Ops.request` names `label_ci`, `review_once` and
-    `merge_release` for their types as a current runner does unless its keyword is None; the other fields are absent
-    unless given."""
+    """A registration of `op_type` without the field `name`: `Ops.request` names `label_ci`, `review_once`,
+    `merge_release` and `ready_target` for their types as a current runner does unless its keyword is None; the other
+    fields are absent unless given."""
     if name == "label_ci":
         body = ops.request(session, op_type, label_ci=None)
     elif name == "review_once":
         body = ops.request(session, op_type, review_once=None)
     elif name == "merge_release":
         body = ops.request(session, op_type, merge_release=None)
+    elif name == "ready_target":
+        body = ops.request(session, op_type, ready_target=None)
     else:
         body = ops.request(session, op_type)
     assert name not in body
