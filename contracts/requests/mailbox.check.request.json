@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/mailbox.check.request.json",
   "title": "device request body mailbox.check",
-  "description": "without parameters: the user's primary mailbox (the mailbox of the automatic login); with mailbox: that mailbox body, sealed to the device like every request (a mailbox of the store before or after it is saved, ADR-099 section 9); with subscription_id (KOR-73): the own mailbox of that further subscription (at most one of the two). The mailbox is the credential body itself (credentials/mailbox.json, both forms since ADR-904 stage S2c); the clients send only a mailbox with an IMAP password, and the device's check signs in with a password only.",
+  "description": "without parameters: the user's primary mailbox (the mailbox of the automatic login); with mailbox: that mailbox body, sealed to the device like every request (a mailbox of the store before or after it is saved, ADR-099 section 9); with subscription_id (KOR-73): the own mailbox of that further subscription (at most one of the two). The mailbox is the credential body itself (credentials/mailbox.json, both forms since ADR-904 stage S2c); the clients send only a mailbox with an IMAP password, and the device's check signs in with a password only. owner (ADR-1892): with subscription_id, the organization that owns that subscription.",
   "type": "object",
   "properties": {
     "mailbox": {
@@ -10,6 +10,10 @@
     },
     "subscription_id": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
     }
   },
   "required": [],

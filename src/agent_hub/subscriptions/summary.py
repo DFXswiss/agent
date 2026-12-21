@@ -110,7 +110,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history
+from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1575,6 +1575,16 @@ def owner_requests(
     files = _files(connection, _granted(connection, user, platform), now)
     own = program_rows(connection, user, now, platform) if programs else ()
     return len(owner_keys(subscription_rows(records, files, programs=own)))
+
+
+def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+    """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
+    every admin sees the cases of the organization's subscriptions waiting for a login or check, by the rule of
+    `owner_keys` over the organization's records (`_records` with the organization as owner)."""
+    return sum(
+        len(owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), [])))
+        for org in orgowned.admin_orgs(connection, user)
+    )
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:

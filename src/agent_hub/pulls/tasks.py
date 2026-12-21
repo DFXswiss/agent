@@ -216,6 +216,26 @@ exists is skipped, as it was by the three probes of one rule each before (ADR-11
 requests read their rows three times since #1167, 123-158 ms)."""
 
 
+RESPONSIBLE_BY_ROWS: LiteralString = (
+    "COALESCE(CASE WHEN "
+    + _newest("tc", "xt.state <> 'closed'")
+    + " THEN "
+    + _newest("tc", "x.task_id")
+    + " END, "
+    + _newest("tw", "x.task_id")
+    + ", "
+    + _newest("tc", "x.task_id")
+    + ", "
+    + _newest("tr", "x.task_id")
+    + ")"
+)
+"""The responsible task by a row (the rules `created`, `working`, `created_closed` and `title` of `responsible_join`,
+in that order) as an aggregate over the rows `x` of `hub.core_pull_task` of one pull request joined with their tasks
+`xt`, grouped by the pull request: the same newest rows as `_NEWEST`, for many pull requests in one grouped pass
+instead of one lateral read each (the filter by responsible person of ADR-1516 section 6). It is not null exactly for a
+`claimed` pull request; the title match of one without such a row is `responsible_join`'s alone."""
+
+
 def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
     """The joins that find the responsible task (module docstring) of the pull request `(repo, number)` of the outer
     query, whose stored title is `title` (SQL expressions; the title may be null), under the named parameter

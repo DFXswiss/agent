@@ -26,9 +26,6 @@ from agent_runner.workvm import resources
 
 FIELD = "work_max_cpus"
 SCOPES_FIELD = "work_cap_scopes"
-TEST_SCOPES = frozenset({"run", "ci"})
-"""The scopes of the dedicated test VMs whose end the metrics report once (ADR-1836 section 4): one `test.run`, one CI
-check. A label of the samples only; the hub's `work_cap_scopes` decides what is capped."""
 
 
 @dataclass(frozen=True)

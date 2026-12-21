@@ -804,6 +804,42 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     }
 
 
+def test_a_confirmed_deletion_retires_a_work_vm_at_once_and_nothing_else_does(watch: Watch) -> None:
+    """Task 01a297b9: an ordinary work VM whose runner confirmed its deletion (its newest sample is `deleted`) is
+    listed and counted no more at once, not 15 minutes later - also when an older `running` sample arrives after it,
+    and when the `deleted` sample comes twice (a runner restart). A running, a stopped (paused) and a silent work VM
+    (its runner offline: unreachable or unknown) stay listed; the silent one stale and not active. Each listed VM
+    counts once, in the lists and in the database's count alike."""
+    reader = admin(watch)
+    session = scene(watch)["session"]
+    gone, late, twice, silent = "wvm-d0000001", "wvm-d0000002", "wvm-d0000003", "wvm-d0000004"
+    watch.sample("workvm", gone, watch.own, age=30, session=session, cpus=1)
+    watch.sample("workvm", gone, watch.own, age=10, session=session, state="deleted", cpus=1)
+    watch.sample("workvm", late, watch.own, age=10, session=session, state="deleted", cpus=1)
+    watch.sample("workvm", late, watch.own, age=40, session=session, cpus=1)  # delivered after the deletion
+    watch.sample("workvm", twice, watch.own, age=30, session=session, cpus=1)
+    watch.sample("workvm", twice, watch.own, age=20, session=session, state="deleted", cpus=1)
+    watch.sample("workvm", twice, watch.own, age=5, session=session, state="deleted", cpus=1)  # repeated
+    watch.sample("workvm", silent, watch.own, age=300, session=session, cpus=1)
+    found = read(reader, extensions={"contract": True})
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    assert not {gone, late, twice} & set(vms)
+    assert (vms[silent]["state"], vms[silent]["stale"], vms[silent]["group"]) == ("running", True, "work")
+    assert (vms[WVM]["state"], vms[WVM]["stale"]) == ("running", False)
+    assert vms[STOPPED_WVM]["group"] == "stopped"
+    assert len(found["vms"]) == len(vms)  # no VM twice
+    own = {item["device_id"]: item for item in found["devices"]}[watch.own.id]
+    assert own["active"]["vms"] == 2  # the agent VM with its session and the running work VM; not the silent one
+    summary = found["summary"]
+    assert summary["vms"] == len(found["vms"])
+    assert sum(summary["groups"].values()) == summary["vms"]
+    with watch.hub.pool.connection() as connection:
+        counted = fleet._summary(connection, watch.now(), 60)
+    assert {key: counted[key] for key in ("vms", "groups", "active_vms")} == {
+        key: summary[key] for key in ("vms", "groups", "active_vms")
+    }
+
+
 def test_an_org_that_is_not_private_has_no_owner(watch: Watch) -> None:
     reader = admin(watch)
     watch.desk.execute("UPDATE hub.org SET private = false WHERE id = %s", watch.other.id)

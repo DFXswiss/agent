@@ -8,7 +8,7 @@ Volume (`TOTAL` intents, about 25 times the shadow's rows on DEV after its first
 `core_pull_intent_recorded (recorded_at, org_id, key)` would walk every other organization's newer rows before the
 measured one's (the worst case of the index the brief named). Every second intent is `live`; each live intent has its
 claim, and three in four of them an outcome (`done`, `stale` or `refused:not_mergeable`), so the run's read finds one or
-two rows per key. Kinds cycle through all fourteen.
+two rows per key. Kinds cycle through all fifteen.
 
 The test asserts, without column statistics of the seeded rows (no ANALYZE, autovacuum held) and analyzed, that the
 plan of the statement as the route sends it (`EXPLAIN` with the real parameters) reads the intents through
@@ -52,13 +52,13 @@ FIRST, WARM = 5, 15
 """Executions of the statement on a new connection: the first ones (custom plans) and the warm ones after them."""
 KINDS = (
     "ARRAY['ci_cancel', 'draft_hold', 'status', 'review_1', 'review_2', 'fix_review', 'ci_dispatch', 'ci_recover',"
-    " 'ci_rerun', 'fix_checks', 'conflict', 'ready', 'merge_request', 'ask']"
+    " 'ci_rerun', 'fix_checks', 'conflict', 'ready', 'merge_request', 'ask', 'ci_approve']"
 )
 OTHER_ORG = f"('01930000-0000-7000-8000-' || lpad((1 + n %% {OTHERS})::text, 12, '0'))::uuid"
 """The other organization of the n-th intent."""
 _INTENTS = f"""
 INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)
-SELECT {V7}, o.org, r.id, 1 + n %% 500, lpad(to_hex(n), 40, '0'), ({KINDS})[1 + n %% 14],
+SELECT {V7}, o.org, r.id, 1 + n %% 500, lpad(to_hex(n), 40, '0'), ({KINDS})[1 + n %% 15],
   encode(sha256(convert_to(o.org::text || ':' || n, 'UTF8')), 'hex'),
   CASE WHEN n %% 2 = 0 THEN 'live' ELSE 'shadow' END, '{{"description": "review1_missing", "cycle": "0"}}'::jsonb,
   %(start)s::timestamptz + n * interval '1 second'

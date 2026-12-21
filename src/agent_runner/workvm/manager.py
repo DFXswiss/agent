@@ -1039,8 +1039,8 @@ class WorkVms:
     `runner.workvm step_failed`; in memory, a restart starts at 0; `agent_runner_workvm_step_failures_total`, alert
     `agent-runner-workvm-steps-failing`)."""
     ended_through: datetime | None = None
-    """The time of the last sampling round that reported the test VMs ended before it (`metrics.workvm.entries`,
-    ADR-1836 section 4); None before the first round of this process."""
+    """The time of the last sampling round that reported the work VMs whose deletion was confirmed before it
+    (`metrics.workvm._ended`, ADR-1836 section 4, task 01a297b9); None before the first round of this process."""
     lost_jobs: dict[str, Ended]
     """The jobs that were still running when the runner deleted or stopped their VM (at most `ENDED_JOBS_KEPT`, in
     memory: a restart keeps the VMs and their jobs, `reconcile`)."""

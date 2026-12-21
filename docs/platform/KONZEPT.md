@@ -2396,7 +2396,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
-    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`.
+    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`; seit dem Entscheid vom 2026-12-19 (ADR-1516 Abschnitt 5) steht sie unter `/o/:org/pulls`, die ganze Tabelle unter `/o/:org/pulls/repos`, und die alten Adressen leiten dorthin.
     Ihre Zahl der offenen Pull Requests laut GitHub ist eine eigene Kennzahl, nicht die Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests der Kern-Repositories nennt); jede steht an genau einem Ort, und keine Seite zeigt die der anderen.
   - **Umsetzung:** [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §4.
 
@@ -2960,6 +2960,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
+  Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
 
 <a id="e-71"></a>
 
@@ -4751,7 +4753,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit dem Entscheid D-538-2 vom 2026-12-16 läuft der zentrale Ausführer auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9); in der Produktion ist noch keiner installiert.
     Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführers – den zentralen Plattform-Schlüssel, jeden `CK` und die Schlüssel jeder Organisation mit Plattform-Zugang – und jede Zugangsdaten-Aufzeichnung, die sie öffnen: dieselbe Reichweite wie ein kompromittierter zentraler Ausführer ([ADR-538](adr/538-a-runner-is-only-hardware.md) §8, „Compromised hub host“).
     Getrennt bleiben die Hub-Anwendung und der Ausführer als Prozesse unter eigenen Konten ohne gemeinsamen Schlüssel; die Grenze des Hosts trennt sie nicht mehr.
-    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (der in [ADR-538](adr/538-a-runner-is-only-hardware.md) §2 vorgeschlagene Container pro Login: als Opt-in-Einstellung gebaut, ungenutzt bis zur Bestätigung des Auftraggebers; er teilt den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (dem Container pro Login von [ADR-538](adr/538-a-runner-is-only-hardware.md) §2; er teilt den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Dieser Container-Modus ist vom Orchestrator am 2026-12-19 nach der stehenden Regel des Auftraggebers bestätigt und als Opt-in-Einstellung gebaut, ungenutzt bis eine Person die Aktivierung auf dem Hub-Host freigegeben hat.
     Das Null-Wissen gegenüber dem Hub ([§5](#k-5)) gilt damit für die Hub-Anwendung, nicht gegen den, der den Hub-Host beherrscht.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat den Ausführer am 2026-12-16 trotz dieser Reichweite dorthin gelegt; ändern kann das nur ein neuer Entscheid des Auftraggebers zu D-538-2.
     Bis dahin mindern die Härtung des Hub-Hosts und die Entzertifizierung des Ausführers mit den Rotationen von ADR-538 §8 den Schaden

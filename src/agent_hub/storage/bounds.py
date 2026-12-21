@@ -294,6 +294,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
+        "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",

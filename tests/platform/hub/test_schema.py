@@ -2591,6 +2591,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
         ("device_id", U),
     ],
+    # transfer jobs of subscriptions between a user and an organization (ADR-1892, migration
+    # 20261221110000_subscription_transfer)
+    "subscription_transfer": [
+        ("id", U),
+        ("org_id", U),
+        ("started_by", U),
+        ("direction", T),
+        ("filter", T),
+        ("items", INT),
+        ("done", INT),
+        ("failed", INT),
+        ("created_at", TS),
+        ("updated_at", TS),
+    ],
+    "subscription_transfer_item": [
+        ("transfer_id", U),
+        ("credential_id", U),
+        ("from_owner", U),
+        ("to_owner", U),
+        ("state", T),
+        ("reason", T),
+        ("updated_at", TS),
+    ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
         ("owner_id", U),
@@ -3252,6 +3275,8 @@ APPEND_ONLY = (
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
+    # one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)
+    "subscription_transfer_item": ("transfer_id", "credential_id"),
     # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
     "release_fact": ("org_id", "number"),
     "identity_bundle": ("user_id", "slot"),
@@ -3788,6 +3813,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
+        # ADR-1892, migration 20261221110000_subscription_transfer
+        ("subscription_transfer", "(org_id, created_at DESC, id DESC)"),
+        ("subscription_transfer_item", "(credential_id)"),
+        ("subscription_transfer_item", "(to_owner) WHERE (state = 'pending'::text)"),
         ("job_memory", "(job_id)"),  # JOB-TIMELINE, migration 20261210090918_cpu_health
         ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
@@ -4308,6 +4337,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
             "release_request",  # ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)
             "release_fact",  # overwritten, never deleted (E-66, migration 20261219170459_release_approvals)
+            "subscription_transfer",  # never deleted (E-66, ADR-1892, migration 20261221110000_subscription_transfer)
+            "subscription_transfer_item",  # never deleted (E-66, ADR-1892)
             "wg_merge_constraints",  # overwritten, never deleted (E-66, migration 20261219132049_wg_merge_constraints)
             "deploy_target",  # retired, never deleted (E-66, migration 20261219165955_deploy_mailbox)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)

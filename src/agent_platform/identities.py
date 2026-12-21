@@ -87,6 +87,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 from agent_runner.github.app_form import SLUG_RE, app_of, is_app
 
@@ -536,9 +537,12 @@ def _store_once(
     log = account.org_log(org)
     if not log.state.is_admin(account.user_id):
         raise PlatformError("not_admin")
-    readers = sorted(cred_readers([log.state], org, excluded(account, log)))
-    if not readers:
+    found = cred_readers([log.state], org, excluded(account, log))
+    devices = sorted(reader for reader in found if log.state.principals[reader].kind == DEVICE)
+    if not devices:
         raise PlatformError("no_device")
+    # the admins read the organization's key while the hub has `org_subscriptions` on (ADR-1892); else its devices
+    readers = sorted(found) if org_subscriptions_on(account) else devices
     identities, _defaults = list_identities(account)
     records = [meta for meta in identities if meta.owner_kind == ORG and meta.owner_id == org]
     known = next((meta for meta in records if meta.id == reconnect), None)
@@ -576,6 +580,13 @@ def _store_once(
     if answer.get("version") != expected + 1:
         raise unverified("response_invalid")
     return {"identity_id": record_id, "version": expected + 1, "epoch": epoch}
+
+
+def org_subscriptions_on(account: Account) -> bool:
+    """Whether the hub has the feature `org_subscriptions` on (`features` of its signed `GET /v1/config`, ADR-1892);
+    anything else is off."""
+    features = account.call("GET", "/v1/config").get("features")
+    return isinstance(features, dict) and features.get("org_subscriptions") is True
 
 
 def store_company(account: Account, org: str, body: dict[str, Any], reconnect: str | None) -> dict[str, Any]:

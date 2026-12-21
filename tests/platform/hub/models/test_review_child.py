@@ -23,14 +23,19 @@ from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
+from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
+from agent_hub.operations import placement
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _order, _pinned, _pooled, _put, _record
 from tests.platform.hub.orgs.support import new_id
 
 ASTRA, FABLE, CODEX = "gpt-6.3-astra", "claude-fable-5-2", "codex-app-server"
+CODEX_RUNTIME = "agent.codex-app-server"
+"""The device feature of the second program's runtime (`agent_hub.agents.combinations.RUNTIME_FEATURES`)."""
 HEAD = "a" * 40
 
 
@@ -253,6 +258,114 @@ def _child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, 
     operation, answer = _review(ops, session, *_instructed())
     assert ops.operation(operation)[:2] == ("accepted", None)
     return task, session, str(answer["child_session_id"]), ops
+
+
+def _features(keys: Keys, device: Any, *features: str) -> None:
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device.id)
+
+
+def _attempts_of(keys: Keys, first: str) -> list[tuple[str, str | None]]:
+    """`(session, device)` of the attempts of the chain of `first` (`agent_hub.sessions.child_retry`)."""
+    return [
+        (str(row[0]), None if row[1] is None else str(row[1]))
+        for row in keys.rows("SELECT id, device_id FROM hub.session WHERE retry_of = %s ORDER BY created_at, id", first)
+    ]
+
+
+def _refused_review_child(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False
+) -> tuple[str, str, str, Any]:
+    """A review child of the second program placed with its parent, whose device refuses it for lack of capacity
+    (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`); the other device (`issuer`) is
+    online with room for a child and runs the second program only with `runs`. Task, parent, refused child, the other
+    device."""
+    task, session, child, _ops = _child(keys, monkeypatch)
+    desk, other = _desk(keys), keys.issuer
+    _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
+    _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, *([CODEX_RUNTIME] if runs else []))
+    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+    desk.online(other, room)
+    desk.set_capacity(other, room)
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.device.id,)]
+    keys.bill.scene.sessions[child] = (task, desk.wg)
+    desk.walk(child, "vm_assigning")
+    desk.transition(child, "failed", "capacity_exhausted")
+    return task, session, child, other
+
+
+def test_a_refused_review_child_keeps_its_combination_and_program_in_its_next_attempt(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1882: the next attempt of a refused review child (`agent_hub.sessions.child_retry`) is the same
+    child - its own combination, read before the task's pin by its access, device state and review scope - and goes
+    only to a device that runs the second program, at its creation and in the sweep; the task keeps its pin."""
+    from agent_hub.agents import review_child  # noqa: PLC0415
+    from agent_hub.scheduler import jobs  # noqa: PLC0415
+
+    task, _session, child, other = _refused_review_child(keys, monkeypatch)
+    [(attempt, device)] = _attempts_of(keys, child)
+    # the other device runs no second program: the attempt waits without a device, never placed there
+    assert device is None
+    # its combination came over in the refusal's transaction; the task's pin is unchanged (ADR-1027 section 6)
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        attempt,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+    with keys.hub.pool.connection() as connection:
+        assert review_child.out_of_scope(connection, attempt, "dfx.debug")  # its review scope still binds it
+        assert not review_child.out_of_scope(connection, attempt, "review.verdict")
+    # the sweep keeps it off a device without the program's runtime ...
+    jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, None)]
+    # ... and places it once that device announces it; its access is the owner's own record of the family
+    _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
+    jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, other.id)]
+    assert _order(keys, attempt)[:2] == ("subscription", "own")
+    entries = {item["session_id"]: item for item in keys.state(other)["sessions"]}
+    assert entries[attempt]["agent_program"] == CODEX
+    assert entries[attempt]["program"]["model_id"] == ASTRA
+
+
+def test_a_refused_review_child_is_placed_at_once_on_a_device_that_runs_the_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attempt's creation filters by the program's runtime as the child's own placement does: with another device
+    that runs the second program and has room, the attempt goes there in the refusal's transaction."""
+    _task, _session, child, other = _refused_review_child(keys, monkeypatch, runs=True)
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device == other.id
+    assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]
+
+
+def test_a_review_child_of_a_task_that_read_production_logs_gets_no_attempt(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 is never relaxed: once the task read production logs, a refused review child of the second
+    program gets no next attempt of that program; the refusal ends it with its reason."""
+    task, session, child, _ops = _child(keys, monkeypatch)
+    desk, other = _desk(keys), keys.issuer
+    _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
+    _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
+    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+    desk.online(other, room)
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100, 'backward', 'ok', 3, %s, %s)",
+        new_id(), desk.org, desk.wg, task, session, desk.scene.writer.id, desk.scene.device.id,
+        now - timedelta(hours=1), now, now, now,
+    )  # fmt: skip
+    keys.bill.scene.sessions[child] = (task, desk.wg)
+    desk.walk(child, "vm_assigning")
+    desk.transition(child, "failed", "capacity_exhausted")
+    assert _attempts_of(keys, child) == []
+    assert keys.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "capacity_exhausted")
+    ]
 
 
 def test_a_review_child_registers_only_its_review_scope(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -53,12 +53,13 @@ SHARED_ANSWER = 5000
 8 MiB the signed clients accept (about 0.6 KB a row of the list and 1.1 KB of the summary; the summary also holds 200
 own records and 1000 token files). Reported when exceeded, never a cut (module docstring)."""
 OWNER_IN_ORG = (
-    "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner} AND m.org_id::text = {org}"
-    " AND m.removed_seq IS NULL)"
+    "({owner}::text = {org} OR EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner}"
+    " AND m.org_id::text = {org} AND m.removed_seq IS NULL))"
 )
 """The membership condition of the rule: the owner `{owner}` is an active member of the organization `{org}` (a text
-ID) the use names. The mirror is written by the owner's client, so an organization the owner does not belong to - never
-did or left - never counts (ADR-788 section 1)."""
+ID) the use names, or is that organization itself (a subscription the organization owns, ADR-1892). The mirror is
+written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
+(ADR-788 section 1)."""
 RELEASED = (
     "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
     " WHERE o.value = ANY(%(orgs)s::text[]) AND "

@@ -54,7 +54,7 @@ from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError, blocking
 from agent_runner.workvm import records, work_cap
 from agent_runner.workvm.jobs import Shell
-from agent_runner.workvm.manager import SlotState, StartTimes
+from agent_runner.workvm.manager import LOGIN_SCOPE, SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -66,9 +66,14 @@ SAMPLED_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 RUNNING_STATES = frozenset({"starting", "running"})
 """States in which a work VM runs: only these have host values and a runtime."""
 ENDED = "deleted"
-"""The state of the one sample of a test or CI VM that ended (`_ended`, ADR-1836 section 4)."""
-ENDED_FIRST = timedelta(minutes=10)
-"""How far the first sampling round of a process looks back for ended test and CI VMs."""
+"""The state of the one sample of a work VM that ended (`_ended`, ADR-1836 section 4, task 01a297b9)."""
+NO_ENDED_SAMPLE = (LOGIN_SCOPE,)
+"""The scopes whose end is not sampled (`_ended`): a login VM runs under a login request, no hub session, so the hub
+would refuse the whole metrics item (`agent_hub.outbox.handlers_metrics.session_of_workvm`, `not_found`)."""
+ENDED_FIRST = timedelta(minutes=15)
+"""How far the first sampling round of a process looks back for ended work VMs: the hub's grace
+(`agent_hub.monitoring.read.SESSION_GRACE`), so a VM deleted just before a restart, whose last sample still keeps it in
+the platform overview, is reported too; one reported twice across a restart changes nothing at the hub."""
 
 
 @dataclass(frozen=True)
@@ -252,13 +257,19 @@ async def entries(
 
 
 async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
-    """One entry of state `deleted` for every test VM (`test.run`, scope `run`) and CI VM (scope `ci`) that ended since
-    the previous round (ADR-1836 section 4), so the hub learns its purpose also when it ran between two rounds and was
-    never sampled. The first round of a process looks back `ENDED_FIRST`; a VM reported twice across a restart is kept
-    once by the hub (`hub.test_vm`, keyed by VM and session). A round that finds more than `records.ENDED_LIMIT` reports
-    the oldest and goes on from the last one's end at the next round, so none is lost."""
+    """One entry of state `deleted` for every work VM whose deletion the runner confirmed since the previous round
+    (`records.ended_since`: the row is `deleted` only once the instance is gone). For a test VM (`test.run`, scope
+    `run`) or CI VM (scope `ci`) the hub so learns its purpose also when it ran between two rounds and was never
+    sampled (ADR-1836 section 4); for every work VM it is the end the hub needs: its newest sample is then `deleted`,
+    so the platform overview and the capacity reads drop it at once instead of listing its last `running` sample for
+    15 minutes (task 01a297b9). A login VM (`NO_ENDED_SAMPLE`) gets none: its session is a login request, no hub
+    session, and the hub would refuse the whole item for it. A VM that only stopped being sampled - a runner offline,
+    a deletion that failed - gets no such sample and stays until the hub's grace ends. The first round of a process
+    looks back `ENDED_FIRST`; a VM reported twice across a restart is kept once by the hub (`hub.metric_latest` keeps
+    the newest sample, `hub.test_vm` the first row of a VM and session). A round that finds more than
+    `records.ENDED_LIMIT` reports the oldest and goes on from the last one's end at the next round, so none is lost."""
     since = workvms.ended_through or at - ENDED_FIRST
-    rows, cut_at = await records.ended_since(workvms.deps.db, since, sorted(work_cap.TEST_SCOPES))
+    rows, cut_at = await records.ended_since(workvms.deps.db, since, NO_ENDED_SAMPLE)
     workvms.ended_through = at if cut_at is None else cut_at
     return tuple(
         WorkvmEntry(
