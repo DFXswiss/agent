@@ -182,7 +182,7 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   A verdict of another task on another device stays out of the answer, as before.
 - The hub still cannot start the review subagents itself (section 6, "Review runs"; section "Later").
   A child session starts only from a `subagent.request` whose prompt is the parent device's sealed `operation.params` event, which the hub cannot write (end-to-end encryption).
-  The child's device (`agent_runner.subagents.remote.place`) starts only from such an event.
+  The child's device (`agent_runner.subagents.remote.placed`) starts only from such an event.
   Starting the reviewers on the hub needs a start path on the runner for a child the hub orders, with a runner version that names it (E-89).
 
 ## Later

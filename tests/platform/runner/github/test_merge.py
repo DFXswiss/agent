@@ -87,6 +87,7 @@ def test_list_reviews_names_the_task_s_verdicts_of_another_device(
     head = feature(github)
     remote = "0193f000-0000-7000-8000-00000000a001"
     other = "0193f000-0000-7000-8000-00000000a002"
+    timeless = "0193f000-0000-7000-8000-00000000a003"
 
     async def elsewhere(_context: Any, _pool: Any, task_id: str, **_kwargs: Any) -> list[results.AttestedResult]:
         found = {"verdict_id": remote, "repo": REPO.upper(), "number": 1, "head_sha": head.upper(), "profile": None}
@@ -97,6 +98,8 @@ def test_list_reviews_names_the_task_s_verdicts_of_another_device(
             results.AttestedResult(
                 other, "review.verdict", {**found, "number": 2, "outcome": "passed"}, "s-1", "2026-01-01T00:00:01.000Z"
             ),
+            # a result whose signed header names no time (`results._attested` yields ""): no verdict to list
+            results.AttestedResult(timeless, "review.verdict", {**found, "outcome": "passed"}, "s-1", ""),
         ]
 
     monkeypatch.setattr(results, "task_verdicts", elsewhere)

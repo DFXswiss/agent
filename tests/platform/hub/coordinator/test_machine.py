@@ -228,6 +228,11 @@ def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
     assert 2 not in store.reviews_of(rows[:2], "claude-fable-5-2")  # only another model: no Review 2 of the head
     invalid = [(2, machine.INVALID, 31, NOW, None), *rows[1:]]
     assert store.reviews_of(invalid, "claude-fable-5-2")[2].result == machine.INVALID
+    # a valid Review 2 row stored before the column names no model: no Review 2 of the head (fail closed), while
+    # without a model of the policy it still counts
+    before = [(1, machine.NO_DEFECT, 11, NOW, None), (2, machine.NO_DEFECT, 21, NOW, None)]
+    assert 2 not in store.reviews_of(before, "claude-fable-5-2")
+    assert store.reviews_of(before, None)[2].comment_id == 21
 
 
 def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
