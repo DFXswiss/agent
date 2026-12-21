@@ -3078,9 +3078,9 @@ three; a package that adds another names it in its pull request.
   - For: every new page and the full list of topics, ordered by name (the default) or by key prefix (`byPrefix`, `web/src/ui/screens/topics/TopicsScreen.tsx:54`)
 - Reused: the calm overview `Overview` (`web/src/ui/calm/Overview.tsx:58`) with `total` and `allTo`, which renders the shared "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`)
   - For: the landing page of the topics with more than ten (C3)
-- Reused: the calm read state `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:34`, `:80`): loading, a failed read with its reason and "Reload", a failed re-read above the rows that stay
+- Reused: the calm read state `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`): loading, a failed read with its reason and "Reload", a failed re-read above the rows that stay
   - For: the failed reads of the list of topics, its full list and the shell of a topic, through `readView` (`web/src/ui/screens/topics/hooks.ts:71`)
-- Changed: the failure of the calm read state is its own part `Failed` (`web/src/ui/calm/ReadState.tsx:47`), which moves the focus to the page's heading when it goes while the focus is in it, for every page that uses it, its markup unchanged
+- Changed: the failure of the calm read state is its own part `Failed` (`web/src/ui/calm/ReadState.tsx:50`), which moves the focus to the page's heading when it goes while the focus is in it, for every page that uses it, its markup unchanged
   - For: the base left the focus of a "Reload" that read again to fall to the body
 - Changed: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), added by this package, moved beside the other focus helpers for `ReadState`
   - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
