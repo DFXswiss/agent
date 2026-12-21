@@ -83,7 +83,8 @@ The review does not change files.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a rule of the owner, in the owner's words: „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
   A change that gives the runner something new raises `RUNNER_VERSION` and records why in `runner_version.RAISES`, with the kind `vm` or `rule`.
-  The minimum rises only for VM operation, in the owner's words of 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm laufen“ ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): when a runner that ignores a new order would run, stop, size or connect a Lima VM wrong; a business rule never raises it, and `tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a minimum of the kind `rule`.
+  The minimum rises only for VM operation, in the owner's words of 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm laufen“ ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+  It rises when a runner that ignores a new order would run, stop, size or connect a Lima VM wrong; a business rule never raises it, and `tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a minimum of the kind `rule`.
   A release that raises `MINIMUM` releases its runners first and then its hub ([platform-release.md §1.2](docs/platform/runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); name it in the pull request's `Deploy concerns`.
   The runner only reports the number; the hub decides: every path that gives a device work takes its candidates from `agent_hub.scheduler.load` or checks the minimum, never places work on a device below it as a fallback, and never stops running work because of it.
   No setting, no feature switch and no second number holds the minimum.
@@ -564,7 +565,9 @@ There a person starts them as the called workflows of `release suites`, whose jo
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
-The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order:
+The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
+The one exception is the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`: there the controller starts every heavy check by itself, once per head ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+The command:
 
 ```text
 /agent-ci run <40-hex head sha> [<check> ...]
