@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_doubles.github.objects import Commit, Signature
 from agent_doubles.github.repos import CheckRun, WorkflowRun
 from agent_runner.github import approval_policy
 
@@ -41,6 +42,19 @@ def repo(github: Any) -> Any:
 
 def head_of(github: Any) -> str:
     return str(repo(github).refs["refs/heads/feature"])
+
+
+def merge_base_into_head(github: Any) -> str:
+    """The base moves on with a code change and the pull request's branch merges it, nothing else (a head that only
+    merged the base, `a38_head_class` `merge`); the new head. Kept for the Ready rule's tests (`test_ready_rule.py`)."""
+    found = repo(github)
+    github.double.world.add_commit({"repo": REPO, "branch": "main", "commit": {"files": {"src/base.py": "y = 1\n"}}})
+    base, head = found.branch("main"), found.branch("feature")
+    when = Signature("Octo User", "octo@example.invalid", github.double.world.stamp())
+    merged = Commit(found.merged_tree(base, head), (head, base), when, when, "Merge branch 'main' into feature")
+    sha = found.objects.put_commit(merged)
+    found.refs["refs/heads/feature"] = sha
+    return str(sha)
 
 
 def merge(head: str) -> dict[str, Any]:
