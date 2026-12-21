@@ -31,14 +31,10 @@ because only the default branch's file counts.
 
 Every form error fails closed (`PolicyInvalid`): a policy that does not load approves nothing.
 
-**The preferred Review 2 model** (ADR-1882, the owner's clarification of 2026-12-21: "ausstehende Codex-Freigabe soll
-es automatisch auf fable 5.2 gehen"): a base may name, beside `review2_model`, the model Review 2 prefers and its agent
-program (`review2_model_preferred`). `BaseRule.review2_model` is the one model Review 2 must name now (`effective`):
-the preferred model only while its program is ready (`program_pending`: the release's attack-suite gate record of the
-program passed for its pinned binary, and a subagent of a first-program task may run the program), else
-`review2_model`. The decision is taken from facts of the release itself, never a setting or a switch, so every gate
-of one release - the merge, auto-merge, Ready, the merge obligations - and the hub's copy (`agent_hub.automerge.rules
-.policy`) require the same model, and a Review 2 of the other one never counts beside it.
+**The preferred Review 2 model** (ADR-1882): a base may name, beside `review2_model`, the model Review 2 prefers and
+its agent program (`review2_model_preferred`). This module only reads both (`BaseRule.review2_model`,
+`review2_preferred`, `review2_program`); which of them Review 2 must name now is the hub's decision, which the device
+takes from its device state (`agent_runner.github.review2_decision`, rule E-76).
 """
 
 from __future__ import annotations
@@ -47,7 +43,7 @@ import dataclasses
 import fnmatch
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,22 +64,12 @@ BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
 """The optional key of a base that names the model Review 2 must run with (`BaseRule.review2_model`)."""
 PREFERRED_KEY = "review2_model_preferred"
-"""The optional key of a base that names the model Review 2 prefers once its agent program is ready (ADR-1882):
-`{"model": <model number>, "program": <agent program>}`, only beside `review2_model`, which stays the model of every
-Review 2 while the program is pending (`effective`)."""
+"""The optional key of a base that names the model Review 2 prefers once the hub decides its agent program accepted
+(ADR-1882): `{"model": <model number>, "program": <agent program>}`, only beside `review2_model`."""
 PREFERRED_FIELDS = frozenset({"model", "program"})
 PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
-"""The agent programs a preferred Review 2 model may name: the further programs whose acceptance the release records in
-`images/atk-gate.json` (`agent_runner.vm.golden.RUNTIMES`); the third program runs no subagent (ADR-1027 section 13)."""
-REVIEW_CHILD_PROGRAMS: frozenset[str] = frozenset()
-"""The further agent programs a subagent of a task of the first program may run for a review (ADR-1882 section 2).
-Empty: ADR-1027 section 6 refuses every subagent of another program than its task's, so no such Review 2 can run yet.
-The set grows only in the change that lets the hub start such a subagent; `agent_hub.agents.combinations` holds the
-same set (a parity test keeps both equal)."""
-ACCEPTANCE, REVIEW_SUBAGENT = "acceptance", "review_subagent"
-"""Why a preferred model is pending (`BaseRule.review2_pending`): the release's attack-suite gate record of its program
-did not pass for the pinned binary (`acceptance`), or no subagent of a first-program task may run the program yet
-(`review_subagent`)."""
+"""The agent programs a preferred Review 2 model may name: the further program that runs review subagents (ADR-1027
+section 13: the third program runs none)."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -111,19 +97,13 @@ class BaseRule:
     reviews: str
     merge: str
     review2_model: str | None = None
-    """The model number Review 2 must name on every pass lane now (owner decision of 2026-12-14; ADR-1882): the
-    preferred model while its program is ready (`effective`), else the base's `review2_model`; None: any model
-    counts."""
+    """The model number Review 2 must name on every pass lane (`review2_model`, owner decision of 2026-12-14); None:
+    any model counts. Where the base also names a preferred model, the hub decides which one applies (ADR-1882,
+    `review2_decision`)."""
     review2_preferred: str | None = None
-    """The preferred model the base names (`review2_model_preferred.model`), whether or not it applies now."""
+    """The preferred model the base names (`review2_model_preferred.model`)."""
     review2_program: str | None = None
     """The agent program of the preferred model (`review2_model_preferred.program`)."""
-    review2_pending: str | None = None
-    """Why the preferred model does not apply now (`ACCEPTANCE`, `REVIEW_SUBAGENT`); None when it applies or the base
-    names none."""
-    review2_fallback: str | None = None
-    """The base's `review2_model` as the file names it: the model of every Review 2 while the preferred one is
-    pending."""
 
 
 @dataclass(frozen=True)
@@ -223,42 +203,6 @@ def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -
     return tuple(value)
 
 
-Readiness = Callable[[str], str | None]
-"""Why the preferred model's agent program is pending (`ACCEPTANCE`, `REVIEW_SUBAGENT`), None when it is ready."""
-
-
-def program_pending(program: str) -> str | None:
-    """The readiness of `program` for Review 2 from the release's own facts (ADR-1882 section 2): `ACCEPTANCE` unless
-    the attack-suite gate record of this tree (`images/atk-gate.json`) passed for exactly the program's pinned binary -
-    the fact from which a device announces the program (`agent_runner.vm.golden.gate_passed`,
-    `agent_runner.sync.ws.attested_runtimes`); a record or tree that does not read never passes -, then
-    `REVIEW_SUBAGENT` unless a subagent of a first-program task may run the program (`REVIEW_CHILD_PROGRAMS`); None
-    when both hold."""
-    from agent_runner.errors import RunnerError  # noqa: PLC0415
-    from agent_runner.vm import golden  # noqa: PLC0415 - the golden area is heavy and needed only here
-
-    runtime = next((item for item in golden.RUNTIMES if item.name == program), None)
-    try:
-        source = golden.load_guest_source()
-    except (RunnerError, OSError, ValueError):
-        source = None
-    if runtime is None or source is None or golden.gate_passed(runtime, source) is None:
-        return ACCEPTANCE
-    return None if program in REVIEW_CHILD_PROGRAMS else REVIEW_SUBAGENT
-
-
-def effective(
-    fallback: str | None, preferred: str | None, program: str | None, readiness: Readiness
-) -> tuple[str | None, str | None]:
-    """`(model, pending)`: the model Review 2 must name now and why the preferred one does not apply (ADR-1882
-    section 1): the preferred model only while its program is ready, else the fallback; never both, so a Review 2 of
-    the other model never counts at the same time."""
-    if preferred is None or program is None:
-        return fallback, None
-    pending = readiness(program)
-    return (fallback, pending) if pending is not None else (preferred, None)
-
-
 def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
     if raw is None:
         return None, None
@@ -277,10 +221,9 @@ def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | 
     return model, program
 
 
-def _bases(value: Any, readiness: Readiness | None = None) -> dict[str, BaseRule]:
+def _bases(value: Any) -> dict[str, BaseRule]:
     if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
         raise PolicyInvalid("bases must be a non-empty object")
-    ready = program_pending if readiness is None else readiness
     found: dict[str, BaseRule] = {}
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
@@ -298,8 +241,7 @@ def _bases(value: Any, readiness: Readiness | None = None) -> dict[str, BaseRule
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
         preferred, program = _parse_next_model(entry.get(PREFERRED_KEY), name, model)
-        now, pending = effective(model, preferred, program, ready)
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], now, preferred, program, pending, model)
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model, preferred, program)
     return found
 
 
@@ -322,17 +264,16 @@ def _waiver(value: Any) -> tuple[str, frozenset[int]]:
     return prefix.lower(), frozenset(accounts)
 
 
-def _rule(data: Mapping[str, Any], readiness: Readiness | None = None) -> Rule:
+def _rule(data: Mapping[str, Any]) -> Rule:
     held, never = _held(data["release_held_runs"])
     prefix, accounts = _waiver(data["review2_waiver"])
     checks = _strings(data["required_checks"], CHECK_RE, "required_checks", empty=True)
-    bases = _bases(data["bases"], readiness)
+    bases = _bases(data["bases"])
     return Rule(bases, checks, held, never, prefix, accounts, frozenset(bases))
 
 
-def parse(data: Any, *, readiness: Readiness | None = None) -> Policy:
-    """The central policy of `data` (the loaded JSON); `PolicyInvalid` for anything out of form. `readiness` decides
-    whether a preferred Review 2 model applies (`program_pending` of this release when None, ADR-1882)."""
+def parse(data: Any) -> Policy:
+    """The central policy of `data` (the loaded JSON); `PolicyInvalid` for anything out of form."""
     entry = _object(data, TOP_KEYS, "policy")
     if entry["schema"] != SCHEMA:
         raise PolicyInvalid(f"schema must be {SCHEMA}")
@@ -351,11 +292,11 @@ def parse(data: Any, *, readiness: Readiness | None = None) -> Policy:
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    rule = _rule(entry, readiness)
+    rule = _rule(entry)
     return Policy(check, environments, repositories, rule, inline, removed, frozenset(accounts), app_id)
 
 
-def load(path: Path | None = None, *, readiness: Readiness | None = None) -> Policy:
+def load(path: Path | None = None) -> Policy:
     """The central policy file (`path`, else `PATH` as it is at the call); `PolicyInvalid` when it is missing, no JSON
     or out of form."""
     try:
@@ -366,7 +307,7 @@ def load(path: Path | None = None, *, readiness: Readiness | None = None) -> Pol
         data = json.loads(text)
     except json.JSONDecodeError:
         raise PolicyInvalid("policy is no JSON") from None
-    return parse(data, readiness=readiness)
+    return parse(data)
 
 
 def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: frozenset[str]) -> None:
@@ -378,7 +319,7 @@ def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: froz
         raise PolicyInvalid(f"override drops the reviews of {name}")
     if central.merge == "human" and found.merge != "human":
         raise PolicyInvalid(f"override gives the merge into {name} to the agent")
-    if central.review2_fallback is not None and found.review2_fallback != central.review2_fallback:
+    if central.review2_model is not None and found.review2_model != central.review2_model:
         raise PolicyInvalid(f"override changes the Review 2 model of {name}")
     named = (found.review2_preferred, found.review2_program)
     if named not in ((None, None), (central.review2_preferred, central.review2_program)):
@@ -395,24 +336,19 @@ def override(rule: Rule, data: Any) -> Rule:
         raise PolicyInvalid(f"override schema must be {SCHEMA}")
     bases = rule.bases
     if "bases" in entry:
-        named = _bases(entry["bases"], readiness=lambda _program: ACCEPTANCE)  # raw models; the central rule decides
+        named = _bases(entry["bases"])
         bases = {}
         for name, found in named.items():
             central = rule.bases.get(name)
             if central is None:
                 raise PolicyInvalid(f"override adds the base {name}")
             _narrower_base(name, central, found, rule.branches)
-            # the same Review 2 model as the central base, decided once with the central rule (ADR-1882); a model only
-            # the override names (the central base names none) stays its own
+            # leaving the preferred model out keeps the central one (ADR-1882): the base names the same two models
             bases[name] = (
                 found
-                if central.review2_fallback is None
+                if central.review2_preferred is None
                 else dataclasses.replace(
-                    found,
-                    review2_model=central.review2_model,
-                    review2_preferred=central.review2_preferred,
-                    review2_program=central.review2_program,
-                    review2_pending=central.review2_pending,
+                    found, review2_preferred=central.review2_preferred, review2_program=central.review2_program
                 )
             )
     checks = rule.required_checks

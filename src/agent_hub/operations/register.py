@@ -162,7 +162,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import combinations, pinning
+from agent_hub.agents import combinations, pinning, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -826,6 +826,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
+    reviewed = _review_decision(connection, request, task, held, known.features)
+    if reviewed is not None:
+        return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
         # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
         # is asked, never a child that would fail at its guest; the first and the second program run them (the
@@ -837,6 +841,41 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     if combinations.model_allowed(known.catalog, held, str(request.child_model)):
         return None
     return "rejected", "params_invalid"
+
+
+def _review_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    held: combinations.Combination | None,
+    features: Switches,
+) -> combinations.Combination | review_child.Refused | None:
+    """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the accepted
+    second program for a first-program task, its refusal, or None for every other request."""
+    if request.type != SUBAGENT_REQUEST:
+        return None
+    return review_child.decide(
+        connection,
+        task_id=task.id,
+        owner=task.owner_id,
+        held=held,
+        profile=request.child_profile,
+        model=None if request.child_model is None else str(request.child_model),
+        features=features,
+    )
+
+
+def _review_child(
+    connection: Connection, request: RegistrationRequest, task: TaskRow
+) -> combinations.Combination | None:
+    """The own combination of the child of an accepted `subagent.request` (`_review_decision`), None for an ordinary
+    child; read again where the child is placed and created, in the registration's transaction."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    found = _review_decision(connection, request, task, held, known.features)
+    return found if isinstance(found, combinations.Combination) else None
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -914,12 +953,14 @@ def _child_placement(
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
+    reviewer = _review_child(connection, request, task)
     device = children.child_device(
         connection,
         task,
         parent,
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
+        runtime=None if reviewer is None else reviewer.runtime_feature,
     )
     if device is None:
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
@@ -1214,6 +1255,8 @@ def register(
             ),
             **_requested(connection, task, parent, request),
             device=device_of_child,
+            # ADR-1882: a review child of the accepted second program gets its own combination before its access
+            combination=_review_child(connection, request, task),
         )
         # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
         # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists

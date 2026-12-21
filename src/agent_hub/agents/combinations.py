@@ -75,15 +75,6 @@ decision of 2026-12-14 (ADR-1027, "the second agent program runs exactly like th
 to the second program is a new session of that program at depth + 1 (the task keeps its combination)."""
 
 
-REVIEW_CHILD_PROGRAMS: frozenset[str] = frozenset()
-"""The further programs a subagent of a task of the first program may run for a review (ADR-1882 section 2). Empty:
-section 6 of ADR-1027 holds - a subagent runs its task's program, family and access kind (`subagent.request` with a
-model outside them is `rejected` `params_invalid`, `agent_hub.operations.register._combination_refusal`). The set grows
-only in the change that lets the hub start such a subagent; until then the preferred Review 2 model of such a program
-is pending (`agent_hub.automerge.rules.policy`). `agent_runner.github.approval_policy.REVIEW_CHILD_PROGRAMS` is the
-same set (a parity test keeps both equal)."""
-
-
 def limit(program: str, *, depth: int, profile: bool, continues: bool) -> str | None:
     """The detail of a session of `program` that the third program cannot run yet (ADR-1027 section 13), None for
     `FULL_PROGRAMS` and every other session: a subagent first, then a rights profile, then a re-placement that

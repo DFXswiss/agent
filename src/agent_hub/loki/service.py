@@ -142,7 +142,8 @@ CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
 (`claims.answered`)."""
 OTHER_PROGRAM = (
-    "EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+    "(EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+    " OR EXISTS (SELECT 1 FROM hub.session_combination sc WHERE sc.session_id = s.id))"
 )
 """The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
 kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of

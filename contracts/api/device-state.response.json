@@ -170,6 +170,13 @@
           "const": true,
           "description": "ADR-1836: this hub takes the purpose of a work VM (work, test_run, ci) in its workvm metric samples; the runner names purpose only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "review2_models": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,255}$"},
+          "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
+          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted, else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub, which knows no preferred model (the device then takes the base's review2_model); before the first device state, or for a base without an entry or with another model, the device refuses as a policy that does not load"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
