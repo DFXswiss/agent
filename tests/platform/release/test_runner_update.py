@@ -1311,7 +1311,7 @@ def test_a_switch_back_to_a_release_before_the_drain_reports_the_drain_that_ran(
     (device.base / "releases" / NEW / ru.DRAIN_MODULE).unlink()  # the target is a release from before the drain
     assert main(device, "switch", "--commit", NEW) == 0
     # the old release drained: the line names that drain, and only the resume the new release lacks is left out
-    assert f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running" in device.lines
+    assert f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running" in stripped(device)
     assert device.resumed == []
 
 
