@@ -227,6 +227,29 @@ describe('adding a watcher', () => {
     expect(screen.getByTestId('task.watchers.add.submit')).not.toBeDisabled();
   });
 
+  it('gives the focus to the picker when the chosen person who held it is no longer offered, never the body', async () => {
+    const { t, row } = await world();
+    putReaders(t.store, [{ task_id: TASK, watching: false }]);
+    const leaving = id(901);
+    more.people = [leaving];
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountWork(t, <WatchersSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    fireEvent.click(await screen.findByTestId('task.watchers.add.open'));
+    const choices = await screen.findAllByTestId('task.watchers.add.person.choice');
+    const choice = choices.find((item) => (item.closest('label')?.textContent ?? '').includes(leaving))!;
+    fireEvent.click(choice);
+    act(() => choice.focus());
+    expect(choice).toHaveFocus();
+    // the person no longer reads the workgroup: their choice, which held the focus, goes
+    more.people = [];
+    act(() => putReaders(t.store, [{ task_id: TASK, watching: true }]));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.add.gone')).toBeInTheDocument());
+    expect(choice).not.toBeInTheDocument();
+    // the picker's first control holds the focus
+    await waitFor(() => expect(screen.getAllByTestId('task.watchers.add.person.choice')[0]).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
   it('closes the picker by Cancel and by Escape with the focus back on its opener, and adds nobody', async () => {
     const { t, row } = await world();
     putReaders(t.store, [{ task_id: TASK, watching: false }]);

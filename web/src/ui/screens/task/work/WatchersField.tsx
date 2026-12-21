@@ -275,26 +275,36 @@ function AddWatcher({
   // the chosen person may stop reading the workgroup while the picker is open: the choice goes ("Add" is disabled again)
   // and the picker says calmly that the person can no longer be added
   const [gone, setGone] = useState<string | null>(null);
-  if (chosen !== '' && !candidates.includes(chosen)) {
-    setGone(personName(t, directory, chosen));
-    setChosen('');
-  }
-  const choose = (person: string) => {
-    setGone(null);
-    setChosen(person);
-  };
   /** The picker keeps the focus: the chosen person, else its first control (the search, or the first person - the
    *  picker always shows one, `named` is not empty). */
   const pickerFocus = () =>
     picker.current!.querySelector<HTMLElement>('input[type="radio"]:checked') ??
     picker.current!.querySelector<HTMLElement>('input')!;
   const focusPicker = () => pickerFocus().focus();
+  // whether the focus is in the picker, and each drop of a choice that held it (a round): the choice goes with the
+  // person, and the picker's first control takes the focus once it is gone, never the body
+  const [focusIn, setFocusIn] = useState(false);
+  const [dropped, setDropped] = useState(0);
+  if (chosen !== '' && !candidates.includes(chosen)) {
+    setGone(personName(t, directory, chosen));
+    setChosen('');
+    if (focusIn) setDropped((was) => was + 1);
+  }
+  useEffect(() => {
+    if (dropped === 0) return;
+    picker.current?.querySelector<HTMLElement>('input')?.focus();
+  }, [dropped]);
+  const choose = (person: string) => {
+    setGone(null);
+    setChosen(person);
+  };
   /** Closes the picker; its opener takes the focus once the picker is gone, never the body. */
   const close = () => {
     setOpen(false);
     setChosen('');
     setGone(null);
     setRefused(null);
+    setFocusIn(false);
     focusAfter(() => opener.current);
   };
   if (named.length === 0) return null;
@@ -354,7 +364,14 @@ function AddWatcher({
           data-testid="task.watchers.add.panel"
         >
           {/* the shared searchable picker of a person (`Picker`, bounded: ADR-086 section 1), sorted by name */}
-          <span ref={picker} className="flex min-w-0 flex-col">
+          <span
+            ref={picker}
+            className="flex min-w-0 flex-col"
+            onFocus={() => setFocusIn(true)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false);
+            }}
+          >
             <PersonPicker
               org={row.org_id}
               candidates={ordered}
