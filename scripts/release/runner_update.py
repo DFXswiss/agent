@@ -716,24 +716,33 @@ def rewrite_unit(device: Device, program: Sequence[str]) -> None:
     write_unit(device, lines, "adopt_unit")
 
 
-def names_login_image(line: str) -> bool:
-    """The unit line sets `LOGIN_IMAGE`."""
-    key, separator, value = line.strip().partition("=")
-    return (
-        bool(separator)
-        and key == "Environment"
-        and any(word.startswith(f"{LOGIN_IMAGE}=") for word in unit_words(value))
-    )
-
-
 def set_login_image(device: Device, image: str, reason: str) -> None:
-    """The unit's `LOGIN_IMAGE` set to `image` (its line replaced, or added after the last `Environment=` line), or
-    removed for an empty `image` (`write_unit`), and in the daemon's environment of this run."""
-    assignment = "Environment=" + unit_quote(f"{LOGIN_IMAGE}={image}")
-    lines = [line for line in unit_lines(device) if not names_login_image(line)]
-    if image:
+    """The unit's `LOGIN_IMAGE` set to `image`, or removed for an empty `image` (`write_unit`), and in the daemon's
+    environment of this run. Only that assignment changes: on an `Environment=` line that holds others as well (systemd
+    allows several, and a person may write them so) the others stay, each written again with `unit_quote`; a line left
+    without any assignment goes. Without an assignment of it the image goes on a line of its own after the last
+    `Environment=` line."""
+    wanted = f"{LOGIN_IMAGE}={image}"
+    lines: list[str] = []
+    placed = not image
+    for line in unit_lines(device):
+        key, separator, value = line.strip().partition("=")
+        words = unit_words(value) if separator and key == "Environment" else []
+        if not any(word.startswith(f"{LOGIN_IMAGE}=") for word in words):
+            lines.append(line)
+            continue
+        kept: list[str] = []
+        for word in words:
+            if not word.startswith(f"{LOGIN_IMAGE}="):
+                kept.append(word)
+            elif not placed:
+                kept.append(wanted)
+                placed = True
+        if kept:
+            lines.append("Environment=" + " ".join(unit_quote(word) for word in kept))
+    if not placed:
         last = [index for index, line in enumerate(lines) if line.strip().startswith("Environment=")]
-        lines.insert(last[-1] + 1 if last else len(lines), assignment)
+        lines.insert(last[-1] + 1 if last else len(lines), "Environment=" + unit_quote(wanted))
     write_unit(device, lines, reason)
     if image:
         device.env[LOGIN_IMAGE] = image
@@ -754,9 +763,11 @@ def move_login_image(device: Device) -> None:
     image = device.conf.login_image
     if not device.systemd or image is None or image == device.env.get(LOGIN_IMAGE):
         return
-    device.facts[LOGIN_BACK] = device.env.get(LOGIN_IMAGE, "")
+    former = device.env.get(LOGIN_IMAGE, "")
+    device.facts[LOGIN_BACK] = former
+    # the former image on the same line: the way back by hand takes it from the release log (central-executor.md §12)
+    device.system.out(f"release.switch login_image_set={image} former={former or 'none'}")
     set_login_image(device, image, "login_image_set")
-    device.system.out(f"release.switch login_image_set={image}")
 
 
 def back_login_image(device: Device) -> None:

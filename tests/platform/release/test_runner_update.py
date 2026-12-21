@@ -2692,7 +2692,8 @@ def test_a_new_playwright_runs_with_the_image_of_the_release_written_after_the_s
     assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 0
     assert ru.read_unit(hub_host.plist)["EnvironmentVariables"][ru.LOGIN_IMAGE] == NEW_IMAGE
     assert hub_host.inspected[-1] == NEW_IMAGE
-    assert f"release.switch login_image_set={NEW_IMAGE}" in stripped(hub_host)
+    # the former image on the same line: the way back by hand takes it from the release log
+    assert f"release.switch login_image_set={NEW_IMAGE} former={IMAGE}" in hub_host.lines
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
     assert services == ["stop", "daemon-reload", "start"]
     doctor = next(index for index, call in enumerate(hub_host.calls) if "doctor" in call)
@@ -2723,6 +2724,34 @@ def test_the_way_back_puts_the_former_login_image_back(hub_host: FakeHubHost, be
     assert f"release.switch login_image_back={before or 'none'}" in stripped(hub_host)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
     assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
+
+
+def test_the_image_on_a_shared_environment_line_changes_alone(hub_host: FakeHubHost) -> None:
+    """Review 1 of 5948557: systemd allows several assignments on one `Environment=` line, and a person may write the
+    unit so. The switch and its way back change only the image's assignment there (a second one of it goes); every
+    other variable of the line stays."""
+    lines = hub_host.plist.read_text(encoding="utf-8").splitlines()
+    shared = "Environment=" + " ".join(
+        ru.unit_quote(word)
+        for word in ("AGENT_RUNNER_SHARED=kept 100%", f"{ru.LOGIN_IMAGE}={IMAGE}", f"{ru.LOGIN_IMAGE}={IMAGE}")
+    )
+    lines = [shared if ru.LOGIN_IMAGE in line else line for line in lines]
+    hub_host.plist.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    hub_host.playwright = NEW_PLAYWRIGHT
+    hub_host.healthy[NEW] = False
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 2
+    assert f"release.switch login_image_set={NEW_IMAGE} former={IMAGE}" in hub_host.lines
+    env = ru.read_unit(hub_host.plist)["EnvironmentVariables"]
+    assert (env["AGENT_RUNNER_SHARED"], env[ru.LOGIN_IMAGE]) == ("kept 100%", IMAGE)
+    assert sum(ru.LOGIN_IMAGE in line for line in hub_host.plist.read_text(encoding="utf-8").splitlines()) == 1
+    hub_host.healthy[NEW] = True
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 0
+    env = ru.read_unit(hub_host.plist)["EnvironmentVariables"]
+    assert (env["AGENT_RUNNER_SHARED"], env[ru.LOGIN_IMAGE], env["AGENT_RUNNER_HOME"]) == (
+        "kept 100%",
+        NEW_IMAGE,
+        str(hub_host.home),
+    )
 
 
 def test_a_unit_the_switch_cannot_write_goes_back_before_the_new_release_ran(hub_host: FakeHubHost) -> None:
