@@ -981,6 +981,150 @@ describe('"Create"', () => {
     expect(ids[1]).toBe(ids[0]);
   });
 
+  it('leaves the question of a changed input without a send: "Back to the form" and Escape', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    const title = () => screen.getByTestId('tickets.capture.title');
+    fireEvent.change(title(), { target: { value: 'One' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    fireEvent.change(title(), { target: { value: 'Two' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(screen.getByTestId('tickets.capture.lost.back')).toHaveTextContent('Back to the form');
+    // Escape in the question: back to the form, the dialog stays, the focus on the field last edited, nothing sent
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveFocus());
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.lost.retry'), { key: 'Escape' });
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+    await waitFor(() => expect(title()).toHaveFocus());
+    expect(title()).toHaveValue('Two');
+    // the request stays in doubt: "Cancel" asks; a key other than Escape changes nothing; "Back to the form" again
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'cancel');
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.lost.retry'), { key: 'Enter' });
+    expect(screen.getByTestId('tickets.capture.lost')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.back'));
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(title()).toHaveFocus());
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
+  it('keeps "Back to the form" open while the question cannot send, and puts the focus on the field edited last', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'One' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Two' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    // a sub-task without its parent: the sends wait, the way back does not
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });
+    expect(screen.getByTestId('tickets.capture.lost.blocked')).toBeInTheDocument();
+    expect(screen.getByTestId('tickets.capture.lost.retry')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('tickets.capture.lost.close')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('tickets.capture.lost.back')).toHaveAttribute('aria-disabled', 'false');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.back'));
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveFocus());
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
+  it('ignores the way back while "Try again" is on its way, and focuses the title when no field was edited', async () => {
+    const { t } = await world();
+    let mode: 'lose' | 'hold' = 'lose';
+    const pending = held<unknown>();
+    t.client.on('POST /v1/tasks', () => {
+      if (mode === 'lose') throw new HubError('unavailable', 503);
+      return pending.promise;
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Kept' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    // opened again: the kept capture, no field edited yet
+    await open();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    mode = 'hold';
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.retry'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    // while it is on its way neither the button nor Escape leaves the question
+    expect(screen.getByTestId('tickets.capture.lost.back')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.back'));
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.lost.retry'), { key: 'Escape' });
+    expect(screen.getByTestId('tickets.capture.lost')).toBeInTheDocument();
+    await act(async () => pending.reject(new HubError('unavailable', 503)));
+    await waitFor(() =>
+      expect(screen.getByTestId('tickets.capture.lost.back')).toHaveAttribute('aria-disabled', 'false'),
+    );
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.back'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.title')).toHaveFocus());
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(2);
+  });
+
+  it('focuses the title when the field edited last is gone (the closed parent search)', async () => {
+    const { t } = await world();
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Story' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    // a changed title, then a story under the epic, found by typing into the parent search - the field edited last,
+    // which closes once the parent is chosen (type and parent are no part of the kept request's input)
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Story 2' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'story ' } });
+    fireEvent.click(screen.getByTestId('tickets.capture.parent.change'));
+    fireEvent.change(screen.getByTestId('tickets.capture.parent.search'), { target: { value: 'Check' } });
+    fireEvent.click(await screen.findByTestId('tickets.capture.parent.candidate'));
+    expect(screen.queryByTestId('tickets.capture.parent.search')).toBeNull();
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.back'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.title')).toHaveFocus());
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
+  it('leaves the question in the overview form with the switch off, without a send', async () => {
+    const { t } = await world(false);
+    t.client.on('POST /v1/tasks', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Research'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'One' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Two' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    fireEvent.keyDown(screen.getByTestId('tickets.capture.lost.retry'), { key: 'Escape' });
+    expect(screen.queryByTestId('tickets.capture.lost')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.title')).toHaveFocus());
+    // still in doubt: the next submit asks again, and nothing was sent by leaving
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(screen.getByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+  });
+
   it('says a refusal of the hub as before and takes a changed input as a new task without a question', async () => {
     const { t } = await world();
     let refuse = true;

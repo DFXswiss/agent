@@ -147,13 +147,28 @@ export function CaptureForm({
   const main = useRef<HTMLButtonElement>(null);
   const asked = asking !== null;
   const wasAsked = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  // the field the person last edited, where "Back to the form" puts the focus (the title when it is gone)
+  const edited = useRef<HTMLElement | null>(null);
+  const backed = useRef(false);
   useEffect(() => {
     if (asked) again.current?.focus();
+    else if (backed.current) {
+      backed.current = false;
+      const title = form.current!.querySelector<HTMLElement>('[data-testid="tickets.capture.title"]')!;
+      (edited.current?.isConnected ? edited.current : title).focus();
+    }
     // the question answered (a refusal, a captured task whose fields wait for "Save"): its focus moves to the form's
     // own button, never to the body
     else if (wasAsked.current && document.activeElement === document.body) main.current?.focus();
     wasAsked.current = asked;
   }, [asked]);
+  /** "Back to the form" (and Escape in the question): no request goes; the kept one stays in doubt, so "Cancel" asks
+   *  and a changed input asks again. */
+  const back = () => {
+    backed.current = true;
+    setAsking(null);
+  };
   const [later, setLater] = useState<string | null>(null);
   // the task captured while its custom values and labels are not written yet
   const [captured, setCaptured] = useState<TaskRow | null>(null);
@@ -403,6 +418,11 @@ export function CaptureForm({
         aria-labelledby={`${wgId}-heading`}
         // the fields' own check says why a value does not fit (the browser's would block silently)
         noValidate
+        ref={form}
+        // the field the person edits last (`edited`)
+        onChange={(event) => {
+          edited.current = event.target as HTMLElement;
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -552,8 +572,19 @@ export function CaptureForm({
           // request (no second task), "Close anyway" closes (an owner offers to finish it when the form opens again);
           // `changed`: the input changed since, "Try again with the old input" sends the kept request as it was,
           // "Capture as a new task" captures the changed input as a second task. While a request is on its way the
-          // question stays, its buttons only marked busy, so the focus stays in it.
-          <div className="flex flex-col gap-2" data-testid="tickets.capture.lost" data-kind={asking}>
+          // question stays, its buttons only marked busy, so the focus stays in it. "Back to the form" (and Escape) leaves
+          // it without a send - also while it cannot send - and the request stays in doubt.
+          <div
+            className="flex flex-col gap-2"
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              // never a send, never a close: back to the form (the dialog's own Escape does not see it)
+              event.stopPropagation();
+              if (!busy) back();
+            }}
+            data-testid="tickets.capture.lost"
+            data-kind={asking}
+          >
             <p className="text-sm" role="alert" data-testid="tickets.capture.lost.text">
               {t(asking === 'cancel' ? 'worknav.capture.lost' : 'worknav.capture.changed')}
             </p>
@@ -586,6 +617,17 @@ export function CaptureForm({
                 data-testid="tickets.capture.lost.close"
               >
                 {t(asking === 'cancel' ? 'worknav.capture.lost-close' : 'worknav.capture.changed-new')}
+              </button>
+              <button
+                type="button"
+                className="min-h-11 rounded border border-gray-300 px-4 aria-disabled:opacity-50"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (!busy) back();
+                }}
+                data-testid="tickets.capture.lost.back"
+              >
+                {t('worknav.capture.back')}
               </button>
             </div>
           </div>

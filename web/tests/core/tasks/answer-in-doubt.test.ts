@@ -12,6 +12,8 @@ describe('a failed capture request', () => {
     ['a 200 whose body does not fit', new HubError('unavailable', 200), true],
     ['a 2xx whose signature does not verify', new HubError('signature_invalid', 201), true],
     ['a 2xx answered at a skewed time', new HubError('time_skew', 200), true],
+    ['401 time_skew (the hub refused the request time)', new HubError('time_skew', 401), false],
+    ['an unsigned 400 of a proxy', new HubError('request_invalid', 400), false],
     ['a 4xx whose signature does not verify', new HubError('signature_invalid', 403), true],
     ['400 request_invalid', new HubError('request_invalid', 400), false],
     ['403 forbidden', new HubError('forbidden', 403), false],

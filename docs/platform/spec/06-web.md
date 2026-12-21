@@ -5228,10 +5228,15 @@ question before a changed input, below).
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
   ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
   switch off.
-  Only a verified refusal of the hub (`400`-`499`, `429` too) created nothing and is said as before; `409 id_conflict`,
-  an answer whose signature does not verify, a malformed `2xx`, no answer, a `5xx` and any other failure after the
-  request went out stay in doubt, and a failure before it went out (the device step of a start) created nothing.
-  While the question cannot send (a sub-task without its parent, the topic's types not read) it says why.
+  "Back to the form" (and Escape in the question) leaves it without a send, the focus on the field edited last (else
+  the title), and the request stays in doubt.
+  A refusal (`400`-`499`, `429` and `401 time_skew` too) created nothing and is said as before - signed by the hub or
+  unsigned where the client admits it (`400`, `401`, `413`, `429`: before the hub's signature gate or from a proxy, so
+  before the hub stored anything); `409 id_conflict`, an answer whose signature does not verify, a malformed `2xx`, no
+  answer, a `5xx` and any other failure after the request went out stay in doubt, and a failure before it went out (the
+  device step of a start) created nothing.
+  While the question cannot send (a sub-task without its parent, the topic's types not read) it says why; its sending
+  buttons wait, "Close anyway" and "Back to the form" do not.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is

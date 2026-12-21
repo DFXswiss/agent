@@ -93,16 +93,19 @@ export function sendErrorCode(error: unknown): string {
 /**
  * Whether a `POST /v1/tasks` that failed may have created its task - its answer was lost, so the request is kept and
  * sent again with the same task ID (WM-18). `posted` is false when the failure came before the request went out (its
- * preparation, the device step of a start): nothing was created. Only a verified refusal of the hub (`400`-`499`)
- * created nothing - `429` too, the request is kept and its retry names the same ID - except `409 id_conflict`: the hub
- * holds a task under that ID (`agent_hub.tasks.service`, a repeated request with other content). Everything else is
- * in doubt: no answer (status 0), a `2xx` whose signature does not verify or whose body does not fit, a `5xx`, and a
- * failure that is no `HubError`.
+ * preparation, the device step of a start): nothing was created. A refusal (`400`-`499`) created nothing - `429` and
+ * `401 time_skew` too, the request is kept and its retry names the same ID - except `409 id_conflict`: the hub holds a
+ * task under that ID (`agent_hub.tasks.service`, a repeated request with other content). A refusal is signed by the
+ * hub, or unsigned where `unsignedAllowed` admits it (`400`, `401`, `413`, `429`: answered before the hub's signature
+ * gate, or by a proxy in front of it); either way the request was refused before the hub stored anything, so an
+ * unsigned refusal created nothing either. Everything else is in doubt: no answer (status 0), an answer whose
+ * signature does not verify, a `2xx` whose body does not fit, a `5xx`, and a failure that is no `HubError`.
  */
 export function answerInDoubt(failure: unknown, posted: boolean): boolean {
   if (!posted) return false;
   if (!(failure instanceof HubError)) return true;
-  if (failure.code === 'signature_invalid' || failure.code === 'time_skew') return true;
+  // an answer whose signature does not verify may be anything; `time_skew` is decided by its status like any refusal
+  if (failure.code === 'signature_invalid') return true;
   if (failure.status >= 400 && failure.status < 500) return failure.code === 'id_conflict';
   return true;
 }

@@ -46,6 +46,7 @@
   "capture.changed": "Die Antwort auf deine letzte Erfassung ging verloren, dieser Task ist also vielleicht schon erfasst, und du hast die Eingabe seither geändert. \"Mit der alten Eingabe erneut versuchen\" schliesst jene Erfassung ohne zweiten Task ab; \"Als neuen Task erfassen\" erfasst die geänderte Eingabe als weiteren Task.",
   "capture.changed-old": "Mit der alten Eingabe erneut versuchen",
   "capture.changed-new": "Als neuen Task erfassen",
+  "capture.back": "Zurück zum Formular",
   "capture.blocked-parent": "Ein Sub-Task braucht ein übergeordnetes Element: Wähle es oben, dann kann die Erfassung gesendet werden.",
   "capture.blocked-types": "Die Typen des Themas sind noch nicht gelesen: Die Erfassung kann gesendet werden, sobald sie es sind (\"Erneut versuchen\" beim Typfeld nach einem fehlgeschlagenen Lesen).",
   "capture.type": "Typ",
