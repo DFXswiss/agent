@@ -76,7 +76,7 @@ from agent_hub.features import (
 )
 from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 
 from . import basemerge, light, machine
 
@@ -523,7 +523,7 @@ def step(
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
-    modes.keep_hub_driver(connection, task, MODE, state, now=now, audited=False)
+    modes.keep_hub_driver(connection, task, MODE, state, now=now)
     # the audit rows of every pull request of the decision last, after every read and the write
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
@@ -672,8 +672,9 @@ def delivered(
         if order.delivered_at is not None:
             return False
         order = replace(order, delivered_at=in_ms(now), session_id=session_id)
+        step = {"step": str(stored["step"])}
         modes.keep_hub_driver(
-            connection, task, MODE, {**stored, "order": order.json()}, now=now, audited=True, device=device
+            connection, task, MODE, {**stored, "order": order.json()}, now=now, delivered=(device, step)
         )
         return True
     for key, value in (stored.get(OTHERS) or {}).items():  # a job of another open pull request of the task
@@ -684,8 +685,7 @@ def delivered(
             return False
         other = replace(other, delivered_at=in_ms(now), session_id=session_id)
         kept = {**stored[OTHERS], key: {**value, "order": other.json()}}
-        modes.keep_hub_driver(connection, task, MODE, {**stored, OTHERS: kept}, now=now, audited=False)
-        detail = {"mode": MODE, "step": value["step"], "number": value["number"]}
-        audit(connection, Actor("device", device), "task.mode_driver", task, now, detail=detail, device_id=device)
+        detail: dict[str, str | int] = {"step": str(value["step"]), "number": int(value["number"])}
+        modes.keep_hub_driver(connection, task, MODE, {**stored, OTHERS: kept}, now=now, delivered=(device, detail))
         return True
     return False

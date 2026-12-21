@@ -297,7 +297,7 @@ def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carr
         return False
     after = replace(state, carry=state.carry + new)
     kept = store.with_others(row[0], after.json(now))  # the other open pull requests' states stay
-    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, kept, now=now, audited=False)
+    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, kept, now=now)
     return True
 
 
