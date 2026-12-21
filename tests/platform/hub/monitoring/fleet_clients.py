@@ -88,7 +88,7 @@ class Signer(httpx.Auth):
 
 def run(spec: Spec, ready: Any, start: Any, results: Any) -> None:
     """One client process: load the hooks and the contracts, wait for `start`, send `spec.rounds` requests one after
-    another, each checked in full in the call; put `(seconds of each request at the client, failure or None)`."""
+    another, each checked in full in the call; put a `Report`."""
     try:
         # on a machine with cores to spare, the clients may run on cores of their own, apart from the hub and its
         # database, as browsers do (`FLEET_CLIENT_CPUS`, e.g. `4-11`); unset, they share the machine's cores
@@ -105,13 +105,27 @@ def run(spec: Spec, ready: Any, start: Any, results: Any) -> None:
             ready.set()
             start.wait(120)
             seconds: list[float] = []
+            cpu: list[float] = []
             for _ in range(spec.rounds):
-                began = time.perf_counter()
+                began, used = time.perf_counter(), time.process_time()
                 response = client.get(spec.route)
                 response.json()
                 assert response.status_code == 200, response.text[:500]
                 seconds.append(time.perf_counter() - began)
-        results.put((seconds, None))
+                cpu.append(time.process_time() - used)
+        results.put(Report(seconds, cpu, sorted(os.sched_getaffinity(0)), None))
     except BaseException:  # reported by the test
         ready.set()
-        results.put(([], traceback.format_exc()))
+        results.put(Report([], [], sorted(os.sched_getaffinity(0)), traceback.format_exc()))
+
+
+@dataclass(frozen=True)
+class Report:
+    """What one client process measured: each request's time at the client, the CPU time the process spent on it
+    (signing, receiving, the contract check of request and answer, decoding), the CPUs it was allowed to run on, and
+    its failure."""
+
+    seconds: list[float]
+    cpu: list[float]
+    cpus: list[int]
+    failure: str | None

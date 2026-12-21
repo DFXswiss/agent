@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import inspect
 import multiprocessing
+import os
 import threading
 import time
 import uuid
@@ -346,9 +347,9 @@ def served(app: Any) -> Iterator[str]:
         thread.join(30)
 
 
-def _processes(spec: fleet_clients.Spec) -> tuple[float, list[float]]:
+def _processes(spec: fleet_clients.Spec) -> tuple[float, list[fleet_clients.Report]]:
     """`PARALLEL` client processes at once (`fleet_clients.run`), `ROUNDS` requests each, each request and answer
-    checked in full inside its call; the wall time and every request's time at the clients."""
+    checked in full inside its call; the wall time and each client's report."""
     context = multiprocessing.get_context("spawn")
     ready = [context.Event() for _ in range(PARALLEL)]
     start, results = context.Event(), context.Queue()
@@ -365,9 +366,22 @@ def _processes(spec: fleet_clients.Spec) -> tuple[float, list[float]]:
     wall = time.perf_counter() - began
     for process in processes:
         process.join(60)
-    failures = [failure for _, failure in found if failure is not None]
+    failures = [report.failure for report in found if report.failure is not None]
     assert not failures, failures
-    return wall, [seconds for done, _ in found for seconds in done]
+    return wall, found
+
+
+def _client_lines(name: str, wall: float, reports: list[fleet_clients.Report]) -> list[str]:
+    """What the client processes of a phase measured: their CPUs, each request's time and CPU at the client."""
+    seconds = [value for report in reports for value in report.seconds]
+    cpu = [value for report in reports for value in report.cpu]
+    masks = sorted({tuple(report.cpus) for report in reports})
+    return [
+        f"fleet clients {name}: wall {wall * 1000:.0f} ms, {len(seconds)} requests, CPUs of the client processes"
+        f" {masks} (hub process {sorted(os.sched_getaffinity(0))}); at the clients slowest {max(seconds) * 1000:.1f}"
+        f" ms; client CPU per request (signing, receiving, contract check, decoding) at most"
+        f" {max(cpu) * 1000:.1f} ms, {sum(cpu) / len(cpu) * 1000:.1f} ms on average"
+    ]
 
 
 def _spec(hub: Any, user: Any, url: str) -> fleet_clients.Spec:
@@ -486,15 +500,16 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     # the same clients in processes of their own over a socket, as browsers are: same requests, checks and load
     with served(hub.app) as url:
         spec = _spec(hub, scene.writer, url)
-        process_wall, _ = phases.run("concurrent (processes)", lambda: _processes(spec))
+        process_wall, process_reports = phases.run("concurrent (processes)", lambda: _processes(spec))
         separate = Mutation(owner, migrated_db.owner_url, hub.clock(), first=mutation.items)
         with separate:
-            phases.run("mutation (processes)", lambda: _processes(spec))
+            loaded_wall, loaded_reports = phases.run("mutation (processes)", lambda: _processes(spec))
     answer = _after_mutation(browser, separate, per_warm)
     probe.stop.set()
     statements = _route_statements()
     lines = _figures(phases.requests, statements, wall, per_request)
-    lines.append(f"fleet concurrent (processes) wall time {process_wall * 1000:.0f} ms")
+    lines.extend(_client_lines("concurrent (processes)", process_wall, process_reports))
+    lines.extend(_client_lines("mutation (processes)", loaded_wall, loaded_reports))
     lines.extend(
         f"fleet {name}: {len(load.written)} devices' items written, {load.samples()} newest samples,"
         f" one item every {load.pause * 1000:.1f} ms"
