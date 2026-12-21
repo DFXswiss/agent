@@ -117,7 +117,7 @@ const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
 };
 
 const LIFETIME_SHAPE: Readonly<Record<keyof TestRunLifetime, Check>> = {
-  limit_seconds: integer(180, 5400),
+  limit_seconds: integer(1, 5400),
   deadline_at: time,
   reached: flag,
   cleanup: oneOf('deleted', 'pending'),
