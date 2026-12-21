@@ -410,6 +410,45 @@ def test_a_feature_may_not_touch_build_ci_or_dependencies(path: str) -> None:
     assert read.asked == []
 
 
+SHADOWS = [
+    # the production build resolves `./config/feature-flags` with .web.mjs, .mjs, .web.js, .js and .web.ts before .ts
+    "src/config/feature-flags.js",
+    "src/config/feature-flags.mjs",
+    "src/config/feature-flags.web.js",
+    "src/config/feature-flags.web.mjs",
+    "src/config/feature-flags.web.ts",
+    "src/config/feature-flags.tsx",
+    "src/config/feature-flags.json",
+    "src/config/feature-flags/index.ts",
+    # below the switch files only their own .json files
+    "src/config/features/prd.js",
+    "src/config/features/prd.json.js",
+    "src/config/features/stg.ts",
+    "src/config/features/nested/prd.json",
+]
+
+
+@pytest.mark.parametrize("path", SHADOWS)
+@pytest.mark.parametrize("body", [feature("walletExpertMode"), "<details>\n\nAuto-merge class: bugfix\n</details>"])
+def test_a_file_the_build_resolves_in_place_of_the_switches(path: str, body: str) -> None:
+    for changed in ([*CODE, Changed(path)], [*CODE, Changed(path, previous="src/components/other.ts")]):
+        read = Read()
+        assert check(read, body, changed) == ("none", "class_paths")
+        assert read.asked == []
+
+
+def test_a_new_json_switch_file_beside_the_others_is_no_shadow() -> None:
+    """dev.json, loc.json, test.json or a new environment's file are not guarded and resolve no other import."""
+    changed = [*CODE, Changed("src/config/features/test.json"), Changed("src/config/features/qa.json")]
+    assert check(Read(), feature("walletExpertMode"), changed) == ("feature_off", None)
+
+
+def test_shadow_paths_change_nothing_for_another_repository() -> None:
+    read = Read(repo="DFXswiss/agent")
+    changed = [*CODE, Changed("src/config/feature-flags.js")]
+    assert check(read, BUGFIX, changed, repo="DFXswiss/agent") == ("bugfix", None)
+
+
 def test_a_file_moved_away_from_the_top_still_counts() -> None:
     changed = [*CODE, Changed("src/overrides.js", previous="config-overrides.js")]
     assert check(Read(), feature("walletExpertMode"), changed) == ("none", "class_paths")

@@ -1345,6 +1345,8 @@ same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
+In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
+`src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug

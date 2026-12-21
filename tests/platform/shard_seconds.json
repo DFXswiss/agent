@@ -307,6 +307,7 @@
   "hub/automerge/test_merge_inputs_lifecycle.py": 9.0,
   "hub/automerge/test_decision.py": 93.5,
   "hub/automerge/test_declared.py": 3.6,
+  "hub/automerge/test_declared_app.py": 2.0,
   "hub/automerge/test_hubfacts_build.py": 0.6,
   "hub/automerge/test_hubfacts_device_parity.py": 1.6,
   "hub/automerge/test_hubfacts_lifecycle.py": 14.9,
