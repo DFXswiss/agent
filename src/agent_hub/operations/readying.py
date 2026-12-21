@@ -14,7 +14,7 @@ other
 
 The check is gated on that feature, so the hub and the runners may be released in any order (ADR-1932: a hub release
 never needs a runner release; `compat.FACTS` `GATED`): the registration of a runner that did not announce it and names
-no `ready_target` - versions 6 and 7, which still decide Ready with their own rule on the device, the state before this
+no `ready_target` - versions 6 and 7 (before this change), which still decide Ready with their own rule on the device, the state before this
 change - is decided as before, never refused for it. For a runner that announced it, the hub decides from its own facts
 (`decide`, in this order; ADR-1191: indexed statements of one pull request, no GitHub call in the request path):
 
