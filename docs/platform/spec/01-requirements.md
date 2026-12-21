@@ -1839,6 +1839,13 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Only central executors write to GitHub, and the merge executor sends only the approved merge command for the exact checked head and confirms success through synchronized database facts.
   - Status: offen
   - Where: no ADR yet; the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-94
+  - Ref: [E-94](../KONZEPT.md#e-94)
+  - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
+    Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
+    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
+  - Status: offen
+  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

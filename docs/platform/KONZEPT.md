@@ -4213,6 +4213,44 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
 - **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
 
+<a id="e-94"></a>
+
+### E-94 – Der Hub nimmt jede Webhook-Meldung an, die GitHub anbietet, und speichert jede vollständig
+
+- **Datum:** 2026-12-21
+- **Regel:** Verbindlich ist die folgende Anforderung.
+  Sie beschreibt den Soll-Zustand, nicht den heutigen Stand (Punkt 5).
+  1. **Jedes Ereignis.**
+     Der Hub abonniert jedes Webhook-Ereignis, das GitHub der Plattform ohne Kosten anbietet, und nimmt jede Meldung davon an.
+     Das gilt auch für ein Ereignis, das heute kein Ablauf nutzt, und für eines, das GitHub erst später einführt.
+  2. **Jede Meldung, vollständig und im Klartext.**
+     Jede angenommene Meldung wird vollständig und unverändert in der Agent-Datenbank gespeichert, mit den Kopfzeilen, die GitHub mitschickt, und im Klartext.
+     Das gilt für jedes Repository und für alles, was die Meldung trägt, auch für Texte und Code-Ausschnitte.
+  3. **Annehmen und Speichern zuerst.**
+     Das Annehmen und Speichern ist der erste Schritt und der wichtigste.
+     Das Nutzen der gespeicherten Meldungen ist ein nachgelagerter Schritt.
+     Kein nachgelagerter Schritt entscheidet darüber, ob eine Meldung angenommen oder gespeichert wird, und sein Fehler verliert keine Meldung.
+  4. **Es bleibt.**
+     Angenommen wird nur eine Meldung, deren Signatur zu einem aktiven Hook gehört.
+     Keine gespeicherte Meldung wird gelöscht ([E-66](#e-66)).
+     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)).
+  5. **Anforderung und Stand sind getrennt.**
+     Die Punkte 1 bis 4 sind die Anforderung.
+     Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme.
+- **Wortlaut:** „Jeder Webhook, den uns GitHub kostenlos anbietet, nehmen wir, jeden!
+  Jede Message wird gespeichert!
+  Danach müssen diese Informationen nützlich genutzt werden, das ist aber ein nachgelagerter Prozess, das Wichtigste ist Step 1, dass Webhooks von GitHub entgegengenommen und gespeichert werden.“
+  Auf die Frage, wie der Hub die vollständigen Meldungen speichern soll, die auch Texte und Code-Ausschnitte aus privaten Repositories enthalten: „Vollständig im Klartext.“
+  (Entscheid des Auftraggebers vom 2026-12-21; Schreibweise angeglichen.)
+- **Bezug:** Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7: Der Hub speichert die ganze Meldung im Klartext, für jedes Repository, nicht mehr nur versiegelte Felder ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [E-67](#e-67) für diese Meldungen: Gespeichert wird auch, was GitHub hält, samt den Code-Ausschnitten, die eine Meldung trägt, und auch doppelt (dieselbe Änderung über zwei Webhooks, die neue Tabelle neben `hub.github_delivery`); für alles andere bleibt E-67.
+  Ändert [E-83](#e-83) in einem Satz: Texte (Beschreibung, Kommentare) liegen mit der Meldung auch im Hub, nicht mehr nur bei GitHub.
+  Ändert [A25](#a-25) und [§5 Punkt 2](#k-5-b2) über E-83 hinaus für jedes Repository: Die Hub-Anwendung sieht jede gespeicherte Meldung im Klartext (Vermerk in A25).
+  Ergänzt [E-93](#e-93): Eine Meldung ist keine Lesung bei GitHub; die gespeicherten Meldungen sind der Eingang, aus dem die Agent-Datenbank nachgeführt wird, und die Hintergrundsynchronisierung holt nur nach, was als Meldung fehlt.
+  Erweitert die Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 (acht) und A1.1 (elf) auf alle und ändert A1.1 (1 MiB, Prüfung des Besitzers für einen App-Hook), A1.2 (ein Hook gehört einem Besitzer) und A1.7 (einzeln gewählte Ereignisse; der Organisations-Webhook wird nicht mehr gelöscht).
+  [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
+- **Umsetzung:** offen – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4381,7 +4419,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
   die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
-  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geändert durch [E-94](#e-94)** (2026-12-21): Für jedes Repository sieht die Hub-Anwendung jede gespeicherte Webhook-Meldung von GitHub im Klartext, mit allen Texten und Code-Ausschnitten, die sie trägt ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -4548,6 +4587,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
     Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
   - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+- Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
+  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
+    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
+    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
+    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
+    Was GitHub nicht zustellen konnte, holt nichts nach.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
