@@ -39,9 +39,12 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
      reader's row of the task's pull request (`store._PULL`): open at exactly the write's head, the label only on a
      draft without `ci`; a write that no longer applies is ended `stale`; one the executor cannot write for the
      organization now is ended `refused:hub_writer_unavailable`, visibly, and the machine gives a label or closing
-     comment back to the session (`machine._given_back`). Its text is built (`texts.hub_closing_comment`,
-     `texts.review_record`; a record the hub's own copy of the guard's parser does not read as a clean review of the
-     run and head is ended `refused:record_invalid`), and the write is claimed (`claimed_at`);
+     comment back to the session (`machine._given_back`). The repository must lie in the organization's scope of
+     ADR-1778 (`Coordination.permits`, refreshed at the start of each pass as the merge executor refreshes it): outside
+     a known scope the write is ended `refused:not_found`; while the scope is not known yet it waits, unclaimed.
+     Its text is built (`texts.hub_closing_comment`, `texts.review_record`; a record the hub's own copy of the
+     guard's parser does not read as a clean review of the run and head is ended `refused:record_invalid`), and the
+     write is claimed (`claimed_at`);
   2. outside every transaction the executor writes it (ADR-1191 section 3);
   3. a second transaction records the outcome on the write, when the state still holds it (a new head dropped it).
   A claimed write is never written again, whatever its outcome; one whose outcome was never recorded (the hub stopped
@@ -62,6 +65,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub import github_access
 from agent_hub.automerge.conditions import CLASSES
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -83,6 +87,8 @@ ROLE, OPERATION = "coordinator", "pull.comment"
 SENT = frozenset({"timeout", "unreachable", "invalid_answer", "rate_limited"})
 """The provider's codes after which the request may have reached GitHub: `unclear`, never written again."""
 UNAVAILABLE = "refused:hub_writer_unavailable"
+OUT_OF_SCOPE = "refused:not_found"
+"""A repository outside the organization's known scope (ADR-1778), refused as the merge writer refuses it."""
 _OPEN = (
     "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %s"
     " AND tm.state = 'on' AND t.state <> 'closed' AND tm.driver_state -> 'writes' @> %s AND tm.task_id > %s"
@@ -124,6 +130,29 @@ class Coordination:
 
     def __init__(self, source: Callable[[], DfxAppProvider | None] = shared.current) -> None:
         self._source = source
+        self._scope: github_access.Scope | None = None
+
+    def refresh(self, pool: Any) -> None:
+        """The organization's scope of ADR-1778 section 1 (`github_access.Scope`), as the merge executor reads it: what
+        the installation the provider holds reaches (`installed_repositories`, when due) and what the organization
+        lists (one keyed statement); at the start of a pass, outside every request and other transaction."""
+        provider = self._source()
+        if provider is None or not provider.ready():
+            return
+        if self._scope is None or self._scope.org_id != provider.tenant:
+            self._scope = github_access.Scope(provider.tenant, provider.installed_repositories)
+        self._scope.refresh_installed()
+        with transaction(pool) as connection:
+            self._scope.refresh(connection)
+
+    def permits(self, org: str, repo: str) -> bool:
+        """Organization `org` may have `repo` written through the installation (`Scope.permits`, ADR-1778)."""
+        return self._scope is not None and self._scope.permits(org, repo)
+
+    def known(self) -> bool:
+        """GitHub has answered which repositories the installation reaches (`Scope.known`): before that a repository
+        outside the scope is unknown, not refused, and its write waits, as the merge writer's does."""
+        return self._scope is not None and self._scope.known
 
     def available(self) -> bool:
         provider = self._source()
@@ -292,11 +321,16 @@ def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | st
         return None
     pull = _pull(connection, task_id, state)
     text = _text(write, cast(str, state.repo), cast(int, state.number), None if pull is None else pull[4])
+    writer, repo = WRITER[0], cast(str, state.repo)
     outcome: str | None = None
     if not _checked(state, write, pull):
         outcome = machine.STALE_WRITE
     elif not writes_for(task.org_id):
         outcome = UNAVAILABLE
+    elif not writer.permits(str(task.org_id), repo):
+        if not writer.known():
+            return None  # the scope is not known yet: no refusal, the write waits for the next pass (ADR-1778)
+        outcome = OUT_OF_SCOPE
     elif text is None:
         outcome = "refused:record_invalid"
     after = _ended(state, write.id, now, outcome)
@@ -352,6 +386,9 @@ def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. A write the executor cannot make is ended visibly
     (`UNAVAILABLE`), so no task waits for a write nobody makes."""
     now = store.in_ms(now)
+    refresh = getattr(writer, "refresh", None)
+    if callable(refresh):
+        refresh(pool)  # the organization's scope (ADR-1778), before any claim
     with transaction(pool) as connection:
         rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), _after[0], LIMIT)).fetchall()
         if len(rows) < LIMIT and _after[0] != store.FIRST:  # going round to the first ones, as `store.candidates`

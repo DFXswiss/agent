@@ -47,6 +47,18 @@ class Writer:
         self.answer = "done"
         self.up = True
         self.org = org
+        self.scoped: bool | None = True
+        """In the organization's scope (True), outside a known scope (False), scope not known yet (None)."""
+        self.refreshed = 0
+
+    def refresh(self, _pool: Any) -> None:
+        self.refreshed += 1
+
+    def permits(self, org: str, repo: str) -> bool:
+        return self.scoped is True and org.lower() == self.org.lower() and repo == REPO
+
+    def known(self) -> bool:
+        return self.scoped is not None
 
     def available(self) -> bool:
         return self.up
@@ -136,6 +148,21 @@ def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops,
     writer.answer = "refused:http_403"
     assert _pass(ops, now, writer) == {"refused:http_403": 1}
     assert _state(ops, task).writes[0].outcome == "refused:http_403"
+
+
+def test_a_write_outside_the_organization_s_scope_waits_or_is_refused(ops: Ops, writer: Writer) -> None:
+    """ADR-1778 (Review 1 of #1950): the repository must lie in the organization's scope - while the scope is not
+    known the write waits unclaimed, outside a known scope it is refused `not_found`; the scope is refreshed first."""
+    now = _now(ops)
+    task, _session_id, _repo = _labelled(ops, now)
+    writer.scoped = None
+    assert _pass(ops, now, writer) == {}
+    assert writer.refreshed == 1
+    assert _state(ops, task).writes[0].open is True
+    writer.scoped = False
+    assert _pass(ops, now, writer) == {writes.OUT_OF_SCOPE: 1}
+    assert writer.calls == []
+    assert _state(ops, task).writes[0].outcome == writes.OUT_OF_SCOPE
 
 
 def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:
@@ -345,6 +372,22 @@ def test_the_executor_comments_and_labels_through_the_coordinator_role_s_pull_co
         ("POST", "/repos/DFXswiss/agent/issues/7/comments", {"body": "Finished."}),
         ("POST", "/repos/DFXswiss/agent/issues/7/labels", {"labels": ["ci"]}),
     ]
+
+
+def test_the_executor_reads_the_organization_s_scope_as_the_merge_executor_does(
+    ops: Ops, key: rsa.RSAPrivateKey
+) -> None:
+    """ADR-1778: `Coordination.refresh` reads what the provider's installation reaches and what the organization lists;
+    before it the scope is not known, after it a repository the organization does not list is outside it."""
+    executor = _executor(GitHub(), key)
+    assert (executor.known(), executor.permits(TENANT, "DFXswiss/agent")) == (False, False)
+    executor.refresh(ops.hub.pool)
+    assert executor.known() is True
+    assert executor.permits(TENANT, "DFXswiss/agent") is False  # the test organization lists no repository
+    assert executor.permits(OTHER_TENANT, "DFXswiss/agent") is False
+    nothing = writes.Coordination(lambda: None)
+    nothing.refresh(ops.hub.pool)
+    assert nothing.known() is False
 
 
 def test_the_executor_names_every_refusal_and_never_writes_for_another_organization(key: rsa.RSAPrivateKey) -> None:

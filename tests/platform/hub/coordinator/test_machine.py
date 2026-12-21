@@ -367,6 +367,37 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
 
 
+def test_a_later_review_2_job_names_the_label_once_the_hub_s_write_ended() -> None:
+    """Review 1 of #1950: once the hub's one label write of the head ended - `done` and the label removed since, or
+    `stale` - a later `review_2` job of the head names the label for the session instead of telling it to set none."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    for outcome in ("done", "stale"):
+        ended = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome=outcome),))
+        again = step(found, ended, machine.REVIEW_WAIT + timedelta(seconds=1))
+        assert again.order is not None
+        assert (again.order.kind, again.order.labels, again.order.hub, again.writes) == (
+            "review_2",
+            ("platform", "ci"),
+            False,
+            ended.writes,
+        )
+
+
+def test_a_failed_label_needs_no_job_once_the_pull_request_carries_ci_or_is_ready() -> None:
+    """Review 1 of #1950: a label the hub could not set is marked given back without a job when the draft carries
+    `ci` again or is no draft any more."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    failed = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    for now_facts in (replace(found, labels=("ci",)), replace(found, draft=False)):
+        quiet = step(now_facts, failed)
+        assert quiet.order == failed.order  # no job
+        assert quiet.writes[0].back is True
+
+
 def test_a_claim_without_its_outcome_is_ended_unclear_after_the_wait() -> None:
     """Review 1 of #1950: a write claimed without a recorded outcome is never left open - after `CLAIM_WAIT` the
     machine ends it `unclear:no_outcome`; the label goes back to the session, the closing comment is never posted

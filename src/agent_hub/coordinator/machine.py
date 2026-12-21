@@ -645,7 +645,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
-    state = _settled(state, now)
+    state = _needless(facts, _settled(state, now))
     back = _given_back(facts, state, now, make_id)
     if back is not None:
         return back
@@ -773,10 +773,25 @@ def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     if order.kind != REVIEW_2 or order.labels is None or not facts.hub_writes:
         return state
     earlier = state.write_of(LABEL_CI)
-    if earlier is not None and earlier.failed:
-        return state  # the hub could not set it on this head: the session sets it, as without the hub's writer
+    if earlier is not None and not earlier.open:
+        # the hub's one label write of the head ended - not written, or written and removed since (the draft lacks
+        # `ci` again): the session sets it, as without the hub's writer (Review 1 of #1950)
+        return state
     state = replace(state, order=replace(order, labels=None, hub=True))
     return _recorded(state, LABEL_CI, now, make_id)
+
+
+def _needless(facts: Facts, state: State) -> State:
+    """A label write the hub could not make is no job when the pull request carries `ci` already or is no draft any
+    more: it is marked given back without one (Review 1 of #1950)."""
+    if facts.draft and not facts.labelled:
+        return state
+    if not any(write.kind == LABEL_CI and _back_wanted(write) for write in state.writes):
+        return state
+    writes = tuple(
+        replace(write, back=True) if write.kind == LABEL_CI and _back_wanted(write) else write for write in state.writes
+    )
+    return replace(state, writes=writes)
 
 
 def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:

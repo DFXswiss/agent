@@ -137,12 +137,13 @@ The session does not decide the next step; it ends its turn after each job.
 ### 6. The writes the hub makes itself, and the other gaps
 
 - **GitHub writes (decision D-1 of ADR-1316: decided by the owner on 2026-12-18 for merges, ADR-1660, and extended on 2026-12-21 to the process writes).**
-  Until 2026-12-21 the hub held no write credential for these writes, so every GitHub write of the process was an operation of the task's session (or of its review subagent) carried out on the hub's job; in #2369 the review subagents' profile was refused `github.comment` every time and the main session posted every review comment by hand.
+  Until 2026-12-21 the hub held no write credential for these writes, so every GitHub write of the process was an operation of the task's session (or of its review subagent) carried out on the hub's job; in the second live test of the mode (2026-12-21, on #1880) the review subagents' profile was refused `github.comment` every time and the main session posted every review comment by hand.
   Owner decision of 2026-12-21, in the owner's words: "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready."
   (David May, 21.12.2026).
   - **Credential.**
     The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
     The merge executor itself sends only the merge ([E-93](../KONZEPT.md#e-93) point 7); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
+    Like the merge writer it writes only for the task's organization and only in its scope ([ADR-1778](1778-github-access-is-the-organizations-decision.md)): outside a known scope a write is refused `not_found`, and before the scope is known it waits.
   - **What it writes.**
     Only what a job of the state machine produced (`machine.State.writes`), only on the pull request of a task with the mode, each write at most once; never code, never a push, never a deletion.
     While the executor can write for the task's organization (`writes.writes_for`: the provider is ready and acts for it), the `review_2` job no longer names the label step and the hub sets `ci` on the draft itself; the `closing` job no longer carries the comment and the hub posts the closing comment itself, from the same template.
