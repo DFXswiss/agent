@@ -308,7 +308,8 @@ def _with_pulls(shared: bytes, pulls: list[dict[str, Any]]) -> bytes:
     """The shared answer (a JSON object) with the reader's own `ci_pulls` as its last member, written into its last
     brace: the large shared part is never encoded again per reader."""
     own = json.dumps(pulls, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    return b"".join((shared[:-1], b',"', fleet.CI_PULLS.encode(), b'":', own, b"}"))
+    # one copy of the shared part (a view of it, not a slice)
+    return b"".join((memoryview(shared)[:-1], b',"', fleet.CI_PULLS.encode(), b'":', own, b"}"))
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")

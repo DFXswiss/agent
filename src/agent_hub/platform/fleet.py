@@ -621,14 +621,15 @@ QUEUE_REASONS = ("cpu", "memory", "disk", "macos", "turn")
 WORK_CAP_ROLES = frozenset(WORK_CAP_SCOPES)
 """The roles the hub's cap of the ordinary work VMs holds for (`agent_hub.sessions.work_cap.WORK_CAP_SCOPES`)."""
 VM_QUEUE_SQL = (
-    "SELECT q.device_id::text, q.ts, q.counts,"
-    " (SELECT jsonb_object_agg(r.reason, r.n) FROM (SELECT coalesce(e->>'reason', 'none') AS reason, count(*) AS n"
-    " FROM jsonb_array_elements(q.entries) e GROUP BY 1) r),"
-    " (SELECT min(e->>'since') FROM jsonb_array_elements(q.entries) e)"
-    " FROM hub.device_vm_queue q WHERE q.device_id = ANY(%s::uuid[]) AND q.ts > %s"
+    "SELECT q.device_id::text, q.ts, q.counts, r.reasons, r.oldest FROM hub.device_vm_queue q"
+    " LEFT JOIN LATERAL (SELECT jsonb_object_agg(g.reason, g.n) AS reasons, min(g.oldest) AS oldest FROM"
+    " (SELECT coalesce(e->>'reason', 'none') AS reason, count(*) AS n, min(e->>'since') AS oldest"
+    " FROM jsonb_array_elements(q.entries) e GROUP BY 1) g) r ON true"
+    " WHERE q.device_id = ANY(%s::uuid[]) AND q.ts > %s"
 )
 """The fresh VM start queue of each listed device (`hub.device_vm_queue`, one row per device by its primary key, at
-most 100 entries each): its counts per kind, how many entries wait for each reason, and since when the oldest waits.
+most 100 entries each): its counts per kind, how many entries wait for each reason, and since when the oldest waits -
+the reasons and the oldest from one pass over the entries.
 A queue older than `STALE_SECONDS` is not read: its device's runner went silent or restarted, so its queue is not
 known (null), never zero."""
 
