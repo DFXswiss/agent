@@ -1000,9 +1000,18 @@ export function LogRow({
         </span>
       )}
       {note === null && notesStatus === 'error' && (
-        // a note whose read failed is read again on request
+        // a note whose read failed is read again on request; the button goes while it is read, so the row itself takes
+        // the focus first (as after "Void" and "Correct"), never the body
         <span>
-          <button type="button" className={BUTTON} onClick={onRetryNote} data-testid="task.time.log.note.retry">
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => {
+              item.current!.focus();
+              onRetryNote();
+            }}
+            data-testid="task.time.log.note.retry"
+          >
             {t('watching.retry')}
           </button>
         </span>
