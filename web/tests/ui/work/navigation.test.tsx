@@ -147,8 +147,8 @@ describe('the list of topics', () => {
     expect(links[1]).toHaveTextContent('Topic 01');
     expect(within(links[1]!).queryByTestId('topics.prefix')).toBeNull();
     expect(list).toHaveAccessibleName('Topics');
-    // the landing page states no number of the client
-    expect(screen.getByTestId('topics.show-all')).toHaveTextContent('Show all topics');
+    // C3: more than ten topics, "Show all {n}" with the count of the topics the reader opened (D-906-11 (a))
+    expect(screen.getByTestId('topics.show-all')).toHaveTextContent(/^Show all 12$/);
     fireEvent.click(screen.getByTestId('topics.show-all'));
     const rows = await screen.findByTestId('topics.page.rows');
     expect(within(rows).getAllByTestId('topics.item')).toHaveLength(ids.length);
@@ -211,6 +211,18 @@ describe('the list of topics', () => {
     await mount(few.t, `/o/${few.t.org}/topics`);
     expect(await screen.findAllByTestId('topics.link')).toHaveLength(3);
     expect(screen.queryByTestId('topics.show-all')).toBeNull();
+    cleanup();
+    const ten = await world(true, 10);
+    await mount(ten.t, `/o/${ten.t.org}/topics`);
+    expect(await screen.findAllByTestId('topics.link')).toHaveLength(10);
+    expect(screen.queryByTestId('topics.show-all')).toBeNull();
+    cleanup();
+    // eleven: the first ten and "Show all 11" (C3), in German as well
+    const eleven = await world(true, 11);
+    await mount(eleven.t, `/o/${eleven.t.org}/topics`, 'de');
+    expect(await screen.findAllByTestId('topics.link')).toHaveLength(10);
+    expect(screen.getByTestId('topics.show-all')).toHaveTextContent(/^Alle 11 anzeigen$/);
+    expect(screen.getByTestId('topics.show-all')).toHaveAttribute('href', `/o/${eleven.t.org}/topics/all`);
     cleanup();
     const none = await world(true, 0);
     await mount(none.t, `/o/${none.t.org}/topics`, 'de');

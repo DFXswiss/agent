@@ -1,14 +1,15 @@
 // The list of topics (ADR-906 section 10, "Sidebar"; work package WM-18): the landing page `/o/:org/topics`, a page of
-// the category "Tasks", with the first ten topics by name and "Show all topics", and its full list `/o/:org/topics/all`
+// the category "Tasks", with the first ten topics by name and "Show all {n}", and its full list `/o/:org/topics/all`
 // in the shared sub-page shell with a search over name and key prefix (calm pages C3 and C4, ADR-796). A topic leads to
 // its shell (`TopicShell.tsx`). The sidebar shows the first eight topics and the open one from `lg`
 // (`ui/work/SidebarTopics.tsx`); this page is the one place of the list, also on a phone and on the icon rail.
 //
 // A topic is a sealed object of the organization: the hub can neither order, count nor search it (ADR-046), so the
-// client orders the topics by name as the agent tool does and the full list counts and searches what the reader opened
-// (D-906-11, cases 2 and 5). The landing page states no number. A new topic is created in the capture form, as today
+// client orders the topics by name as the agent tool does, and the landing page's "Show all {n}" and the full list count
+// and search what the reader opened (D-906-11, cases 2 and 5, recommendation (a)). A new topic is created in the capture form, as today
 // ("New topic" of `TicketForm.tsx`); the empty state says so.
 import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
 import type { Topic } from '../../../core/tasks/tickets';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
@@ -80,7 +81,7 @@ function NoTopics({ list, failure }: { readonly list: TopicList; readonly failur
 /** The landing page `/o/:org/topics` (module comment). */
 export function TopicsScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { list, items } = useItems(org);
   const failure = useFailure(list);
   return (
@@ -109,7 +110,7 @@ export function TopicsScreen() {
               to={`/o/${encodeURIComponent(org)}/topics/all`}
               data-testid="topics.show-all"
             >
-              {t('worknav.topics.show-all')}
+              {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
             </Link>
           )}
         </>
