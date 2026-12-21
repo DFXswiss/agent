@@ -913,6 +913,17 @@ class Estate:
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
             ),
             (
+                # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
+                "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
+                " unattributed) VALUES (%s, %s, date_trunc('hour', %s::timestamptz), %s, %s, 3, 0, true, 1)",
+                (new_id(), org, now, now, ["example-org/app", "example-org/docs"]),
+            ),
+            (
+                "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open)"
+                " SELECT s.id, s.org_id, s.slot, %s, %s, 2 FROM hub.core_pull_open_snapshot s WHERE s.org_id = %s",
+                (writer.id, wg, org),
+            ),
+            (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
                 " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
                 " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"
