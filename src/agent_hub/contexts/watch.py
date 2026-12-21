@@ -1494,20 +1494,11 @@ decisions (a told conflict is none; `since` past the bound) in SQL, without the 
 presence, which decide only the reason."""
 
 
-def untold_count(connection: Connection, wg_id: UUID, *, now: datetime, person: UUID | None = None) -> int:
+def untold_count(connection: Connection, wg_id: UUID, *, now: datetime) -> int:
     """How many links of the workgroup are `untold` (`untold` over every link of the workgroup would show that many) in
     one aggregate, for `counts` of the open list (`agent_hub.contexts.store.open_counts`, ADR-1191 section 6): the
-    figure never reads every link's facts and reason one by one. With `person` (the feature `pulls_one_page`) only the
-    links whose responsible person is that user count, by the rule of `agent_hub.contexts.store.responsible_sql` over
-    the link `l` and its task `t` the statement joins already."""
-    statement = _UNTOLD_COUNT
-    params: dict[str, Any] = {"wg": wg_id, "bound": now - timedelta(seconds=BOUND_S)}
-    if person is not None:
-        from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
-
-        statement += f" AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
-        params["person"] = person
-    found = connection.execute(statement, params).fetchone()
+    figure never reads every link's facts and reason one by one."""
+    found = connection.execute(_UNTOLD_COUNT, {"wg": wg_id, "bound": now - timedelta(seconds=BOUND_S)}).fetchone()
     return int(cast(tuple[int], found)[0])
 
 

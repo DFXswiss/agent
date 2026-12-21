@@ -1030,10 +1030,25 @@ def open_counts(
     return {
         "open": len(every),
         "conflict": found[0],
-        "untold": watch.untold_count(connection, wg_id, now=now, person=person),
+        "untold": untold_count_of(connection, wg_id, now=now, person=person),
         "waiting": found[1],
         "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
     }
+
+
+def untold_count_of(connection: Connection, wg_id: UUID, *, now: datetime, person: UUID | None) -> int:
+    """`untold` of `counts`: without `person` exactly `watch.untold_count`; with `person` (the query `person` of the
+    feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged, `watch._UNTOLD_COUNT`) with one
+    more condition, the responsible person of the link `l` by the rule of `responsible_sql` over its task `t`, which the
+    statement joins already - so the figure counts exactly the person's links of the whole one."""
+    if person is None:
+        return watch.untold_count(connection, wg_id, now=now)
+    from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
+
+    statement = f"{watch._UNTOLD_COUNT} AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
+    bound = now - timedelta(seconds=watch.BOUND_S)
+    found = connection.execute(statement, {"wg": wg_id, "bound": bound, "person": person}).fetchone()
+    return int(cast(tuple[int], found)[0])
 
 
 _TITLES = (
