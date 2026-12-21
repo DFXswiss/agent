@@ -150,7 +150,10 @@ def _admit(
     it never takes the device's one grant only to refuse it."""
     caller = str(device)
     source = room.device(db, device, now)
-    local_disk = disk.judge(source.capacity, disk_need)
+    # what the hub granted on the caller since it measured counts as taken (#1855: a closed grant whose VM the next
+    # heartbeat does not show yet, a session VM created meanwhile), never the ticket judged now (its grant is void)
+    reserved = disk.reservations(db, [caller], now).get(caller, disk.NONE)
+    local_disk = disk.judge(source.capacity, disk_need, reserved=reserved)
     free = caller in _offering(db, [caller], req.cpus, now)
 
     def stay() -> Verdict:
@@ -187,7 +190,7 @@ def _admit(
         or (
             item.device_id in allowed
             and not item.capacity.strain()
-            and disk.judge(item.capacity, disk_need) == disk.FITS
+            and disk.judge(item.capacity, disk_need, reserved=item.reserved) == disk.FITS
         )
     ]
     ranked = judge(load.refreshed(db, available), now, strain=True)
@@ -695,8 +698,10 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
     # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
+    # judged again: a grant it held is void, and so is its time (`disk.reservations` never counts it against itself)
     db.execute(
-        "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (now + LEASE, disk_need, seq),
     )
     if held:
         if now - created >= BACKSTOP:
@@ -755,8 +760,8 @@ def _judged(
     if not granted and reason in BOUNDED and now - created >= BACKSTOP:
         return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
     db.execute(
-        "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s,yield_pool=%s WHERE seq=%s",
-        (device if granted else None, now + RETRY, reason, result == GRANT_YIELD, seq),
+        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s WHERE seq=%s",
+        (device if granted else None, now if granted else None, now + RETRY, reason, result == GRANT_YIELD, seq),
     )
     return {"state": result}
 

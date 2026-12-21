@@ -227,6 +227,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("wg_placement", WG_ROWS),
     TableRule("wg_vm_policy", WG_ROWS),
     TableRule("wg_agent_default", WG_ROWS),  # the default combination of new tasks (ADR-1027)
+    # the deploy targets of a workgroup and their sealed mailbox, append-only (ADR-849 sections 3 and 4, migration
+    # 20261219165955_deploy_mailbox)
+    TableRule("deploy_target", WG_ROWS),
+    TableRule("deploy_entry", WG_ROWS, append_only=True),
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -398,8 +402,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
-    # and result (defects and, for Review 2, blocks_merge; ADR-1145, migration 20261214181503_review_claims); a
-    # released claim stays
+    # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
+    # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
     TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)
@@ -424,6 +428,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
+    # the release gate of ADR-1821 (20261219170459_release_approvals): requests, their approvals (append-only) and
+    # the facts of the release pull request
+    TableRule("release_request", "wg_id = ANY(%(wgs)s)"),
+    TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
+    TableRule("release_fact", "org_id = %(org)s"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
     TableRule("wg_merge_constraints", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),

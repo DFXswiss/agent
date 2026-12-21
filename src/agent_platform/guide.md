@@ -1279,6 +1279,9 @@ The hub checks every condition at the current head itself - not a draft, Review 
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
+Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 ```
@@ -2389,6 +2392,11 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
+agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
+agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
+agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
+agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at

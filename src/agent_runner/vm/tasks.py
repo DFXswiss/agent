@@ -30,7 +30,8 @@ import functools
 import json
 import os
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import admission, registry
@@ -45,9 +46,8 @@ from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
-    allocated_gib,
+    allocated_bytes,
     disk_free_mib,
-    disk_total_gib,
     fresh_used_mib,
     measured_used_mib,
     physical_memory_mib,
@@ -149,13 +149,12 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
-        disk_total_gib=functools.partial(disk_total_gib, home),
-        allocated_gib=functools.partial(allocated_gib, home),
         measured_used_mib=measured_used_mib,
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
         central=central,
+        allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
     env.session_room = room.checker(
         env,
@@ -163,12 +162,22 @@ def build_manager(context: Any) -> VmManager:
         tasks_of=lambda row: records.session_tasks(env.db, row.id),
         disk_min_mib=config.vm_disk_free_min_mib,
     )
+    env.desired = functools.partial(desired_of, context)
     manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
     identity = getattr(context, "identity", None)
     if getattr(getattr(identity, "device", None), "kind", None) == "org":
         # an own device: no golden and no pool VM until a VM session needs one (`vm.on_demand`, HOT-50 rule)
         manager.on_demand = OnDemand(env, config.home, build=functools.partial(start_build, context))
     return manager
+
+
+def desired_of(context: Any) -> Mapping[str, Any] | None:
+    """The device state of the last reconcile (`SessionEnv.desired`), None before the first one (no session service
+    yet): the hub's order of the running VMs of a workgroup comes from it (`session_vm_order`, ADR-1872)."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports the VM area
+
+    service = running_service(context)
+    return None if service is None else service.env.desired
 
 
 def start_build(context: Any) -> subprocess.Popen[bytes]:

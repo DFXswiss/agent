@@ -10,6 +10,14 @@ self mode (`TEST_MODE`: the runner's own account, no host filter, internet throu
 After the scenario it measures the warm pool: one pool entry is started (`pool_pass`, the device's cold start time)
 and a second task's request is answered from it (`pooled_request_s`, the assignment time).
 
+Before the scenario it checks the disks of 15 GiB per vCPU (owner decision of 2026-12-19, `disks`): for each size of
+`WORKVM_DISK_CORES` (default `1,2,4`; every size of the class's table can be named) a cold work VM of that size is
+requested from the image, and the guest's own boot disk (`lsblk` bytes of the root's device), the row's disk and the
+space a job can write on the root and on the task volume (`statvfs` `f_bavail`, and a file really written) are
+recorded; the boot disk and the row must be exactly 15 GiB times the vCPUs of the device's class table
+(`agent_runner.vm_size.disk_gib`), the task volume must exist and hold the job's file. A freshly built image (`--build`)
+proves the 15 GiB image's smallest clone.
+
 It requests a work VM, runs commands as root with internet, a failing and a passing test run over the mirrored
 workspace, a background service, the browser (read and screenshot of a page served inside the VM), brings a file
 back, releases the VM and prints the measured times and the recorded events as JSON.
@@ -32,6 +40,7 @@ from typing import Any
 
 import psycopg
 
+from agent_runner import vm_size
 from agent_runner.github import snapshot
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -110,6 +119,7 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
     measured: dict[str, Any] = {}
     local = session()
     try:
+        measured["disks"] = await disks(vms, local)
         started = time.monotonic()
         result = await vms.request(local, {"cpus": 4})
         measured["request_s"] = round(time.monotonic() - started, 2)
@@ -186,6 +196,46 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
     ]
     assert ORG
     return measured
+
+
+DISK_PROBE = (
+    'set -e; dev=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)"); echo boot $(lsblk -bdno SIZE /dev/$dev);'
+    " stat -f -c 'fs %n %a %S %b' / /workspace; echo written > /workspace/.disk-probe;"
+    ' test "$(cat /workspace/.disk-probe)" = written && echo write ok; rm -f /workspace/.disk-probe'
+)
+"""The guest's boot disk in bytes, the writable blocks of the root and of the task volume, and one file written."""
+
+
+async def disks(vms: WorkVms, local: Any) -> list[dict[str, Any]]:
+    """One cold work VM per size of `WORKVM_DISK_CORES` (module docstring), released after its check."""
+    cores = [int(text) for text in os.environ.get("WORKVM_DISK_CORES", "1,2,4").split(",")]
+    found: list[dict[str, Any]] = []
+    for cpus in cores:
+        wanted = vm_size.disk_gib(cpus, vms.deps.settings.vm_class)
+        answer = await vms.request(local, {"cpus": cpus})
+        ran = await vms.call(None, local, "workvm_exec", {"cpus": cpus, "command": DISK_PROBE, "sync": "none"})
+        lines = ran["output"].splitlines()
+        boot = int(next(line.split()[1] for line in lines if line.startswith("boot ")))
+        writable = {
+            parts[1]: int(parts[2]) * int(parts[3])
+            for parts in (line.split() for line in lines if line.startswith("fs "))
+        }
+        entry = {
+            "cpus": cpus,
+            "row_disk_gib": answer["disk_gib"],
+            "boot_disk_bytes": boot,
+            "root_writable_bytes": writable.get("/"),
+            "task_writable_bytes": writable.get("/workspace"),
+            "written": "write ok" in lines,
+        }
+        found.append(entry)
+        assert boot == wanted * 1024**3, entry  # exactly 15 GiB per vCPU of the class's table, as Lima made it
+        assert answer["disk_gib"] == wanted, entry  # booked as it is, never smaller
+        assert entry["written"], entry
+        assert (entry["root_writable_bytes"] or 0) > 0, entry
+        assert (entry["task_writable_bytes"] or 0) > 0, entry
+        await vms.release(local, {})
+    return found
 
 
 def build(name: str, prefix: str) -> str:

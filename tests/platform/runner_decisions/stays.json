@@ -268,11 +268,13 @@
       "WorkVms._free_slot": "WV-11"
     },
     "agent_runner.workvm.service": {
+      "ALLOCATED_TTL_S": "WV-49",
       "BOUNDARY_TTL": "WV-20",
       "VOLUME_TTL": "WV-22",
       "WATCHER_GRACE": "WV-20"
     },
     "agent_runner.workvm.tasks": {
+      "DISK_INTERVAL": "WV-45",
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
     },
@@ -291,17 +293,23 @@
       "quota_body": "MQ-54"
     },
     "agent_runner.runplace.source": {
-      "FOLLOW_POLL": "WV-49",
-      "QUEUE_POLL": "WV-49",
-      "STORED_SECONDS": "WV-49"
+      "FOLLOW_POLL": "WV-51",
+      "QUEUE_POLL": "WV-51",
+      "STORED_SECONDS": "WV-51"
     },
     "agent_runner.runplace.stream": {
-      "CREDIT_SECONDS": "WV-49",
-      "PAIR_SECONDS": "WV-49",
-      "WINDOW": "WV-49"
+      "CREDIT_SECONDS": "WV-51",
+      "PAIR_SECONDS": "WV-51",
+      "WINDOW": "WV-51"
     },
     "agent_runner.runplace.target": {
-      "REPORT_SECONDS": "WV-49"
+      "REPORT_SECONDS": "WV-51"
+    },
+    "agent_runner.workvm.shell": {
+      "ALLOCATED_TIMEOUT": "WV-49"
+    },
+    "agent_runner.workvm.unquota": {
+      "COPY_TIMEOUT": "WV-50"
     }
   },
   "settings": {

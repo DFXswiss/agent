@@ -127,7 +127,7 @@ def test_active_sessions_of_a_task(dsn: str) -> None:
 
 
 def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:
-    entry = records.Pooled("wp-t-wvm-0000000b", 1, "img", 8192, "starting", START)
+    entry = records.Pooled("wp-t-wvm-0000000b", 1, "img", 8192, "starting", START, 60)
 
     async def body(db: Any) -> None:
         await records.pool_add(db, entry)
@@ -139,12 +139,13 @@ def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:
         def build(lima_name: str, slot: int) -> WorkVm:
             return dataclasses.replace(ROW, lima_name=lima_name, slot=slot)
 
-        assert await records.pool_assign(db, "img", 8192, build) is None  # still starting
-        assert await records.pool_ready(db, entry.lima_name, START) is True
-        assert await records.pool_ready(db, "wp-t-wvm-00000099", START) is False
-        assert await records.pool_assign(db, "other", 8192, build) is None
-        assert await records.pool_assign(db, "img", 16384, build) is None
-        vm = await records.pool_assign(db, "img", 8192, build)
+        assert await records.pool_assign(db, "img", 8192, 60, build) is None  # still starting
+        assert await records.pool_ready(db, entry.lima_name, START, 60) is True
+        assert await records.pool_ready(db, "wp-t-wvm-00000099", START, 60) is False
+        assert await records.pool_assign(db, "other", 8192, 60, build) is None
+        assert await records.pool_assign(db, "img", 16384, 60, build) is None
+        assert await records.pool_assign(db, "img", 8192, 100, build) is None  # another disk: never this entry
+        vm = await records.pool_assign(db, "img", 8192, 60, build)
         assert vm is not None
         assert (vm.lima_name, vm.slot, vm.state) == (entry.lima_name, 1, "running")
         assert await records.pool(db) == []
@@ -152,7 +153,7 @@ def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:
         await records.pool_add(db, dataclasses.replace(entry, lima_name="wp-t-wvm-0000000d", slot=2, state="ready"))
         with pytest.raises(RunnerError, match="workvm_exists"):  # the task already has its live task VM
             await records.pool_assign(
-                db, "img", 8192, lambda name, slot: dataclasses.replace(build(name, slot), id="wvm-0000000e")
+                db, "img", 8192, 60, lambda name, slot: dataclasses.replace(build(name, slot), id="wvm-0000000e")
             )
         [kept] = await records.pool(db)
         assert kept.lima_name == "wp-t-wvm-0000000d"
@@ -166,15 +167,15 @@ def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:
 def test_two_concurrent_assignments_never_take_the_same_entry(dsn: str) -> None:
     async def body(db: Any) -> list[str | None]:
         for index, name in enumerate(("wp-t-wvm-000000a1", "wp-t-wvm-000000a2")):
-            await records.pool_add(db, records.Pooled(name, index, "img", 8192, "ready", START))
+            await records.pool_add(db, records.Pooled(name, index, "img", 8192, "ready", START, 60))
 
         def build_for(task: str, vm_id: str) -> Any:
             return lambda name, slot: dataclasses.replace(ROW, id=vm_id, task_id=task, lima_name=name, slot=slot)
 
         first, second, third = await asyncio.gather(
-            records.pool_assign(db, "img", 8192, build_for(TASK, "wvm-000000b1")),
-            records.pool_assign(db, "img", 8192, build_for(TASK_B, "wvm-000000b2")),
-            records.pool_assign(db, "img", 8192, build_for(ORG, "wvm-000000b3")),
+            records.pool_assign(db, "img", 8192, 60, build_for(TASK, "wvm-000000b1")),
+            records.pool_assign(db, "img", 8192, 60, build_for(TASK_B, "wvm-000000b2")),
+            records.pool_assign(db, "img", 8192, 60, build_for(ORG, "wvm-000000b3")),
         )
         return [None if vm is None else vm.lima_name for vm in (first, second, third)]
 
@@ -195,3 +196,37 @@ def test_disk_in_use_counts_live_vms_and_pool_entries(dsn: str) -> None:
         return empty, await records.disk_in_use(db, 50)
 
     assert run(dsn, body) == (0, 50 + 50)
+
+
+def test_a_pool_entry_is_assigned_only_with_the_disk_its_clone_got(dsn: str) -> None:
+    """15 GiB per vCPU (2026-12-19): an entry made before the runner recorded its disk (an upgrade, also with the same
+    image) is never assigned, and an entry of less disk than a clone gets now neither; the row an entry becomes holds
+    exactly its recorded disk, also a larger one, and the disk in use counts each entry with its own disk (a legacy one
+    with the fallback given)."""
+
+    def build(lima_name: str, slot: int) -> WorkVm:
+        return dataclasses.replace(ROW, lima_name=lima_name, slot=slot, disk_gib=60)
+
+    async def body(db: Any) -> None:
+        legacy = records.Pooled("wp-t-wvm-000000c1", 1, "img", 8192, "ready", START)  # no disk recorded
+        await records.pool_add(db, legacy)
+        assert await records.disk_in_use(db, 100) == 100  # the legacy entry with the fallback
+        assert await records.pool_assign(db, "img", 8192, 60, build) is None
+        await records.pool_add(db, records.Pooled("wp-t-wvm-000000c2", 2, "img", 8192, "ready", START, 50))
+        assert await records.pool_assign(db, "img", 8192, 60, build) is None
+        assert await records.disk_in_use(db, 100) == 150
+        await records.pool_add(db, records.Pooled("wp-t-wvm-000000c3", 3, "img", 8192, "ready", START, 60))
+        vm = await records.pool_assign(db, "img", 8192, 60, build)
+        assert vm is not None
+        assert (vm.lima_name, vm.disk_gib) == ("wp-t-wvm-000000c3", 60)
+        assert {entry.lima_name for entry in await records.pool(db)} == {"wp-t-wvm-000000c1", "wp-t-wvm-000000c2"}
+        # an entry cloned from a larger base records its larger disk and is booked with exactly that, never less
+        await records.pool_add(db, records.Pooled("wp-t-wvm-000000c4", 4, "img", 8192, "ready", START, 70))
+        other_task = lambda name, slot: dataclasses.replace(  # noqa: E731 - a second scope: one live VM per scope
+            build(name, slot), id="wvm-000000c4", task_id=TASK_B
+        )
+        larger = await records.pool_assign(db, "img", 8192, 60, other_task)
+        assert larger is not None
+        assert (larger.lima_name, larger.disk_gib) == ("wp-t-wvm-000000c4", 70)
+
+    run(dsn, body)

@@ -16,7 +16,13 @@
   policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
-  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`).
+  write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
+  `dfxswiss/agent` takes the release gate's check instead of the pull request's facts (ADR-1821 section 5,
+  `agent_hub.release.gate.check_merge`): origin `release`, two stored approvals of distinct fingerprints that verify
+  again over its text, each with its sealed signature entry delivered to the device's mailbox by its approving person,
+  else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
+  and no closure, merge or other head the reader recorded since the request was created, also when reverted since
+  (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -55,9 +61,11 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
-from agent_hub.merging.github_writer import WriterError
+from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
 from agent_hub.orgs import rights
+from agent_hub.release import gate as release_gate
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
@@ -232,7 +240,10 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
         return "cancelled"
     if freeze.frozen(connection, row[ORG]):
         return REQUEUED
-    reason = _authority(connection, row, now) or _facts(connection, row)
+    released = release_text.governs(str(row[REPO]), str(row[BASE]))  # ADR-1821: the release's own proof and facts
+    reason = _authority(connection, row, now) or (
+        release_gate.check_merge(connection, row, now) if released else _facts(connection, row)
+    )
     if reason is not None:
         return reason
     current = assessor.version(connection, row[REPO], row[BASE])
@@ -421,7 +432,10 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
     and taken out of the merge queue first (`_out_of_queue`); when GitHub dropped it unmerged, it is claimed, counts an
     attempt and takes the normal way again."""
     request = pinned(row)
-    sha = writer.merged_at(request)
+    try:
+        sha = writer.merged_at(request)
+    except WriterError as error:  # never an exception of the pass: its claim already moved `looked_at` back
+        return _unlooked(pool, clock, row, error)
     reason = None
     if sha is None:
         with pool.connection() as connection, connection.transaction():
@@ -435,6 +449,36 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
             return ENQUEUED
     taken = _take(pool, clock, row)
     return "lost" if taken is None else _taken(pool, clock, taken, assessor, writer, sha=sha, reason=reason)
+
+
+def _unlooked(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], error: WriterError) -> str:
+    """A look whose read of GitHub the writer refused (`_look`). Outside the organization's known scope
+    (`SCOPE_REFUSED`, ADR-1778) the request can never be served: it is claimed and ended `refused` (`not_found`), so
+    it never again takes a place of a pass. Any other failure - also a scope not known yet (`SCOPE_UNKNOWN`) - changes
+    nothing more: the claim of the look moved `looked_at`, so the request waits `RECHECK_SECONDS` behind the others."""
+    if error.code != SCOPE_REFUSED:
+        return error.code
+    taken = _take(pool, clock, row)
+    return "lost" if taken is None else _scope_end(pool, clock, taken)
+
+
+def _scope_end(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """End a claimed request outside the organization's known scope `refused` (`not_found`), out of the merge queue's
+    bookkeeping (ADR-1778)."""
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        out = _update(connection, fresh, "enqueued_at = NULL", ())
+        _end(connection, cast(tuple[Any, ...], out), "refused", SCOPE_REFUSED, clock())
+    return SCOPE_REFUSED
+
+
+def _unwritten(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """Back to `queued` without an attempt, looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`)."""
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        return "lost" if fresh is None else _back(connection, fresh, Written(UNWRITTEN), clock())
 
 
 def _taken(
@@ -460,9 +504,14 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
     not merged it (`_look`)."""
     request = pinned(row)
-    if not writer.dequeue(request):
-        return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
-    sha = writer.merged_at(request)
+    try:
+        if not writer.dequeue(request):
+            return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
+        sha = writer.merged_at(request)
+    except WriterError as error:
+        if error.code == SCOPE_REFUSED:  # outside the organization's known scope: ended, never held (ADR-1778)
+            return _scope_end(pool, clock, row)
+        return _wait_in_queue(pool, clock, row)
     if sha is not None:
         return _merged(pool, clock, row, sha)  # GitHub merged it before it left the queue
     with pool.connection() as connection, connection.transaction():
@@ -479,8 +528,12 @@ def _retried(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wr
     merged it at the pinned head, `failed` once its attempts ran out, None when it may be tried again."""
     try:
         sha = writer.merged_at(pinned(row))
-    except WriterError:  # GitHub does not answer the read (the App cannot see the repository, for example)
-        return _unread(pool, clock, row)
+    except WriterError as error:
+        if error.code == SCOPE_REFUSED:  # outside the organization's known scope: ended (ADR-1778)
+            return _scope_end(pool, clock, row)
+        if error.code == SCOPE_UNKNOWN:  # the scope is not known yet: back without an attempt, nothing spent
+            return _unwritten(pool, clock, row)
+        return _unread(pool, clock, row)  # GitHub does not answer the read (the App cannot see the repository)
     if sha is not None:
         return _merged(pool, clock, row, sha)
     return _exhausted(pool, clock, row) if int(row[ATTEMPTS]) >= MAX_ATTEMPTS else None
@@ -539,8 +592,9 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
     none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
-    if written.outcome == "refused" and int(row[ATTEMPTS]) > 0:  # only an earlier write of it can have merged it
-        sha = writer.merged_at(pinned(row))
+    out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED
+    if written.outcome == "refused" and int(row[ATTEMPTS]) > 0 and not out_of_scope:
+        sha = writer.merged_at(pinned(row))  # only an earlier write of it can have merged it
         if sha is not None:
             return _merged(pool, clock, row, sha)
     with pool.connection() as connection, connection.transaction():
@@ -548,8 +602,9 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         if fresh is None:
             return "lost"
         if written.outcome == "refused":
-            _end(connection, fresh, "refused", "github_refused", clock())
-            return "github_refused"
+            reason = SCOPE_REFUSED if out_of_scope else "github_refused"  # ADR-1778: outside the known scope
+            _end(connection, fresh, "refused", reason, clock())
+            return reason
         return _back(connection, fresh, written, clock())
 
 

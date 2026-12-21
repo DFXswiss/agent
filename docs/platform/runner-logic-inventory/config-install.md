@@ -157,7 +157,7 @@
 
 ### MI-06  Largest work VM and disk quota of work VMs
 - where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
-- names: `agent_runner.config:Config.workvm_max_size`, `agent_runner.config:WORKVM_SIZES`, `agent_runner.config:Config.workvm_disk_quota_gib`
+- names: `agent_runner.config:Config.workvm_max_size`, `agent_runner.config:WORKVM_SIZES`
 - kind: admit, threshold, local-state
 - decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
 - inputs: `WORKVM_MAX_SIZE`, `WORKVM_DISK_QUOTA_GIB`.
@@ -166,6 +166,7 @@
 - verdict: moves
 - why: The hub should know each device's allowed sizes and quota (set centrally per device) and place the request on a device that fits; the device reports its hardware and refuses only what physically cannot start.
 - since ADR-1085 (2026-12-14, rule E-84): the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
+- since #1855 (2026-12-19): no disk quota of the work VMs; `WORKVM_DISK_QUOTA_GIB` is retired and ignored, and the hub alone allocates the measured disk.
 - adr538: none
 - risk: high
 

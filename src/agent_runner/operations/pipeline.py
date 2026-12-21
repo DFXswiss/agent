@@ -968,6 +968,7 @@ class Pipeline:
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
+                        review_models=review_once.hub_takes_models(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
@@ -1149,7 +1150,8 @@ class Pipeline:
         if code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
             text = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
         elif code == review_once.CODE:
-            text = review_once.message(data.get(review_once.DATA), repo, number)
+            models = review_once.hub_takes_models(self.env.desired)
+            text = review_once.message(data.get(review_once.DATA), repo, number, models=models)
         elif code == label_ci.CODE:
             text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):

@@ -10,7 +10,8 @@ export const ENDED_STATES = ['merged', 'refused', 'failed', 'cancelled'] as cons
 export const REQUEST_STATES = [...LIVE_STATES, ...ENDED_STATES] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
 export const ACTORS = ['user', 'hub'] as const;
-export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator'] as const;
+/** `release`: the merge request the second release approval of DFXswiss/agent created (ADR-1821 section 5). */
+export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator', 'release'] as const;
 /** The release bases of ADR-1660 section 1: a request into one and a grant for one are confirmed as a release. */
 export const RELEASE_BASES: readonly string[] = ['staging', 'main'];
 
@@ -44,6 +45,12 @@ export const REASONS = [
   'github_refused',
   'attempts_exhausted',
   'cancelled',
+  // ADR-1821: the release of DFXswiss/agent into main
+  'release_approval_required',
+  'release_unapproved',
+  'release_untrusted',
+  'release_expired',
+  'release_stale',
 ] as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

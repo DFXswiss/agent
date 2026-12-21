@@ -18,10 +18,14 @@ refuses (fail closed); the one local refusal is the guard's own, of a review blo
   held and claimed under the head it names (Review 2 of #1145); it is known only once the pull request read (its
   author is needed); `defects` - the new review's number of
   defects; `blocks_merge` - for Review 2 the block's `blocks_merge` when it is a boolean (`flag`), else - and always
-  for Review 1, whose result is its `defects` alone - `None`; `posted` - the review comments of the same kind the pull
-  request already holds for that head: the comments of the pull request's author (the only poster the guard counts)
-  whose machine block names the head, each with its ID, its `defects` and its `blocks_merge` (`flag`); `None` where
-  nothing was read or a read failed.
+  for Review 1, whose result is its `defects` alone - `None`; `model` - for Review 2 the `model_number` every pass lane
+  (`result` `pass`) of its block names alike (`model_of`), else - and always for Review 1 - `None` (unknown); `posted` -
+  the review comments of the same kind the pull request already holds for that head: the comments of the pull
+  request's author (the only poster the guard counts) whose machine block names the head, each with its ID, its
+  `defects`, its `blocks_merge` (`flag`) and its `model` (`model_of`); `None` where nothing was read or a read failed.
+  ADR-1153 decision 3 counts a Review 2 without the base's `review2_model` on its pass lanes as missing, so the hub
+  takes a Review 2 of another known model as no repetition of one with the same result (ADR-1145 as amended
+  2026-12-19, DFXswiss/agent#1839 and #1841; `agent_hub.operations.reviews.other_model`).
 - `read_facts(client, repo, number, body, a38_review)` reads them: the pull request (`GET /repos/{r}/pulls/{n}`: its
   head and author), then its comments (at most `COMMENT_PAGES` pages).
 - `checked(request)`: the pre-check of `github.comment` - the comment gate (`text_gate.checked`), then for a review
@@ -37,9 +41,12 @@ refuses (fail closed); the one local refusal is the guard's own, of a review blo
   GitHub API; a URL without a host counts) whose texts name the word `mutation` and a comment (its strings may hide the
   marker in GraphQL escapes; `graphql_write`), is a review whose other facts stay unknown, so the hub refuses it;
   nothing is read.
-- `message(facts, repo, number)`: the sentence of the refusal `review_duplicate`, naming the existing comment (the hub
-  answers only the code; `operations.pipeline` adds it).
+- `message(facts, repo, number, models=...)`: the sentence of the refusal `review_duplicate`, naming the existing
+  comment (the hub answers only the code; `operations.pipeline` adds it); towards a hub that judges the models it names
+  no comment of another known model as the same.
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
+- `hub_takes_models(desired)`: the hub takes `model` in `review_once` and in each posted review (`limits.api` 7);
+  towards an older hub the registration names no `model` (`registration`), exactly as before.
 """
 
 from __future__ import annotations
@@ -70,10 +77,19 @@ DATA = "review_once"
 """The key of the facts in the pre-check data and in the registration."""
 FIELDS = ("review", "run", "head", "defects", "blocks_merge", "posted")
 """The facts of the registration, in the contract's order."""
+MODEL_FIELD = "model"
+"""The model of a Review 2 and of each posted review, named only to a hub of `HUB_MODEL_API` (`registration`)."""
+POSTED_FIELDS = ("comment_id", "defects", "blocks_merge")
+"""The facts of a posted review towards every hub (`MODEL_FIELD` only to a hub of `HUB_MODEL_API`)."""
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its reviews (as `label_ci`)."""
 HUB_API = 3
 """`limits.api` of a hub that takes `review_once` in a registration."""
+HUB_MODEL_API = 7
+"""`limits.api` of a hub that takes `model` in `review_once` (ADR-1145 as amended 2026-12-19)."""
+MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
+"""A model number the registration names (the contract's pattern, `agent_hub.operations.reviews.MODEL_PATTERN`); any
+other value is an unknown model."""
 MARKER = "A38-REVIEW:v1"
 """The guard's review marker without its comment brackets, so it is found in a JSON-escaped request body too."""
 SECOND = frozenset(RUNS[1])
@@ -87,6 +103,13 @@ def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
 
 
+def hub_takes_models(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `model` in `review_once` and in each posted review (`limits.api` `HUB_MODEL_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_MODEL_API
+
+
 @dataclass(frozen=True)
 class Posted:
     """A review comment of the same kind and head the pull request already holds."""
@@ -94,6 +117,7 @@ class Posted:
     comment_id: int
     defects: int | None
     blocks_merge: bool | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -106,9 +130,12 @@ class Facts:
     defects: int | None = None
     blocks_merge: bool | None = None
     posted: tuple[Posted, ...] | None = None
+    model: str | None = None
 
     def registration(self) -> dict[str, Any]:
-        """`review_once` of the registration (`contracts/api/device-operations.request.json`)."""
+        """The facts of the pre-check data: `review_once` of the registration
+        (`contracts/api/device-operations.request.json`) with `model`, which `registration` (the module function) names
+        only to a hub of `HUB_MODEL_API`."""
         posted = None if self.posted is None else [asdict(item) for item in self.posted]
         return {
             "review": self.review,
@@ -116,6 +143,7 @@ class Facts:
             "head": self.head,
             "defects": self.defects,
             "blocks_merge": self.blocks_merge,
+            "model": self.model,
             "posted": posted,
         }
 
@@ -174,6 +202,20 @@ def flag(data: Mapping[str, Any], run: str) -> bool | None:
     return value if run == "second" and isinstance(value, bool) else None
 
 
+def model_of(data: Mapping[str, Any], run: str) -> str | None:
+    """The model of a Review 2: the `model_number` every pass lane (`result` `pass`) of its block names alike, when it
+    is a model number (`MODEL`); else - no pass lane, lanes that name none or not one alike, and always for Review 1 -
+    None, an unknown model, which the hub never takes for another model (fail closed)."""
+    lanes = data.get("lanes")
+    if run != "second" or not isinstance(lanes, list):
+        return None
+    numbers = [lane.get("model_number") for lane in lanes if isinstance(lane, Mapping) and lane.get("result") == "pass"]
+    first = numbers[0] if numbers else None
+    if not isinstance(first, str) or MODEL.fullmatch(first) is None or any(number != first for number in numbers):
+        return None
+    return first
+
+
 def _user_id(item: Mapping[str, Any]) -> object:
     user = item.get("user")
     return user.get("id") if isinstance(user, Mapping) else None
@@ -190,7 +232,7 @@ def posted_reviews(comments: list[Any], *, author: object, head: str, run: str) 
         if data is None or data.get("head") != head or run_of(data) != run or not comment_id:
             continue
         defects, blocks = count(data.get("defects")), flag(data, run)
-        found.append(Posted(comment_id=comment_id, defects=defects, blocks_merge=blocks))
+        found.append(Posted(comment_id=comment_id, defects=defects, blocks_merge=blocks, model=model_of(data, run)))
     return tuple(found)
 
 
@@ -202,7 +244,8 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     run = None if data is None else run_of(data)
     defects = None if data is None else count(data.get("defects"))
     blocks = None if data is None or run is None else flag(data, run)
-    unknown = Facts(review=True, run=run, defects=defects, blocks_merge=blocks)
+    model = None if data is None or run is None else model_of(data, run)
+    unknown = Facts(review=True, run=run, defects=defects, blocks_merge=blocks, model=model)
     try:
         pull = (await client.request("GET", f"/repos/{repo}/pulls/{number}")).data
     except GitHubError:
@@ -222,9 +265,9 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     try:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
     except GitHubError:
-        return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks)
+        return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, model=model)
     posted = posted_reviews(comments, author=author, head=head, run=run)
-    return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, posted=posted)
+    return Facts(review=True, run=run, head=head, defects=defects, blocks_merge=blocks, posted=posted, model=model)
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -345,16 +388,34 @@ def web_facts(params: Mapping[str, Any], api_url: object = None) -> Facts:
     return NOT_A_REVIEW
 
 
-def registration(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """`review_once` of the registration from the facts of the pre-check data."""
-    return {name: facts.get(name) for name in FIELDS}
+def registration(facts: Mapping[str, Any], *, models: bool = False) -> dict[str, Any]:
+    """`review_once` of the registration from the facts of the pre-check data: with the `model` of the review and of
+    each posted review only to a hub that takes it (`models`, `hub_takes_models`); towards an older hub exactly the
+    fields it knows."""
+    found = {name: facts.get(name) for name in FIELDS}
+    posted = found["posted"]
+    names = (*POSTED_FIELDS, MODEL_FIELD) if models else POSTED_FIELDS
+    if isinstance(posted, list):
+        found["posted"] = [
+            {name: item.get(name) for name in names} if isinstance(item, Mapping) else item for item in posted
+        ]
+    if models:
+        found[MODEL_FIELD] = facts.get(MODEL_FIELD)
+    return found
 
 
 KINDS = {"first": "Review 1", "second": "Review 2"}
 
 
-def message(facts: object, repo: object, number: object) -> str:
-    """The sentence of the refusal `review_duplicate` (module docstring), printable ASCII."""
+def known_model(value: object) -> str | None:
+    """A model the facts name (`MODEL`), else None (unknown)."""
+    return value if isinstance(value, str) and MODEL.fullmatch(value) is not None else None
+
+
+def message(facts: object, repo: object, number: object, *, models: bool = False) -> str:
+    """The sentence of the refusal `review_duplicate` (module docstring), printable ASCII. With `models` (a hub of
+    `HUB_MODEL_API`, `hub_takes_models`) a posted Review 2 whose known model differs from the new one's known model is
+    never named as the same comment, as the hub judges it (`agent_hub.operations.reviews.other_model`)."""
     known = facts if isinstance(facts, Mapping) else {}
     kind = KINDS.get(str(known.get("run")), "review")
     head = known.get("head")
@@ -362,18 +423,29 @@ def message(facts: object, repo: object, number: object) -> str:
     second = known.get("run") == "second"
     found = known.get("blocks_merge")
     blocks = found if second and isinstance(found, bool) else None
+    model = known_model(known.get(MODEL_FIELD)) if second and models else None
     posted = known.get("posted")
     rule = (
         " A review comment of a kind is posted once per head of a pull request; a new one only for a new head or with"
-        " another result: another number of defects, for Review 2 also another blocks_merge (ADR-1145)."
+        " another result: another number of defects, for Review 2 also another blocks_merge (ADR-1145)"
+        + (", or a Review 2 of another known model." if models else ".")
     )
+
+    def other(item: Mapping[str, Any]) -> bool:
+        posted_model = known_model(item.get(MODEL_FIELD))
+        return model is not None and posted_model is not None and posted_model != model
+
     same = [
         item
         for item in (posted if isinstance(posted, list) else [])
         if isinstance(item, Mapping)
         and (
             item.get("defects") is None
-            or (item.get("defects") == defects and (not second or item.get("blocks_merge") == blocks))
+            or (
+                item.get("defects") == defects
+                and (not second or item.get("blocks_merge") == blocks)
+                and not other(item)
+            )
         )
     ]
     result = f"{defects} defects" + (f", blocks_merge {json.dumps(blocks)}" if second else "")
