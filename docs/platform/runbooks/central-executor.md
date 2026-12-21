@@ -529,7 +529,10 @@ On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of
 - The `login` extra stays, without a Chromium on the host.
 - Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
 - The second agent program's login is `program=not_pinned` while `scripts/macos-package/lock.json` pins no Linux build of it.
-- A switch first checks the login container image: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` there is nothing to check.
+- A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without an image there is nothing to check.
+- A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
+  The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=…`), and its way back puts the former image back (`login_image_back=…`): neither release ever runs with an image of another version, which its doctor would refuse (`login_container` fail `image_version`).
+  Never put a new image into the unit by hand before the release: the old daemon (`Restart=always`) and the preflight's doctor would refuse it.
 
 **The release command.**
 It lives in the operator's infrastructure repository (platform-release.md §1).
@@ -539,13 +542,16 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 
 **By hand, on the hub host** (an administrator's shell; `<commit>` is the release commit, 40 hex):
 
-1. Only when the release changes the `login` extra's Playwright version (step 2 then ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`): build the image of the release first (§2, "The image") as the service account in a checkout of `<commit>`, take its ID (`docker image inspect --format '{{.Id}}' <image>`), and set it as `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` in the unit (`sudo systemctl edit --full agent-runner.service`, then `sudo systemctl daemon-reload`; the running daemon keeps its settings until step 2 restarts it).
-2. The update itself:
+1. Only when the release changes the `login` extra's Playwright version (step 2 without it ends with `reason=login_image_stale` after the line `release.switch login_image=<label> wanted=<version>`, and nothing changed): build the image of the release (§2, "The image") as the service account in a checkout of `<commit>`, in its rootless engine, and take its ID (`docker image inspect --format '{{.Id}}' <image>`, `sha256:<64 hex>`).
+   Leave the unit as it is: step 2 writes the ID into it at the right moment.
+2. The update itself, the script of the release commit piped to Python as root as the release command does (never a file in a directory another account can write):
 
    ```sh
-   curl -fsSL "https://raw.githubusercontent.com/DFXswiss/agent/<commit>/scripts/release/runner_update.py" -o /tmp/runner_update.py
-   sudo -n python3 /tmp/runner_update.py all --commit <commit>
+   curl -fsSL "https://raw.githubusercontent.com/DFXswiss/agent/<commit>/scripts/release/runner_update.py" \
+     | sudo -n python3 - all --commit <commit>
    ```
+
+   With the image of step 1, add `--set LOGIN_CONTAINER_IMAGE=<image ID>` to the second line.
 
    The first run switches the installation over to the release layout by itself (`release.adopt … state=switched_over`: the unit's `ExecStart=` then starts `<base>/current/.venv/bin/python`, with a `systemctl daemon-reload` and without a restart; base: `agent-release` beside the runner home), as on a runner device (platform-release.md §2.1).
    `adopt` refuses an installation that does not run from a clean checkout (`adopt_source`, `adopt_dirty`) and changes nothing: then install the runner of `<commit>` from a clean checkout as in §2 and run step 2 again.
@@ -554,4 +560,6 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 - Check: as the service account, `agent-runner doctor` of `<base>/current` shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
 - Check (read-only, the hub's owner connection): `SELECT runner_version FROM hub.device WHERE id = '<executor id>'` names the release's runner version, the one the hub expects (`agent_hub.device.runner_version`).
 - Check: the platform's device list shows no central executor (pull request #1945): a runner of a release with #1945 announces `host.central_executor`, and such a device - or one a central certificate names - is in no list and no total there.
-- Way back: platform-release.md §2.3, with `sudo systemctl restart agent-runner.service` instead of `launchctl kickstart`.
+- Way back by hand: platform-release.md §2.3, with `sudo systemctl restart agent-runner.service` instead of `launchctl kickstart`.
+  When the switch named a new login image (`login_image_set=…` in its log), first put the former image ID back into the unit (`sudo systemctl edit --full agent-runner.service`, `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE`, then `sudo systemctl daemon-reload`), then restart; the way back is green only once `agent-runner doctor` shows `login_container` ok `ready` as well.
+  The script's own way back (exit 2) does this by itself (`login_image_back=…`).

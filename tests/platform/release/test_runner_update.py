@@ -2438,6 +2438,9 @@ def test_the_real_system_runs_commands_and_reads_the_disk(tmp_path: Path) -> Non
 
 PLAYWRIGHT = "1.55.0"
 IMAGE = "sha256:" + "cd" * 32
+NEW_PLAYWRIGHT = "1.56.0"
+NEW_IMAGE = "sha256:" + "ef" * 32
+"""The login image a release of a newer Playwright is built with (central-executor.md §12 step 1)."""
 PG_CTL = Path(ru.PG_LINUX_DIRS[0]) / "pg_ctl"
 
 
@@ -2484,13 +2487,16 @@ class FakeHubHost(FakeDevice):
         shutil.rmtree(home / ru.BROWSERS)  # the browser of a login runs in its container
         self.plist = base / "unit"
         self.machine = "aarch64"
-        self.label = PLAYWRIGHT
+        self.labels = {IMAGE: PLAYWRIGHT, NEW_IMAGE: NEW_PLAYWRIGHT}
+        """The label `agent.login.playwright` of each image in the service account's rootless engine."""
         self.playwright = PLAYWRIGHT
         self.docker_rc = 0
         self.executables = {PG_CTL}
         self.pg_ctl: list[str] = []
         """The `pg_ctl` of every stop of the cluster."""
         self.reloads = 0
+        self.inspected: list[str] = []
+        """Every image whose label was read."""
         self.root_npm: list[list[str]] = []
         self.accounts_used: set[str] = set()
         """The accounts the runner steps ran as (`sudo -u`)."""
@@ -2545,10 +2551,12 @@ class FakeHubHost(FakeDevice):
     def runner(self, argv: list[str]) -> Any:
         if "docker" in argv:  # the login image in the service account's rootless engine
             assert "DOCKER_HOST=unix:///run/user/1500/docker.sock" in argv
+            image = argv[-1]
             assert argv[argv.index("docker") :] == [
-                "docker", "image", "inspect", "--format", '{{index .Config.Labels "agent.login.playwright"}}', IMAGE,
+                "docker", "image", "inspect", "--format", '{{index .Config.Labels "agent.login.playwright"}}', image,
             ]  # fmt: skip
-            return ru.Done(self.docker_rc, f"{self.label}\n" if self.docker_rc == 0 else "", "")
+            self.inspected.append(image)
+            return ru.Done(self.docker_rc, f"{self.labels.get(image, '')}\n" if self.docker_rc == 0 else "", "")
         if ru.PLAYWRIGHT_VERSION in argv:  # the `login` extra's Playwright of the release
             return ru.Done(0, self.playwright)
         return super().runner(argv)
@@ -2631,23 +2639,130 @@ def test_the_release_updates_the_central_executor_on_the_hub_host(hub_host: Fake
 
 
 @pytest.mark.parametrize(
-    ("label", "docker_rc", "reason"), [("1.54.0", 0, "login_image_stale"), ("", 1, "login_image_unreadable")]
+    ("trouble", "reason", "shown"),
+    [
+        ("label", "login_image_stale", "1.54.0"),
+        ("no_label", "login_image_stale", "none"),
+        ("docker", "login_image_unreadable", None),
+        ("playwright", "login_image_unreadable", None),
+        ("runtime", "login_image_unreadable", None),
+    ],
 )
 def test_a_login_image_of_another_playwright_stops_the_switch_before_anything_changes(
-    hub_host: FakeHubHost, label: str, docker_rc: int, reason: str
+    hub_host: FakeHubHost, trouble: str, reason: str, shown: str | None
 ) -> None:
     """The runner refuses a login image whose label is not its own Playwright version, so every login would fail after
-    the switch: the switch is red before the drain, nothing changed (exit 1). With the image of the release it goes."""
-    hub_host.label, hub_host.docker_rc = label, docker_rc
+    the switch: the switch is red before the drain, nothing changed (exit 1) - also when the label, the release's
+    Playwright or the account's runtime directory cannot be read. With the image of the release it goes."""
+    text = hub_host.plist.read_text(encoding="utf-8")
+    if trouble == "label":
+        hub_host.labels[IMAGE] = "1.54.0"
+    elif trouble == "no_label":
+        hub_host.labels[IMAGE] = ""
+    elif trouble == "docker":
+        hub_host.docker_rc = 1
+    elif trouble == "playwright":
+        hub_host.playwright = "unknown"
+    else:
+        hub_host.plist.write_text(
+            "\n".join(line for line in text.splitlines() if "XDG_RUNTIME_DIR" not in line) + "\n", encoding="utf-8"
+        )
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 1
     assert hub_host.lines[-1] == f"release.red phase=all reason={reason} exit=1"
-    if docker_rc == 0:
-        assert f"release.switch login_image={label} wanted={PLAYWRIGHT}" in hub_host.lines
+    if shown is not None:
+        assert f"release.switch login_image={shown} wanted={PLAYWRIGHT}" in hub_host.lines
     assert (current(hub_host), hub_host.started) == (OLD, OLD)
     assert not any(call[:2] == ["systemctl", "stop"] or "drain" in call for call in hub_host.calls)
-    hub_host.label, hub_host.docker_rc = PLAYWRIGHT, 0
+    hub_host.labels[IMAGE], hub_host.docker_rc, hub_host.playwright = PLAYWRIGHT, 0, PLAYWRIGHT
+    hub_host.plist.write_text(text, encoding="utf-8")
     assert on_hub_host(hub_host, "all", "--commit", NEW) == 0
     assert current(hub_host) == NEW
+
+
+def test_a_new_playwright_runs_with_the_image_of_the_release_written_after_the_stop(hub_host: FakeHubHost) -> None:
+    """Review 1 of 213ceed: a release of another Playwright version names its image with `LOGIN_CONTAINER_IMAGE`; the
+    unit is not touched before the release (the old release's doctor in the preflight and the old daemon would refuse
+    the new image). The switch checks the named image, writes it into the unit only after the old daemon stopped and
+    before the new one starts, and the preflight ran with the old image."""
+    hub_host.playwright = NEW_PLAYWRIGHT
+    assert on_hub_host(hub_host, "all", "--commit", NEW) == 1  # the unit's image is of the old version
+    assert hub_host.lines[-1] == "release.red phase=all reason=login_image_stale exit=1"
+    assert ru.read_unit(hub_host.plist)["EnvironmentVariables"][ru.LOGIN_IMAGE] == IMAGE
+    hub_host.calls.clear()
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 0
+    assert ru.read_unit(hub_host.plist)["EnvironmentVariables"][ru.LOGIN_IMAGE] == NEW_IMAGE
+    assert hub_host.inspected[-1] == NEW_IMAGE
+    assert f"release.switch login_image_set={NEW_IMAGE}" in stripped(hub_host)
+    services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
+    assert services == ["stop", "daemon-reload", "start"]
+    doctor = next(index for index, call in enumerate(hub_host.calls) if "doctor" in call)
+    stop = next(index for index, call in enumerate(hub_host.calls) if call[:2] == ["systemctl", "stop"])
+    assert doctor < stop  # the preflight's doctor ran while the unit still named the old image
+    assert f"{ru.LOGIN_IMAGE}={IMAGE}" in hub_host.doctor_env
+    # the same release again: the unit names the image already, nothing is written
+    hub_host.calls.clear()
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 0
+    assert not any(call[:2] == ["systemctl", "daemon-reload"] for call in hub_host.calls)
+
+
+@pytest.mark.parametrize("before", [IMAGE, None])
+def test_the_way_back_puts_the_former_login_image_back(hub_host: FakeHubHost, before: str | None) -> None:
+    """Review 1 of 213ceed: an unhealthy release goes back to the previous one with the image it ran with (or none, when
+    the unit named none)."""
+    if before is None:
+        text = hub_host.plist.read_text(encoding="utf-8")
+        hub_host.plist.write_text(
+            "\n".join(line for line in text.splitlines() if ru.LOGIN_IMAGE not in line) + "\n", encoding="utf-8"
+        )
+    hub_host.playwright = NEW_PLAYWRIGHT
+    hub_host.healthy[NEW] = False
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 2
+    assert hub_host.lines[-1] == "release.red phase=all reason=unhealthy exit=2"
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    assert ru.read_unit(hub_host.plist)["EnvironmentVariables"].get(ru.LOGIN_IMAGE) == before
+    assert f"release.switch login_image_back={before or 'none'}" in stripped(hub_host)
+    services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
+    assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
+
+
+def test_a_unit_the_switch_cannot_write_goes_back_before_the_new_release_ran(hub_host: FakeHubHost) -> None:
+    hub_host.playwright = NEW_PLAYWRIGHT
+    hub_host.fail["daemon-reload"] = 1
+    assert on_hub_host(hub_host, "all", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={NEW_IMAGE}") == 2
+    assert hub_host.lines[-1] == "release.red phase=all reason=login_image_set exit=2"
+    assert (current(hub_host), hub_host.started) == (OLD, OLD)
+    assert ru.read_unit(hub_host.plist)["EnvironmentVariables"][ru.LOGIN_IMAGE] == IMAGE
+    assert not (hub_host.home / ru.STORE_CLONE).exists()  # the new daemon never ran: the copy went back as the store
+
+
+@pytest.mark.parametrize("value", ["latest", "sha256:" + "AB" * 32, "sha256:" + "ab" * 31, ""])
+def test_a_login_image_setting_of_another_form_is_red(hub_host: FakeHubHost, value: str) -> None:
+    assert on_hub_host(hub_host, "preflight", "--commit", NEW, "--set", f"LOGIN_CONTAINER_IMAGE={value}") == 1
+    assert hub_host.lines[-1] == "release.red phase=preflight reason=conf_invalid exit=1"
+
+
+def test_a_failed_systemctl_show_never_counts_as_a_stopped_daemon(hub_host: FakeHubHost) -> None:
+    target = ru.load_device(hub_host.system(), ru.load_conf(settings(hub_host)), hub_host.plist, systemd=True)
+    failed = ru.Done(1, "", "Failed to connect to bus")
+    assert (ru.state_loaded(target, failed), ru.state_running(target, failed)) == (True, False)
+    stopped = ru.Done(0, "ActiveState=failed\nSubState=failed\n")
+    assert (ru.state_loaded(target, stopped), ru.state_running(target, stopped)) == (False, False)
+    target.systemd = False  # launchd: a failed `print` is an unloaded job, as before
+    assert (ru.state_loaded(target, failed), ru.state_running(target, failed)) == (False, False)
+    target.systemd = True
+    hub_host.started = None  # loaded, its daemon not up yet (`Restart=` between two starts)
+    assert (ru.loaded(target), ru.running(target)) == (True, False)
+    hub_host.started = OLD
+    hub_host.plist.rename(hub_host.plist.with_name("gone"))  # a unit that went away after it was read
+    with pytest.raises(ru.Red, match="unit_missing"):
+        ru.unit_lines(target)
+    hub_host.plist.with_name("gone").rename(hub_host.plist)
+    # in a release: one failed read during the stop is waited out, never taken for the end of the daemon
+    assert on_hub_host(hub_host, "prepare", "--commit", NEW) == 0
+    hub_host.fail["--property=ActiveState,SubState"] = 1  # (a word only `systemctl show` carries)
+    started = hub_host.now
+    assert on_hub_host(hub_host, "switch", "--commit", NEW) == 0
+    assert hub_host.now - started >= 1
 
 
 def test_a_hub_host_without_a_login_image_is_switched_and_its_doctor_names_it(hub_host: FakeHubHost) -> None:
@@ -2659,9 +2774,9 @@ def test_a_hub_host_without_a_login_image_is_switched_and_its_doctor_names_it(hu
     assert not any("docker" in call for call in hub_host.calls)
 
 
-def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: FakeHubHost, tmp_path: Path) -> None:
-    """A hub host installed with `agent-runner service install`: its unit starts the venv of the installation. `adopt`
-    prepares that commit as a release, rewrites `ExecStart=` to `current` and reloads systemd; nothing restarts."""
+def legacy_hub_host(hub_host: FakeHubHost, tmp_path: Path) -> None:
+    """The hub host as `agent-runner service install` left it: its unit starts the venv of the installation (an
+    editable install of a clean checkout of `OLD`), no release layout yet."""
     install = tmp_path / "install"
     (install / ".venv/bin").mkdir(parents=True)
     (install / ".venv/pyvenv.cfg").write_text("home = /usr/bin\nversion = 3.12.3\n", encoding="utf-8")
@@ -2671,6 +2786,36 @@ def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: F
     hub_host.source = str(install / "src/agent_runner/__init__.py")
     (hub_host.base / "current").unlink()
     shutil.rmtree(hub_host.base / "releases")
+
+
+@pytest.mark.parametrize("trouble", ["write", "reload"])
+def test_a_hub_host_unit_that_cannot_be_rewritten_is_not_adopted(
+    hub_host: FakeHubHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    legacy_hub_host(hub_host, tmp_path)
+    before = hub_host.plist.read_text(encoding="utf-8")
+    if trouble == "write":
+        original = os.replace
+
+        def replace(source: Any, target: Any) -> None:
+            if str(target) == str(hub_host.plist):
+                raise PermissionError(str(target))
+            original(source, target)
+
+        monkeypatch.setattr(ru.os, "replace", replace)
+    else:
+        hub_host.fail["daemon-reload"] = 1
+    assert on_hub_host(hub_host, "adopt", "--commit", NEW) == 1
+    assert hub_host.lines[-1] == "release.red phase=adopt reason=adopt_unit exit=1"
+    assert (hub_host.plist.read_text(encoding="utf-8") == before) == (trouble == "write")
+    assert not any(call[:2] in (["systemctl", "stop"], ["systemctl", "start"]) for call in hub_host.calls)
+    assert hub_host.started == OLD
+
+
+def test_the_hub_host_is_switched_over_by_its_unit_without_a_restart(hub_host: FakeHubHost, tmp_path: Path) -> None:
+    """A hub host installed with `agent-runner service install`: its unit starts the venv of the installation. `adopt`
+    prepares that commit as a release, rewrites `ExecStart=` to `current` and reloads systemd; nothing restarts."""
+    legacy_hub_host(hub_host, tmp_path)
     assert on_hub_host(hub_host, "adopt", "--commit", NEW) == 0
     assert line(hub_host, "release.adopt").startswith(f"release.adopt commit={OLD[:12]} state=switched_over")
     assert current(hub_host) == OLD
@@ -2697,6 +2842,11 @@ def test_the_hub_host_gets_claude_code_at_the_pin_as_root(hub_host: FakeHubHost)
         ["/usr/bin/env", "PATH=/usr/bin", "npm", "install", "-g", f"{ru.CLAUDE_PACKAGE}@2.1.0"]
     ]
     assert not any(call[:2] == ["sudo", "-u"] and call[2] != "runner" for call in hub_host.calls)  # no administrator
+    # a failed install is a red host part (exit 4): the new runner runs
+    hub_host.claude, hub_host.npm_rc = None, 1
+    assert on_hub_host(hub_host, "all", "--commit", OTHER) == 4
+    assert hub_host.lines[-1] == "release.red phase=all reason=claude_install exit=4"
+    assert current(hub_host) == OTHER
 
 
 def test_the_hub_host_follows_a_pinned_linux_build_of_the_second_program(hub_host: FakeHubHost) -> None:
@@ -2737,6 +2887,7 @@ def test_pg_ctl_is_found_on_the_hub_host_as_the_runner_finds_it(
     ("text", "reason"),
     [
         (None, "unit_missing"),
+        ("undecodable", "unit_missing"),
         ("[Service]\nExecStart=/x/python run\n", "unit_invalid"),  # no account
         ('[Service]\nUser=agentrun\nExecStart="/x/python\n', "unit_invalid"),  # an open quote
         ('[Service]\nUser=agentrun\nEnvironment="AGENT_RUNNER_HOME=/h"\n', "unit_invalid"),  # no program
@@ -2753,6 +2904,8 @@ def test_pg_ctl_is_found_on_the_hub_host_as_the_runner_finds_it(
 def test_a_hub_host_unit_that_cannot_be_read_is_red(hub_host: FakeHubHost, text: str | None, reason: str) -> None:
     if text is None:
         hub_host.plist.unlink()
+    elif text == "undecodable":
+        hub_host.plist.write_bytes(b"[Service]\nUser=agentrun\xff\n")
     else:
         hub_host.plist.write_text(text, encoding="utf-8")
     assert on_hub_host(hub_host, "preflight", "--commit", NEW) == 1
@@ -2768,6 +2921,9 @@ def test_the_unit_words_are_read_as_the_runner_writes_them() -> None:
     assert ru.unit_words(written) == words
     assert ru.unit_words('  /usr/bin/python  -m "agent_runner" ') == ["/usr/bin/python", "-m", "agent_runner"]
     assert ru.unit_words("") == []
+    for open_quote in ('"/usr/bin/python', '"ends with a backslash\\'):
+        with pytest.raises(ru.Red, match="unit_invalid"):
+            ru.unit_words(open_quote)
 
 
 def test_a_hub_host_daemon_that_does_not_stop_is_exit_3(hub_host: FakeHubHost) -> None:

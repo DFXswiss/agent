@@ -84,10 +84,12 @@ these differences only (`Device.systemd`):
   without a Chromium on the host (the browser of a login runs in its container), Claude Code follows the pin and is
   installed when missing (as root: the host's global npm prefix is root's), and the second agent program's login
   program is `not_pinned` while the release pins no Linux build of it;
-- before anything changes, a switch checks that the login container image (`LOGIN_CONTAINER_IMAGE`) carries the
+- before anything changes, a switch checks that the login container image the release will run with carries the
   release's Playwright version in its label `agent.login.playwright`, which the runner requires of it
-  (`login_image`): `login_image_stale` (exit 1) otherwise - build the image of the release and set its ID first
-  (central-executor.md §2), then release again.
+  (`login_image`): `login_image_stale` (exit 1) otherwise. A release that changes that version names the image built
+  for it with the setting `LOGIN_CONTAINER_IMAGE` of the release command (`--set`): the switch writes it into the
+  unit after the old daemon stopped and before the new one starts (`move_login_image`), and the way back puts the
+  former image back (`back_login_image`), so neither release ever runs with an image of another version.
 
 One run at a time on a device (`LOCK_PATH`): another run while one goes on is red `busy` (exit 1) and changes nothing.
 Exit codes: 0 green, 1 red before the switch (the old release runs on, at most stopped and started again), 2 red
@@ -410,7 +412,14 @@ class Conf:
     images: list[str]
     health_timeout_s: int
     drain_wait_s: int
+    login_image: str | None = None
+    """`LOGIN_CONTAINER_IMAGE`: on the hub host, the ID of the login container image the release runs with (an image
+    of its Playwright version, central-executor.md §12); none: the image the unit names. A Mac has no such image and
+    ignores it."""
 
+
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+"""The form of a login container image's ID (`docker image inspect --format '{{.Id}}'`), as the runner takes it."""
 
 CONF_LINE = re.compile(r"""([A-Z_][A-Z0-9_]*)=(?:"([^"$`\\]*)"|([^\s"'$`\\;&|<>()~]*))""")
 """One setting (`--set`): the subset of `KEY=VALUE` a POSIX shell reads the same way (no space around `=`, a value with
@@ -444,6 +453,9 @@ def load_conf(settings: Sequence[str]) -> Conf:
     health, wait = int(values["HEALTH_TIMEOUT_S"]), int(values["DRAIN_WAIT_S"])
     if wait > MAX_DRAIN_WAIT_S or wait + STOP_S + PG_STOP_S + health + MARGIN_S >= MAX_DRAIN_S:
         raise Red("conf_invalid")  # the marker must still hold while the new runner is checked (`drain.py`)
+    image = values.get("LOGIN_CONTAINER_IMAGE")
+    if image is not None and not IMAGE_ID.fullmatch(image):
+        raise Red("conf_invalid")
     return Conf(
         base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
         python=values.get("PYTHON"),
@@ -452,6 +464,7 @@ def load_conf(settings: Sequence[str]) -> Conf:
         images=images,
         health_timeout_s=health,
         drain_wait_s=wait,
+        login_image=image,
     )
 
 
@@ -674,20 +687,85 @@ def read_unit(unit: Path) -> dict[str, Any]:
     return {"UserName": user, "EnvironmentVariables": env, "ProgramArguments": program}
 
 
-def rewrite_unit(device: Device, program: Sequence[str]) -> None:
-    """The unit with `ExecStart=` set to `program`, written beside and renamed with the unit's mode, then
-    `systemctl daemon-reload`: systemd keeps the running daemon until the next start (`adopt`)."""
-    lines = device.plist.read_text(encoding="utf-8").splitlines()
-    written = "ExecStart=" + " ".join(unit_quote(word) for word in program)
-    lines = [written if line.strip().startswith("ExecStart=") else line for line in lines]
+def unit_lines(device: Device) -> list[str]:
+    """The lines of the installed unit."""
+    try:
+        return device.plist.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        raise Red("unit_missing") from None
+
+
+def write_unit(device: Device, lines: Sequence[str], reason: str) -> None:
+    """The unit as `lines`, written beside and renamed with the unit's mode, then `systemctl daemon-reload`, which
+    loads the definition without touching a running daemon; red `reason` when either fails."""
     fresh = device.plist.with_name(f".{device.plist.name}.new")
     try:
         fresh.write_text("\n".join(lines) + "\n", encoding="utf-8")
         os.chmod(fresh, device.plist.stat().st_mode & 0o777)
         os.replace(fresh, device.plist)
     except OSError:
-        raise Red("adopt_unit") from None
-    device.must(["systemctl", "daemon-reload"], "adopt_unit")
+        raise Red(reason) from None
+    device.must(["systemctl", "daemon-reload"], reason)
+
+
+def rewrite_unit(device: Device, program: Sequence[str]) -> None:
+    """The unit with `ExecStart=` set to `program` (`write_unit`): systemd keeps the running daemon until the next start
+    (`adopt`)."""
+    written = "ExecStart=" + " ".join(unit_quote(word) for word in program)
+    lines = [written if line.strip().startswith("ExecStart=") else line for line in unit_lines(device)]
+    write_unit(device, lines, "adopt_unit")
+
+
+def names_login_image(line: str) -> bool:
+    """The unit line sets `LOGIN_IMAGE`."""
+    key, separator, value = line.strip().partition("=")
+    return (
+        bool(separator)
+        and key == "Environment"
+        and any(word.startswith(f"{LOGIN_IMAGE}=") for word in unit_words(value))
+    )
+
+
+def set_login_image(device: Device, image: str, reason: str) -> None:
+    """The unit's `LOGIN_IMAGE` set to `image` (its line replaced, or added after the last `Environment=` line), or
+    removed for an empty `image` (`write_unit`), and in the daemon's environment of this run."""
+    assignment = "Environment=" + unit_quote(f"{LOGIN_IMAGE}={image}")
+    lines = [line for line in unit_lines(device) if not names_login_image(line)]
+    if image:
+        last = [index for index, line in enumerate(lines) if line.strip().startswith("Environment=")]
+        lines.insert(last[-1] + 1 if last else len(lines), assignment)
+    write_unit(device, lines, reason)
+    if image:
+        device.env[LOGIN_IMAGE] = image
+    else:
+        device.env.pop(LOGIN_IMAGE, None)
+
+
+LOGIN_BACK = "login_image_back"
+"""`Device.facts`: the login image the unit named before a switch moved it (`move_login_image`), empty when it named
+none; the way back puts it back (`back_login_image`)."""
+
+
+def move_login_image(device: Device) -> None:
+    """On the hub host, when the release command names a login image (`Conf.login_image`) that the unit does not: the
+    unit names it from now on - after the old daemon stopped, before the new one starts, so the old release never runs
+    with an image of another Playwright version (its doctor would refuse it, `image_version`). The image the unit named
+    is kept for the way back (`LOGIN_BACK`)."""
+    image = device.conf.login_image
+    if not device.systemd or image is None or image == device.env.get(LOGIN_IMAGE):
+        return
+    device.facts[LOGIN_BACK] = device.env.get(LOGIN_IMAGE, "")
+    set_login_image(device, image, "login_image_set")
+    device.system.out(f"release.switch login_image_set={image}")
+
+
+def back_login_image(device: Device) -> None:
+    """The way back: the unit names the login image it named before the switch again (`move_login_image`); nothing when
+    the switch moved none."""
+    image = device.facts.pop(LOGIN_BACK, None)
+    if image is not None:
+        set_login_image(device, image, "login_image_back")
+        device.system.out(f"release.switch login_image_back={image or 'none'}")
 
 
 def venv_python(interpreter: Path) -> str:
@@ -1077,10 +1155,10 @@ def service_state(device: Device) -> list[str]:
 
 def state_loaded(device: Device, state: Done) -> bool:
     """The answer of `service_state` says the daemon may still run: loaded in launchd, or a unit whose `ActiveState`
-    is one of `ACTIVE`."""
+    is one of `ACTIVE`. A `systemctl show` that failed says nothing, so it never counts as a stopped daemon."""
     if device.systemd:
         words = state.stdout.split()
-        return state.returncode == 0 and any(f"ActiveState={value}" in words for value in ACTIVE)
+        return state.returncode != 0 or any(f"ActiveState={value}" in words for value in ACTIVE)
     return state.returncode == 0
 
 
@@ -1161,13 +1239,15 @@ def store_clone_argv(device: Device, clone: Path) -> list[str]:
 
 
 def login_image(device: Device, sha: str) -> str:
-    """On the hub host, before a switch changes anything: the login container image the daemon's settings name
-    (`LOGIN_IMAGE`) must carry the Playwright version of the release's `login` extra in its label `PLAYWRIGHT_LABEL`,
-    because the runner refuses an image of another version (`image_version`) and every login would fail after the
-    switch. `unset` without the setting (the doctor names `image_unset`), `current` when the label matches; red
-    `login_image_stale` (exit 1, nothing changed) otherwise, `login_image_unreadable` when either version cannot be
-    read. The image is read through the service account's own rootless engine (`XDG_RUNTIME_DIR` of its unit)."""
-    image = device.env.get(LOGIN_IMAGE, "")
+    """On the hub host, before a switch changes anything: the login container image the release will run with - the
+    release command's `LOGIN_CONTAINER_IMAGE` (`Conf.login_image`), else the one the unit names (`LOGIN_IMAGE`) - must
+    carry the Playwright version of the release's `login` extra in its label `PLAYWRIGHT_LABEL`, because the runner
+    refuses an image of another version (`image_version`) and every login would fail after the switch. `unset` without
+    either (the doctor names `image_unset`), `current` when the label matches; red `login_image_stale` (exit 1, nothing
+    changed) otherwise - build the image of the release and name it with `LOGIN_CONTAINER_IMAGE` (central-executor.md
+    §12) -, `login_image_unreadable` when either version cannot be read. The image is read through the service
+    account's own rootless engine (`XDG_RUNTIME_DIR` of its unit)."""
+    image = device.conf.login_image or device.env.get(LOGIN_IMAGE, "")
     if not image:
         return "unset"
     python = str(device.release(sha) / ".venv/bin/python")
@@ -1234,6 +1314,13 @@ def checked(device: Device, sha: str) -> bool:
     return plan(device, sha).store
 
 
+def link_release(device: Device, sha: str) -> None:
+    """The switch itself, once the old daemon stopped and its store was copied: on the hub host the release's login
+    image first (`move_login_image`, never while the old daemon may run), then `current` to the release."""
+    move_login_image(device)
+    switch_link(device, sha)
+
+
 def switch(device: Device, sha: str) -> None:
     started = device.system.clock()
     pending = device.base / SWITCH_PENDING
@@ -1279,7 +1366,7 @@ def switch(device: Device, sha: str) -> None:
         keep_old(device, old, drained, red)
     reason, started_new = "unhealthy", False
     try:
-        switch_link(device, sha)
+        link_release(device, sha)
         started_new = True  # from here the new daemon may run and reach the hub, also when its bootstrap is refused
         start(device)
         ok = healthy(device, sha, before, until)
@@ -1353,6 +1440,7 @@ def rollback(device: Device, sha: str, previous: str, clone: Path, before: str, 
         if rewind:
             restore_clone(device, clone)
         switch_link(device, previous)
+        back_login_image(device)  # the hub host: the previous release with the image it ran with
         start(device)
     except Red as red:
         raise Red(red.reason, EXIT_BROKEN) from None
