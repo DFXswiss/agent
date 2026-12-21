@@ -8,16 +8,17 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { setLog } from '../../../src/core/store/slices/orgs';
+import { setConfig } from '../../../src/core/store/slices/config';
+import { addKeys, ensureOrg, setLog } from '../../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
-import { idOf } from '../../core/log/world';
+import { idOf, World } from '../../core/log/world';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { headerItem, WorkActions } from '../../../src/ui/shell/header/work';
 import { SearchBox } from '../../../src/ui/work/HeaderWork';
-import { putSealed, sealed, TOPIC } from '../../core/work/fixtures';
+import { putSealed, sealed, switched, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { held, named, titled, withoutOrgKey } from '../task-page/kit';
 import { workWorld, type WorkWorld } from './world';
@@ -722,6 +723,102 @@ describe('"Create"', () => {
     const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
     expect(ids).toHaveLength(2);
     expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it('finishes a kept capture with the handling the person chose, not the preselection', async () => {
+    const { t } = await world();
+    setConfig(t.store, { ...switched(true), features: { ...switched(true).features, task_handling: true } });
+    const settings = {
+      orchestrator_model: 'claude-fable-5-2',
+      executor_model: 'claude-opus-5-5',
+      session_model: 'claude-opus-5-5',
+      default_handling: 'session',
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => ({
+      settings,
+      defaults: settings,
+      stored: false,
+      set_at: null,
+    }));
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg, handling: 'todo' }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    // the organization preselects a session; the person chooses "To-do only"
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.handling.session')).toBeChecked());
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.todo'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Chosen' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    lose = false;
+    await open();
+    // the form shows the kept choice, not the preselection, and sends the same request
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.handling.todo')).toBeChecked());
+    expect(screen.getByTestId('tickets.capture.handling.session')).not.toBeChecked();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const bodies = t.client.of('POST /v1/tasks').map((call) => call.body as { task_id: string; handling?: string });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.task_id).toBe(bodies[0]!.task_id);
+    expect(bodies.map((body) => body.handling)).toEqual(['todo', 'todo']);
+    // no session was started: no device step ran
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(0);
+  });
+
+  it('keeps a lost capture per organization: never offered in another, kept across a visit there', async () => {
+    const { t } = await world();
+    // a second organization the member founded, with its own workgroup
+    const other = new World(await idOf('second org'), await idOf('second wg'));
+    other.add(t.me);
+    await other.batch(t.me, [
+      { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: true },
+    ]);
+    ensureOrg(t.store, other.org);
+    setLog(t.store, other.org, other.log!);
+    addKeys(t.store, other.org, other.held.get(t.me.id)!);
+    for (const scope of [other.org, other.defaultWg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${other.org}/issue-types`, () => ({ types: [] }));
+    let lose = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (lose) throw new HubError('unavailable', 503);
+      const id = (body as { task_id: string }).task_id;
+      return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+    });
+    mount(t, `/o/${t.org}/x`);
+    await open();
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Kept here' } });
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+    // in the other organization the form starts blank, and going back closes its dialog
+    act(() => setActiveOrg(t.store, other.org));
+    await open();
+    expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+    act(() => setActiveOrg(t.store, t.org));
+    await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+    // back home the kept capture is offered and finished as the same task
+    lose = false;
+    await open();
+    expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
+    expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Kept here');
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    const ids = t.client.of('POST /v1/tasks').map((call) => (call.body as { task_id: string }).task_id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
   });
 
   it("keeps the overview's own capture form as before: Cancel with a kept request closes at once", async () => {

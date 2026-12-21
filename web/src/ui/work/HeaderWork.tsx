@@ -13,7 +13,7 @@
 //
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { CaptureDraft } from '../screens/tasks/CaptureForm';
 import { useNavigate } from 'react-router-dom';
 import type { TaskRow } from '../../core/store/slices/tasks';
@@ -278,24 +278,37 @@ function SearchButton({ org }: { readonly org: string }) {
 /** "Create": the prominent button of the header, which opens the dialog with the capture form. */
 function CreateButton({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  // a capture whose answer was lost, kept here while the dialog is closed (`CreateDialog.tsx`); the button is keyed by
-  // its organization, so the capture of one organization is never offered in another
-  const [draft, setDraft] = useState<CaptureDraft | null>(null);
+  // the organization the dialog is open in: going to another one closes it
+  const [openIn, setOpenIn] = useState<string | null>(null);
+  // the captures whose answer was lost, by organization, kept here while the dialog is closed (`CreateDialog.tsx`): the
+  // capture of one organization is never offered in another, and a visit to another one drops none
+  const [drafts, setDrafts] = useState<Readonly<Record<string, CaptureDraft>>>({});
+  const keep = useCallback(
+    (draft: CaptureDraft | null) =>
+      setDrafts((all) => {
+        const next = { ...all };
+        if (draft === null) delete next[org];
+        else next[org] = draft;
+        return next;
+      }),
+    [org],
+  );
   return (
     <>
       <button
         type="button"
         className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
         aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
+        onClick={() => setOpenIn(org)}
         data-testid="work.create"
       >
         <ShellIcon id="plus" className="h-4 w-4" />
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>
       </button>
-      {open && <CreateDialog org={org} onClose={() => setOpen(false)} draft={draft} onKeep={setDraft} />}
+      {openIn === org && (
+        <CreateDialog org={org} onClose={() => setOpenIn(null)} draft={drafts[org] ?? null} onKeep={keep} />
+      )}
     </>
   );
 }
@@ -307,7 +320,7 @@ export default function HeaderWork({ org }: { readonly org: string }) {
         <SearchBox org={org} />
       </div>
       <SearchButton org={org} />
-      <CreateButton key={org} org={org} />
+      <CreateButton org={org} />
     </div>
   );
 }

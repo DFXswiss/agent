@@ -169,6 +169,13 @@ export function CaptureForm({
   const handling = useHandling(org);
   // the `handling` the request names: the choice, else the preselection once read, else none (module comment)
   const sent = handling.on ? handling.value : null;
+  // a capture the owner gave back (`resume`) shows the handling its request was sealed with: the field says what
+  // "Capture task" sends, and the same request goes again (not the organization's preselection, a new task)
+  const restore = resume?.kept.handling ?? null;
+  const { choose } = handling;
+  useEffect(() => {
+    if (restore !== null) choose(restore);
+  }, [choose, restore]);
   if (wgs.length === 0) return null;
   // the captured task keeps the workgroup, title, topic and the other ticket fields it was captured with: once captured
   // (its values failed), only the custom values and labels can change before "Save" writes them again
@@ -226,11 +233,9 @@ export function CaptureForm({
           topicId: values.topic === '' ? null : values.topic,
         };
         // a to-do captured without `handling` stays the same request once the preselection is read (no second task
-        // after a lost answer); only a choice of the person makes a new one
-        // a request the owner kept and gave back (`resume`) is sent as it was while its input is unchanged
-        const same =
-          kept?.input === input &&
-          (kept === resume?.kept || kept.handling === sent || (kept.handling === null && !handling.picked));
+        // after a lost answer); only a choice of the person makes a new one (a request the owner kept and gave back,
+        // `resume`, has its handling restored above)
+        const same = kept?.input === input && (kept.handling === sent || (kept.handling === null && !handling.picked));
         const prepared = same
           ? kept.prepared
           : sent === null || sent === 'todo'
@@ -238,8 +243,7 @@ export function CaptureForm({
               await prepareCapture(app.tasks, { ...ticket, ...(sent === 'todo' && { handling: sent }) })
             : // "One session" or "Orchestrator session": started with its first prompt
               await prepareStarted(app.tasks, { ...ticket, handling: sent });
-        // the same request stays the same object (a kept one given back stays recognised as such)
-        setKept(same ? kept : { input, handling: sent, prepared });
+        setKept({ input, handling: same ? kept.handling : sent, prepared });
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
         row =
           'prompt' in prepared ? (await sendTask(app.tasks, prepared)).task : await sendCapture(app.tasks, prepared);
