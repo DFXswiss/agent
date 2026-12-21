@@ -67,18 +67,6 @@ What stood in the way:
    Only a program that is not accepted keeps the base's model.
    Once it is accepted, a review defect, a failed session, a missing record, a task that read production logs or no device with the program's runtime never selects the other model: the request is refused or waits with its reason, and the merge waits for a Review 2 of the preferred model.
 
-## What remains before the preferred model applies
-
-- The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
-- The release with that record reaches the hub and the devices, whose goldens then announce the program.
-- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
-
-## Consequences
-
-- While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
-- The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
-- A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
-
 ## Amendment of 2026-12-21: the organization's subscription
 
 ### Defect
@@ -129,3 +117,15 @@ The subscription of the second program is held by the organization exactly like 
 - After the device stores the organization's record, the open decisions of the organization's waiting sessions are made again by the periodic job (`agent_hub.models.occasions`), not at once in the write's transaction as for an owner's own record.
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
+
+## What remains before the preferred model applies
+
+- The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
+- The release with that record reaches the hub and the devices, whose goldens then announce the program.
+- The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
+
+## Consequences
+
+- While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
+- The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
+- A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
