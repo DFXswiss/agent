@@ -19,13 +19,24 @@ first request unchanged; the same key with other fields is `409 conflict` `idemp
 request of an organization exists per pull request (`409 conflict` `duplicate`; the unique index `merge_request_live`
 decides, also between two concurrent requests).
 
-Who may ask (ADR-1905, the owner's decision of 2026-12-21, superseding the refusal of sessions of ADR-1660 section 2):
-the person, through the web client, the agent tool, a locally connected agent, the person's hosted orchestrator
-(ADR-1528) or an agent session acting for the person - an agent is never refused for being an agent. Every request is
-the person's own: it needs the person's write rights and the person's merge grant of exactly the repository and base,
-and the executor revalidates everything before its single write. A platform session asks through its operation
-`github.merge` (`for_task`): the hub pins the request to the task owner, the person the session acts for (KONZEPT
-E-72), under the same checks.
+Who may ask (ADR-1905, the owner's decision of 2026-12-21): the person, through the web client, the agent tool, a
+locally connected agent or the person's hosted orchestrator (ADR-1528) on this route; an agent acting as a session is
+still refused here (`403 mode_needs_instruction`, also its cancel), because a session asks through its own, narrower
+path: its operation `github.merge` (`for_task`). That path pins the request to the task owner, the person the session
+acts for (KONZEPT E-72), and admits only what an authorized integration-branch merge of the session's own work is:
+
+- the pull request is linked to the session's own task (`OWN`), never another task's of the workgroup (`not_found`);
+- its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
+- the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
+  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  registration); the session's rights profile allows `github.merge` (H2b);
+- the person's opt-outs hold: the pull request's link is not set `off` (`opt_out`, `hub.pr_link_auto_merge`, the
+  link the registration names by its tag) and the workgroup's auto-merge switch is not switched off (`switch_off`,
+  the emergency stop of ADR-695);
+- the organization is not frozen, the head is the hub's, no request of the pull request is live, as for every request.
+
+Its answer is pinned once (`hub.merge_operation`, `pin`): a repetition of the registration answers it (`pinned`) and
+never asks again, also after a grant arrived meanwhile.
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
 
@@ -43,6 +54,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
@@ -373,55 +385,155 @@ def create(
     head_sha: str,
     key: str,
     now: datetime,
+    session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when an
-    agent of the person (a session's agent included) sends it."""
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when the
+    person's local agent or hosted orchestrator sends it; an agent acting as a session asks through `github.merge`
+    instead (`for_task`) and is refused here (`mode_needs_instruction`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
     return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
 
 
 TASK_REASONS = frozenset({"not_open", "base_mismatch", "stale_head", "frozen", "duplicate", "idempotency_mismatch"})
 """The reasons of a refused request (`conflict`) that the session's operation names (`for_task`)."""
+OWN = (
+    "SELECT p.base FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = p.number AND ct.task_id = %(task)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The base of a pull request the hub keeps linked to exactly the session's task (`for_task`); no row otherwise."""
+OPT_OUT = (
+    "SELECT (SELECT setting FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
+    " (SELECT enabled FROM hub.auto_merge_release WHERE wg_id = %(wg)s)"
+)
+"""The person's opt-outs `for_task` honours: the link's own setting and the workgroup's switch, in one statement, each
+by its primary key."""
+PIN = (
+    "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha, epoch, tag,"
+    " answer, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+)
+PINNED = (
+    "SELECT task_id, actor_id, repo, number, head_sha, epoch, tag, answer FROM hub.merge_operation"
+    " WHERE operation_id = %s"
+)
+
+
+@dataclass(frozen=True)
+class Target:
+    """What a session's `github.merge` asks for (`for_task`): the pull request, the head and the pull request's link
+    tag under the workgroup's key of `epoch` (its link row, for the opt-out)."""
+
+    repo: str
+    number: int
+    head_sha: str
+    epoch: int
+    tag: str
 
 
 def for_task(
     connection: Connection,
     owner: UUID,
     wg: UUID,
+    task: UUID,
+    target: Target,
     *,
-    repo: str,
-    number: int,
-    head_sha: str,
-    key: str,
+    operation: UUID,
     now: datetime,
 ) -> dict[str, Any]:
-    """The merge request a platform session asks for with its operation `github.merge` (ADR-1905): pull request `number`
-    of `repo` at exactly `head_sha`, into the base the hub's reader keeps for it, as the person the session acts for -
-    the task owner `owner`, whose write rights the registration checked (H2) - under that person's grant, with the
-    operation's ID as `key`, so a repetition of the registration answers the same request.
+    """The merge request a platform session asks for with its operation `github.merge` (ADR-1905, module docstring):
+    `target`'s pull request at exactly its head, into the base the hub's reader keeps for it, as the person the session
+    acts for - the task owner `owner`, whose write rights the registration checked (H2) - under that person's grant,
+    with the operation's ID as the request's key. The answer is pinned with the operation (`PIN`); `pinned` answers a
+    repetition from it.
 
     The answer is `{"merge_request": <request>}` or `{"error": <code>, "reason": <reason>?}` (no exception: the
-    registration that asks stays one transaction and records its own decision): `not_found` for a pull request of
-    another organization or not linked to the workgroup, `rights_denied` with `no_grant` or `release_pull` (a release
-    base: a release stays the person's own route of ADR-1821 and ADR-1660 section 1), `merge_outdated` with the reason
-    of a refused request (`TASK_REASONS`). Nothing is asked in another way than `create` asks it."""
-    name = repo.lower()
+    registration that asks stays one transaction and records its own decision): `not_found` for a pull request the hub
+    keeps linked to no task but another, `rights_denied` with `release_pull`, `opt_out`, `switch_off` or `no_grant`,
+    `merge_outdated` with the reason of a refused request (`TASK_REASONS`)."""
+    answer = _for_task(connection, owner, wg, task, target, key=str(operation), now=now)
+    connection.execute(
+        PIN,
+        (
+            operation,
+            wg,
+            task,
+            owner,
+            target.repo.lower(),
+            target.number,
+            target.head_sha,
+            target.epoch,
+            target.tag,
+            Jsonb(answer),
+            now,
+        ),
+    )
+    return answer
+
+
+def pinned(connection: Connection, operation: UUID, task: UUID, target: Target) -> dict[str, Any] | None:
+    """The answer `for_task` pinned with `operation` for the person it pinned then (`actor_id`), None when it pinned
+    none. A repetition that names another pull request, head, link or task than the first is no repetition:
+    `409 id_conflict`, never a new request."""
+    row = connection.execute(PINNED, (operation,)).fetchone()
+    if row is None:
+        return None
+    first = (row[0], row[2], row[3], row[4], row[5], row[6])
+    again = (task, target.repo.lower(), target.number, target.head_sha, target.epoch, target.tag)
+    if first != again:
+        raise HubError("id_conflict")
+    return cast(dict[str, Any], row[7])
+
+
+def _for_task(
+    connection: Connection, owner: UUID, wg: UUID, task: UUID, target: Target, *, key: str, now: datetime
+) -> dict[str, Any]:
+    name = target.repo.lower()
     if not REPO_NAME.fullmatch(name):
         return {"error": "params_invalid", "reason": "repo"}
     org = rights.wg_org(connection, wg)
-    found = None if org is None else pull(connection, org=org, wg=wg, repo=name, number=number)
-    if found is None or not found.linked:
+    found = (
+        None
+        if org is None
+        else connection.execute(OWN, {"org": org, "repo": name, "number": target.number, "task": task}).fetchone()
+    )
+    if found is None:
         return {"error": "not_found"}
-    if is_release(found.base):
-        return {"error": "rights_denied", "reason": "release_pull"}
+    base = str(found[0])
+    refused_here = _scope_refusal(connection, wg, target, base)
+    if refused_here is not None:
+        return {"error": "rights_denied", "reason": refused_here}
     try:
         with connection.transaction():  # a savepoint: a refusal leaves the registration's own writes as they are
             made = _request(
-                connection, owner, wg, repo=name, number=number, base=found.base, head_sha=head_sha, key=key, now=now
+                connection,
+                owner,
+                wg,
+                repo=name,
+                number=target.number,
+                base=base,
+                head_sha=target.head_sha,
+                key=key,
+                now=now,
             )
     except HubError as refused:
         return _task_refusal(refused)
     return {"merge_request": made}
+
+
+def _scope_refusal(connection: Connection, wg: UUID, target: Target, base: str) -> str | None:
+    """Why a session's request is outside its scope (module docstring), None when it is not: a release base
+    (`release_pull`), a link the person set off (`opt_out`), the workgroup's switch off (`switch_off`)."""
+    if is_release(base):
+        return "release_pull"
+    setting, enabled = cast(
+        tuple[Any, Any],
+        connection.execute(OPT_OUT, {"wg": wg, "epoch": target.epoch, "tag": target.tag}).fetchone(),
+    )
+    if setting == "off":
+        return "opt_out"
+    return "switch_off" if enabled is False else None
 
 
 def _task_refusal(refused: HubError) -> dict[str, Any]:
@@ -553,7 +665,9 @@ def _settled(row: tuple[Any, ...]) -> bool:
     return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
 
 
-def cancel(connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime) -> dict[str, Any]:
+def cancel(
+    connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
+) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
     organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
     merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
@@ -564,6 +678,8 @@ def cancel(connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: 
     changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
     was marked between the two reads stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    if session:
+        raise HubError("mode_needs_instruction")
     row = connection.execute(_ONE, (request, wg)).fetchone()
     if row is None:
         raise HubError("not_found")

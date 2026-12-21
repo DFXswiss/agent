@@ -6112,8 +6112,10 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
   - Hub check H3d (ADR-1905, superseding the session refusal of ADR-1433): a `github.merge` is the hub's merge request of the person the session acts for, the task owner.
-    The registration names `merge_target` (`{repo, number, head_sha}`, to a hub with `limits.api` 8); one without it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`).
-    An accepted one asks `agent_hub.merging.requests.for_task` under the owner's merge grant, with the operation's ID as idempotency key, and answers it as `merge_request` (the request, or `{error, reason?}`: `not_found`, `rights_denied` with `no_grant` or `release_pull`, `merge_outdated` with `not_open`, `base_mismatch`, `stale_head`, `frozen` or `duplicate`).
+    The registration names `merge_target` (`{repo, number, head_sha, pull: {epoch, tag}}`, to a hub with `limits.api` 8); one without it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`).
+    An accepted one asks `agent_hub.merging.requests.for_task` for a pull request of the session's own task under the owner's merge grant, with the operation's ID as idempotency key, pins its answer (`hub.merge_operation`) and answers it as `merge_request`.
+    That is the request, or `{error, reason?}`: `not_found`, `rights_denied` with `no_grant`, `release_pull`, `opt_out` or `switch_off`, `merge_outdated` with `not_open`, `base_mismatch`, `stale_head`, `frozen` or `duplicate`.
+    A repetition of the registration answers the pinned answer and asks nothing; one with another target is `409 id_conflict`.
     The rights profile still decides (H2b): a profile without the class `merge` is denied.
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h

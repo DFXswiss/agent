@@ -355,6 +355,7 @@ ROUTES = (
     Route("PATCH", "/repos/{owner}/{repo}/issues/{number}", "api", "update_issue"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/labels", "api", "add_labels"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
+    Route("GET", "/repos/{owner}/{repo}/issues/{number}/timeline", "api", "list_timeline"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
     Route("POST", "/graphql", "api", "graphql"),
@@ -414,6 +415,7 @@ READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "list_issues": ("issues",),
     "get_issue": ("issues",),
     "list_comments": ("issues", "pull_requests"),
+    "list_timeline": ("issues", "pull_requests"),
     "list_check_runs": ("checks",),
     "combined_status": ("statuses",),
     **dict.fromkeys(ACTIONS_READS, ("actions",)),
@@ -2741,6 +2743,12 @@ class _Handler(DoubleHandler):
         found = [c for c in repo.comments if c.number == number]
         page, headers = self._paginate(call, found)
         return 200, [render.comment(self.double.urls, self.double.world, repo, c) for c in page], headers
+
+    def _r_list_timeline(self, call: Call) -> Result:
+        """The issue timeline of a pull request or issue, oldest first, as the tests added it (`Repo.timeline`)."""
+        number = self._issue_number(call)
+        page, headers = self._paginate(call, list(call.the_repo.timeline.get(number, [])))
+        return 200, page, headers
 
     def _r_create_comment(self, call: Call) -> Result:
         body = call.json_body()

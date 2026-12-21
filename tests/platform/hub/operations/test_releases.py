@@ -13,7 +13,7 @@ import pytest
 from agent_hub.operations import releases
 from agent_hub.operations.device_state import API
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops
+from tests.platform.hub.operations.support import MERGE_TARGET, NO_IDENTITY, NOT_CONTRACT, Ops
 
 
 def facts(base_release: bool | None = False, head_release: bool | None = False) -> dict[str, Any]:
@@ -99,7 +99,7 @@ def test_the_refusal() -> None:
     assert releases.refusal("github.merge", None) == releases.OUTDATED_CODE == "runner_outdated"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True))) == "merge_release_base"
     assert releases.refusal("github.comment", None) is None
-    target = releases.MergeTarget(repo="DFXswiss/agent", number=1893, head_sha="a" * 40)
+    target = releases.MergeTarget(**MERGE_TARGET)
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) == "runner_outdated"  # no target
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts()), target) is None
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True)), target) == (

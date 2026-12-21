@@ -143,7 +143,7 @@
             },
             {
               "type": "object",
-              "description": "the request was refused: the pull request is not one the hub keeps linked to the workgroup (not_found), the person has no merge grant of the repository and base or the pull request is a release (rights_denied with reason no_grant, release_pull or refused), the pull request is not open, changed its base or head, the organization is frozen or a request of the pull request is live (merge_outdated with reason not_open, base_mismatch, stale_head, frozen, duplicate or idempotency_mismatch), or the repository does not read (params_invalid with reason repo)",
+              "description": "the request was refused: the pull request is not one the hub keeps linked to the session's own task (not_found), the person has no merge grant of the repository and base, the pull request is a release, the person set its link off or the workgroup's switch is off (rights_denied with reason no_grant, release_pull, opt_out, switch_off or refused), the pull request is not open, changed its base or head, the organization is frozen or a request of the pull request is live (merge_outdated with reason not_open, base_mismatch, stale_head, frozen, duplicate or idempotency_mismatch), or the repository does not read (params_invalid with reason repo)",
               "properties": {
                 "error": {
                   "type": "string",

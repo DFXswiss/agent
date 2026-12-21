@@ -4,7 +4,7 @@ release approvals into `main` of `dfxswiss/agent`.
 
 Whatever the approvals of the release request are - none, one, one that went stale, or two whose order is replayed -
 and whatever release grant the person holds, the route answers `403 forbidden` with the reason
-`release_approval_required` and queues nothing of its own, also to a session, which asks as its person (ADR-1905). The
+`release_approval_required` and queues nothing of its own; a session stays `403 mode_needs_instruction`. The
 unrelated cases of the route stay as they were: `develop` and `staging` of `dfxswiss/agent` and `main` of another
 repository of the mandate are queued under their grants.
 
@@ -85,8 +85,7 @@ def _refused_everywhere(
         for base, repo in (("main", "DFXswiss/agent"), ("MAIN", "dfxswiss/AGENT")):
             answer = ask(checkpoints, client, NUMBER, key=key, base=base, head_sha=head, repo=repo)
             assert answer == REFUSED, (client, base, repo)
-    # ADR-1905: a session asks as its person, and the release rule refuses it alike
-    assert ask(checkpoints, session, NUMBER, base="main", head_sha=head) == REFUSED
+    assert ask(checkpoints, session, NUMBER, base="main", head_sha=head) == (403, {"error": "mode_needs_instruction"})
 
 
 def _callers(checkpoints: Checkpoints, writer: Any) -> tuple[list[Any], Any]:

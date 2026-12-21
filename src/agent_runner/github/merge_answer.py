@@ -27,6 +27,10 @@ MESSAGES = {
         "The pull request goes into a release branch (staging or main): a release is never merged through github.merge;"
         " it follows the release route of the repository."
     ),
+    "opt_out": (
+        "A person set this pull request's auto-merge off: the hub asks no merge for it until a person sets it on again."
+    ),
+    "switch_off": "The workgroup's auto-merge switch is off (the emergency stop): the hub asks no merge now.",
     "not_open": "The pull request is not open any more.",
     "base_mismatch": "The base branch of the pull request changed; read it again.",
     "stale_head": "The head of the pull request is no longer head_sha as the hub keeps it; ask for the new head.",
@@ -38,8 +42,8 @@ MESSAGES = {
 }
 """The sentence of a refused request by its reason (`agent_hub.merging.requests.for_task`)."""
 NOT_KEPT = (
-    "The pull request is not one the hub keeps linked to a task of this workgroup: link it to the task first"
-    " (agent-platform pr link), then ask again."
+    "The pull request is not one the hub keeps linked to this session's own task: a session asks only for the merge of"
+    " its own task's pull request; another one is asked by its own task or its person (agent-platform pr merge)."
 )
 NO_ANSWER = "The hub sent no merge request for this merge; nothing was merged and the device merges nothing itself."
 

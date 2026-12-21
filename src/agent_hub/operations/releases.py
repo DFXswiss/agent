@@ -34,7 +34,7 @@ from typing import Annotated
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.auth.fields import Strict
+from agent_hub.auth.fields import B64u32, Strict
 
 CODE = "merge_release_base"
 OUTDATED_CODE = compat.CODE
@@ -54,14 +54,24 @@ class ReleaseFacts(Strict):
     head_release: bool | None
 
 
+class PullTag(Strict):
+    """The link tag of a pull request under the workgroup's key of `epoch` (`crypto.pr_link_tag`), as a link row names
+    it (`hub.pr_link`)."""
+
+    epoch: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    tag: B64u32
+
+
 class MergeTarget(Strict):
     """`merge_target` of a registration (ADR-1905): the pull request and the exact head a session's `github.merge` asks
-    the hub to merge, in plaintext because the hub never sees the parameters. The hub asks its own merge request for
-    them (`agent_hub.merging.requests.for_task`); the device decides nothing."""
+    the hub to merge, in plaintext because the hub never sees the parameters, and the pull request's link tag, by which
+    the hub reads the person's opt-out of the link. The hub asks its own merge request for them
+    (`agent_hub.merging.requests.for_task`); the device decides nothing."""
 
     repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$", max_length=201)]
     number: Annotated[int, Field(ge=1, le=2**31 - 1)]
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    pull: PullTag
 
 
 def refusal(operation_type: str, facts: ReleaseFacts | None, target: MergeTarget | None = None) -> str | None:

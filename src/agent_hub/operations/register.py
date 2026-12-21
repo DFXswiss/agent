@@ -615,8 +615,8 @@ def _replay(
             switches=switches,
         )
         body.update(dispatch.answer(found))
-        # H3d (ADR-1905): the same request again - its key is the operation's ID, so nothing is asked twice
-        body.update(_merge_answer(connection, request, cast(TaskRow, lock_task(connection, session.task_id)), now=now))
+        # H3d (ADR-1905): the answer the first registration pinned; nothing is asked again
+        body.update(_merge_replayed(connection, request, session))
     refused = dispatch.replayed_refusal(
         request.type,
         request.dispatch_pull,
@@ -1135,28 +1135,43 @@ MERGE_ANSWER = "merge_request"
 """The field of the hub's answer to an accepted `github.merge` (H3d, ADR-1905)."""
 
 
+def _merge_target(request: RegistrationRequest) -> merge_requests.Target | None:
+    """The `merge_target` of a `github.merge` in the form `merge_requests.for_task` takes; None for every other type."""
+    found = request.merge_target
+    if request.type != releases.MERGE_TYPE or found is None:
+        return None
+    return merge_requests.Target(found.repo, found.number, found.head_sha, found.pull.epoch, found.pull.tag)
+
+
 def _merge_answer(
     connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime
 ) -> dict[str, Any]:
     """H3d (module docstring, ADR-1905): an accepted `github.merge` asks the hub's merge request of the task owner - the
-    person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target`, with the operation's ID as
-    the request's idempotency key (a repetition of the registration answers the same request), and answers it as
-    `merge_request`: the request, or its refusal `{error, reason?}`. Empty for every other type. The device executes
-    nothing of it: its executor returns this answer (`agent_runner.github.merge_answer`)."""
-    target = request.merge_target
-    if request.type != releases.MERGE_TYPE or target is None:
+    person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target` of the session's own task,
+    with the operation's ID as the request's idempotency key, pins the answer with the operation
+    (`merge_requests.for_task`) and answers it as `merge_request`: the request, or its refusal `{error, reason?}`.
+    Empty for every other type. The device executes nothing of it: its executor returns this answer
+    (`agent_runner.github.merge_answer`)."""
+    target = _merge_target(request)
+    if target is None:
         return {}
     answer = merge_requests.for_task(
-        connection,
-        _asker(task),
-        task.wg_id,
-        repo=target.repo,
-        number=target.number,
-        head_sha=target.head_sha,
-        key=request.operation_id,
-        now=now,
+        connection, _asker(task), task.wg_id, task.id, target, operation=UUID(request.operation_id), now=now
     )
     return {MERGE_ANSWER: answer}
+
+
+def _merge_replayed(connection: Connection, request: RegistrationRequest, session: _Session) -> dict[str, Any]:
+    """The answer an accepted `github.merge` pinned (`merge_requests.pinned`), for a repetition of its registration:
+    never asked again, also after a grant arrived meanwhile; a repetition that names another target is
+    `409 id_conflict`. Empty for every other type (no read, no lock)."""
+    if request.type != releases.MERGE_TYPE:
+        return {}
+    target = _merge_target(request)
+    if target is None:
+        raise HubError("id_conflict")  # an accepted `github.merge` named its target (H3d): this names none
+    found = merge_requests.pinned(connection, UUID(request.operation_id), session.task_id, target)
+    return {} if found is None else {MERGE_ANSWER: found}
 
 
 def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:

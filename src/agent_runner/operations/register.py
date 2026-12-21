@@ -52,7 +52,7 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   that sends them (`limits.api` 5): the hub refuses on these facts (`merge_release_base`) and refuses a merge without
   them.
 - `merge_target` (ADR-1905): for a `github.merge` that passed the local checks, its repository, number and head
-  (`github.merge_release.target_of`), in plaintext, only towards a hub with `limits.api` 8 or more (`merge_targets`,
+  (`github.merge_release.target_of`) and the pull request's link tag (`target_field`), in plaintext, only towards a hub with `limits.api` 8 or more (`merge_targets`,
   `merge_release.hub_takes_target`): the hub asks its own merge request of the person the session acts for and answers
   it (`merge_request`, `Decision.merge_request`), which the pipeline keeps with the checks for the executor; it refuses
   a merge without them.
@@ -365,8 +365,7 @@ async def build(
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
         body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
-        if merge_targets and op.type == merge_release.TYPE:
-            body[merge_release.TARGET] = merge_release.target_of(params)
+        body.update(target_field(op.type, params, workgroup_key=key, epoch=epoch) if merge_targets else {})
         reviews = review_field(
             op.type,
             params,
@@ -442,6 +441,17 @@ def review_field(
         tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), repo, number)
         pull = {"epoch": epoch, "tag": tag}
     return {review_once.DATA: {**review_once.registration(found, models=models), "pull": pull}}
+
+
+def target_field(op_type: str, params: Mapping[str, Any], *, workgroup_key: bytes, epoch: int) -> dict[str, Any]:
+    """`merge_target` of a `github.merge` (module docstring, ADR-1905): its pull request and head, and the pull
+    request's link tag under the workgroup's current key, as a link row names it (`crypto.pr_link_tag`) - the hub reads
+    the person's opt-out of the link by it; empty for every other type."""
+    if op_type != merge_release.TYPE:
+        return {}
+    found = merge_release.target_of(params)
+    tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), found["repo"], found["number"])
+    return {merge_release.TARGET: {**found, "pull": {"epoch": epoch, "tag": tag}}}
 
 
 def mac_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:

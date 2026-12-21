@@ -14,14 +14,27 @@ runner that would merge on the device itself."""
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.merging import policy
-from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.merging.support import HEAD, Engine, Writer, grant, pull, requests_path, set_pull
+from tests.platform.hub.merging.support import (
+    HEAD,
+    Engine,
+    Writer,
+    ask,
+    grant,
+    pull,
+    requests_path,
+    session_client,
+    set_pull,
+    switch_on,
+)
 from tests.platform.hub.merging.test_executor import run, state
 from tests.platform.hub.operations.support import Ops
 
@@ -35,8 +48,39 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
 
 
+def link_tag(number: int) -> str:
+    """A link tag of pull request `number` (the device computes it under the workgroup's key; the hub never can)."""
+    return b64u_encode(hashlib.sha256(f"pull-{number}".encode()).digest())
+
+
 def target(number: int = FINISHED, head: str = HEAD, repo: str = "DFXswiss/agent") -> dict[str, Any]:
-    return {"repo": repo, "number": number, "head_sha": head}
+    return {"repo": repo, "number": number, "head_sha": head, "pull": {"epoch": 1, "tag": link_tag(number)}}
+
+
+def task_of(ops: Ops, session: str) -> str:
+    return str(ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0])
+
+
+def opt_out(checkpoints: Checkpoints, ops: Ops, session: str, number: int, setting: str = "off") -> None:
+    """A person sets the link of pull request `number` of the session's task to `setting` (`hub.pr_link_auto_merge`)."""
+    desk, task = ops.desk, task_of(ops, session)
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, now())"
+        " ON CONFLICT DO NOTHING",
+        desk.wg,
+        link_tag(number),
+        task,
+        session,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, '{}'::jsonb, %s, now()) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET setting ="
+        " EXCLUDED.setting",
+        desk.wg,
+        link_tag(number),
+        setting,
+        checkpoints.scene.writer.id,
+    )
 
 
 def merge(ops: Ops, session: str, **fields: Any) -> tuple[str, dict[str, Any]]:
@@ -94,8 +138,7 @@ def test_the_incident_a_session_asks_and_the_hub_merges_exactly_the_head(checkpo
 
 
 def test_a_repeated_registration_answers_the_same_request(checkpoints: Checkpoints, ops: Ops) -> None:
-    """The runner registers again after a lost answer: the hub answers the first request (its key is the operation's
-    ID), nothing is asked twice."""
+    """The runner registers again after a lost answer: the hub answers the answer it pinned, nothing is asked twice."""
     session = finished(checkpoints, ops)
     assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
     body = ops.request(session, "github.merge", merge_release=RELEASE, merge_target=target())
@@ -103,6 +146,87 @@ def test_a_repeated_registration_answers_the_same_request(checkpoints: Checkpoin
     again = ops.register(body).json()
     assert again == {**first, "replayed": True}
     assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(1,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_operation") == [(1,)]
+
+
+def test_a_repeated_refusal_never_asks_after_a_later_grant(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review of f3570ce: the repetition of a registration whose merge was refused `no_grant` answers the pinned
+    refusal, also once a grant arrived meanwhile; it never queues a request. Red on f3570ce, which asked anew."""
+    session = finished(checkpoints, ops)
+    body = ops.request(session, "github.merge", merge_release=RELEASE, merge_target=target())
+    first = ops.register(body).json()
+    assert first == {"state": "accepted", "merge_request": {"error": "rights_denied", "reason": "no_grant"}}
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    again = ops.register(body).json()
+    assert again == {**first, "replayed": True}
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    pinned = ops.desk.rows(
+        "SELECT actor_id::text, repo, number, head_sha FROM hub.merge_operation WHERE operation_id = %s",
+        body["operation_id"],
+    )
+    assert pinned == [(checkpoints.scene.writer.id, "dfxswiss/agent", FINISHED, HEAD)]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"head_sha": "d" * 40},
+        {"number": FINISHED + 1},
+        {"pull": {"epoch": 1, "tag": link_tag(7)}},
+        None,  # the target left out
+    ],
+)
+def test_a_repetition_with_another_target_is_no_repetition(
+    checkpoints: Checkpoints, ops: Ops, changed: dict[str, Any] | None
+) -> None:
+    """The same operation registered again with other merge parameters is `409 id_conflict`, and nothing is asked."""
+    session = finished(checkpoints, ops)
+    assert grant(checkpoints, checkpoints.scene.writer.id)[0] == 200
+    body = ops.request(session, "github.merge", merge_release=RELEASE, merge_target=target())
+    assert ops.register(body).json()["state"] == "accepted"
+    if changed is None:
+        body.pop("merge_target")
+    else:
+        body["merge_target"] = {**target(), **changed}
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (409, {"error": "id_conflict"})
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(1,)]
+
+
+def test_only_the_session_s_own_task_and_never_an_opted_out_link(checkpoints: Checkpoints, ops: Ops) -> None:
+    """A session asks only for its own task's pull request: another task's of the workgroup is `not_found`. The
+    person's opt-outs hold: a link set `off` is `opt_out`, the workgroup's switch off is `switch_off`; nothing is
+    queued for either, and `on` or `inherit` asks as before."""
+    writer = checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    pull(checkpoints, 4800)  # linked to another task of the workgroup
+    session = finished(checkpoints, ops)
+    assert merge(ops, session, merge_target=target(number=4800))[1]["merge_request"] == {"error": "not_found"}
+    opt_out(checkpoints, ops, session, FINISHED)
+    refused = {"error": "rights_denied", "reason": "opt_out"}
+    assert merge(ops, session)[1]["merge_request"] == refused
+    opt_out(checkpoints, ops, session, FINISHED, "inherit")
+    switch_on(checkpoints, enabled=False)
+    assert merge(ops, session)[1]["merge_request"] == {"error": "rights_denied", "reason": "switch_off"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
+    switch_on(checkpoints)
+    assert "merge_request" in merge(ops, session)[1]["merge_request"]
+
+
+def test_a_session_s_agent_keeps_no_route_of_its_own(checkpoints: Checkpoints) -> None:
+    """Review of f3570ce: the Agent API's merge request and its cancel stay refused to an agent acting as a session
+    (`mode_needs_instruction`), so it gains no release, no other task's pull request and no cancel of another request;
+    its one path is the operation `github.merge`."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 4900)
+    assert grant(checkpoints, writer.id)[0] == 200
+    agent = session_client(checkpoints, writer.id)
+    assert ask(checkpoints, agent, 4900) == (403, {"error": "mode_needs_instruction"})
+    assert ask(checkpoints, agent, 4900, base="main") == (403, {"error": "mode_needs_instruction"})
+    status, made = ask(checkpoints, writer, 4900)
+    assert status == 200, made
+    cancel = f"{requests_path(checkpoints)}/{made['id']}/cancel"
+    assert error(agent.post(cancel, json={})) == (403, {"error": "mode_needs_instruction"})
 
 
 def test_without_the_person_s_grant_nothing_is_asked(checkpoints: Checkpoints, ops: Ops) -> None:
@@ -169,7 +293,8 @@ def test_the_freeze_a_live_request_and_an_unkept_pull_request_refuse(checkpoints
     """A frozen organization (`frozen`), a live request of the same pull request (`duplicate`), a pull request the hub
     keeps for no task of the workgroup (`not_found`) and one that is closed (`not_open`)."""
     scene_ = checkpoints.scene
-    session = finished(checkpoints, ops)
+    task, session = ops.session()
+    pull(checkpoints, FINISHED, task=task)
     assert grant(checkpoints, scene_.writer.id)[0] == 200
     assert error(scene_.admin.browser.put(f"/v1/orgs/{scene_.org}/merge-freeze", json={"frozen": True}))[0] == 200
     assert merge(ops, session)[1]["merge_request"] == {"error": "merge_outdated", "reason": "frozen"}
@@ -177,7 +302,7 @@ def test_the_freeze_a_live_request_and_an_unkept_pull_request_refuse(checkpoints
     assert "merge_request" in merge(ops, session)[1]["merge_request"]
     assert merge(ops, session)[1]["merge_request"] == {"error": "merge_outdated", "reason": "duplicate"}
     assert merge(ops, session, merge_target=target(number=4711))[1]["merge_request"] == {"error": "not_found"}
-    finished(checkpoints, ops, number=4712)
+    pull(checkpoints, 4712, task=task)
     set_pull(checkpoints, 4712, state="closed")
     assert merge(ops, session, merge_target=target(number=4712))[1]["merge_request"] == {
         "error": "merge_outdated",

@@ -476,8 +476,9 @@ Operation types and parameter examples:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
-- `github.merge` – ask the hub to merge a finished pull request at exactly `head_sha` (ADR-1905): the hub asks its
-  merge request for the person you act for, under that person's merge grant, and its executor merges once every
+- `github.merge` – ask the hub to merge a finished pull request of your own task at exactly `head_sha` (ADR-1905): the
+  hub asks its merge request for the person you act for, under that person's merge grant and never for a link the
+  person set `off` (`opt_out`) or while the workgroup's switch is off (`switch_off`), and its executor merges once every
   condition holds at that head (reviews, checks, no draft, hold, conflict, change request or protected path); nothing
   merges in your work VM or on a device.
   The result names the request (`request_id`, `state`); read the pull request again (`github.get_pull_request`) to
@@ -1264,6 +1265,9 @@ The tools of the MCP server
    one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
    with the hub's reason; a refusal for lack of
    rights (`no_grant`) is for your user's merge manager to settle.
+   A finished draft is blocked `draft` with its step out of draft: run `pr ready <owner>/<name>#<n>`, which hands it
+   to the pull request's task, whose session takes it out of draft under the Ready rule (ADR-1905); then `pr merge`
+   again.
    Only the steps that stay with the person are refused (`not_in_session`): the passkey, the account's security, the
    person's approvals and the laptop bridge; tell your user which step is theirs.
    Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,

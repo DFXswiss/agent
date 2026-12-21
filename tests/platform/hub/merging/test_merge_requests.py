@@ -166,11 +166,9 @@ def test_a_revoked_or_ended_grant_covers_nothing(checkpoints: Checkpoints) -> No
     assert grant(checkpoints, writer.id, until="2000-01-01T00:00:00.000Z")[1]["detail"] == {"pointers": ["/until"]}
 
 
-def test_only_a_merge_manager_grants_and_a_session_requests_but_never_grants(checkpoints: Checkpoints) -> None:
+def test_only_a_merge_manager_grants_and_no_session_grants_or_requests(checkpoints: Checkpoints) -> None:
     """Since the owner decision of 2026-12-18 a live merge manager sets grants, not every admin
-    (`test_merge_managers.py`). Since ADR-1905 an agent acting as a session asks for a merge as its person, under its
-    person's grant; it never grants a right or freezes merges, also when its person is a merge manager (no self-grant).
-    Red on the old state: the session's request was refused `mode_needs_instruction`."""
+    (`test_merge_managers.py`)."""
     scene_ = checkpoints.scene
     pull(checkpoints, 19)
     body = {"person_id": scene_.writer.id, "repo": REPO, "base": "develop"}
@@ -179,11 +177,8 @@ def test_only_a_merge_manager_grants_and_a_session_requests_but_never_grants(che
     assert error(scene_.admin.browser.post(grants_path(checkpoints), json=body)) == not_manager
     agent = session_client(checkpoints, scene_.admin.id)
     assert error(agent.post(grants_path(checkpoints), json=body)) == (403, {"error": "mode_needs_instruction"})
-    status, asked = ask(checkpoints, agent, 19)  # before its person's grant: refused like the person
-    assert (status, asked) == (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
     assert grant(checkpoints, scene_.admin.id)[0] == 200
-    status, asked = ask(checkpoints, agent, 19)
-    assert (status, asked["actor_id"], asked["state"], asked["origin"]) == (200, scene_.admin.id, "queued", "api")
+    assert ask(checkpoints, agent, 19) == (403, {"error": "mode_needs_instruction"})
     assert error(agent.put(freeze_path(checkpoints), json={"frozen": True})) == (
         403,
         {"error": "mode_needs_instruction"},
@@ -195,9 +190,8 @@ def test_a_local_agent_and_the_hosted_orchestrator_of_one_user_have_the_same_mer
 ) -> None:
     """ADR-1750: the same user, rights, resource and input give a local agent and the hosted orchestrator the same
     answer on a merge request, a grant and the freeze - allowed with the user's grant and manager right, refused
-    without them, and refused alike to the agents of either kind of another user without `wg:write`. An agent acting
-    as a session asks the same way as its user (ADR-1905); the writes that hand out or withdraw authority (a grant, the
-    freeze) stay its user's own (`session_agent`)."""
+    without them, and refused alike to the agents of either kind of another user without `wg:write`; only an agent
+    acting as a session is refused. The other merge writes pass the same `session_agent` check."""
     scene_ = checkpoints.scene
     admin, writer = scene_.admin.id, scene_.writer.id
     for number in (31, 32, 33, 34):
@@ -230,9 +224,8 @@ def test_a_local_agent_and_the_hosted_orchestrator_of_one_user_have_the_same_mer
         hosted_writer.post(grants_path(checkpoints), json=body)
     )
     assert error(hosted_writer.put(freeze_path(checkpoints), json={"frozen": True}))[0] == 403
-    # an orchestrator made from a session stays a session, and a session asks as its user (ADR-1905)
-    status, asked = ask(checkpoints, session_client(checkpoints, writer), 34)
-    assert (status, asked["actor_id"], asked["state"]) == (200, writer, "queued")
+    # an orchestrator made from a session stays a session
+    assert ask(checkpoints, session_client(checkpoints, writer), 34) == (403, {"error": "mode_needs_instruction"})
 
 
 def test_a_reader_cannot_request_and_only_the_requester_or_an_admin_cancels(checkpoints: Checkpoints) -> None:
@@ -316,18 +309,15 @@ def test_the_lists_answer_open_grants_and_live_requests_and_say_when_they_cut(
     assert ([item["number"] for item in shown["requests"]], shown["cut"]) == ([23], True)
 
 
-def test_a_session_cancels_as_its_person_and_an_unknown_request_is_not_found(checkpoints: Checkpoints) -> None:
-    """ADR-1905: the agent of the requesting person, also one acting as a session, cancels as that person; another
-    person's agent is refused as that person would be."""
+def test_a_session_cannot_cancel_and_an_unknown_request_is_not_found(checkpoints: Checkpoints) -> None:
     scene_ = checkpoints.scene
     pull(checkpoints, 24)
     assert grant(checkpoints, scene_.admin.id)[0] == 200
     status, made = ask(checkpoints, scene_.admin, 24)
     assert status == 200
+    agent = session_client(checkpoints, scene_.admin.id)
     path = f"{requests_path(checkpoints)}/{made['id']}/cancel"
-    assert error(local_client(checkpoints, scene_.writer.id).post(path, json={})) == (403, {"error": "forbidden"})
-    status, cancelled = error(session_client(checkpoints, scene_.admin.id).post(path, json={}))
-    assert (status, cancelled["state"], cancelled["reason"]) == (200, "cancelled", "cancelled")
+    assert error(agent.post(path, json={})) == (403, {"error": "mode_needs_instruction"})
     unknown = f"{requests_path(checkpoints)}/{new_id()}/cancel"
     assert error(scene_.admin.browser.post(unknown, json={})) == (404, {"error": "not_found"})
 

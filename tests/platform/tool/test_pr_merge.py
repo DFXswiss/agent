@@ -631,3 +631,75 @@ def test_the_hosted_orchestrator_may_run_it() -> None:
     """ADR-1528, ADR-1750: `pr merge` is no step of the person; the hub decides the merge by the agent that asks."""
     assert relay.refused_in_session(["pr", "merge", f"{REPO}#42"]) is False
     assert relay.refused_in_session(["pr", "merge", "--all", "--repo", REPO]) is False
+    assert relay.refused_in_session(["pr", "ready", f"{REPO}#42"]) is False
+
+
+def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The prompts `pr ready` sends (`tasks.task_prompt`, whose sealing and route the task suites test)."""
+    sent: list[tuple[str, str]] = []
+
+    def prompt(account: Any, task: str, text: str) -> dict[str, Any]:
+        sent.append((task, text))
+        return {"task_id": task, "session_id": None, "url": f"https://agent.example/t/{task}"}
+
+    monkeypatch.setattr(prmerge.tasks, "task_prompt", prompt)
+    return sent
+
+
+def test_a_draft_names_its_step_out_of_draft_and_is_never_asked(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of f3570ce (ADR-1905): `pr merge` of a fully reviewed draft no longer ends in a person's click - it names
+    the supported step out of draft, `pr ready`, and asks nothing; `--all` also only names it and takes no draft out
+    of draft."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["draft"])
+    assert found["remediation"] == [prmerge.ready_remedy(f"{REPO}#42")]
+    assert found["lines"][-1] == (
+        "  > the pull request's task takes it out of draft once both reviews name its head (ADR-1905): "
+        f"agent-platform pr ready {REPO}#42"
+    )
+    every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [b["code"] for b in every["blocked"][0]["blockers"]] == ["draft"]
+    assert (scene.posted(), sent) == ([], [])
+
+
+def test_pr_ready_hands_the_draft_to_its_task_s_session(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pr ready` sends the pull request's task one instruction for exactly the head the hub keeps; it asks no merge
+    and calls no GitHub (the session's Ready rule decides, ADR-1298)."""
+    sent = handed(monkeypatch)
+    task = uuid7()
+    scene.keep(row(draft=True, task={"id": task}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], found["task_id"], found["head_sha"]) == ("handed", task, HEAD)
+    [(to, text)] = sent
+    assert to == task
+    assert f"head {HEAD}" in text
+    assert "github.update_pull_request with repo DFXswiss/agent, number 42 and draft false" in text
+    assert "draft hold" in text
+    assert scene.posted() == []
+    assert all(r.path.startswith("/v1/") for r in scene.hub.requests)
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"draft": False}, "not_draft"),
+        ({"base": "main"}, "release_pull"),
+        ({"state": "closed"}, "not_open"),
+        ({"task": None}, "no_task"),
+    ],
+)
+def test_pr_ready_hands_nothing_it_may_not(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: str
+) -> None:
+    sent = handed(monkeypatch)
+    scene.keep(row(**{"draft": True, "task": {"id": uuid7()}, **changes}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", [code])
+    assert sent == []
+    assert [b["code"] for b in tool.run("pr", "ready", "DFXswiss/other#1")[1]["blockers"]] == ["not_kept"]

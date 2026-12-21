@@ -2047,9 +2047,6 @@
           "$ref": "#/$defs/result_github_merge"
         },
         {
-          "$ref": "#/$defs/result_github_merge_requested"
-        },
-        {
           "$ref": "#/$defs/result_mail_find"
         },
         {
@@ -4544,6 +4541,17 @@
       "additionalProperties": false
     },
     "result_github_merge": {
+      "description": "github.merge: since ADR-1905 the hub's merge request (result_github_merge_requested); result_github_merge_written is the form of a merge a device carried out before it, kept for the records written then",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/result_github_merge_requested"
+        },
+        {
+          "$ref": "#/$defs/result_github_merge_written"
+        }
+      ]
+    },
+    "result_github_merge_written": {
       "type": "object",
       "properties": {
         "merged": {

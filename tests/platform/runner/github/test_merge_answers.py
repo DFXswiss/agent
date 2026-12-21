@@ -217,7 +217,11 @@ def test_a_pull_request_that_is_no_release_is_the_hub_s_merge_request(
         hub_requested(r, op, HEAD)
         (registration,) = r.ok.hub.requests
         assert registration["merge_release"] == {"base_release": False, "head_release": False}
-        assert registration["merge_target"] == {"repo": REPO, "number": 1, "head_sha": HEAD}
+        target = dict(registration["merge_target"])
+        pull = target.pop("pull")
+        assert target == {"repo": REPO, "number": 1, "head_sha": HEAD}
+        assert pull["epoch"] >= 1  # the link tag of the pull request under the workgroup's key (`target_field`)
+        assert isinstance(pull["tag"], str)
 
     released(store_dsn, tmp_path, {"pull": (200, found), "merge": MERGED}, body, calls)
     assert f"PUT /repos/{REPO}/pulls/1/merge" not in calls

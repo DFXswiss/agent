@@ -3447,6 +3447,9 @@ PLAINTEXT_ALLOWED = {
     # 20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
+    # the same repository of a session's merge request, pinned with its operation (ADR-1905, migration
+    # 20261221135740_merge_operation)
+    ("merge_operation", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)

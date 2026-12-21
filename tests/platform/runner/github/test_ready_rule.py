@@ -235,6 +235,81 @@ def test_a_finished_draft_of_a_repository_with_auto_ready_leaves_draft_through_t
     run10(store_dsn, github, tmp_path, body)
 
 
+def timeline_event(kind: str, login: str, user_type: str, at: str) -> dict[str, Any]:
+    return {"event": kind, "id": len(at), "created_at": at, "actor": {"login": login, "id": 7, "type": user_type}}
+
+
+def test_a_person_s_draft_hold_keeps_a_finished_draft_before_the_mutation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review of f3570ce (ADR-1905): Ready respects a person's draft hold before it sends anything - with both reviews
+    of the head, a person's `convert_to_draft` refuses `draft_hold` and nothing is mutated; the platform's own draft
+    event (a bot) holds nothing, and a person's later Ready ends the hold."""
+    github = start_github()
+    head = drafted(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head)
+    events = repo(github).timeline.setdefault(1, [])
+    events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T10:00:00Z"))
+    events.append(timeline_event("convert_to_draft", "a-person", "User", "2026-12-21T11:00:00Z"))
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        op = await r.run(sid, UPDATE, READY)
+        assert ready_code(op) == "draft_hold"
+        assert "a-person at 2026-12-21T11:00:00Z" in message(op)
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+        events.append(timeline_event("ready_for_review", "a-person", "User", "2026-12-21T12:00:00Z"))
+        events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T12:30:00Z"))
+        done = await r.run(sid, UPDATE, READY, key="released")
+        assert done.state == "succeeded", done.answer
+        assert repo(github).pulls[1].draft is False
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_hold_of_a_timeline() -> None:
+    person = timeline_event("convert_to_draft", "p", "User", "t1")
+    assert ready_rule.hold_of([]) == ("none", None)
+    assert ready_rule.hold_of([person]) == ("held", "p at t1")
+    assert ready_rule.hold_of([person, timeline_event("ready_for_review", "p", "User", "t2")]) == ("none", None)
+    assert ready_rule.hold_of([{"event": "labeled"}, person]) == ("held", "p at t1")
+    assert ready_rule.hold_of(["x"]) == ("unavailable", None)
+    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": None}]) == ("unavailable", None)
+    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": {"type": "User"}}]) == ("unavailable", None)
+    assert ready_rule.refusal_text("draft_hold", note="p at t1").startswith("ready_rule=draft_hold: A person")
+
+
+def test_a_timeline_that_does_not_read_keeps_the_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A timeline GitHub refuses (403/404) is `draft_hold_unavailable`; another failure is raised as itself."""
+
+    class Client:
+        def __init__(self, error: GitHubError) -> None:
+            self.error = error
+
+        async def items(self, path: str) -> list[Any]:
+            raise self.error
+
+        async def request(self, method: str, path: str, **_: Any) -> Any:
+            raise AssertionError(path)
+
+    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
+
+    async def branches(*_args: Any) -> tuple[str, str]:
+        return "develop", "main"
+
+    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
+
+    monkeypatch.setattr(automerge, "_branches", branches)
+    for status, kind in ((403, "forbidden"), (404, "not_found")):
+        with pytest.raises(ready_rule.Denied) as caught:
+            asyncio.run(ready_rule.check(Client(GitHubError(kind, status=status)), REPO, 1, pull))  # type: ignore[arg-type]
+        assert caught.value.code == "draft_hold_unavailable"
+    with pytest.raises(GitHubError):
+        asyncio.run(ready_rule.check(Client(GitHubError("server_error", status=502)), REPO, 1, pull))  # type: ignore[arg-type]
+
+
 def test_a_policy_that_does_not_load_refuses(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

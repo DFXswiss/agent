@@ -29,7 +29,12 @@ NO_CI = {"requested": False, "present": None, "review1": None}
 LABELS_UNTOUCHED = object()
 """`request(label_ci=...)` or `request(review_once=...)` not given: the facts a current runner names (`NO_CI` for a type
 that sets labels, `NO_REVIEW` for a type that can write a review comment)."""
-MERGE_TARGET = {"repo": "DFXswiss/agent", "number": 1893, "head_sha": "a" * 40}
+MERGE_TARGET = {
+    "repo": "DFXswiss/agent",
+    "number": 1893,
+    "head_sha": "a" * 40,
+    "pull": {"epoch": 1, "tag": b64u_encode(hashlib.sha256(b"pull-1893").digest())},
+}
 """`merge_target` a current runner names for a `github.merge` (ADR-1905): a pull request the hub of a test keeps no
 row of unless the test inserts one."""
 REVIEW_TYPES = frozenset({"github.comment", "web.request"})

@@ -7,9 +7,18 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
 `--wait` seconds passed, and answers either the merge commit or every blocker, one line each.
 
 - **Who may.** The hub decides: a person with write rights in the workgroup and a merge grant of that repository and
-  base (`merge grant-set`, set by a merge manager), never a session (`mode_needs_instruction`); the person's hosted
-  orchestrator asks for its person (ADR-1528, ADR-1750). A refusal of the hub is a blocker line (`no_grant`,
-  `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing is merged.
+  base (`merge grant-set`, set by a merge manager), through the web, the agent tool, a local agent or the person's
+  hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a platform session is refused this route
+  (`mode_needs_instruction`): it asks for its own task's pull request with its operation `github.merge` (ADR-1905). A
+  refusal of the hub is a blocker line (`no_grant`, `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing
+  is merged.
+- **A draft.** The hub merges no draft. `pr merge` reports a draft as blocked (`draft`) without a request, with the
+  step that takes it out of draft (`remediation`): `pr ready`, which hands the step to the pull request's task. `pr
+  ready <pull>` sends that task's session one instruction to request `github.update_pull_request` with `draft` false
+  for exactly the head the hub keeps (ADR-1905); the platform's Ready rule then takes it out of draft only with Review
+  1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298), and the session reports a refusal
+  with its reason. `pr ready` decides nothing and never calls GitHub; it refuses a pull request that is not open, is
+  a release, is no draft or has no task, and `--all` never takes a draft out of draft.
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
@@ -62,7 +71,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, pulls, pullstate, sessions
+from agent_platform import mergerequests, pulls, pullstate, sessions, tasks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -98,6 +107,7 @@ LOCAL_TEXTS = {
     ),
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
+    "not_draft": "The pull request is no draft: nothing to take out of draft.",
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
@@ -444,6 +454,8 @@ def _one(run: Run, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str |
             wg = run.places.of(row)
         except PlatformError:
             code = "task_unreadable"
+    if code == "draft":
+        return _blocked(ref, [_blocker(code)], remediation=[ready_remedy(ref)]), None
     if code is not None or wg is None:
         return _blocked(ref, [_blocker(code or "no_task")]), None
     try:
@@ -526,6 +538,78 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
     }
 
 
+# --- a draft: the hand-off to its task's session ---
+
+
+def ready_remedy(ref: str) -> dict[str, Any]:
+    """The step that takes a draft out of draft (module docstring, "A draft"): `pr ready`, which hands it to the pull
+    request's task."""
+    return {
+        "missing": "ready",
+        "steps": [
+            {
+                "who": "the pull request's task takes it out of draft once both reviews name its head (ADR-1905)",
+                "command": f"agent-platform pr ready {ref}",
+            }
+        ],
+    }
+
+
+READY_TEXT = (
+    "Platform hand-off (agent-platform pr ready, ADR-1905): pull request {ref} is a draft at head {head}. Take it out"
+    " of draft now: request github.update_pull_request with repo {repo}, number {number} and draft false. The platform"
+    " grants it only with Review 1 and a clean Review 2 of exactly the current head and no person's draft hold"
+    " (ADR-1298); if it refuses, or the head is no longer {head}, change nothing else and answer the refusal and its"
+    " reason. Do not merge here; after Ready, ask for the merge with github.merge once the light checks of the head"
+    " passed."
+)
+"""The one instruction `pr ready` sends to the pull request's task (module docstring, "A draft")."""
+
+
+def pr_ready(account: Account, ref: str) -> dict[str, Any]:
+    """`pr ready <pull>`: hand the step out of draft to the session of the pull request's task (module docstring, "A
+    draft"): `handed` with the task and the prompt the hub took, or `blocked` with the one reason no instruction was
+    sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`)."""
+    repo, number = pulls.parse_ref(ref)
+    shown = f"{repo}#{number}"
+    hub = Hub(account)
+    org = _org_of(hub, _orgs(account, None), repo)
+    row = None if org is None else hub.row(org, repo, number)
+    code: str | None = "not_kept" if org is None or row is None else None
+    if row is not None:
+        checked = _checked(row)
+        code = _precheck(checked)
+        if code == "draft":
+            code = None
+        elif code is None:
+            code = "not_draft"
+        task = _task_of(checked)
+        if code is None and task is None:
+            code = "no_task"
+    if code is not None or row is None:
+        result = _blocked(shown, [_blocker(code or "not_kept")])
+        return {**result, "lines": lines_of(result)}
+    text = READY_TEXT.format(ref=shown, head=row["head_sha"], repo=repo, number=number)
+    sent = tasks.task_prompt(account, str(task), text)
+    result = {
+        "pull": shown,
+        "outcome": "handed",
+        "task_id": sent["task_id"],
+        "session_id": sent.get("session_id"),
+        "head_sha": row["head_sha"],
+        "url": sent.get("url"),
+    }
+    lines = [
+        f"handed: {shown} -> task {sent['task_id']}",
+        "  > its session requests github.update_pull_request draft false; the Ready rule decides (ADR-1298)",
+    ]
+    return {**result, "lines": lines}
+
+
+def _ready(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return pr_ready(account, args.pull)
+
+
 # --- the command ---
 
 
@@ -559,3 +643,15 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--wait", type=int, help=f"seconds to wait for the hub's merge, 0-{WAIT_MAX} (default {WAIT_DEFAULT})"
     )
+    ready = tree.command(
+        group,
+        "ready",
+        _ready,
+        "hand a finished draft to its task's session to take it out of draft (ADR-1905); the platform's Ready rule"
+        " grants it only with both reviews of exactly the head and no person's draft hold",
+        writes=True,
+        example="agent-platform pr ready <owner>/<name>#<n>",
+        words="bereit ready entwurf draft aus dem entwurf nehmen leave draft handoff",
+        then="agent-platform pr merge <owner>/<name>#<n>",
+    )
+    ready.add_argument("pull", help=pulls.PULL_HELP)

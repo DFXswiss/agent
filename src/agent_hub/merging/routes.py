@@ -4,8 +4,8 @@
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
   `grants`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
-  `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`; an agent of the person, a session's agent
-  included, asks as the person, under the person's grant, ADR-1905): `requests`.
+  `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session; a session asks through its
+  operation `github.merge`, `requests.for_task`, ADR-1905): `requests`.
 - `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:member` and a live
   merge manager, never a session): `freeze`.
 - `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
@@ -15,10 +15,10 @@
   intents the hub's pull request orchestration recorded and their runs (`agent_hub.prflow.view`). It is served here
   because `agent_hub/prflow/routes.py` is the release chain the planner imports, not a router.
 
-An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write
-that hands out or withdraws authority - a grant, a merge manager, the freeze -, so an agent never grants itself a right;
-it asks for and cancels a merge as its person (ADR-1905). The user's hosted orchestrator acts for its user (ADR-1528).
-Every route reads and writes the hub's own tables only.
+An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write,
+so it never grants itself a right, freezes merges, asks for a release or cancels another request; it asks for the merge
+of its own task's pull request through its operation `github.merge` (ADR-1905, `requests.for_task`). The user's hosted
+orchestrator acts for its user (ADR-1528). Every route reads and writes the hub's own tables only.
 """
 
 from __future__ import annotations
@@ -114,6 +114,7 @@ def _create_request(context: HubContext, principal: Principal, wg: UUID, body: M
             head_sha=body.head_sha,
             key=body.idempotency_key,
             now=context.clock(),
+            session=session_agent(connection, principal),
         )
 
 
@@ -126,7 +127,10 @@ async def post_merge_request(
 
 def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
-        return requests.cancel(connection, cast(UUID, principal.principal_id), wg, request, now=context.clock())
+        session = session_agent(connection, principal)
+        return requests.cancel(
+            connection, cast(UUID, principal.principal_id), wg, request, now=context.clock(), session=session
+        )
 
 
 @router.post(REQUESTS + "/{request}/cancel", auth="browser", right="wg:write", feature=MERGE_REQUESTS)

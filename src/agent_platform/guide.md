@@ -1267,8 +1267,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-Any agent of your user asks for a merge and cancels its request as your user, under your user's grant (ADR-1905): a local agent, the hosted orchestrator and an agent acting as a session alike; a platform session asks with its operation `github.merge`.
-An agent acting as a session never grants a merge, never freezes merges and never appoints a merge manager: the hub refuses those writes to it (`mode_needs_instruction`), so no agent grants itself a right.
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
 **Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
@@ -1285,7 +1285,12 @@ Pass those steps on to your user; never set a grant or appoint a manager yoursel
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
+The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
+`pr ready` hands that step to the pull request's task: its session requests `github.update_pull_request` with `draft` false for exactly the head the hub keeps, and the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+Run `pr merge` again once it is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+
 ```
+agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
