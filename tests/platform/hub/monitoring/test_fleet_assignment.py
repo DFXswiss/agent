@@ -14,6 +14,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
+from agent_hub.sessions import work_cap
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import HeldOverview, admin, grant, in_thread, read, refused
 
@@ -58,7 +59,7 @@ def assign(
     )
 
 
-def tested(watch: Watch, vm: str, session: str, purpose: str) -> None:
+def record_test_vm(watch: Watch, vm: str, session: str, purpose: str) -> None:
     """The row of `hub.test_vm` that makes a work VM a test VM (ADR-1836)."""
     watch.desk.execute(
         "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
@@ -128,15 +129,15 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
     watch.sample("workvm", START_VM, watch.own, session=session, state="starting", cpus=2)
     # a start whose runner went silent two minutes ago: not known, never still starting
     watch.sample("workvm", STUCK_VM, watch.own, session=session, state="starting", cpus=2, age=120)
-    tested(watch, CI_VM, session, "ci")
-    tested(watch, RUN_VM, session, "test_run")
+    record_test_vm(watch, CI_VM, session, "ci")
+    record_test_vm(watch, RUN_VM, session, "test_run")
     assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
     assign(watch, RUN_VM, session, "run", executing=True)
     assign(watch, WORK_VM, session, "task", executing=False)
     assign(watch, SILENT_VM, session, "task", executing=True, age=STALE_SECONDS + 30)
     assign(watch, START_VM, session, "session", executing=False)
     watch.sample("workvm", STALE_CI_VM, watch.own, session=session, cpus=2)
-    tested(watch, STALE_CI_VM, session, "ci")
+    record_test_vm(watch, STALE_CI_VM, session, "ci")
     stale: dict[str, Any] = {"check_id": "ck-0123456789ac", "check_name": "heavy", "sha": OTHER_SHA}
     assign(watch, STALE_CI_VM, session, "ci", executing=True, age=STALE_SECONDS + 30, **stale)
     pull(watch, watch.mine.id, 1888, SHA)
@@ -152,7 +153,8 @@ def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
         "ci": {"check": "light", "check_id": "ck-0123456789ab"},
     }
     assert found["images"] == ["work-2026.12.20"]
-    assert found["assignment_cap"] is None  # the switch is off in this hub
+    # the cap as the hub's switch `work_vm_one_core` names it, once for the whole answer
+    assert found["assignment_cap"] == fleet.assignment_cap(work_cap.work_max_cpus(watch.hub.config.features))
     # a platform admin outside the org gets no head, repository or pull request of its checks
     assert found["ci_pulls"] == []
     assert SHA not in json.dumps(found)
@@ -383,7 +385,15 @@ def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch:
     refused(watch.admin)  # an org admin sees no assignment of the platform
     refused(watch.member)
     found = read(admin(watch))
-    assert found["hardware_total"]["pool_ready"] == 3
+    devices = {item["device_id"]: item for item in found["devices"]}
+    assert (devices[watch.own.id]["capacity"]["pool_ready"], devices[watch.shared.id]["capacity"]["pool_ready"]) == (
+        2,
+        1,
+    )
+    # the sum over every listed device, the others of the scene included
+    assert found["hardware_total"]["pool_ready"] == sum(
+        int(item["capacity"].get("pool_ready") or 0) for item in found["devices"]
+    )
     assert found["work_state"]["queued"] == sum(
         (item["work_starts"] or {}).get("waiting", 0) for item in found["devices"]
     )

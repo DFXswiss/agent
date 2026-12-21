@@ -298,6 +298,7 @@ describe('parseFleet', () => {
       cpus_devices: 1,
       memory_total_mib: null,
       memory_devices: 0,
+      pool_ready: 0,
     });
   });
 

@@ -351,6 +351,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 9,
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
+        "pool_ready": 0,  # no device reported a ready pool VM
     }
     unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
     assert fleet.hardware_total([*nine[:2], *unknown]) == {
@@ -359,6 +360,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 2,
         "memory_total_mib": 192 * 1024,
         "memory_devices": 2,
+        "pool_ready": 0,
     }
     assert fleet.hardware_total(unknown) == {
         "devices": 2,
@@ -366,6 +368,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        "pool_ready": 0,
     }
     assert fleet.hardware_total([]) == {
         "devices": 0,
@@ -373,7 +376,10 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        "pool_ready": 0,
     }
+    # the warm reserve: the ready pool VMs the devices report, a device without the figure adding nothing
+    assert fleet.hardware_total([{"capacity": {"pool_ready": 2}}, {"capacity": {}}])["pool_ready"] == 2
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
