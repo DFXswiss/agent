@@ -111,10 +111,11 @@ export function TaskOfPage({
         retry={() => {
           setFailure(null);
           setRetried((was) => was + 1);
+          // looked up in this page's own elements only: its error page (`<testId>.error`) and its list page (`<testId>`)
           focusAfter(
             () =>
-              document.querySelector<HTMLElement>('[data-testid="load-error.retry"]') ??
-              document.querySelector<HTMLElement>('main input[type="search"]'),
+              document.querySelector<HTMLElement>(`[data-testid="${testId}.error"] [data-testid="load-error.retry"]`) ??
+              document.querySelector<HTMLElement>(`[data-testid="${testId}"] input[type="search"]`),
           );
           void load();
         }}

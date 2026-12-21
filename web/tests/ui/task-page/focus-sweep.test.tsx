@@ -1,8 +1,10 @@
-// U-WEB-focus-sweep (ADR-906 sections 9, 10 and 13; WM-17): every control of the package that goes on its own use or
-// on a change of state - open, cancel, save, dismiss, read again, the row menu's "Correct" and "Void", the dialog's
-// buttons, the watchers' picker and its choice, the mention picker and its notice, the sub-pages' "Read again" and
-// "Try again" - is used with the focus on it, as by keyboard, and once the page has settled the focus is on an element
-// of the page, never on the body.
+// U-WEB-focus-sweep (ADR-906 sections 9, 10 and 13; WM-17; 06-web.md: a control that reads again keeps the focus
+// while it reads or hands it on before it goes): every control of the package that goes on its own use or on a change
+// of state - open, cancel, save, dismiss, read again, the row menu's "Correct" and "Void", the dialog's buttons, the
+// watchers' picker and its choice, the mention picker and its notice, the sub-pages' "Read again" and "Try again" - is
+// used with the focus on it, as by keyboard, every request it starts held. The focus is on an element of the page,
+// never on the body, at three moments: right after the use while the requests are held, and once they are answered -
+// each case runs twice, its requests failing (503) and answered.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +46,63 @@ afterEach(() => {
   more.people = [];
 });
 
+type Request = WorkWorld['client']['request'];
+
+/** The requests of the client double: passed on, or held until `use` lets them go, answered or failing. */
+const gate = {
+  holding: false,
+  held: [] as { readonly go: () => void; readonly fail: () => void }[],
+  /** How the held requests of the current run end. */
+  outcome: 'answered' as 'answered' | 'failed',
+};
+
+function gated(t: WorkWorld): void {
+  const real: Request = t.client.request.bind(t.client);
+  (t.client as { request: Request }).request = (method, target, options) => {
+    if (!gate.holding) return real(method, target, options);
+    return new Promise((resolve, reject) => {
+      gate.held.push({
+        go: () => void real(method, target, options).then(resolve, reject),
+        fail: () => reject(new HubError('unavailable', 503)),
+      });
+    });
+  };
+}
+
+/** Lets the work of the page run: answers, effects and timers of zero. */
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 10; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** The run ends here when its requests failed: what follows waits for the answered page. */
+class Failed extends Error {}
+
+const notOnBody = (moment: string) =>
+  expect(document.activeElement === document.body || document.activeElement === null, moment).toBe(false);
+
+/**
+ * Uses the control of a case (by default a click with the focus on it) with every request it starts held: the focus is
+ * checked at once, then the held requests end as the run says - and so do those they start - and it is checked again.
+ */
+async function operate(control: HTMLElement, action: () => void = () => fireEvent.click(control)): Promise<void> {
+  act(() => control.focus());
+  gate.holding = true;
+  action();
+  notOnBody('right after the use, its requests held');
+  gate.holding = gate.outcome === 'failed';
+  for (let round = 0; round < 5 && gate.held.length > 0; round += 1) {
+    const held = gate.held.splice(0);
+    for (const request of held) (gate.outcome === 'failed' ? request.fail : request.go)();
+    await settle();
+  }
+  gate.holding = false;
+  await settle();
+  await waitFor(() => notOnBody(`once the requests were ${gate.outcome}`));
+  if (gate.outcome === 'failed') throw new Failed();
+}
+
 const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const time = { original: 28800, remaining: 21600, spent: 3600 };
 
@@ -53,6 +112,7 @@ async function world(fields: Record<string, unknown> = { time }) {
   setSwitch(base.store, true);
   const t: WorkWorld = { ...base, app: appStandIn({ store: base.store, tasks: base.context }) };
   named(t);
+  gated(t);
   const row = stored(t, { topic_id: TOPIC, ...fields }) as WorkRow;
   const admin = [...t.store.getState().orgs.byId[t.org]!.log!.state.principals.keys()].find((key) => key !== t.me.id)!;
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
@@ -98,18 +158,20 @@ async function oneLog() {
   return { t, item };
 }
 
-async function openEstimates(refuse = false) {
+async function openEstimates(refuse = false, measure = false) {
   const { t, row } = await world();
   t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
     if (refuse) throw new HubError('forbidden', 403);
     return { task: row };
   });
   showTime(t, row);
-  press(await byId('task.time.estimate.open'));
+  const opener = await byId('task.time.estimate.open');
+  if (measure) await operate(opener);
+  else press(opener);
   await byId('task.time.estimate.form');
 }
 
-async function openLog(answers: { log?: 'refuse' | 'ok'; note?: 'fail' | 'fail-once' } = {}) {
+async function openLog(answers: { log?: 'refuse' | 'ok'; note?: 'fail' | 'fail-once' } = {}, measure = false) {
   const { t, row } = await world();
   t.client.on(`POST /v1/tasks/${TASK}/worklogs`, (body) => {
     if (answers.log === 'refuse') throw new HubError('forbidden', 403);
@@ -124,7 +186,9 @@ async function openLog(answers: { log?: 'refuse' | 'ok'; note?: 'fail' | 'fail-o
     return { results: [{ id: `n${notes}`, scope_id: t.wg, scope_seq: 900 + notes }] };
   });
   showTime(t, row);
-  press(await byId('task.time.log.open'));
+  const opener = await byId('task.time.log.open');
+  if (measure) await operate(opener);
+  else press(opener);
   await byId('task.time.log.form');
   fireEvent.change(screen.getByTestId('task.time.log.form.duration'), { target: { value: '1h' } });
 }
@@ -136,7 +200,7 @@ async function keptNote(note: 'fail' | 'fail-once') {
   await byId('task.time.log.form.note-kept');
 }
 
-async function openPicker(answer: 'ok' | 'refuse' = 'ok') {
+async function openPicker(answer: 'ok' | 'refuse' = 'ok', measure = false) {
   const { t, row, admin } = await world({});
   putReaders(t.store, [{ task_id: TASK, watching: false }]);
   t.client.on(`POST /v1/tasks/${TASK}/watchers`, (body) => {
@@ -144,7 +208,9 @@ async function openPicker(answer: 'ok' | 'refuse' = 'ok') {
     return { task_id: TASK, user_id: (body as { user_id: string }).user_id, watching: true };
   });
   showWatchers(t, row);
-  press(await byId('task.watchers.add.open'));
+  const opener = await byId('task.watchers.add.open');
+  if (measure) await operate(opener);
+  else press(opener);
   await byId('task.watchers.add.panel');
   return { t, admin };
 }
@@ -163,9 +229,11 @@ async function composer(mentions: 'ok' | 'fail-once' = 'ok') {
   return { t, admin };
 }
 
-async function openMentions() {
+async function openMentions(measure = false) {
   await composer();
-  press(screen.getByTestId('chat.mention.open'));
+  const opener = screen.getByTestId('chat.mention.open');
+  if (measure) await operate(opener);
+  else press(opener);
   await byId('chat.mention.search');
 }
 
@@ -211,18 +279,18 @@ async function subPage(page: 'watchers' | 'worklogs' | 'children', fail: 'task' 
       ? within(await byId(`task.${page}.page.error`)).getByRole('button')
       : await byId(`task.${page}.page.failed.retry`);
   failing = false;
-  press(retry);
+  await operate(retry);
   await byId(`task.${page}.page.empty`);
 }
 
 /** Each case uses its control and waits until the page has settled. */
 const cases: readonly (readonly [string, () => Promise<void>])[] = [
-  ['the estimates: open', async () => openEstimates()],
+  ['the estimates: open', async () => openEstimates(false, true)],
   [
     'the estimates: cancel',
     async () => {
       await openEstimates();
-      press(screen.getByTestId('task.time.estimate.cancel'));
+      await operate(screen.getByTestId('task.time.estimate.cancel'));
       await byId('task.time.estimate.open');
     },
   ],
@@ -230,7 +298,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     'the estimates: save without a change',
     async () => {
       await openEstimates();
-      press(screen.getByTestId('task.time.estimate.save'));
+      await operate(screen.getByTestId('task.time.estimate.save'));
       await byId('task.time.estimate.open');
     },
   ],
@@ -239,7 +307,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     async () => {
       await openEstimates();
       fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '2h' } });
-      press(screen.getByTestId('task.time.estimate.save'));
+      await operate(screen.getByTestId('task.time.estimate.save'));
       await byId('task.time.estimate.open');
     },
   ],
@@ -249,16 +317,16 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       await openEstimates(true);
       fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '2h' } });
       fireEvent.click(screen.getByTestId('task.time.estimate.save'));
-      press(within(await byId('task.time.estimate.refused')).getByTestId('task.time.estimate.refused.dismiss'));
+      await operate(within(await byId('task.time.estimate.refused')).getByTestId('task.time.estimate.refused.dismiss'));
       await gone('task.time.estimate.refused');
     },
   ],
-  ['a log: open', async () => openLog()],
+  ['a log: open', async () => openLog({}, true)],
   [
     'a log: cancel',
     async () => {
       await openLog();
-      press(screen.getByTestId('task.time.log.form.cancel'));
+      await operate(screen.getByTestId('task.time.log.form.cancel'));
       await byId('task.time.log.open');
     },
   ],
@@ -266,7 +334,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     'a log: save',
     async () => {
       await openLog({ log: 'ok' });
-      press(screen.getByTestId('task.time.log.form.save'));
+      await operate(screen.getByTestId('task.time.log.form.save'));
       await byId('task.time.log.open');
     },
   ],
@@ -275,7 +343,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     async () => {
       await openLog({ log: 'refuse' });
       fireEvent.click(screen.getByTestId('task.time.log.form.save'));
-      press(within(await byId('task.time.log.form.refused')).getByTestId('task.time.log.form.refused.dismiss'));
+      await operate(within(await byId('task.time.log.form.refused')).getByTestId('task.time.log.form.refused.dismiss'));
       await gone('task.time.log.form.refused');
     },
   ],
@@ -283,7 +351,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     'a log: close with a note that could not be stored',
     async () => {
       await keptNote('fail');
-      press(screen.getByTestId('task.time.log.form.note-kept.close'));
+      await operate(screen.getByTestId('task.time.log.form.note-kept.close'));
       await byId('task.time.log.open');
     },
   ],
@@ -291,7 +359,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     'a log: save a kept note again',
     async () => {
       await keptNote('fail-once');
-      press(screen.getByTestId('task.time.log.form.note-kept.retry'));
+      await operate(screen.getByTestId('task.time.log.form.note-kept.retry'));
       await byId('task.time.log.open');
     },
   ],
@@ -300,7 +368,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     async () => {
       const { item } = await oneLog();
       press(logMenu(item));
-      press(within(item).getByTestId('task.time.log.correct'));
+      await operate(within(item).getByTestId('task.time.log.correct'));
       await byId('task.time.correct.form');
     },
   ],
@@ -310,7 +378,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       const { item } = await oneLog();
       press(logMenu(item));
       press(within(item).getByTestId('task.time.log.correct'));
-      press(await byId('task.time.correct.form.cancel'));
+      await operate(await byId('task.time.correct.form.cancel'));
       await gone('task.time.correct.form');
     },
   ],
@@ -324,7 +392,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       }));
       press(logMenu(item));
       press(within(item).getByTestId('task.time.log.correct'));
-      press(await byId('task.time.correct.form.save'));
+      await operate(await byId('task.time.correct.form.save'));
       await gone('task.time.correct.form');
     },
   ],
@@ -333,7 +401,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     async () => {
       const { item } = await oneLog();
       press(logMenu(item));
-      press(within(item).getByTestId('task.time.log.void'));
+      await operate(within(item).getByTestId('task.time.log.void'));
       await byId('task.time.void');
     },
   ],
@@ -343,7 +411,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       const { item } = await oneLog();
       press(logMenu(item));
       press(within(item).getByTestId('task.time.log.void'));
-      press(await byId('task.time.void.cancel'));
+      await operate(await byId('task.time.void.cancel'));
       await gone('task.time.void');
     },
   ],
@@ -357,7 +425,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       }));
       press(logMenu(item));
       press(within(item).getByTestId('task.time.log.void'));
-      press(await byId('task.time.void.confirm'));
+      await operate(await byId('task.time.void.confirm'));
       await waitFor(() => expect(screen.getByTestId('task.time.log.item')).toHaveAttribute('data-state', 'voided'));
       await gone('task.time.void');
     },
@@ -374,7 +442,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       showTime(t, row);
       const retry = await byId('task.time.logs.retry');
       fail = false;
-      press(retry);
+      await operate(retry);
       await byId('task.time.logs.empty');
     },
   ],
@@ -391,7 +459,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       showTime(t, row);
       const retry = await byId('task.time.log.note.retry');
       fail = false;
-      press(retry);
+      await operate(retry);
       await gone('task.time.log.note');
     },
   ],
@@ -405,8 +473,20 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       });
       showWatchers(t, row);
       press(await byId('task.watchers.toggle'));
-      press(within(await byId('task.watchers.refused')).getByTestId('task.watchers.refused.dismiss'));
+      await operate(within(await byId('task.watchers.refused')).getByTestId('task.watchers.refused.dismiss'));
       await gone('task.watchers.refused');
+    },
+  ],
+  [
+    'watching: watch',
+    async () => {
+      const { t, row } = await world({});
+      putReaders(t.store, [{ task_id: TASK, watching: false }]);
+      t.client.on(`PUT /v1/tasks/${TASK}/watch`, () => ({ task_id: TASK, watching: true }));
+      t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: stored(t, { topic_id: TOPIC }) }));
+      showWatchers(t, row);
+      await operate(await byId('task.watchers.toggle'));
+      await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('data-watching', 'true'));
     },
   ],
   [
@@ -424,16 +504,16 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       showWatchers(t, row, false);
       const retry = await byId('task.watchers.retry');
       fail = false;
-      press(retry);
+      await operate(retry);
       await byId('task.watchers.count');
     },
   ],
-  ['adding a watcher: open', async () => void (await openPicker())],
+  ['adding a watcher: open', async () => void (await openPicker('ok', true))],
   [
     'adding a watcher: cancel',
     async () => {
       await openPicker();
-      press(screen.getByTestId('task.watchers.add.cancel'));
+      await operate(screen.getByTestId('task.watchers.add.cancel'));
       await byId('task.watchers.add.open');
     },
   ],
@@ -442,7 +522,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     async () => {
       await openPicker();
       fireEvent.click(screen.getByTestId('task.watchers.add.person.choice'));
-      press(screen.getByTestId('task.watchers.add.submit'));
+      await operate(screen.getByTestId('task.watchers.add.submit'));
       await byId('task.watchers.add.open');
     },
   ],
@@ -452,7 +532,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
       await openPicker('refuse');
       fireEvent.click(screen.getByTestId('task.watchers.add.person.choice'));
       fireEvent.click(screen.getByTestId('task.watchers.add.submit'));
-      press(within(await byId('task.watchers.add.refused')).getByTestId('task.watchers.add.refused.dismiss'));
+      await operate(within(await byId('task.watchers.add.refused')).getByTestId('task.watchers.add.refused.dismiss'));
       await gone('task.watchers.add.refused');
     },
   ],
@@ -466,16 +546,16 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
         .find((item) => (item.closest('label')?.textContent ?? '').includes(id(901)))!;
       press(choice);
       more.people = [];
-      act(() => putReaders(t.store, [{ task_id: TASK, watching: true }]));
+      await operate(choice, () => act(() => putReaders(t.store, [{ task_id: TASK, watching: true }])));
       await byId('task.watchers.add.gone');
     },
   ],
-  ['the mention picker: open', openMentions],
+  ['the mention picker: open', async () => openMentions(true)],
   [
     'the mention picker: choose a person',
     async () => {
       await openMentions();
-      press(screen.getByTestId('chat.mention.person'));
+      await operate(screen.getByTestId('chat.mention.person'));
       await gone('chat.mention.panel');
     },
   ],
@@ -483,7 +563,8 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
     'the mention picker: Escape',
     async () => {
       await openMentions();
-      fireEvent.keyDown(screen.getByTestId('chat.mention.search'), { key: 'Escape' });
+      const search = screen.getByTestId('chat.mention.search');
+      await operate(search, () => fireEvent.keyDown(search, { key: 'Escape' }));
       await gone('chat.mention.panel');
     },
   ],
@@ -495,7 +576,7 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
         target: { value: `Ask ${mentionText('Ada', admin)}` },
       });
       fireEvent.click(screen.getByTestId('chat.composer.send'));
-      press(await byId('chat.mention.retry'));
+      await operate(await byId('chat.mention.retry'));
       await byId('chat.mention.answered');
     },
   ],
@@ -506,10 +587,25 @@ const cases: readonly (readonly [string, () => Promise<void>])[] = [
   ['the children page: try again to read its task', async () => subPage('children', 'task')],
 ];
 
+const runs = cases.flatMap(([name, run]) =>
+  (['failed', 'answered'] as const).map((outcome) => [name, outcome, run] as const),
+);
+
 describe('the focus after a control of the package goes', () => {
-  it.each(cases)('%s: the focus stays on the page, never on the body', async (_name, run) => {
-    await run();
-    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
-    expect(document.activeElement).not.toBeNull();
+  afterEach(() => {
+    gate.holding = false;
+    gate.held = [];
+  });
+
+  it.each(runs)('%s, its requests %s: the focus stays on the page, never on the body', async (_name, outcome, run) => {
+    gate.outcome = outcome;
+    try {
+      await run();
+    } catch (thrown) {
+      // a failed run ends in `use`, after its checks
+      if (!(thrown instanceof Failed)) throw thrown;
+      return;
+    }
+    await waitFor(() => notOnBody('once the page has settled'));
   });
 });
