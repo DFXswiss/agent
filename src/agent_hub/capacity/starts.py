@@ -59,6 +59,16 @@ from agent_hub.vm_size import CLASSES, disk_gib, memory_mib, offered_sql
 
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
+NOT_PLACED_RUN = "NOT (kind = 'run' AND reason IS NULL)"
+"""Leaves out a run ticket whose start is placed (ADR-1776): `runplace.place` clears its reason and every wait sets one,
+so an open run ticket without a reason has a live attempt. From `accepted` on it holds no grant (`runplace.ACCEPTED`)
+while its workspace streams; it is no waiting start of its caller (`waiting`) and holds no turn of it (`AHEAD`)."""
+AHEAD = (
+    "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
+    f" AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s AND {NOT_PLACED_RUN} LIMIT 1"
+)
+"""An older ticket of the same device that is due (`dispatch`, `_dispatch_run`: the device's own starts keep their
+order)."""
 IMPOSSIBLE = "impossible"
 """The final answer to a start that no device of its session can ever hold (module docstring)."""
 GRANT_YIELD = "grant_yield"
@@ -469,11 +479,7 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     waiting_since = created if last_ended is None else max(created, last_ended)
     if failed >= runplace.RUN_ATTEMPTS:  # the hub decides how often a run is tried (rule E-76)
         return _end(db, seq, REFUSED, attempts(disk_need, req.cpus, failed), now)
-    ahead = db.execute(
-        "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
-        " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
-        (seq, device, now, now - RETRY, now, DISK),
-    ).fetchone()
+    ahead = db.execute(AHEAD, (seq, device, now, now - RETRY, now, DISK)).fetchone()
     (result, reason), placed = _admit_run(
         db, task, device, req, seq=seq, now=now, online=online, turn=ahead is not None
     )
@@ -492,9 +498,9 @@ def _placed_run(db: room.Connection, seq: int, now: datetime, *, closed: bool) -
     """The answer of a run ticket whose start is placed (on any device, the caller's own included): its live attempt
     (settled at `now`: a lease that ran out, or a transfer that did not finish in `runplace.TRANSFER_WINDOW`, ends it,
     `runplace.settle`), or, once the ticket closed, the attempt that started. None: no attempt lives, so the ticket is
-    judged (or answered `closed`) as any other. The ask renews the grant of a live attempt for one attempt lease, the
-    time a target has as well: until it lapses the target stays booked, and the hub takes the source for gone only
-    after it (`runplace.source_gone`)."""
+    judged (or answered `closed`) as any other. The ask renews the ticket's time for one attempt lease, the time a
+    target has as well: until the target accepts the attempt the ticket's grant books it there (`runplace.ACCEPTED`
+    gives it back), and the hub takes the source for gone only after that time lapsed (`runplace.source_gone`)."""
     if not closed:
         attempt = runplace.live(db, seq)
         if attempt is not None and runplace.settle(db, attempt, now) is not None:
@@ -722,11 +728,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
     # after one retry interval like every ticket: no number of older tickets can starve it. Tickets that wait on
     # another device never count here, nor do tickets whose disk did not fit the device at their last judgement: they
     # would not take the grant, so a start too large for the device never holds back a smaller one (head of line).
-    ahead = db.execute(
-        "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
-        " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
-        (seq, device, now, now - RETRY, now, DISK),
-    ).fetchone()
+    ahead = db.execute(AHEAD, (seq, device, now, now - RETRY, now, DISK)).fetchone()
     source = room.device(db, device, now)
     result, reason = _admit(
         db,
@@ -743,7 +745,9 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         refused=req.action == "refuse",
         turn=ahead is not None,
     )
-    return _judged(db, device, req, seq=seq, now=now, created=created, disk_need=disk_need, verdict=(result, reason))
+    return _judged(
+        db, device, req, source=source, seq=seq, now=now, created=created, disk_need=disk_need, verdict=(result, reason)
+    )
 
 
 def _judged(
@@ -751,6 +755,7 @@ def _judged(
     device: UUID,
     req: Request,
     *,
+    source: room.Device,
     seq: int,
     now: datetime,
     created: datetime,
@@ -854,7 +859,7 @@ def waiting(db: room.Connection, devices: list[str], now: datetime) -> dict[str,
         return {}
     rows = db.execute(
         "SELECT caller::text, reason, count(*), min(created_at) FROM hub.work_start WHERE caller = ANY(%s::uuid[])"
-        " AND closed_at IS NULL AND target IS NULL AND expires_at > %s GROUP BY caller, reason",
+        f" AND closed_at IS NULL AND target IS NULL AND expires_at > %s AND {NOT_PLACED_RUN} GROUP BY caller, reason",
         (devices, now),
     ).fetchall()
     found: dict[str, dict[str, Any]] = {}

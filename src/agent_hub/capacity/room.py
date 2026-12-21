@@ -246,7 +246,8 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
     it is and of every main session a move created there that has no VM yet (`need_mib`: at least the need stored at
     the release request, also after the device withdrew the start that caused a cut, however long ago), plus the
     starts handed to it (`unstarted_mib`: the children placed there); a test run placed there books its RAM through its
-    ticket's grant, which names the device (ADR-1776), and no CI check is handed (ADR-631 addendum);
+    ticket's grant, which names the device until the device accepts the run and holds its VM (ADR-1776,
+    `runplace.ACCEPTED`), and no CI check is handed (ADR-631 addendum);
     `without` leaves one task's move out (the task that is being placed). A child placement adds this whole sum to its
     child's size (`agent_hub.operations.placement.room`). Its statements are those of develop, unchanged for every
     caller (ADR-1191); `booked_many` gives the same sum for several devices at once

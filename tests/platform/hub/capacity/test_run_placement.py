@@ -776,6 +776,16 @@ def test_an_accepted_run_frees_its_target_s_one_start_while_the_workspace_stream
         (None, None)
     ]  # the ticket stays open, its source keeps asking
     assert poll(scene, session, operation_of(scene, pid)).json()["placement_state"] == "accepted"
+    # the open ticket without a grant is no waiting start of its source (the fleet's `work_starts`) and holds no turn
+    # of the source's later tickets (Review 1 of #1776 at 82fd19a)
+    with scene.desk.hub.pool.connection() as connection:
+        now = scene.now()
+        assert starts.waiting(connection, [scene.short.id], now) == {}
+        later = 2**62
+        ahead = connection.execute(
+            starts.AHEAD, (later, scene.short.id, now, now - starts.RETRY, now + starts.RETRY, starts.DISK)
+        ).fetchone()
+        assert ahead is None
 
 
 def operation_of(scene: Moves, pid: str) -> str:

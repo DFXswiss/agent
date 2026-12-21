@@ -36,8 +36,9 @@ The first device that passes gets the attempt: the ticket's grant names it and b
 A device that refuses, goes silent or does not get the workspace within the transfer window before the start loses only that attempt and is held back for that ticket for 60 s (never for good); the next poll places the run again.
 Nothing eligible: the ticket waits with its reason (`ineligible`, `disk`, `busy`) and is judged again every retry, bounded by the backstop of WORK-START; the platform overview shows the reason (`GET /v1/platform/fleet`, `work_starts.reasons`).
 A ticket whose devices are left out only by that hold waits `refused` instead, which the backstop does not bound: the hold ends, and the attempts are bounded by `RUN_ATTEMPTS`.
-A running placed run counts on the device it runs on while its lease lives, and before its start its open grant counts it there, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
-The source renews that grant for one attempt lease (90 s, the time a target has) with every ask, also while it streams the workspace, so a transfer or a slow request of the source leaves the target booked.
+Until the target accepts the attempt, the ticket's open grant counts the run on the target and books its RAM there; with `accepted` the target holds the VM, the grant goes back in the same statement (`store.ACCEPTED`), and the accepted or running attempt counts the run there while its lease lives, so the next placement weighs it (`agent_hub.scheduler.occupancy`).
+So the transfer of the workspace never holds the target's own work and CI VMs or other placed runs, and the open run ticket without a grant is no waiting start and no turn of its source (`starts.NOT_PLACED_RUN`).
+The source renews its ticket's time for one attempt lease (90 s, the time a target has) with every ask, also while it streams the workspace, so a transfer or a slow request of the source never makes it look gone.
 The backstop of a waiting run ticket counts from the end of its last attempt, as the source's own queue bound does.
 
 ### 3. One authorization per operation
