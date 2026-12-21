@@ -171,13 +171,16 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
 - **The account's quota.**
   On 2026-12-21 the GitHub account of the sessions ran out of its quota at least four times; operations waited up to about 25 minutes, review reads among them, and one review was lost because the head moved meanwhile.
   The sessions read the state the hub's reader already keeps (ADR-1137).
-  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a device of a workgroup of the core organization.
+  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a session placed on a device of a workgroup of the core organization.
     It answers the pull request's state, draft, title, branches, head, the base commit of its merge state, GitHub's merge state and the CI of its head.
-    It answers only while the newer of the row's read and the repository's last complete reconciliation (ADR-1490) is at most 120 seconds old, the reader is `ok`, and an open pull request has GitHub's merge state of exactly its head (`kept` true).
+    It answers only while the newer of the row's read and the repository's last complete reconciliation (ADR-1490) is at most 120 seconds old, the reader is `ok`, an open pull request has GitHub's merge state of exactly its head, and the session's task has no write whose effect the reader may not have read yet: a push, a rebase, a change of a pull request or an issue, a dispatch, a re-run or a merge still running, or finished after that state less 5 seconds (`kept` true).
     Else it answers `kept` false with the reason, and the device reads GitHub as before.
+    The hub decides all of it (E-76); the device only carries out the answer.
+  - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`agent_hub.pulls.routes.get_pull`) answers the same row to a person in the web with the user's rights and no freshness rule; a device has neither those rights nor a use for a row it cannot trust, so the device read is a route of its own that reuses that route's path patterns.
   - A brief `github.get_pull_request` of the session takes that answer and makes no request to GitHub (`agent_runner.github.hubpull`); `hub_read_at` names the age of the state, and `mergeable_state`, which the contract marks as display only, is the hub's word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
-  - The device reads GitHub instead while its task has a write to the repository running or finished one since that state (a push, a rebase, a change of the pull request, a dispatch, a merge), as its response cache ends a fresh answer on a write of its own (HOT-52).
-    That is a freshness rule of the device's own cache, no decision of the process (E-76).
+  - Rule E-93 (only the central synchronizer reads GitHub): a session's own GitHub reads are a known gap of that rule (KONZEPT part D).
+    This change narrows the gap and does not close it: for `kept` false the device still reads GitHub, where E-93 would make a stale fact a blocker of the synchronizer.
+    That remaining read is a declared deviation until the synchronizer of E-93 answers every read.
   - Not taken from the hub, and why: `github.list_reviews` answers GitHub's review objects and the platform's verdicts, which the hub does not keep (`hub.core_review` holds the A38 comments only; task T2 changes that operation); `github.get_checks` names every run and status, and with `wait_seconds` it already waits on the hub's webhook feed with a ten-minute fresh window (ADR-798); `github.bundle` fetches Git objects, which only GitHub serves, and its resolution of a commit named by its SHA is already answered from the response cache.
 - **Turns that only wait.**
   The machine gives a job only while the task's main session has ended its turn (section 3), so every turn that starts only to wait holds the next job back.
@@ -186,6 +189,9 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
   - In a task with this mode the guard leaves the turn end to the hub (`HUB_DRIVEN`): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
   - In a task with this mode neither the end of `subagent.stop` (nor of `workvm.release`, `browser.close`, `mac.release`) nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
+  - Declared deviation from E-76 (ADR-820): both exceptions are conditions in device logic that the inventory already lists with the verdict `moves` (GB-05 of WP-28, ED-01 of WP-12); their input, whether the mode is on, is the hub's (section `task_modes`).
+    None of ADR-820 section 3's reasons applies, so they stay deviations until those packages move the guard and the wake to the hub, which is larger than this task.
+    They add no threshold, retry or other path: each only withholds a prompt in the one mode whose next prompt is the hub's.
 
 ## Later
 

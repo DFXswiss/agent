@@ -5002,11 +5002,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     Read audit `read.device.core_repos`
-- Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}` **(ADR-1417 addendum of 2026-12-21)**
+- Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
   - Right: device:wg
-  - Request → Response: → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`: one pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a device assigned to a workgroup of the core organization, while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old and an open pull request has GitHub's merge state of its current head.
-    `reason` `not_core`, `reader`, `not_kept`, `stale` or `mergeable` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
-    A malformed owner, name or number is `404 not_found`.
+  - Request → Response: `session` (the device's session whose operation reads) → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`: one pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session placed on a device assigned to a workgroup of the core organization, while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
+    `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a

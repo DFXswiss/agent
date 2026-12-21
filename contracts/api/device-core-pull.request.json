@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-pull.request.json",
   "title": "GET /v1/device/core-pulls/{owner}/{name}/{number} request",
-  "description": "query parameters",
+  "description": "query parameters: session, the device's session whose operation reads the pull request (the hub answers kept false with the reason written while that session's task has a write running or finished after the hub's state)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "session"
+  ],
   "additionalProperties": false
 }

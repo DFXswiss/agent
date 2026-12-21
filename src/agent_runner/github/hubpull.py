@@ -1,4 +1,4 @@
-"""A brief `github.get_pull_request` of a core repository answered from the hub instead of GitHub (ADR-1417 amendment of
+"""A brief `github.get_pull_request` of a core repository answered from the hub instead of GitHub (ADR-1417 addendum of
 2026-12-21; hub side `agent_hub.pulls.device_pull`).
 
 On 2026-12-21 the GitHub account of the sessions ran out of its quota at least four times; operations waited up to
@@ -6,16 +6,13 @@ about 25 minutes, review reads among them, and one review was lost because the h
 state the hub's reader already keeps for every pull request of a core repository and reconciles every 60 seconds
 (ADR-1137): its state, draft, branches, head, merge state and the CI of its head.
 
-**The read** (`brief`): `GET /v1/device/core-pulls/{owner}/{name}/{number}` (one hub call). The hub answers the pull
-request only while its reader keeps it fresh (at most 120 seconds, `as_of`) and, for an open one, with GitHub's merge
-state of its current head; else `kept` false, and the executor reads GitHub as before. So does every failure of that
-call (the hub out of reach, a refusal, an answer that is not the contract's: `_pull`) - nothing waits for the hub.
-
-**Own writes go to GitHub** (`_written`): when this task wrote to the repository since the hub's state (`as_of`, less
-`SKEW_S` for the two clocks) or has such a write still running - a push, a rebase, a change of the pull request, a
-workflow dispatch, a merge (`WRITES`) - the hub may not have seen it yet: GitHub answers. A finished push or rebase
-whose new head is the hub's head is the exception (`MOVES`): the hub saw it, so the review that follows a push reads
-the hub as soon as the hub has the new head (from GitHub's delivery of the push or the next reconciliation).
+**The read** (`brief`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>` (one hub
+call). The hub decides whether its state stands in for GitHub's (E-76): it answers the pull request only while its
+reader keeps it fresh, for an open one with GitHub's merge state of its current head, and while the session's task has
+no write whose effect it may not have read yet; else `kept` false. The device carries that out: it takes the answer
+or, for `kept` false, reads GitHub as before - so for every failure of the call (the hub out of reach, a refusal, an
+answer that is not the contract's: `_pull`); nothing waits for the hub. That remaining read of GitHub is the known gap
+of rule E-93 (only the central synchronizer reads GitHub), which this read narrows and does not close.
 
 **The answer** is the brief answer of `pulls.get_pull_request` with the hub's facts: `state` `closed` for a merged or
 closed pull request (GitHub's REST word), `mergeable` true or false (null for a closed one), `mergeable_state` the
@@ -27,43 +24,19 @@ on GitHub, `review2_model` as always, and `hub_read_at` = `as_of`, so the sessio
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 from agent_runner.github import ops
-from agent_runner.operations import records as op_records
 from agent_runner.operations.extensions import OperationContext
-from agent_runner.orgs.db import session
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
-TARGET = "/v1/device/core-pulls/{owner}/{name}/{number}"
+TARGET = "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}"
 WEB = "https://github.com"
-SKEW_S = 30.0
-"""How far the clocks of the hub and of this device may differ for `_written` (as `pulls.OWN_SKEW_S`)."""
-WRITES = (
-    "github.push",
-    "github.rebase",
-    "github.create_pull_request",
-    "github.update_pull_request",
-    "github.update_issue",
-    "github.workflow_dispatch",
-    "github.rerun",
-    "github.merge",
-)
-"""Operation types that change what a brief answer names on GitHub (head, state, draft, title, merge state, checks);
-`github.merge_base` and `github.commit` change nothing there until the push."""
-MOVES = ("github.push", "github.rebase")
-"""Writes that move the head: one whose new head is the hub's head was seen by the hub already."""
 STATES = {"open": "open", "merged": "closed", "closed": "closed"}
 CI = frozenset({"success", "failure", "pending", "none"})
-
-_WRITTEN = (
-    "SELECT EXISTS (SELECT 1 FROM runner.operation WHERE task_id = %(task)s AND type = ANY(%(writes)s)"
-    " AND lower(params->>'repo') = %(repo)s AND (state = ANY(%(open)s) OR updated_at >= %(since)s)"
-    " AND NOT (type = ANY(%(moves)s) AND state = 'succeeded'"
-    " AND COALESCE(result->>'sha', result->>'new_sha') = %(head)s))"
-)
 
 
 def _sha(value: object) -> str | None:
@@ -79,8 +52,8 @@ def _branch(value: object) -> dict[str, str] | None:
     return {"ref": ref, "sha": sha}
 
 
-def _pull(answer: Mapping[str, Any], number: int) -> tuple[dict[str, Any], datetime] | None:
-    """The hub's pull request and its `as_of` when the hub kept it and the answer is the contract's; else None."""
+def _pull(answer: Mapping[str, Any], number: int) -> dict[str, Any] | None:
+    """The hub's pull request when the hub kept it and the answer is the contract's; else None."""
     pull = answer.get("pull") if answer.get("kept") is True else None
     if not isinstance(pull, Mapping) or pull.get("number") != number:
         return None
@@ -98,25 +71,7 @@ def _pull(answer: Mapping[str, Any], number: int) -> tuple[dict[str, Any], datet
     if at.tzinfo is None:
         return None
     facts = {"title": title, "state": state, "draft": draft, "head": head, "base": base, "mergeable": mergeable}
-    return {**facts, "ci": ci, "as_of": str(as_of)}, at
-
-
-async def _written(ctx: OperationContext, repo: str, since: datetime, head: str) -> bool:
-    """Whether this task wrote to the repository since `since` or has such a write still running (module docstring); a
-    finished push or rebase whose new head is the hub's `head` counts for nothing, the hub saw it."""
-    values = {
-        "task": ctx.session.task_id,
-        "writes": list(WRITES),
-        "repo": repo.lower(),
-        "open": list(op_records.OPEN),
-        "since": since - timedelta(seconds=SKEW_S),
-        "moves": list(MOVES),
-        "head": head,
-    }
-    async with session(ctx.context.pool) as conn:
-        cursor = await conn.execute(_WRITTEN, values)
-        found = await cursor.fetchone()
-    return bool(found and found[0])
+    return {**facts, "ci": ci, "as_of": str(as_of)}
 
 
 def merge_state(facts: Mapping[str, Any]) -> str:
@@ -136,14 +91,14 @@ async def brief(ctx: OperationContext, repo: str, number: int) -> dict[str, Any]
     owner, _, name = repo.partition("/")
     if sync is None or not owner or not name:
         return None
+    target = TARGET.format(owner=quote(owner), name=quote(name), number=number, session=ctx.session.id)
     try:
-        answer = await sync.client.request("GET", TARGET.format(owner=owner, name=name, number=number))
+        answer = await sync.client.request("GET", target)
     except (HubTransportError, HubRefusal):
         return None
-    found = _pull(answer, number) if isinstance(answer, Mapping) else None
-    if found is None or await _written(ctx, repo, found[1], found[0]["head"]["sha"]):
+    facts = _pull(answer, number) if isinstance(answer, Mapping) else None
+    if facts is None:
         return None
-    facts = found[0]
     open_ = facts["state"] == "open"
     return {
         "number": number,

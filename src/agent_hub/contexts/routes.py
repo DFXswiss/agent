@@ -682,21 +682,23 @@ async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str,
     "/v1/device/core-pulls/{owner}/{name}/{number}", auth="device", right="device:wg", read_resource="device.core_pull"
 )
 async def get_core_pull(
-    context: Context, principal: ActiveDevice, owner: str, name: str, number: str
+    context: Context, principal: ActiveDevice, owner: str, name: str, number: str, *, session: str | None = None
 ) -> dict[str, Any]:
-    """One pull request of a core repository as the hub's reader keeps it (`pulls.device_pull`, ADR-1417 addendum of
-    2026-12-21): a malformed owner, name or number names nothing (`404 not_found`), as for the org's pull route."""
+    """One pull request of a core repository as the hub's reader keeps it, for the device's session `session`
+    (`pulls.device_pull`, ADR-1417 addendum of 2026-12-21): a malformed owner, name or number names nothing (`404
+    not_found`), as for the org's pull route; a missing or malformed `session` is `400 request_invalid`."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     if not pull_routes.NUMBER_RE.fullmatch(number) or int(number) > pull_routes.NUMBER_MAX:
         raise HubError("not_found")
+    if session is None or UUID7_RE.fullmatch(session) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/session"]})
     core_org, now = context.config.core_repos_org, context.clock()
+    pull = (f"{owner}/{name}", int(number), UUID(session))
     return await _device_work(
         context,
         principal,
-        lambda connection, view, _device: device_pull.device_pull(
-            connection, view, core_org, f"{owner}/{name}", int(number), now=now
-        ),
+        lambda connection, view, device: device_pull.device_pull(connection, view, device, core_org, pull, now=now),
         read=True,
     )
 

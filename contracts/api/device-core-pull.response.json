@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-pull.response.json",
   "title": "GET /v1/device/core-pulls/{owner}/{name}/{number} response",
-  "description": "One pull request of a core repository as the hub's reader keeps it (ADR-1137, ADR-1417 amendment of 2026-12-21, agent_hub.pulls.device_pull), for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG: kept true with the pull request while the repository's reader is ok, the state is at most 120 seconds old (as_of) and an open pull request has GitHub's merge state of its current head; else kept false with the reason (not_core: another device or no listed core repository; reader: the reader is not ok or the repository has a read error; not_kept: the hub keeps no such pull request; stale: older than 120 seconds; mergeable: no merge state of the current head or base). pull comes only with kept true, reason only with kept false. The device then reads GitHub as before.",
+  "description": "One pull request of a core repository as the hub's reader keeps it (ADR-1137, ADR-1417 amendment of 2026-12-21, agent_hub.pulls.device_pull), for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG: kept true with the pull request while the repository's reader is ok, the state is at most 120 seconds old (as_of) and an open pull request has GitHub's merge state of its current head; else kept false with the reason (not_core: another device or no listed core repository; session: the named session is not placed on this device; written: the session's task has a write running or finished after the hub's state; reader: the reader is not ok or the repository has a read error; not_kept: the hub keeps no such pull request; stale: older than 120 seconds; mergeable: no merge state of the current head or base). pull comes only with kept true, reason only with kept false. The device then reads GitHub as before.",
   "type": "object",
   "properties": {
     "kept": {
@@ -12,10 +12,12 @@
       "type": "string",
       "enum": [
         "not_core",
+        "session",
         "reader",
         "not_kept",
         "stale",
-        "mergeable"
+        "mergeable",
+        "written"
       ]
     },
     "pull": {
