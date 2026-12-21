@@ -4524,7 +4524,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Den Host des zentralen Ausführers hat der Auftraggeber am 2026-12-16 entschieden: den Hub-Host (D-538-2, geändert).
-    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
+    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate von `agy` (`images/atk-gate.json`: `codex_app_server` seit [ADR-1911](adr/1911-the-gate-record-needs-no-committed-run-report.md) `passed` true, `antigravity_cli` `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
 - Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
