@@ -272,8 +272,10 @@ def test_the_target_filter_reads_a_bounded_window_and_pages_on(
     monkeypatch.setattr(query, "TARGET_SCAN", 2)
     assert pages(limit="1") == [[revoke], [made]]
     assert pages(action="workgroup", limit="1") == [[revoke], [made]]  # the same for a page a group filters
-    monkeypatch.setattr(query, "TARGET_SCAN", 2000)
+    monkeypatch.setattr(query, "TARGET_SCAN", 250)
     assert pages() == [[revoke, made]]
+    # a page that fills before its window ends goes on after its own last row, and the short page after it ends (#1755)
+    assert pages(limit="1") == [[revoke], [made]]
     assert pages(action=made, wg=str(scene_.wg)) == [[made]]
 
 

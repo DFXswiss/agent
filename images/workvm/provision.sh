@@ -53,6 +53,12 @@ install -m 0644 "$FILES/etc/systemd/system/lima-guestagent.service.d/workvm-cont
 systemctl daemon-reload
 systemctl enable --now sshd-vsock.socket
 
+# 15 GiB per vCPU: the journal grows beside the task volume, in the crypt helper's reserve (RESERVE_BYTES)
+log "journal capped"
+install -d -m 0755 /etc/systemd/journald.conf.d
+install -m 0644 "$FILES/etc/systemd/journald.conf.d/workvm.conf" /etc/systemd/journald.conf.d/workvm.conf
+systemctl restart systemd-journald
+
 # HOT-61: no flush requests to the virtual disks (write through; 13-work-vm.md section 4). Before the packages, so
 # the build itself runs without them; `image.SMOKE_SCRIPT` checks the mode on the built VM.
 log "virtual disks in write-through mode"
@@ -127,6 +133,101 @@ apt-get install -y -q --no-install-recommends \
   cryptsetup-bin
 systemctl enable docker.service containerd.service
 
+# The toolchains of the repositories' CI (images/README.md, "CI toolchains"): installed once here, reused by the jobs
+# (scripts/agent_ci_check.py), never shared between them - every job is its own VM from this image.
+# PostgreSQL with contrib, without any cluster and without a running service: a job creates its own fresh cluster.
+# This step never removes a cluster or its data. It fails closed before the install when the build VM holds any
+# PostgreSQL configuration or data, tells postgresql-common before the package arrives not to create a cluster, and
+# fails the build when one exists afterwards all the same; a clean second run finds nothing and passes again.
+# BEGIN postgresql (tests/platform/images/test_workvm_postgresql.py runs this block with its constants replaced)
+PG_CONF_DIR=/etc/postgresql-common/createcluster.d
+PG_ETC_ROOT=/etc/postgresql
+PG_DATA_ROOT=/var/lib/postgresql
+PG_LIB_ROOT=/usr/lib/postgresql
+log "PostgreSQL $(version postgresql) (no cluster, no service)"
+pg_major=$(version postgresql)
+for dir in "$PG_ETC_ROOT" "$PG_DATA_ROOT"; do
+  if [ -d "$dir" ] && [ -n "$(find "$dir" -mindepth 1 -maxdepth 2 -print -quit)" ]; then
+    # Only the empty version directories a removed cluster leaves are acceptable; any file below them is data.
+    [ -z "$(find "$dir" -mindepth 1 ! -type d -print -quit)" ] ||
+      die "the build VM holds PostgreSQL configuration or data in $dir; refusing to touch it"
+  fi
+done
+if command -v pg_lsclusters >/dev/null && [ -n "$(pg_lsclusters -h)" ]; then
+  die "the build VM holds a PostgreSQL cluster; refusing to touch it"
+fi
+install -d -m 0755 "$PG_CONF_DIR"
+printf 'create_main_cluster = false\n' >"$PG_CONF_DIR/90-workvm.conf"
+apt-get install -y -q --no-install-recommends "postgresql-$pg_major" postgresql-contrib postgresql-common
+[ -z "$(pg_lsclusters -h)" ] || die "the package created a PostgreSQL cluster despite $PG_CONF_DIR; the image must hold none"
+systemctl disable --now postgresql.service
+for tool in initdb postgres pg_ctl; do
+  [ -x "$PG_LIB_ROOT/$pg_major/bin/$tool" ] || die "PostgreSQL $pg_major has no $tool"
+done
+# END postgresql
+
+# Rust: the pinned toolchain from rustup-init after its SHA-256 check. rustup checks each component against the
+# SHA-256 of the release manifest it fetches over TLS, without a signature of that manifest (images/README.md, "CI
+# toolchains"). Root's and read-only for everyone else; a job puts the toolchain's bin on PATH and keeps
+# its own CARGO_HOME, so the build of the checked-out sources and its downloaded crates stay with the job.
+# BEGIN rust (tests/platform/images/test_workvm_toolchains.py runs this block with its constants replaced)
+RUST_ROOT=/opt/rust
+log "Rust $(version rust)"
+rust_version=$(version rust)
+fetch "$(version rustup_init_url)" "$(version rustup_init_sha256)" rustup-init
+chmod 0755 "$CACHE/rustup-init"
+rm -rf "$RUST_ROOT"
+RUSTUP_HOME=$RUST_ROOT/rustup CARGO_HOME=$RUST_ROOT/cargo "$CACHE/rustup-init" -y -q --no-modify-path \
+  --profile minimal --default-toolchain "$rust_version"
+toolchain=$(find "$RUST_ROOT/rustup/toolchains" -maxdepth 1 -name "$rust_version-*" -type d | head -n 1)
+[ -n "$toolchain" ] || die "rustup installed no toolchain $rust_version"
+ln -sfn "$toolchain" "$RUST_ROOT/toolchain"
+rm -rf "$RUST_ROOT/rustup/downloads" "$RUST_ROOT/rustup/tmp" "$RUST_ROOT/cargo/registry"
+chmod -R go-w "$RUST_ROOT"
+for tool in rustc cargo; do
+  [ "$("$RUST_ROOT/toolchain/bin/$tool" --version | cut -d' ' -f2)" = "$rust_version" ] || die "$tool is not $rust_version"
+done
+# END rust
+
+# Python: the wheels of the CI's extras and of the build backend, each checked against the SHA-256 of
+# images/workvm/python-ci.txt (a lock of pyproject.toml with hashes); a source distribution is built into a wheel here
+# once. A job installs from them into its own virtual environment without the network, and falls back to the index
+# when the head needs other versions.
+# BEGIN python (tests/platform/images/test_workvm_toolchains.py runs this block with its constants replaced)
+PY_ROOT=/opt/workvm-python
+pyvenv=/tmp/workvm-python-venv
+pydl=/tmp/workvm-python-download
+log "Python CI wheels"
+rm -rf "$PY_ROOT" "$pyvenv" "$pydl"
+python3 -m venv "$pyvenv"
+install -d -m 0755 "$pydl"
+# The build backend first, from its own entries of the lock with their hashes: the download below prepares the
+# metadata of a source distribution (pyaes has no wheel) with it instead of an isolated build environment, which would
+# install an unpinned setuptools from the index.
+"$pyvenv/bin/python" -I - "$IMAGES/workvm/python-ci.txt" "$pydl/build.txt" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+blocks = re.findall(r"^((?:setuptools|wheel)==\S+(?: \\\n +--hash=sha256:[0-9a-f]{64})+)$", text, re.MULTILINE)
+if sorted(block.split("==")[0] for block in blocks) != ["setuptools", "wheel"]:
+    sys.exit("workvm-image: the lock lacks hashed entries of setuptools and wheel")
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join(blocks) + "\n")
+PY
+"$pyvenv/bin/pip" install -q --require-hashes --no-deps -r "$pydl/build.txt"
+rm "$pydl/build.txt"
+# Every pin, wheel or source distribution, checked against its hash; no build dependency comes from the index.
+"$pyvenv/bin/pip" download -q --require-hashes --no-deps --no-build-isolation -r "$IMAGES/workvm/python-ci.txt" \
+  -d "$pydl"
+install -d -m 0755 "$PY_ROOT/wheels"
+find "$pydl" -maxdepth 1 -name '*.whl' -exec mv -t "$PY_ROOT/wheels" {} +
+# A source distribution is built into a wheel offline with that locked build backend.
+find "$pydl" -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -print0 |
+  xargs -0 -r "$pyvenv/bin/pip" wheel -q --no-index --no-deps --no-build-isolation -w "$PY_ROOT/wheels"
+[ -z "$(find "$pydl" -maxdepth 1 -type f ! -name '*.tar.gz' ! -name '*.zip')" ] || die "unexpected Python download"
+rm -rf "$pyvenv" "$pydl"
+cp "$IMAGES/workvm/python-ci.txt" "$PY_ROOT/python-ci.txt"
+chmod -R go-w "$PY_ROOT"
+# END python
+
 log "Node"
 node_version=$(version node)
 fetch "$(version node_tarball_url)" "$(version node_tarball_sha256)" "node-$node_version.tar.xz"
@@ -136,6 +237,25 @@ tar -xJf "$CACHE/node-$node_version.tar.xz" -C /usr/local/lib/nodejs --strip-com
 for tool in node npm npx corepack; do
   ln -sf "/usr/local/lib/nodejs/bin/$tool" "/usr/local/bin/$tool"
 done
+
+# Further pinned runtimes side by side, never on PATH: a job chooses one with `workvm-node` (images/README.md,
+# "Node.js runtimes"). The directory is named by the exact version, so a consumer that pins the same version and
+# digest (scripts/agent_ci_check.py for web/.nvmrc, or a consumer elsewhere that compares `.workvm-tarball.sha256`)
+# finds it instead of downloading it again.
+log "Node $(version node24) side by side"
+node24_version=$(version node24)
+node24_sha256=$(version node24_tarball_sha256)
+fetch "$(version node24_tarball_url)" "$node24_sha256" "node-$node24_version.tar.xz"
+node24_dir=/opt/node-v$node24_version
+rm -rf "$node24_dir" "$node24_dir.part"
+install -d -m 0755 "$node24_dir.part"
+tar -xJf "$CACHE/node-$node24_version.tar.xz" -C "$node24_dir.part" --strip-components=1 --no-same-owner
+echo "$node24_sha256  node-v$node24_version-linux-arm64.tar.xz" >"$node24_dir.part/.workvm-tarball.sha256"
+chmod -R go-w "$node24_dir.part"
+mv "$node24_dir.part" "$node24_dir"
+[ "$("$node24_dir/bin/node" --version)" = "v$node24_version" ] || die "node $node24_version version mismatch"
+install -m 0755 "$FILES/usr/local/bin/workvm-node" /usr/local/bin/workvm-node
+/usr/local/bin/workvm-node selftest
 
 log "browser (Playwright $PLAYWRIGHT_VERSION with Chromium)"
 export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers

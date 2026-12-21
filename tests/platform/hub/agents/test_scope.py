@@ -28,7 +28,8 @@ WEBAUTHN = {
     # the person's confirmation of an agent's step with a fresh passkey assertion (ADR-1750 gap G1)
     ("POST", "/v1/me/step-confirmations/{confirmation_id}/confirm"),
 }
-EXCEPTED = WEBAUTHN
+EXCEPTED = WEBAUTHN | {("POST", "/v1/workgroups/{wg}/release-approvals")}
+"""The WebAuthn ceremonies and the release approval of ADR-1821, which is the person's get() ceremony."""
 BRIDGE = {("PUT", "/v1/me/host"), ("POST", "/v1/me/host/poll"), ("POST", "/v1/me/host/answer")}
 """The laptop bridge's writes (ADR-904 section 4): the pipeline admits the browser and the agent alike, and the handler
 refuses the browser (`403 forbidden`, `agent_only`) - the bridge is a part of the user's agent tool - and the agent of a

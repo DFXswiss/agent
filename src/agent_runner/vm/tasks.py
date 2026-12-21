@@ -30,7 +30,8 @@ import functools
 import json
 import os
 import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import admission, registry
@@ -45,9 +46,8 @@ from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
-    allocated_gib,
+    allocated_bytes,
     disk_free_mib,
-    disk_total_gib,
     fresh_used_mib,
     measured_used_mib,
     physical_memory_mib,
@@ -127,8 +127,13 @@ def build_manager(context: Any) -> VmManager:
         sync.pusher.notify()
         sync.ws.beat_soon()
 
+    # the central executor's Linux host runs no VM at all (`Config.container_host`): its Lima answers every call as
+    # missing and it keeps no warm VM, whatever a central certificate says (ADR-538 sections 1 and 2)
+    free = vm_free(context)
+    limactl = lima.refused_limactl if free else functools.partial(lima.run_limactl, env=dict(context.host.env))
+    central = (lambda: True) if free else functools.partial(role.current, context)
     env = VmEnv(
-        lima=lima.Lima(functools.partial(lima.run_limactl, env=dict(context.host.env)), prefix=config.vm_prefix),
+        lima=lima.Lima(limactl, prefix=config.vm_prefix),
         db=context.pool,
         settings=VmSettings.from_config(config),
         tokens=TokenStore(config.home / "vm"),
@@ -144,13 +149,12 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
-        disk_total_gib=functools.partial(disk_total_gib, home),
-        allocated_gib=functools.partial(allocated_gib, home),
         measured_used_mib=measured_used_mib,
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
-        central=functools.partial(role.current, context),
+        central=central,
+        allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
     env.session_room = room.checker(
         env,
@@ -158,12 +162,22 @@ def build_manager(context: Any) -> VmManager:
         tasks_of=lambda row: records.session_tasks(env.db, row.id),
         disk_min_mib=config.vm_disk_free_min_mib,
     )
+    env.desired = functools.partial(desired_of, context)
     manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
     identity = getattr(context, "identity", None)
     if getattr(getattr(identity, "device", None), "kind", None) == "org":
         # an own device: no golden and no pool VM until a VM session needs one (`vm.on_demand`, HOT-50 rule)
         manager.on_demand = OnDemand(env, config.home, build=functools.partial(start_build, context))
     return manager
+
+
+def desired_of(context: Any) -> Mapping[str, Any] | None:
+    """The device state of the last reconcile (`SessionEnv.desired`), None before the first one (no session service
+    yet): the hub's order of the running VMs of a workgroup comes from it (`session_vm_order`, ADR-1872)."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports the VM area
+
+    service = running_service(context)
+    return None if service is None else service.env.desired
 
 
 def start_build(context: Any) -> subprocess.Popen[bytes]:
@@ -208,7 +222,15 @@ def _pass(context: Any) -> Callable[[str, Awaitable[object]], Awaitable[bool]]:
     return run
 
 
+def vm_free(context: Any) -> bool:
+    """The central executor's Linux host (`Config.container_host`): no VM pass runs there."""
+    return bool(getattr(getattr(context, "config", None), "container_host", False))
+
+
 async def run_pool(context: Any) -> None:
+    if vm_free(context):
+        await context.stopping.wait()
+        return
     manager = manager_for(context)
     # Once per daemon: after a restart of this task other VM work may be in flight, which a second
     # reconciliation would mistake for crash leftovers.
@@ -228,6 +250,9 @@ async def run_pool(context: Any) -> None:
 
 
 async def run_idle(context: Any) -> None:
+    if vm_free(context):
+        await context.stopping.wait()
+        return
     manager = manager_for(context)
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock

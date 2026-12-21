@@ -3728,6 +3728,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "name": "workgroup-release-approvals",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-release-approvals.request.json",
+      "response": "api/workgroup-release-approvals.response.json",
+      "read_resource": "workgroup.release_approvals",
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "name": "workgroup-release-approvals-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-release-approvals-post.request.json",
+      "response": "api/workgroup-release-approvals-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/merge-constraints",
       "name": "workgroup-merge-constraints",
       "section": "4.5",
@@ -8516,6 +8554,178 @@
       "read_resource": "org.board.backlog.tasks",
       "streaming": false,
       "owner": "WM-07"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/deploy-targets",
+      "name": "deploy-targets-create",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-targets-create.request.json",
+      "response": "api/deploy-targets-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/deploy-targets",
+      "name": "deploy-targets-list",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/deploy-targets-list.request.json",
+      "response": "api/deploy-targets-list.response.json",
+      "read_resource": "workgroup.deploy_targets",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deploy-targets/{id}",
+      "name": "deploy-target-get",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/deploy-target-get.request.json",
+      "response": "api/deploy-target-get.response.json",
+      "read_resource": "deploy_target",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/deploy-targets/{id}/ask",
+      "name": "deploy-target-ask",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-target-ask.request.json",
+      "response": "api/deploy-target-ask.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/retire",
+      "name": "deploy-target-retire",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-target-retire.request.json",
+      "response": "api/deploy-target-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/deploy-targets/{id}/entries",
+      "name": "deploy-entries-list",
+      "section": "4.21",
+      "auth": "anon_or_browser",
+      "rights": [
+        "anon",
+        "wg:read"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/deploy-entries-list.request.json",
+      "response": "api/deploy-entries-list.response.json",
+      "read_resource": "deploy_target.entries",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/proposals",
+      "name": "deploy-proposals-post",
+      "section": "4.21",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-proposals-post.request.json",
+      "response": "api/deploy-proposals-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/deploy-targets/{id}/status",
+      "name": "deploy-status-put",
+      "section": "4.21",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-status-put.request.json",
+      "response": "api/deploy-status-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/deploy-targets/{id}/signatures",
+      "name": "deploy-signatures-post",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/deploy-signatures-post.request.json",
+      "response": "api/deploy-signatures-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
     }
   ]
 }

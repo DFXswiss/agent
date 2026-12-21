@@ -122,6 +122,18 @@ def test_a_pull_request_without_a_node_or_a_graphql_error_is_refused() -> None:
         GitHubWriter(errors, {}).write(_write("ready"))
 
 
+@pytest.mark.parametrize("kind", ["ci_rerun", "ci_recover"])
+def test_the_agent_writer_refuses_preexisting_retry_intents(kind: str) -> None:
+    fake = Fake()
+    repo = "DFXswiss/Agent"
+    writer = GitHubWriter(fake, {repo: ["platform-pr-check.yml"]})
+    with pytest.raises(WriteRefused, match="manual_retry"):
+        writer.write(dataclasses.replace(_write(kind), repo=repo))
+    assert not fake.calls
+    writer.write(dataclasses.replace(_write("ci_dispatch"), repo=repo))
+    assert _posts(fake) == [f"/repos/{repo}/actions/workflows/platform-pr-check.yml/dispatches"]
+
+
 def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
     runs = {
         "workflow_runs": [

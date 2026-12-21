@@ -34,7 +34,7 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
 const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
 
 /** The hub's counts of a device's VMs per group (none). */
-export const NO_GROUPS = { agent: 0, pool: 0, work: 0, ci: 0, stopped: 0, broken: 0 };
+export const NO_GROUPS = { agent: 0, pool: 0, work: 0, ci: 0, test_run: 0, stopped: 0, broken: 0 };
 
 export function deviceJson(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -70,6 +70,9 @@ export const FLEET_SUMMARY = {
   memory_alarms: 0,
   active_vms: 3,
   active_sessions: 4,
+  // ADR-1836: the test VMs apart from the ordinary work (part of the 8 VMs, each once)
+  test_vms: { ci: 1, test_run: 1 },
+  active_test_vms: { ci: 1, test_run: 0 },
 };
 
 /** The `summary` of an older hub, which counts neither the paused devices nor the active work. */

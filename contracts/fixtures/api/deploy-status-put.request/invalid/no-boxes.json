@@ -1,0 +1,13 @@
+{
+  "header": {
+    "enc_alg": "HPKE-X25519-A256GCM",
+    "id": "01a1ee56-5e00-7ba9-aae9-b3457773d102",
+    "kind": "status",
+    "meta": {
+      "deployed": ""
+    },
+    "target": "01a1ee56-5e00-7936-8a78-1a8909f5bb25",
+    "ts": "2026-12-15T09:00:05.000Z",
+    "v": 1
+  }
+}

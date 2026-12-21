@@ -301,6 +301,9 @@ Size limits from `04-crypto.md` E8.
   - Column `disk_mib` NULL: the disk of the size, derived like `memory_mib`; NULL on a ticket written before migration `20261218034512_work_start_reason` until its next poll.
   - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
   - Column `yield_pool` boolean NOT NULL DEFAULT false: the open grant orders the caller's ready agent pool VMs to give their disk (`grant_yield`), and a renewal answers the same order.
+  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it, a closed one keeps it.
+    The hub counts the disk of every grant its device's last measurement does not hold (`agent_hub.scheduler.diskroom.reservations`, `contracts/changes/DISK-MEASURED.md`).
+  - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
   - CHECK `target` NULL or (`target` = `caller` and `closed_at` NULL): a grant is always on the caller's own device and never on a closed ticket.
   - UNIQUE (`session_id`,`ticket`,`caller`,`kind`).
@@ -433,6 +436,9 @@ Size limits from `04-crypto.md` E8.
   - Notes: the answer of an accepted `milestone.link_pr` or `milestone.link_task` (ADR-1049 §8): a repeated registration answers it and never links again
 - Table: `vm`
   - Columns: `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70)
+  - Column `taken_at` timestamptz NULL (hub migration `20261220024000_vm_taken_at`, #1855): when the VM got its workgroup - its first report with one, or a session taking a pool VM - or left `stopped` again.
+  - Partial index `vm_device_counted` (`device_id`, coalesce(`taken_at`,`created_at`)) WHERE `state` <> 'deleted': a device's live VMs created or taken since a time, whose disk the hub reserves until a measurement holds it (`agent_hub.scheduler.diskroom.reservations`; built concurrently, hub migration `20261220024001_vm_device_counted_index`, ADR-1191)
+  - Partial index `vm_device_stopped` (`device_id`) WHERE `state` = 'stopped': a device's stopped VMs, whose disk the hub reserves while an occupying session names one (its restart; built concurrently, hub migration `20261220024002_vm_device_stopped_index`, ADR-1191)
   - Notes: reported by runner; `upgrade` is the switch status of an outdated workgroup VM (`contracts/common.json#/$defs/vm_upgrade`, NULL once current), `replaced_by` the VM of the newest golden that replaced it; `switch_requested_*` a member with administration rights who asked for the switch now (until the VM is current or deleted, ADR-093)
 
 Model access with fallback (KOR-50, migration `0025_model_fallback`,
@@ -1030,11 +1036,16 @@ board).
 - Table: `dedupe_slot`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at`
   - Notes: slot taken on `accepted`, released on `failed`/`rejected`/`expired` of that operation
-- Table: `review_claim` (migration `20261214181503_review_claims`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
-  - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `blocks_merge` boolean NULL (CHECK: null unless `run` is `second`), `created_at` timestamptz, `released_at` timestamptz NULL
+- Table: `review_claim` (migrations `20261214181503_review_claims` and `20261219191839_review_claim_model`, [ADR-1145](../adr/1145-one-review-comment-per-head.md))
+  - Columns: `operation_id` uuid PK, `wg_id` uuid, `epoch` integer, `tag` text, `head` text (a commit ID of 40 or 64 hex characters), `run` text CHECK in (`first`,`second`), `defects` integer, `blocks_merge` boolean NULL (CHECK: null unless `run` is `second`),
+    `model` text NULL (CHECK `review_claim_model`: null, or for `run` `second` 1 to 128 characters of `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`), `model_read` boolean not null default false (CHECK `review_claim_model_read`: `model` is null or `model_read` is true), `created_at` timestamptz, `released_at` timestamptz NULL
   - Notes: the review comment an operation the hub accepted is to post (`agent_hub.operations.reviews.claim`, check H3b of the registration); `epoch` and `tag` name the pull request as an opaque tag, as `dedupe_slot` and `milestone_pr` do (`crypto.pr_link_tag` of repository and number under the workgroup key of that epoch; the hub reads neither).
     The result of a review is its `defects` and, for Review 2, its `blocks_merge` (null when its block names none): a newer Review 2 with `blocks_merge` false clears an older blocking one of the same head, so it is no repetition.
-    The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`,`blocks_merge`) NULLS NOT DISTINCT WHERE `released_at` IS NULL holds at most one live row per result, so of two registrations close together the second is refused (`review_duplicate`).
+    `model` is the model of a Review 2, the `model_number` every pass lane of its block names alike (null for Review 1 and when unknown); a Review 2 of another known model is no repetition, an unknown model on either side is one (fail closed).
+    `model_read` is true when the registration named the key `model` (`limits.api` 7), so a null `model` means the lanes named none alike; it is false for every row from before the migration and for a registration without the key.
+    The unique index `review_claim_live` (`wg_id`,`tag`,`head`,`run`,`defects`,`blocks_merge`,`model`) NULLS NOT DISTINCT WHERE `released_at` IS NULL holds at most one live row per result and model, so of two registrations close together the second is refused (`review_duplicate`).
+    The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
+    A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
 
 ### 2.6 Whiteboards and notifications
@@ -1105,13 +1116,13 @@ board).
   - Notes: a merge order of a person (ADR-1433, hub migration `20261216200512_auto_merge_orders`): the hub merges every pull request of the tasks of `person_id` in `repo` into `base`, opened before `until`, once the mechanical conditions of auto-merge hold, without a class (`agent_hub.automerge.orders`).
     An admin of the organization sets and ends it, never a session but the admin's hosted orchestrator for the admin (ADR-1528); at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_grant`
-  - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (one of the eight repositories of the mandate, lower case), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
+  - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (`owner/name` in lower case; used only within the organization's scope), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
     indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
   - Notes: a merge grant (ADR-1660 section 1, hub migration `20261218170000_merge_requests`): deny by default, `person_id` may request merges of pull requests of `repo` into exactly `base` until `until` (`agent_hub.merging.grants`).
     A live merge manager of the organization (`merge_manager`, appointed and ended by an admin of the organization) sets and revokes it, never a session but the manager's hosted orchestrator (ADR-1528, owner decision of 2026-12-18).
     At most 200 are open per workgroup; a grant stays valid when its setter stops being a manager; revoked, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_request`
-  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (one of the eight repositories of the mandate), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
     `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`), `grant_id` uuid NULL (a person's), `order_id` uuid NULL, `policy_version` text NULL (1-128 octets), `idempotency_key` text (8-64 of `[A-Za-z0-9_-]`),
     `state` (`queued`, `running`, `merged`, `refused`, `cancelled`, `failed`), `reason` text NULL (1-40 of `[a-z_]`), `cancel_requested` boolean, `attempts` integer (0-10), `lease_until` and `claim_id` (both exactly while `running`),
     `merge_sha` text NULL (40 or 64 lower-case hex, exactly when `merged`), `created_at`, `updated_at`, `ended_at` NULL (exactly when ended),
@@ -1665,12 +1676,14 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`), `chained_seq` bigint NULL UNIQUE
-  - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`).
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*` or `audit.repeat`), `chained_seq` bigint NULL UNIQUE
+  - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
-    The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken with `pg_try_advisory_xact_lock` (waiting only in the two background cases named below), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once; the chained row is the same row (`at` the time of the read), only its `seq` is later.
+    A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
+    The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
+    The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.
     A pass reads only rows whose action this release knows and checks each again (`validate_row`); a row of a known action whose form it does not accept is logged and stays waiting, a row of an action it does not know (of a newer release) is not read and stays waiting without a line in the log, neither holds up the rows after it, and nothing is marked for good.
-    The final flush of a stop and a sweep while more windows wait than the read log's `MAX_KEYS` wait for the lock (background work, never a request).
+    While writers keep the lock's queue from ever being empty no pass gets the lock, and the rows wait here until it empties: committed, counted, never lost, and no request waits for them.
     `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
     Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.

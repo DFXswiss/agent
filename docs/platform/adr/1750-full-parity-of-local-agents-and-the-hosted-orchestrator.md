@@ -68,6 +68,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G3, ADR-1528 section 4, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-912](912-orchestrator-reads-code-and-web-pages.md): the platform operations of the hosted orchestrator's session are limited (`profiles.model.ORCHESTRATOR_OPERATIONS`).
   Which of the refused operations a locally connected agent reaches as a platform action is not inventoried yet; each one it reaches is a gap.
 - G4, [11-agent-access.md](../spec/11-agent-access.md) section 11a still describes the limit of ADR-320 section 3, and the rows `telegram-unlink` and `telegram-disconnect` of [agent-parity.md](../agent-parity.md) still say "never the hosted orchestrator"; both texts are reconciled with ADR-1528 and this ADR when the code is.
+  Closed on 2026-12-19: section 11a and the two rows describe the built code of ADR-1528 and of the changes of section 5.
 - G5, the harness block "Hosted orchestrator" (`images/harness/RULES.md`) describes the built limits of G1 to G3 to the running session; it follows the code when a gap closes, not before.
 - G6, no test holds this parity: a test like `tests/platform/test_agent_parity.py` that fails on a platform action one side has and the other lacks is open.
 - G7, `AGENTS.md` is a protected name that no platform session writes (ADR-045, ADR-1040); its paragraph on this rule is added by a person.
@@ -82,7 +83,8 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
   For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
-- Open: the rest of G1 named below, G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G4, G5 and G7.
+- G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
+- Open: the rest of G1 named below (`recovery new`, `vnc` and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5 and G7.
 
 #### Decision of 2026-12-19 on G1
 

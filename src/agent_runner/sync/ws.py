@@ -73,13 +73,14 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 5
+RUNNER_VERSION = 6
 """The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
 release raises it when its hub needs the runner of that release (2 since ADR-1316 P5: the hub orders attempts with its
 own head key and the head in the clear, which a runner of version 1 never carries out; 3 since ADR-1417: the hub lists
 notices of the kind `coordinator`, which a runner of version 2 drops; 4 since ADR-1517: the hub lists notices of the
 kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists notices of the kind `supervision`,
-which a runner of version 4 drops). The hub gives a device whose
+which a runner of version 4 drops; 6 since ADR-1836: the device state names `work_max_cpus`, the cap of an ordinary
+work VM, which a runner of version 5 ignores). The hub gives a device whose
 running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
 test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
@@ -290,7 +291,9 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     home = getattr(config, "home", None)
-    if home is not None and _ci_area(home):
+    # the central executor's Linux host runs no CI VM, so it never announces CI checks or the device's part of an image
+    # build, whatever lies in its home (ADR-538 sections 1 and 4c)
+    if home is not None and not getattr(config, "container_host", False) and _ci_area(home):
         found.append(CI_CHECKS)
         # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root

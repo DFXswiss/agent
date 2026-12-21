@@ -115,3 +115,8 @@ change, so the guest version rises to 0.25.0; the runner leaves `resources` out 
 ## Deviation from DESIGN.md
 
 None.
+
+## Amendment of 2026-12-19 (ADR-1836)
+
+While the switch `work_vm_one_core` is on, a declaration sizes no ordinary work VM above the hub's cap (`work_max_cpus`, 1 core): `workvm_exec` and `workvm_browse` refuse it with `params_invalid`, `workvm.request` with `vm_size_invalid`, each naming the declaration's file and line.
+A declaration still sizes the test VM of `test.run`, which the cap leaves out ([ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md)).

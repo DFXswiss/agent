@@ -60,6 +60,8 @@ GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
+    ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
+    ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
     ("PUT", "/v1/me/bundles/{slot}"): G1,
     ("POST", "/v1/me/credentials/rotate"): G1,
     ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,
@@ -158,7 +160,16 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
-    "mergepolicy/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "mergepolicy/routes.py": (
+        1,
+        "a session rule (E-72): a session never publishes the merge constraints (ADR-1316 D-7); the hosted "
+        "orchestrator is its user, like a local agent",
+    ),
+    "release/routes.py": (
+        1,
+        "a session rule (E-72): a session never approves a release (ADR-1821); the gate refuses every agent alike "
+        "(`agents.scope.EXCEPTIONS`)",
+    ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason
 the branch is no parity defect. A session rule tells an agent acting as a session (an orchestrator made from a
