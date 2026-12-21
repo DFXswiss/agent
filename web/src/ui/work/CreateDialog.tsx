@@ -13,7 +13,11 @@
 // ID; "Start a new task" lets it go, said truthfully. So a lost answer is never followed by a second task unasked.
 // The form hands each request to the owner the moment it goes, so a dialog closed while it is on its way - by another
 // organization, also through Back or Forward - loses nothing: its answer, arriving later, clears it (captured, refused)
-// or leaves it kept (lost).
+// or leaves it kept (lost); a type, parent or custom value whose write fails after the capture is kept as a captured
+// task, and the dialog opened again shows the form with the captured task, what was not set and "Save" (the state
+// machine of `CaptureDraft`). Opened while the request is still on its way, the dialog says that it is still being sent
+// - no form, no "Start a new task" - until its answer is in; then it offers what that answer left: the lost request,
+// the captured task whose writes wait, or nothing (a blank form, said: the last capture has its answer).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
@@ -55,6 +59,14 @@ export default function CreateDialog({
   const [resume, setResume] = useState(draft);
   // a new form after "Create another" (its state starts empty)
   const [round, setRound] = useState(0);
+  // a capture still on its way when the dialog opened: once its answer is in, the dialog takes what it left (a new form
+  // for it), and says so when nothing is left
+  const [settled, setSettled] = useState(false);
+  if (resume?.state === 'sending' && draft !== resume) {
+    setResume(draft);
+    setSettled(draft === null);
+    setRound((value) => value + 1);
+  }
   // the form holds work a close would lose (a request on its way, a request kept for its retry, a captured task whose
   // fields wait): Escape is ignored then, the form's own buttons close the dialog
   const [holding, setHolding] = useState(false);
@@ -102,6 +114,17 @@ export default function CreateDialog({
               </Link>
             </DialogActions>
           </>
+        ) : resume?.state === 'sending' ? (
+          <>
+            <p role="status" data-testid="work.create.sending">
+              {t('worknav.create.sending')}
+            </p>
+            <DialogActions>
+              <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
+                {t('worknav.close')}
+              </button>
+            </DialogActions>
+          </>
         ) : state === null || userId === null ? (
           <p role="status" data-testid="work.create.loading">
             {t('worknav.create.loading')}
@@ -117,7 +140,12 @@ export default function CreateDialog({
           </>
         ) : (
           <>
-            {resume !== null && (
+            {settled && (
+              <p className="text-sm" role="status" data-testid="work.create.settled">
+                {t('worknav.create.settled')}
+              </p>
+            )}
+            {resume?.state === 'lost' && (
               <div className="flex flex-col gap-2" data-testid="work.create.resume">
                 <p className="text-sm" role="status" data-testid="work.create.resume.text">
                   {t('worknav.create.resume')}
@@ -153,6 +181,7 @@ export default function CreateDialog({
                 // form unmounts in this render before its own effect could tell it
                 onKeep(null);
                 setResume(null);
+                setSettled(false);
                 setDone(task);
               }}
               onHolding={setHolding}
