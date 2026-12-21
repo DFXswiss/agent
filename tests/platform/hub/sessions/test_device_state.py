@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
@@ -221,6 +222,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "default_cpus": 1,
             "session_vm_order": {},  # ADR-1872: no session of the device, no order of its VMs
             "test_rule": test_rule.rule(desk.hub.config.features),
+            "warm_pool": desk.hub.config.features.enabled(features.WARM_VM_POOL),
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),
             "work_cap_scopes": work_cap.work_cap_scopes(desk.hub.config.features),
             "report_vm_purpose": True,
@@ -231,6 +233,13 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "prompt_queue": {"via_agent": [], "withdrawn": []},
             "restore_reports": True,
         }
+        # ADR-1824: the device state carries the switch `warm_vm_pool` of the hub's environment, off and on
+        for switches, warm in (
+            (features.Switches("prd"), False),
+            (features.Switches("stg", frozenset({features.WARM_VM_POOL})), True),
+        ):
+            switched = replace(request, config=replace(desk.hub.config, features=switches))
+            assert provide(switched)["warm_pool"] is warm
 
 
 def test_only_the_last_hundred_delivered_prompts(world: World, fleet: Fleet) -> None:

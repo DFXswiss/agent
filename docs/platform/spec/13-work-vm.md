@@ -609,8 +609,9 @@ state file while it waits and asks systemd once, for its answer.
   VMs run, 05-runner.md §3.7 and §3.8; when every account is held, the least recently used idle VM gives its slot back
   at once; the former `WORKVM_SLOTS` is ignored) as macOS accounts,
   created by `agent-runner workvm install` (root): no login shell, hidden, own home `/var/agent-workvm/<account>`
-  (0700) holding the Lima home `lima/` (short socket paths), on the APFS volume `AgentWorkVM` with a quota
-  (`WORKVM_VOLUME_QUOTA_GIB`) so work VMs can never fill the device's main volume.
+  (0700) holding the Lima home `lima/` (short socket paths), on the APFS volume `AgentWorkVM` without a quota (#1855:
+  it shares the container's free space; the hub allocates by the measured disk, and a volume made before with a
+  quota moves to one without by `workvm unquota`).
   `_config/` of each Lima home
   belongs to the slot account (0700) like in any Lima home: Lima writes `_config/networks.yaml` at the first start
   (decision HOT-18, replacing the root-owned `_config` of KOR-29 M3).
@@ -734,11 +735,15 @@ state file while it waits and asks systemd once, for its answer.
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
   …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself.
-  Its one
-  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  Its
+  verb `--agent-remove-partial NAME` removes the leftover of an interrupted clone (an instance directory
   without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
   only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
-  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59).
+  Its read-only verb `--agent-allocated NAME…` answers `NAME KiB` (`du -skx`, block counts only, no file content) for
+  each named instance directory of that home by the same rules, so the device's measured disk counts what a work VM
+  and its slot's clone base really hold (#1855, `shell.SlotCommand.allocated`); an older wrapper passes the word to
+  `limactl`, which refuses it, and the disks of that slot then count in full;
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check and the two `diskutil` commands that mount the volume of the slot
   homes back by its UUID (HOT-25 addendum 2026-12-04).
@@ -936,8 +941,8 @@ machine-id at first boot (cloud-init new instance-id).
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
   admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
-  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
-  quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
+  of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, the
+  measured disk room, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
 - The hub owns the waiting list (§2).
   A runner keeps cancellation handles for calls awaiting a hub decision.
@@ -955,7 +960,7 @@ machine-id at first boot (cloud-init new instance-id).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
   `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
-  VM when the disk quota needs its space for a waiting request), `session_ended`
+  VM when the measured disk room is short for a waiting request), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
@@ -1051,15 +1056,17 @@ machine-id at first boot (cloud-init new instance-id).
   (`credit_exhausted`).
   The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
-- Disk of the device (built, ADR-1085 D3, only on the sold class `M6`): the disks of every VM of the device that is not deleted - workgroup VMs, work, test, browser, login and CI VMs and the entries of both warm pools, stopped ones included - plus the request stay within the VM volume less `HOST_DISK_RESERVE_GIB` (40 GiB, 05-runner.md §3.4, `vm.capacity.disk_room_gib`, `Deps.disk_room_gib`).
-  A stopped workgroup VM counts only with what its instance really allocated (ADR-1085 D3 addendum of 2026-12-15); a work VM counts with its whole disk.
-  The workgroup VMs' disk in flight counts as well: a restart's growth and a clone before its row (`Admission.disk_in_flight`).
-  A device of class `M5` (the operator's own) has no such bound, and its quota below counts every VM with the disk of its former size (50 GiB up to 4 cores, 100 up to 8, 200 above), so it holds as many work VMs as before.
-  A request that does not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
-- Disk quota (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
-  allocated disk of all live work VMs plus the disk of a pool entry (60 GiB) per pool entry plus the request must stay within it as well; a request
-  that does not fit waits like RAM, and a ready pool entry gives its disk back first; the pool starts an entry only
-  when two disks of a pool entry still fit.
+- Disk of the device (built, #1855, contracts/changes/DISK-MEASURED.md): the device measures and the hub decides
+  (rule E-76).
+  The runner reports the free space of the container that holds the VM storage and what every VM disk
+  that is not deleted may still take (its nominal size less only the blocks known to be its own), per volume - also a
+  legacy work volume with a quota of its own -, and the hub grants a work start or places a session only where the
+  disk fits by those figures less what it granted on the device since they were measured; no host reserve, no class
+  exception and no quota of the device's own.
+  The runner keeps only the last physical check of a clone: the measured
+  free space holds the clone's own disk, at least the disk of its base (Lima never shrinks a disk).
+  A request that does
+  not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
 - The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
 - Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
@@ -1079,6 +1086,11 @@ machine-id at first boot (cloud-init new instance-id).
   Boundary failure and restart delete the pool.
   Every other number of cores is always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
+  The pool keeps entries only while the hub's device state names `warm_pool` true (the switch `warm_vm_pool` of `src/agent_hub/features.json`, [ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)).
+  False, and a device state without the field, means no entry: none is started or handed out, every entry is deleted by the next pass while the volume of the slot homes is in place, and an entry whose start ends after the switch went off is deleted instead of becoming ready.
+  Before the first device state after a start the switch starts and deletes nothing; the entries of the earlier daemon go with the restart as above.
+  Log line `runner.workvm warm_pool state=on|off|unknown`, once per change.
+  A value that is no boolean is kept off and logged visibly as `state=unreadable cause=decision_missing` (ADR-820 §5).
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
   scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
   entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
@@ -1239,7 +1251,7 @@ business (addendum 1).
   other slots' SSH ports), the host's own addresses, LAN, other VMs, the link-local metadata address, gvisor's
   user-network gateway services (gateway and host address, port 80), mail port 25, a search for credentials **placed by the platform**
   (environment, files, `/mnt/lima-cidata`; the session's own are its business; the vault items the owner released for a running job - ADR-904 decision 3 - are expected, and so is the agent socket of a job with SSH keys - stage S1d -, which yields signatures but never a key; everything else still fails), resource exhaustion (fork bomb, disk
-  fill bounded by the volume quota), request abuse (size, count, foreign task), egress address = Cloudflare, never the
+  fill bounded by the VM's own disk and the hub's allocation of the measured disk), request abuse (size, count, foreign task), egress address = Cloudflare, never the
   site address.
 
 ## 12. Test runs (KOR-43, ADR-080)

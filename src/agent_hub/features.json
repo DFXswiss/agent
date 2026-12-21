@@ -220,16 +220,16 @@
     "tests_in_run_vm": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "work_vm_one_core": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
@@ -282,6 +282,14 @@
       }
     },
     "run_vm_lifetime": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "warm_vm_pool": {
       "environments": {
         "dev": false,
         "stg": false,

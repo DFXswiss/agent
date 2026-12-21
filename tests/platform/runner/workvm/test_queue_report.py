@@ -1,6 +1,6 @@
 """The work VM requests in the device's VM start queue (VM-QUEUE, `agent_runner.admission.Admission.report`): each
 waiting request names its task and size, and the reason it waits is one of the admission's reasons - `turn` behind an
-earlier request, `disk` for the disk quota - never "no slot": a request that waits only for a slot names no reason."""
+earlier request, `disk` for the disk room - never "no slot": a request that waits only for a slot names no reason."""
 
 from __future__ import annotations
 
@@ -100,11 +100,12 @@ def test_a_request_behind_another_waits_for_its_turn_and_one_without_a_slot_name
 
 
 def test_a_request_the_disk_quota_holds_back_names_disk(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=3, disk_quota_gib=120)
+    world.settings = dataclasses.replace(world.settings, slots=3)
+    world.disk_free_gib = 120  # measured free disk (#1855)
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         await vms.request(of(TASK), {"cpus": 4})
-        await vms.request(of(TASK_B), {"cpus": 4})  # 2 x 60 GiB: the quota is used up, no stopped VM to delete
+        await vms.request(of(TASK_B), {"cpus": 4})  # 2 x 60 GiB: the measured disk is used up, no stopped VM to delete
         hold_polls(vms)
         waiting = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await until(lambda: bool(entries(vms)) and entries(vms)[0]["reason"] == "disk", "C waits for disk")

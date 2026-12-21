@@ -25,7 +25,6 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.vm.capacity import vm_footprint_mib
 
@@ -229,16 +228,12 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
     return int(rows[0]["gib"])
 
 
-async def former_disk_in_use(db: Any, pool_cpus: int = 4) -> int:
-    """GiB of disk the live work VMs and the pool entries held before the packages: each VM with the disk of its former
-    size (a stored size name, else the smallest former size with its cores, `vm_size.former_disk_gib`) - the work VM
-    quota of a device of a class that is not sold (`WorkVms._disk_fits`)."""
-    rows = await _rows(db, "SELECT size, cpus FROM runner.workvm WHERE state <> 'deleted'")
-    pooled = await _rows(db, "SELECT count(*) AS n FROM runner.workvm_pool")
-    found = sum(
-        vm_size.FORMER_DISK_GIB.get(str(row["size"])) or vm_size.former_disk_gib(int(row["cpus"])) for row in rows
+async def disks(db: Any) -> list[dict[str, Any]]:
+    """`slot`, `lima_name`, `disk_gib` and `image` of every work VM that is not deleted: the work VMs' disks of the
+    device's measured figures, each beside its slot's clone base of its image (`service.disk_measured_of`, #1855)."""
+    return await _rows(
+        db, "SELECT slot, lima_name, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' ORDER BY lima_name"
     )
-    return found + int(pooled[0]["n"]) * vm_size.former_disk_gib(pool_cpus)
 
 
 async def memory_in_use(db: Any) -> int:
