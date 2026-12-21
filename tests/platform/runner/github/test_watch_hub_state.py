@@ -171,19 +171,21 @@ def test_a_conflict_of_the_readers_state_is_told_with_the_keepers_files(
     [
         (lambda item: item.update(pull={**item["pull"], "number": 2}), True),  # another pull request: not trusted
         (lambda item: item.update(pull={**item["pull"], "state": "draft"}), True),  # out of form
-        (lambda item: item.pop("pull"), True),  # the hub keeps nothing of it (yet)
-        # another organization: the hub keeps nothing, and nothing is named in the clear
+        (lambda item: item.pop("pull"), True),  # the hub keeps no current state of it (yet)
+        # another organization: the hub's coordination does not cover it, and nothing is named in the clear
         (lambda item: (item.update(core=False), item.pop("pull")), False),
     ],
 )
-def test_a_link_the_reader_keeps_nothing_of_is_read_at_github_as_before(
+def test_a_link_without_the_readers_state_is_read_only_where_the_hub_does_not_cover_it(
     store_dsn: str,
     start_github: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[Callable[[dict[str, Any]], object], bool],
 ) -> None:
-    change, named = case
+    """A covered link without the reader's state is `checking` and read nowhere (ADR-1316 section 5, no device
+    fallback); a link the hub's coordination does not cover yet (D-2) is read at GitHub as before."""
+    change, covered = case
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)  # type: ignore[arg-type]
@@ -198,10 +200,14 @@ def test_a_link_the_reader_keeps_nothing_of_is_read_at_github_as_before(
         change(hub.items[0])
         opened.clear()  # the checkout above used a client too
         await watch.run_once(deliverer)
-        # ... but it is not taken: the round reads the pull request at GitHub, which reports the conflict
-        assert opened == ["client"]
-        assert hub.reports[-1]["state"] in ("checking", "conflict")
-        assert ("pull" in hub.reports[-1]) is named
+        report = hub.reports[-1]
+        if covered:  # ... but it is not taken, and nothing is read at GitHub instead
+            assert (opened, report["state"], report["reason"]) == ([], "checking", "pending")
+            assert report["pull"] == {"repo": REPO.lower(), "number": 1}
+        else:  # ... the round reads the pull request at GitHub, which reports the conflict
+            assert opened == ["client"]
+            assert report["state"] in ("checking", "conflict")
+            assert "pull" not in report
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -229,6 +235,7 @@ def test_a_hub_that_lists_no_core_repositories_is_named_no_pull_request(
         hub.core_repos = [REPO.upper()]  # the hub's list is lower case; any case of it matches
         await watch.run_once(deliverer)
         assert hub.reports[-1]["pull"] == {"repo": REPO.lower(), "number": 1}
+        assert hub.reports[-1]["state"] == "checking"  # covered, without the reader's state yet: read nowhere
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

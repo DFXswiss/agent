@@ -148,9 +148,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   GitHub's `updated_at`), while the reader keeps the repository current (`reader` `ok`, no read error or failure); the
   device takes the link's state from it and reads GitHub only for what that state does not hold (the conflicting files
   and the notice of a conflict, the title and text when the state shows a change). Every item carries `core`; a link
-  the reader keeps nothing of - another organization, a repository it does not read, a reader that is not `ok` - is
-  read by the device as before. The report's `state` stays the device's word, so a runner before P3 works unchanged:
-  it ignores `core`, `pull` and `core_repos` and names no pull request.
+  of a listed repository whose item carries no `pull` (before its first report named it, or while the reader does not
+  keep the repository current) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback;
+  the reader's state shows why). A link of another organization or of a repository the reader does not read, which this
+  coordination does not cover yet (D-2 of ADR-1316), is read by the device as before. The report's `state` stays the
+  device's word, so a runner before P3 works unchanged: it ignores `core`, `pull` and `core_repos` and names no pull
+  request.
 """
 
 from __future__ import annotations

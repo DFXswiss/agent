@@ -37,9 +37,13 @@ differently on the same tip was never told.
    judgement (`Memory.text_marks`). A skip of that identity, a low quota or no connection then ends only a conflict's
    round; every other state is reported as the hub keeps it. The reader names no fork: a link takes the fork of the
    task's own fork pull request (`Memory.own_forks`), else none. A `pull` that names another pull request than the link
-   opens to, or is out of form, is ignored. Every other link is read at GitHub as follows.
-2a. **State read at GitHub** (a link the reader keeps nothing of: another organization, a repository it does not read,
-   a reader that is not current, or a link before its first report named it): per link, with the identity the task's
+   opens to, or is out of form, is ignored. A link the reader covers (`_covered`: a link of the core organization of a
+   repository the assignment's `core_repos` lists) whose item carries no `pull` - the round before its first report
+   named it, or a reader that does not keep the repository current - is `checking` with `pending` and read nowhere:
+   there is no device fallback (ADR-1316 section 5); the hub shows its reader's state. Every other link - another
+   organization, or a repository the reader does not read, which the hub's coordination does not cover yet (D-2 of
+   ADR-1316) - is read at GitHub as follows.
+2a. **State read at GitHub** (a link the reader does not cover): per link, with the identity the task's
    operations use (as the keeper, `keeper._client_data`: one of the
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
    (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
@@ -1426,12 +1430,23 @@ async def _hub_read(
 async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None, *, relaying: bool = False) -> Found:
     """Steps 2 to 4 for one link; `checking` with its reason when nothing could be read this round. `relaying`: a
     notice the hub relays waits for the link (step 6), so a conflict's round builds its row's notice text for it
-    (`Found.text`). A link whose state the hub's reader keeps (`Link.hub`) takes it from there (`_hub_round`); only a
-    link it keeps none of is read at GitHub here (a repository the reader does not read, or before its first report
-    named the pull request)."""
+    (`Found.text`). A link whose state the hub's reader keeps (`Link.hub`) takes it from there (`_hub_round`), a link
+    it covers without a current state now is `checking` (`_covered`, no device fallback); only a link it does not cover
+    is read at GitHub here."""
     env: SessionEnv = deliverer.env
     if link.hub is not None:
         return await _hub_round(deliverer, link, link.hub, relay_actor, relaying=relaying)
+    if _covered(link, memory(env.context).core_repos):
+        # the hub's reader covers the link but keeps no current state of it now (the round before the first report
+        # named it, or a reader that is not `ok`): no device fallback (ADR-1316 section 5), the next round takes it
+        return Found(CHECKING, reason=REASON_PENDING)
+    return await _github_round(deliverer, link, relay_actor, relaying=relaying)
+
+
+async def _github_round(deliverer: Any, link: Link, relay_actor: str | None, *, relaying: bool) -> Found:
+    """Steps 2a to 4 for a link the hub's reader does not cover (`_link_round`): the pull request read at GitHub with
+    the identity the task's operations use."""
+    env: SessionEnv = deliverer.env
     scope = await _scope(env, link)
     if scope is None:
         return Found(CHECKING, reason=REASON_UNOPENED)  # this device holds no record of the session
@@ -1648,12 +1663,19 @@ def _item(link: Link, found: Found, session_id: str, core_repos: frozenset[str] 
     return item
 
 
+def _covered(link: Link, core_repos: frozenset[str] | None) -> bool:
+    """The hub's reader covers the link (step 2, ADR-1316 P3): a link of the core organization (`Link.core`) of a
+    repository the hub lists (`Memory.core_repos`, ADR-1137 section 6). Its state is the hub's alone - the round never
+    reads it at GitHub, also while the hub keeps no current state of it -, and its report names its pull request. Every
+    other link, and every link of a hub that lists none (an older one), is read at GitHub as before."""
+    return link.core and core_repos is not None and link.repo.lower() in core_repos
+
+
 def _pull_named(link: Link, core_repos: frozenset[str] | None) -> dict[str, Any] | None:
-    """`pull` of a report item (step 5, ADR-1316 P3): the link's pull request in the clear, only for a link of the core
-    organization (`Link.core`) of a repository the hub lists (`Memory.core_repos`, ADR-1137 section 6), so the hub joins
-    the link to its reader's row; None for every other link - its tag stays all the hub knows of it - and for a hub that
-    lists none (an older one, which takes no `pull`)."""
-    if not link.core or core_repos is None or link.repo.lower() not in core_repos:
+    """`pull` of a report item (step 5, ADR-1316 P3): the link's pull request in the clear, only for a link the hub's
+    reader covers (`_covered`), so the hub joins the link to its reader's row; None for every other link - its tag stays
+    all the hub knows of it - and for a hub that lists none (an older one, which takes no `pull`)."""
+    if not _covered(link, core_repos):
         return None
     return {"repo": link.repo.lower(), "number": link.number}
 
@@ -2046,7 +2068,8 @@ async def run_once(deliverer: Any) -> int:
 
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
-        if link.hub is None:  # the hub's reader keeps the state of the others: the round reads none of it (step 2)
+        # the hub's reader keeps the state of a covered link: the round reads none of it (step 2)
+        if link.hub is None and not _covered(link, kept.core_repos):
             batch.want(link.repo, link.number)
     kept.rules_asked = set()
     with pullbatch.running(batch):

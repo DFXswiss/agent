@@ -151,7 +151,7 @@ def test_a_state_the_reader_does_not_keep_current_is_not_assigned(
     names = ", ".join(f"{column} = %s" for column in columns)
     values = [now if value == "now" else value for value in columns.values()]
     checkpoints.outbox.desk.execute(f"UPDATE hub.core_repo SET {names} WHERE id = %s", *values, repo_id)
-    # the device reads the pull request itself then, as before
+    # the device reports the link `checking` then and reads it nowhere (ADR-1316 section 5)
     assert "pull" not in watched(checkpoints)["items"][0]
 
 
