@@ -327,7 +327,7 @@ A package depends on another when it cannot be built or tested without what the 
   - Why: the organization's configuration pages
 - Package:
   - Depends on: WM-17
-  - Why: it adds the sentences of its kinds and their entries to the preferences page WM-17 builds
+  - Why: it adds the sentences of its kinds and their entries to the registry and the preferences page, which WM-17 built already
 - Package:
   - Depends on: WM-18
   - Why: the navigation

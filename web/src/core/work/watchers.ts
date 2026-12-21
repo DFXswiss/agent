@@ -140,11 +140,12 @@ export function mentionClip(text: string, limit: number): number {
   return limit;
 }
 
-/** The people `text` mentions, in their first order, each once, at most `MENTION_MAX`. */
+/** The people `text` mentions, in their first order, each once - all of them, never cut: a prompt that names more
+ *  than `MENTION_MAX`, the most the hub's route takes, is refused by the composer with a sentence before it is sent. */
 export function mentionedIn(text: string): string[] {
   const found: string[] = [];
   for (const match of text.matchAll(MENTION_RE)) if (!found.includes(match[2]!)) found.push(match[2]!);
-  return found.slice(0, MENTION_MAX);
+  return found;
 }
 
 /** A text in parts: plain text and mentions, for the reader's rendering. */
@@ -174,7 +175,8 @@ export interface MentionAnswer {
 const isIds = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
-/** Names the people `users` mentioned in the stored text `event` of `task` to the hub (nothing for nobody). */
+/** Names the people `users` mentioned in the stored text `event` of `task` to the hub (nothing for nobody); at most
+ *  `MENTION_MAX`, which the composer holds to (`mentionedIn`): the hub refuses more, nothing is cut here. */
 export async function postMentions(
   context: Pick<TasksContext, 'client'>,
   task: string,
@@ -183,7 +185,7 @@ export async function postMentions(
 ): Promise<MentionAnswer> {
   if (users.length === 0) return { mentioned: [], skipped: [] };
   const answer = await context.client.request('POST', `/v1/tasks/${encodeURIComponent(task)}/mentions`, {
-    body: { event_id: event, user_ids: users.slice(0, MENTION_MAX) },
+    body: { event_id: event, user_ids: users },
   });
   if (!isRecord(answer) || !isIds(answer.mentioned) || !isIds(answer.skipped)) throw new HubError('unavailable', 200);
   return { mentioned: answer.mentioned, skipped: answer.skipped };

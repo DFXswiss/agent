@@ -13,6 +13,7 @@ import {
   EARLIER,
   type MentionNotices,
   type FailedMention,
+  heldNotices,
   type MentionOutcome,
   NO_NOTICES,
   noticesAfter,
@@ -598,6 +599,70 @@ describe.each([
     await waitFor(() => expect(screen.queryByTestId('chat.mention.folded')).toBeNull());
     await waitFor(() => expect(prompt()).toHaveFocus());
     expect(named().slice(10)).toEqual([events()[1]]);
+  });
+});
+
+describe('the bound of the hub and a composer that went', () => {
+  it('does not send a prompt that names more people than the hub takes, and says so with the count', async () => {
+    const { t, row, admin } = await world();
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    const people = Array.from({ length: 21 }, (_, n) =>
+      mentionText(`P${n}`, `0190f000-0000-7000-8000-${String(800 + n).padStart(12, '0')}`),
+    );
+    fireEvent.change(prompt(), { target: { value: `Ask ${people.join(' ')}` } });
+    expect(screen.getByTestId('chat.mention.too-many')).toHaveTextContent(
+      'A prompt can mention at most 20 people; this one mentions 21. Remove some mentions to send it.',
+    );
+    expect(screen.getByTestId('chat.composer.send')).toBeDisabled();
+    fireEvent.keyDown(prompt(), { key: 'Enter', ctrlKey: true });
+    expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(0);
+    // twenty: the line goes, the prompt can be sent with all of them named
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, () => ({ mentioned: [admin], skipped: [] }));
+    fireEvent.change(prompt(), { target: { value: `Ask ${people.slice(0, 20).join(' ')}` } });
+    expect(screen.queryByTestId('chat.mention.too-many')).toBeNull();
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(1));
+    expect((t.client.of(`POST /v1/tasks/${TASK}/mentions`)[0]!.body as { user_ids: string[] }).user_ids).toHaveLength(
+      20,
+    );
+  });
+
+  it('keeps a failure that arrives after the composer went, for the next composer of the task', async () => {
+    const { t, row, admin } = await world();
+    const answer = held<void>();
+    let fail = true;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, async () => {
+      if (fail) {
+        await answer.promise;
+        throw new HubError('unavailable', 503);
+      }
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, <ChatComposer task={row} main={null} />);
+    fireEvent.change(prompt(), { target: { value: `Ask ${mentionText('Ada', admin)}` } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(1));
+    // the person leaves the chat; the hub's failure arrives afterwards
+    cleanup();
+    await act(async () => answer.resolve());
+    // the task's next composer - here the terminal tab's - says it with its Try again
+    mountWork(t, <TerminalTab orgId={t.org} taskId={TASK} />);
+    const failed = await screen.findByTestId('chat.mention.failed');
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('chat.mention.retry'));
+    await screen.findByTestId('chat.mention.answered');
+  });
+
+  it('starts the kept notices afresh after a sign-out', () => {
+    const store = { generation: 0 };
+    const first = heldNotices(store, TASK);
+    first.latest = 'e1';
+    expect(heldNotices(store, TASK)).toBe(first);
+    store.generation = 1;
+    const next = heldNotices(store, TASK);
+    expect(next).not.toBe(first);
+    expect(next.notices).toEqual(NO_NOTICES);
+    expect(next.latest).toBeNull();
   });
 });
 

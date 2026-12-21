@@ -107,6 +107,7 @@
   "mention.skipped": "Nicht erwähnt, sie lesen diesen Task nicht: {people}.",
   "mention.failed": "Die Anweisung wurde gesendet, aber die Erwähnungen konnten dem Hub nicht genannt werden: {reason}",
   "mention.retry": "Erneut versuchen",
+  "mention.too-many": "Eine Anweisung kann höchstens {max} Personen erwähnen; diese erwähnt {count}. Entferne einige Erwähnungen, um sie zu senden.",
   "mention.folded.one": "1 frühere Erwähnung konnte dem Hub nicht genannt werden; die Anweisung wurde gesendet.",
   "mention.folded.other": "{count} frühere Erwähnungen konnten dem Hub nicht genannt werden; die Anweisungen wurden gesendet.",
   "preferences.intro": "Wähle, was dir die Glocke über die Tasks sagt, die du liest.",

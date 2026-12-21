@@ -98,14 +98,16 @@ describe('a mention in a sealed text', () => {
     expect(byName([C, B], (user) => names[user]!).map((item) => item.user)).toEqual([B, C]);
   });
 
-  it('names each person once, in order, at most twenty', () => {
+  it('names each person once, in order, all of them - never cut at the hub bound', () => {
     const text = `Hi ${mentionText('Ada', A)} and ${mentionText('Bob', B)}, ${mentionText('Ada', A)}.`;
     expect(mentionedIn(text)).toEqual([A, B]);
     expect(mentionedIn('@[Ada](user:not-an-id) and plain @Ada')).toEqual([]);
     const many = Array.from({ length: 25 }, (_, index) =>
       mentionText(`P${index}`, `01930011-0000-7000-8000-${String(index).padStart(12, '0')}`),
     ).join(' ');
-    expect(mentionedIn(many)).toHaveLength(MENTION_MAX);
+    // more than the hub takes: all of them, so the composer can refuse the prompt instead of cutting it silently
+    expect(mentionedIn(many)).toHaveLength(25);
+    expect(MENTION_MAX).toBe(20);
   });
 
   it('splits a text into its plain parts and its mentions', () => {

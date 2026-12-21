@@ -25,9 +25,24 @@
 //   `MENTION_MAX` people) per prompt the person sent that named people and whose call failed, prompts are sent one at
 //   a time by the person, and the fold lives as long as the page's composer - so it holds what the session produced
 //   and never loses a failure.
+// - **Kept beyond the composer** (`useMentionNotices`): the notices belong to the task, not to one composer - an answer
+//   that arrives after the person left the chat or the terminal tab is kept, and the task's next composer (either
+//   input) shows it with its "Try again". They are held per signed-in store and start afresh after a sign-out.
+// - **The bound of the hub**: one prompt names at most `MENTION_MAX` (20) people, the most the hub's route takes; a
+//   prompt that names more is not sent, and the composer says so calmly with the count, so nobody is cut silently.
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
 //   renders exactly as before.
-import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { byName, mentionText, nameable } from '../../../core/work/watchers';
@@ -126,6 +141,68 @@ export function noticesAfter(
   }
   if (last || outcome.status !== 'failed') return { ...was, mentions };
   return { mentions, ...bounded([...was.earlier, outcome].sort(byPlace(order)), was.folded, order) };
+}
+
+/** The notices of one task's prompt inputs, kept beyond a composer (module comment): the prompt event the last notice
+ *  belongs to, the order of the prompts that named people, and who listens. */
+export interface HeldNotices {
+  readonly generation: number;
+  notices: MentionNotices;
+  latest: string | null;
+  readonly order: Map<string, number>;
+  readonly listeners: Set<() => void>;
+}
+
+const HELD = new WeakMap<object, Map<string, HeldNotices>>();
+
+/** The notices of `task` in the signed-in `store`; a sign-out (a new `generation`) starts them afresh. */
+export function heldNotices(store: { readonly generation: number }, task: string): HeldNotices {
+  let tasks = HELD.get(store);
+  if (tasks === undefined) {
+    tasks = new Map();
+    HELD.set(store, tasks);
+  }
+  const was = tasks.get(task);
+  if (was !== undefined && was.generation === store.generation) return was;
+  const held: HeldNotices = {
+    generation: store.generation,
+    notices: NO_NOTICES,
+    latest: null,
+    order: new Map(),
+    listeners: new Set(),
+  };
+  tasks.set(task, held);
+  return held;
+}
+
+/** The notices of `task` for a composer: an answer that arrives after the composer went is kept for the next one. */
+export function useMentionNotices(store: { readonly generation: number }, task: string) {
+  const held = heldNotices(store, task);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      held.listeners.add(listener);
+      return () => {
+        held.listeners.delete(listener);
+      };
+    },
+    [held],
+  );
+  const notices = useSyncExternalStore(subscribe, () => held.notices);
+  const update = useCallback((change: (was: MentionNotices) => MentionNotices) => changeNotices(held, change), [held]);
+  return { notices, update, held };
+}
+
+/** Changes the kept notices and tells every composer of the task. */
+function changeNotices(held: HeldNotices, change: (was: MentionNotices) => MentionNotices): void {
+  held.notices = change(held.notices);
+  for (const listener of [...held.listeners]) listener();
+}
+
+/** The last notice belongs to the prompt event `event` (null: to none while a prompt that names people is sent); a
+ *  stored prompt also takes its place in the order of the prompts. */
+export function heldLatest(held: HeldNotices, event: string | null): void {
+  if (event !== null) held.order.set(event, held.order.size);
+  held.latest = event;
 }
 
 /** The most people the list shows at once (a search narrows it). */

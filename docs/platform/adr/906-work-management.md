@@ -2584,6 +2584,12 @@ of work management").
       (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, the person sends prompts
       one at a time, and the fold lives as long as the page's composer; so it holds what the session produced and
       never loses a failure, and the composer never refuses a prompt for it.
+      The notices belong to the task, not to one composer: an answer that arrives after the person left the chat or the
+      terminal tab is kept, and the task's next composer shows it with its "Try again" (`useMentionNotices`); they are
+      kept per signed-in store and start afresh after a sign-out.
+  11. One prompt names at most 20 people, the most `POST /v1/tasks/{task}/mentions` takes (`USERS_MAX`); a prompt that
+      names more is not sent, and the composer says calmly how many it names and that some must go - nobody is cut
+      silently.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
 - *Calm pages* (invariant 13).

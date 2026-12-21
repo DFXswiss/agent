@@ -12,17 +12,17 @@ import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
 import { sendable, sendErrorCode } from '../../../core/tasks/send';
 import { formatNumber } from '../../../core/i18n';
 import { workManagementOn } from '../../../core/work/features';
-import { mentionedIn, postMentions } from '../../../core/work/watchers';
+import { MENTION_MAX, mentionedIn, postMentions } from '../../../core/work/watchers';
 import { useFocusAfter } from '../../a11y/focusAfter';
 import {
   type FailedMention,
+  heldLatest,
   MentionNotice,
-  type MentionNotices,
   type MentionOutcome,
   MentionPicker,
-  NO_NOTICES,
   noticesAfter,
   noticesBefore,
+  useMentionNotices,
 } from './Mentions';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -45,8 +45,10 @@ export interface Composer {
   /** The files and images that go with the next prompt, and the drop and paste handlers that add to them. */
   readonly attachments: Attachments;
   readonly handlers: ReturnType<typeof attachHandlers>;
-  /** Sending is not possible now (sending, offline or nothing to send). */
+  /** Sending is not possible now (sending, offline, nothing to send, or more people named than the hub takes). */
   readonly disabled: boolean;
+  /** How many people the prompt names while that is more than `MENTION_MAX`, the hub's bound; null otherwise. */
+  readonly tooMany: number | null;
   readonly failure: { readonly key: string; readonly code: string } | null;
   /** The main session works (Stop / Esc interrupt it). */
   readonly working: boolean;
@@ -77,7 +79,6 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<Composer['failure']>(null);
-  const disabled = sending || !online || !sendable(text);
   const attachments = useAttachments();
   const handlers = attachHandlers(attachments, sending);
 
@@ -85,18 +86,20 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
   // the hub has work management on - off, a prompt is sent exactly as before and nothing more is sent
   const work = useStore(workManagementOn, app.store);
   // the notice of the last prompt that named people, and the failures of earlier prompts, each with its "Try again"
-  // (then its answer) - one state, so a prompt and an answer never read each other's stale half (`Mentions.tsx`)
-  const [notices, setNotices] = useState<MentionNotices>(NO_NOTICES);
-  // the prompt event whose mentions the notice shows: an answer for an earlier prompt never replaces the later notice
-  const latest = useRef<string | null>(null);
-  // the order in which the prompts that named people were stored: the earlier failures stand in it
-  const order = useRef(new Map<string, number>());
+  // (then its answer) - one state, so a prompt and an answer never read each other's stale half, kept for the task
+  // beyond this composer, with the prompt event the last notice belongs to (`held.latest`: an answer for an earlier
+  // prompt never replaces the later notice) and the order of the prompts that named people (`held.order`)
+  const { notices, update: setNotices, held } = useMentionNotices(app.store, task.task_id);
+  // a prompt that names more people than the hub's route takes is not sent: said with the count, never cut
+  const named = work ? mentionedIn(text).length : 0;
+  const tooMany = named > MENTION_MAX ? named : null;
+  const disabled = sending || !online || !sendable(text) || tooMany !== null;
   /** Names `users` of the prompt `eventId` to the hub; `failed` is the code of the failure "Try again" answers, whose
    *  notice keeps its place (and the focus on its button) while the hub has not answered. */
   const tell = async (eventId: string, users: readonly string[], failed: string | null) => {
     const shown = (outcome: MentionOutcome) => {
-      const last = latest.current === eventId;
-      setNotices((was) => noticesAfter(was, outcome, last, order.current));
+      const last = held.latest === eventId;
+      setNotices((was) => noticesAfter(was, outcome, last, held.order));
     };
     shown(
       failed === null
@@ -120,8 +123,8 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     // own and those kept before, one by one or folded - stays beside it with its "Try again" (`noticesBefore`)
     const users = work ? mentionedIn(text) : [];
     if (users.length > 0) {
-      latest.current = null;
-      setNotices((was) => noticesBefore(was, order.current));
+      heldLatest(held, null);
+      setNotices((was) => noticesBefore(was, held.order));
     }
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
@@ -130,8 +133,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
       attachments.clear();
       setText('');
       if (users.length > 0) {
-        order.current.set(sent.eventId, order.current.size);
-        latest.current = sent.eventId;
+        heldLatest(held, sent.eventId);
         void tell(sent.eventId, users, null);
       }
     } catch (thrown) {
@@ -157,6 +159,7 @@ export function useComposer(task: TaskRow, main: SessionEntry | null): Composer 
     attachments,
     handlers,
     disabled,
+    tooMany,
     failure,
     // the controls the hub offers for the main session (contracts/changes/TASK-SESSION-FACTS.md)
     working: main?.row.controls?.includes('interrupt') === true,
@@ -299,11 +302,20 @@ export function ComposerMentions({
   // here, not in the fold's line: the line goes once every folded prompt is answered, the focus must still be moved
   const focusAfter = useFocusAfter();
   const fold = useRef<HTMLDivElement>(null);
-  if (composer.mentions === null && composer.earlier.length === 0 && composer.folded.length === 0) return null;
+  const quiet = composer.mentions === null && composer.earlier.length === 0 && composer.folded.length === 0;
+  if (quiet && composer.tooMany === null) return null;
   const folded = composer.folded.length;
   const waiting = composer.folded.some((failed) => failed.again);
   return (
     <>
+      {composer.tooMany !== null && (
+        <p className="text-sm text-theme-text-muted" role="status" data-testid="chat.mention.too-many">
+          {t('watching.mention.too-many', {
+            max: formatNumber(MENTION_MAX, locale),
+            count: formatNumber(composer.tooMany, locale),
+          })}
+        </p>
+      )}
       {folded > 0 && (
         <div ref={fold} data-testid="chat.mention.folded" data-events={composer.folded.map((f) => f.eventId).join(' ')}>
           <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" role="alert">
