@@ -112,7 +112,7 @@ from agent_hub.models.quotas import further_state, is_fable, operator_subscripti
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, released_in, usable_by
+from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
     blocked_since,
     family_records,
@@ -1605,15 +1605,21 @@ class OrgFigure:
     accounts: int
 
 
-def org_rows(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+def org_rows(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
+) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
-    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike."""
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike. For an
+    admin's private organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the
+    organizations its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other
+    way."""
+    served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
     usable = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, [str(org)], platform)
+        for release in released_in(connection, [str(found) for found in served], platform)
     ]
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
     return [*files, *shared_rows(connection, usable, now, platform)]
 

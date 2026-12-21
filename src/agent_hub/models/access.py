@@ -2001,6 +2001,29 @@ def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
     return works_on_open_pull(connection, subject.task)
 
 
+def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Order) -> UUID:
+    """The organization whose figure "net free" the rule of the hold by urgency judges the session by (ADR-1148
+    section 1): the organization whose subscriptions serve it (`Reader.org`) - and for a session of an admin's private
+    organization (`Reader.admin`, ADR-1907) whose order names a subscription of an organization it is served for, that
+    organization, so the session is held and released by the same figure as a session of that organization on the same
+    subscription. A record released for the session's own organization stays its own; else the first of the
+    organizations it is served for that releases the record (by ID). A token file: the session's own organization when
+    the platform log grants it the operator's subscriptions, else the first granted one. Without `Reader.admin` (every
+    other session, and every session while the switch `admin_private_accesses` is off) nothing is read."""
+    if not reader.admin or order.key is None or order.source not in (SHARED, FILE):
+        return reader.org
+    served = [reader.org, *reader.admin]
+    if order.source == FILE:
+        platform = facts.platform
+        granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
+        return granted[0] if granted else reader.org
+    for release in released_in(connection, [str(org) for org in served], facts.platform):
+        if str(release.id) == order.key:
+            named = release.orgs()
+            return reader.org if str(reader.org) in named else UUID(named[0])
+    return reader.org
+
+
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     connection: Connection,
     facts: Facts,
@@ -2014,14 +2037,15 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     (`Reader.model`, as `Scope.family` ranks the candidates); it reads nothing. `hosted` is the hosted orchestrator an
     organization's subscriptions serve (`pool_org`); whether it is the hosted orchestrator without one is asked by the
     rule itself, only for a session it would otherwise hold (`_over`). `raised_from`: the urgency before the raise this
-    decision is made for (ADR-1148 section 3 point 3), None for every other look."""
-    del connection  # the session's rights profile is read by the rule only where it matters (`_over`)
+    decision is made for (ADR-1148 section 3 point 3), None for every other look. For a session of an admin's private
+    organization the organization whose figure judges it is the one whose subscription its order names (`figure_org`,
+    ADR-1907) - the only case that reads something."""
     assert facts.task is not None  # `SESSION` joins the task
     model = reader.model()
     return urgency.Subject(
         session=facts.session,
         task=facts.task,
-        org=reader.org,
+        org=figure_org(connection, facts, reader, order),
         depth=facts.depth,
         hosted=hosted is not None,
         obeys=facts.obeys,

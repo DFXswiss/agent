@@ -53,6 +53,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.subscriptions.shared import admin_orgs
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -355,15 +356,27 @@ def platform_available(connection: Connection, org: UUID, now: datetime, window:
 
 
 def org_quotas(
-    connection: Connection, org: UUID, user: UUID, *, now: datetime, window: int, platform: PlatformState | None
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    *,
+    now: datetime,
+    window: int,
+    platform: PlatformState | None,
+    admin: bool = False,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring)."""
-    granted = platform is not None and platform.operator_subscribed(str(org))
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring). For the owner of an admin's private organization
+    while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
+    one of the organizations its sessions are served for is granted (`shared.admin_orgs`, the first granted one's
+    snapshots), as the decision places its sessions; never the other way, and nobody else's answer changes."""
+    served = [org, *(UUID(found) for found in admin_orgs(connection, org, user, on=admin))]
+    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
+    granted = bool(granted_to)
     return {
         "own": _own(connection, user),
         "operator": {
             "granted": granted,
-            "subscriptions": operator_subscriptions(connection, org, now) if granted else [],
+            "subscriptions": operator_subscriptions(connection, granted_to[0], now) if granted else [],
         },
         "platform": {"available": platform_available(connection, org, now, window)},
     }

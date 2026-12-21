@@ -91,12 +91,16 @@ KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE 
 
 
 def org_figures(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
     """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
-    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`)."""
-    rows = summary.org_rows(connection, org, now, platform)
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). `admin`: the switch `admin_private_accesses`
+    (`summary.org_rows`, ADR-1907)."""
+    # the admin organizations are asked only while the switch is on; off, the call is the former one
+    rows = summary.org_rows(connection, org, now, platform, admin=True) if admin else summary.org_rows(
+        connection, org, now, platform
+    )
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)
     return general, fable
@@ -106,15 +110,20 @@ class Figures:
     """The figures the job `urgency.sweep` computes: each organization's rows are read and both variants computed once
     (`org_figures`) per pass, however often the pass asks (`agent_hub.urgency.store.live_figures`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, admin: bool = False) -> None:
         self._found: dict[UUID, tuple[OrgFigure | None, OrgFigure | None]] = {}
+        self.admin = admin
+        """The switch `admin_private_accesses` (`org_figures`, ADR-1907)."""
 
     def both(
         self, connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
     ) -> tuple[OrgFigure | None, OrgFigure | None]:
         """`(general, fable)` of `org`, computed at the first ask of this pass."""
         if org not in self._found:
-            self._found[org] = org_figures(connection, org, now, platform)
+            if self.admin:
+                self._found[org] = org_figures(connection, org, now, platform, admin=True)
+            else:
+                self._found[org] = org_figures(connection, org, now, platform)
         return self._found[org]
 
 

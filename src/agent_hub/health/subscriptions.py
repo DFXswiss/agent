@@ -61,7 +61,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import operator_subscriptions
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Release, released_in
+from agent_hub.subscriptions.shared import Release, admin_orgs_of, released_in
 from agent_hub.subscriptions.store import MANUAL, UNREADABLE, blocked_since, need_of, readings_of
 
 Connection = psycopg.Connection[Any]
@@ -163,24 +163,29 @@ def file_waiting(entries: Iterable[dict[str, Any]]) -> list[Waiting]:
     return [Waiting(FILE_CAUSE, MANUAL, _since(entry.get("fetched_at"))) for entry in entries if not entry["readable"]]
 
 
-def scope_waiting(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Waiting]:
+def scope_waiting(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
+) -> list[Waiting]:
     """Every subscription of the organization `org` that waits for its owner (module docstring): its token files while
-    the platform log grants it, then the further records the one rule releases for it - nothing else."""
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    the platform log grants it, then the further records the one rule releases for it - nothing else. For an admin's
+    private organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the
+    organizations its sessions are served for (`shared.admin_orgs_of`); never the other way."""
+    served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
+    granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = summary.newest_files(operator_subscriptions(connection, granted_org, now) for granted_org in granted)
-    releases = released_in(connection, [str(org)], platform)
+    releases = released_in(connection, [str(found) for found in served], platform)
     return [*file_waiting(files), *record_waiting(connection, releases, now, platform)]
 
 
 def compute(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
 ) -> SubscriptionState | None:
     """The state of the organization at `now` (the job, module docstring); None when the hub holds no such
     organization (a mistyped setting): the job then stores nothing and the route answers `503`, never a green it
-    cannot prove."""
+    cannot prove. `admin`: the switch `admin_private_accesses` (`scope_waiting`)."""
     if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (org,)).fetchone() is None:
         return None
-    found = scope_waiting(connection, org, now, platform)
+    found = scope_waiting(connection, org, now, platform, admin=admin)
     return SubscriptionState(WAITING if found else OK, now, tuple(found))
 
 

@@ -75,7 +75,8 @@ def quotas(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         platform = platform_state(connection, context.config.platform_root_key)
         window = context.config.device_online_seconds
-        return org_quotas(connection, org, user, now=context.clock(), window=window, platform=platform)
+        admin = context.config.features.enabled(ADMIN_PRIVATE_ACCESSES)
+        return org_quotas(connection, org, user, now=context.clock(), window=window, platform=platform, admin=admin)
 
 
 @router.post("/v1/tasks/{task}/model-consent", auth="browser", right="task:write")
