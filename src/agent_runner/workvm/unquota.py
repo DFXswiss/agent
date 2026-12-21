@@ -66,13 +66,15 @@ macOS facts (verified = read in the man pages of macOS 27; assumed = not run on 
   0 when a process matched, 1 when none, 2 and 3 for an error; verified (lseek(2)): `SEEK_HOLE` finds the first hole
   of a file (its end when it has none); run on macOS 27.3: at offset 0 of an empty file it fails with `ENXIO`, so an
   empty file is never asked.
-- run on macOS 27.3 on disposable APFS volumes of one disk image (2026-12-21, by a person, never on a device): the
-  copy of a whole tree by `copy`, `scan` and `manifest` (`scripts/probes/probe_unquota_copy.py`, all checks held);
-  and `migrate` with the real diskutil against a temporary home root, which showed that `diskutil rename` refuses an
-  unmounted volume ("Volume must be mounted"; the automatic restore then served the source again), so `_place`
-  renames only mounted volumes. A volume of an external disk image ignores owners until `mount -u -o owners`; the
-  copy then stops safely at `metadata` (a device's volumes are on its internal disk, which keeps owners). Not run on a
-  device yet: the migration itself.
+- run in isolated checks on macOS 27.3 on disposable APFS volumes of disk images only (2026-12-21, never on a device,
+  never with a real `fstab` or slot): the copy of a whole tree by `copy`, `scan` and `manifest`
+  (`scripts/probes/probe_unquota_copy.py`, all checks held); and `plan`, `migrate` and `rollback` with the real
+  diskutil against a temporary home root with an in-memory journal and a simulated `fstab` repair. The first such run
+  showed that `diskutil rename` refuses an unmounted volume ("Volume must be mounted"; the automatic restore then
+  served the source again), so `_place` renames only mounted volumes; with that, the swap, the rollback by UUID and
+  the automatic restore after a failed `fstab` repair held. A volume of an external disk image ignores owners until
+  `mount -u -o owners`; the copy then stops safely at `metadata` (a device's volumes are on its internal disk, which
+  keeps owners). Not run on a device yet: the migration itself.
 - verified read-only on macOS 27.3 (2026-12-19, 12 of 12 volumes): the keys `ContainerReference`, `CapacityFree`,
   `Volumes`, `Name`, `APFSVolumeUUID`, `CapacityQuota` and `CapacityInUse` of `diskutil apfs list -plist`, and
   `VolumeName` and `MountPoint` of `diskutil info -plist` by a volume's UUID (a missing key still refuses:
