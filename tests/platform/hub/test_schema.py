@@ -1300,6 +1300,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)
+    "merge_operation": [
+        ("operation_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("actor_id", U),
+        ("repo", T),
+        ("number", INT),
+        ("head_sha", T),
+        ("epoch", INT),
+        ("tag", T),
+        ("answer", J),
+        ("at", TS),
+    ],
     # the release gate of ADR-1821 (migration 20261219170459_release_approvals): release texts, their approvals and
     # the facts of the release pull request
     "release_request": [
@@ -3285,6 +3299,9 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # the pinned answer of a session's github.merge, once per operation (ADR-1905, migration
+    # 20261221135740_merge_operation)
+    "merge_operation",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
@@ -3516,6 +3533,12 @@ PLAINTEXT_ALLOWED = {
     # 20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
+    # the same repository of a session's merge request, pinned with its operation (ADR-1905, migration
+    # 20261221135740_merge_operation)
+    ("merge_operation", "repo"),
+    # the hub's own answer to that registration: the merge request it asked (IDs, repository, number, base, head, state
+    # and the hub's codes) or a refusal code - written by the hub, never a text of a person or of the repository
+    ("merge_operation", "answer"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)

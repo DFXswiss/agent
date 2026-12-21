@@ -5633,7 +5633,9 @@ for a second run also `blocks_merge`; a Review 2 with `blocks_merge` false clear
 a second run of another model is no repetition only when both models are known and differ, an unknown model on either side stays one (ADR-1145 as amended 2026-12-19),
 and a claim whose model was never recorded (`model_read` false) stops holding a second run of a known model once its operation succeeded `reviews.SETTLED` (15 minutes) ago; H3c a release (ADR-695 addendum of 2026-12-14): a `github.merge` is
 `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`) when its registration names no `merge_release` (`{base_release,head_release}`, sent only
-to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`; H3d sessions never merge (ADR-1433): every other `github.merge` is `denied` with `rights_denied`, whatever the session's profile; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+to a hub with `limits.api` 5) and with `merge_release_base` when either fact is not `false`;
+H3d a session's merge is the hub's merge request (ADR-1905): a `github.merge` without `merge_target` (`{repo,number,head_sha}`, sent only to a hub with `limits.api` 8) is `rejected` with `runner_outdated`, an accepted one answers the hub's merge request of the task owner as `merge_request`;
+H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is
@@ -5983,8 +5985,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
-    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
+    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
+    otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
   - Window: –
@@ -6133,13 +6135,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
     A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `runner_outdated`, which a device that did not announce `code.runner_outdated` reads as `rights_denied`.
-    Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
-  - Hub check H3d (ADR-1433): sessions never merge; every `github.merge` that passes H3c is `denied` with `rights_denied`, whatever the session's profile (also `merge` and the orchestrator session's), before anything reaches a device.
-    The hub merges a finished pull request itself (auto-merge, under a person's merge order or by its class), else a person merges it; the formal checks and the result below describe the executor for a registration an older hub accepted.
+  - Hub check H3d (ADR-1905, superseding the session refusal of ADR-1433): a `github.merge` is the hub's merge request of the person the session acts for, the task owner.
+    The registration names `merge_target` (`{repo, number, head_sha, pull: {epoch, tag}}`, to a hub with `limits.api` 8); one without it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `rights_denied`).
+    An accepted one asks `agent_hub.merging.requests.for_task` for a pull request of the session's own task under the owner's merge grant, with the operation's ID as idempotency key, pins its answer (`hub.merge_operation`) and answers it as `merge_request`.
+    That is the request, or `{error, reason?}`: `not_found`, `rights_denied` with `no_grant`, `release_pull`, `opt_out` or `switch_off`, `merge_outdated` with `not_open`, `base_mismatch`, `stale_head`, `frozen` or `duplicate`.
+    A repetition of the registration answers the pinned answer and asks nothing; one with another target is `409 id_conflict`.
+    The rights profile still decides (H2b): a profile without the class `merge` is denied.
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
-  - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
-    GitHub's `405` ⇒ `rights_denied` with GitHub's own message, the method and, read after the refusal from the base's rulesets and the repository's settings, the methods the base allows and the approvals it requires, `409` ⇒ `merge_outdated`
+  - Result: `{requested:true,request_id,number,base,head_sha,state,reason,merge_sha}` (`result_github_merge_requested`): the device's executor returns the hub's answer and calls no GitHub; the hub's executor merges exactly the pinned head after it revalidated everything (ADR-1660 section 4); a refusal fails the operation with the hub's code and sentence.
+    A guest of an older golden gets the request as a failed answer (`upstream_error`) that names it; `{merged:true,sha,number}` is the form of the merges a device carried out before ADR-1905.
 - Type: `task.set_title`
   - Params: `{title}`
   - Formal checks (runner): 1–120 chars, single line

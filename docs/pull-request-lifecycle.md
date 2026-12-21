@@ -95,7 +95,8 @@ The one exception is the platform's own Review 1: when it posts a defect-free Re
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub so that its light checks can run, and the hub merges it only once they passed.
-A draft whose head is in no class waits `not_eligible`, and the person who merges it marks it ready and has its light checks started.
+A draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
+A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
@@ -276,7 +277,7 @@ The review follows item 4:
    or an empty list keeps two reviews required, and an entry that exists only on the pull request head does not count), and no second-run block.
    The author does not mark Ready when the guard performs either leave-draft.
 5. Then the guard's leave-draft step (`isDraft=false`): the ordinary case when lifecycle reconciliation and `auto_ready` are both enabled, or the write-collaborator restore above when lifecycle reconciliation is enabled.
-   Otherwise the Ready step the repository's own rules define.
+   Otherwise - and in every repository whose guard does not run, DFXswiss/agent included, also where `auto_ready` is set - the authoring session takes the step itself with `github.update_pull_request` and `draft` false once both reviews name exactly the head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); no person has to click Ready.
 
 `agent allow --action pr-ready` only checks task state when spine is attached; it is not itself the leave-draft verdict.
 Leaving draft is **Ready for review**, not pull-request completion.
@@ -324,7 +325,11 @@ The client never merges.
 Report the pull request as completed only after the merge is verified.
 
 Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"): the hub - not a session and not a model - merges every finished pull request into an allowed base (`develop`) by itself, by default, with the organization's separate merge account.
-Since [ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) only a pull request whose head is in a class that changes nothing in production; a person merges every other one.
+Since [ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) the hub merges by itself only a pull request whose head is in a class that changes nothing in production.
+Every other finished pull request into `develop` is merged on request ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), the owner's decision of 2026-12-21).
+An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for, and the hub's executor merges exactly the pinned head once every condition below holds.
+No person's click and no separate approval is needed because the requester is an agent; without a grant the hub answers `no_grant` and names who provides it.
+An agent asks only when its instructions ask for the merge: the task's instructions stay binding, and an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge.
 The classes are tests only, a bug fix with its test, and a feature behind a feature switch that stays off on staging and production (ADR-1276, correction of 2026-12-16).
 A bug fix or a switched feature is declared in the pull request's text (`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with `Feature flag: <name>`), confirmed by Review 1 and Review 2 of the head (`Auto-merge class confirmed: <class>`) and checked by the hub on mechanical facts only.
 Finished means, on exactly its current head: Review 1 and Review 2 without a defect, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.

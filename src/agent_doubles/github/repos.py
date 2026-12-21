@@ -112,7 +112,8 @@ installation's level; anything else is ``422`` with GitHub's message). The token
 so a test can move a base with a conflicting change; it answers the new commit id.
 
 `World.merge_pull` (``POST /_double/merges``, ``{"repo": "octo-org/hello", "number": 1, "login": "octo-user"}``)
-merges an open pull request as a person does on GitHub (ADR-1433: no session merges); it answers the merge commit id.
+merges an open pull request as a person or the hub's executor does on GitHub (ADR-1905: a session asks the hub, the
+device merges nothing); it answers the merge commit id.
 """
 
 from __future__ import annotations
@@ -565,6 +566,10 @@ class Repo:
     statuses: list[CommitStatus] = field(default_factory=list)
     workflow_runs: list[WorkflowRun] = field(default_factory=list)
     """The runs of GitHub Actions (ADR-552); tests add them, as they add check runs."""
+    timeline: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    """The issue timeline events of a pull request or issue by its number, oldest first, in GitHub's form
+    (`GET /repos/{r}/issues/{n}/timeline`); tests add them (a person's `convert_to_draft`, ADR-1905), as they add check
+    runs."""
     next_number: int = 1
     verifications: dict[str, Verification] = field(default_factory=dict)
     """The verification decided when a signed commit was created, by commit id (unsigned commits have none)."""
@@ -1510,9 +1515,9 @@ class World:
 
     def merge_pull(self, raw: Any) -> str:
         """Merge an open pull request as a person does on GitHub, outside the API and its rules (``POST
-        /_double/merges``, ADR-1433: no session merges, a person or the hub does): a merge commit of the head into the
-        base by the seeded user `login`; the commit id. A pull request that is not open, a draft or does not merge
-        cleanly is refused."""
+        /_double/merges``, ADR-1905: the device merges nothing, a person or the hub does): a merge commit of the head
+        into the base by the seeded user `login`; the commit id. A pull request that is not open, a draft or does not
+        merge cleanly is refused."""
         data = _object(raw, "merge request")
         _check_keys(data, {"repo", "number", "login"}, "merge request")
         full_name = _text(data, "repo", "merge request")
