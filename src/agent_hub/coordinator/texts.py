@@ -237,7 +237,9 @@ def review_prompt(order: Order, repo: str, number: int) -> str:
     (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
-    if run == 2:  # ADR-1882: the subagent of the profile `review` answers with the comment, the session posts it
+    if run == 2 and review2_model(repo, order.base) is not None:
+        # ADR-1882, only where the central policy governs Review 2 of the base: the subagent of the profile `review`
+        # answers with the comment, the session posts it
         prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
     scope = order.scope
     if scope is None:
@@ -340,11 +342,11 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
+    # ADR-1882: the model, the profile `review` and the session's posting only where the central policy governs Review 2
+    # of the base; everywhere else the job is the one before
     model = review2_model(repo, order.base) if run == 2 else None
-    if run != 2:
+    if model is None:
         chosen = "an explicit model_id"
-    elif model is None:
-        chosen = f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
     else:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
     steps.extend(
@@ -354,7 +356,7 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             "---",
             prompt,
             "---",
-            *(REVIEW2_LOOP if run == 2 else REVIEW_LOOP),
+            *(REVIEW_LOOP if model is None else REVIEW2_LOOP),
         )
     )
     return steps

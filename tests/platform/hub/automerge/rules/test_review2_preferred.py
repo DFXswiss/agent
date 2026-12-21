@@ -211,15 +211,33 @@ def test_the_merge_refuses_as_unreadable_while_the_decision_is_unknown(
 def test_the_pull_request_answer_names_the_model_before_the_review_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The selection outside the coordinator: `github.get_pull_request` names `review2_model`."""
+    """The selection outside the coordinator: `github.get_pull_request` names `review2_model` only where the central
+    policy governs Review 2 - null while the device does not know the hub's decision (wait), absent where no such rule
+    applies (Review 2 as before)."""
     result = {"base": {"ref": "develop", "sha": "b" * 40}}
-    assert pulls.review2_of(REPO, result) == {}  # no decision yet: absent, and the merge refuses
+    assert pulls.review2_of(REPO, result) == {"review2_model": None}  # governed, decision unknown: wait
     review2_decision.take({"review2_models": {"develop": ASTRA}})
     assert pulls.review2_of(REPO, result) == {"review2_model": ASTRA}
     review2_decision.take({"review2_models": {"develop": FABLE}})
     assert pulls.review2_of(REPO, result) == {"review2_model": FABLE}
-    assert pulls.review2_of(REPO, {"base": {"ref": "staging", "sha": "b" * 40}}) == {}
-    assert pulls.review2_of("Other/repo", result) == {}
+    review2_decision.forget()
+    # outside the governed scope nothing changes, whether or not the device knows a decision
+    for state in (None, {"review2_models": {"develop": ASTRA}}):
+        review2_decision.take(state)
+        assert pulls.review2_of(REPO, {"base": {"ref": "staging", "sha": "b" * 40}}) == {}
+        assert pulls.review2_of(REPO, {"base": {"ref": "topic", "sha": "b" * 40}}) == {}
+        assert pulls.review2_of("Other/repo", result) == {}
+    # a base with a model and no preferred one is governed without any device state
+    data = {**json.loads(approval_policy.PATH.read_text("utf-8")), "environments": SWITCHES}
+    del data["bases"]["develop"]["review2_model_preferred"]
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", path)
+    review2_decision.forget()
+    assert pulls.review2_of(REPO, result) == {"review2_model": FABLE}
+    # a policy that does not load governs nothing
+    path.write_text("{", "utf-8")
+    assert pulls.review2_of(REPO, result) == {}
 
 
 # the form of the policy (both copies)
@@ -334,9 +352,21 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
     assert texts.REVIEW_LOOP[-1] in review1
     assert ASTRA not in review1
     assert FABLE not in review1
-    # no model known: still the profile, never a model of the session's own choice
-    for text in (texts.text(_order("review_2", 2), "Other/repo", 7), texts.text(_order("review_2", 2, None), REPO, 7)):
-        assert 'with an explicit model_id, the profile "review", the purpose' in text
+    # outside the centrally governed scope (a repository the policy does not serve, a release base, no base): the
+    # Review 2 job is the one before - no model, no profile, the subagent posts its own comment
+    for repo, base in (("Other/repo", "develop"), (REPO, "staging"), (REPO, None)):
+        text = texts.text(_order("review_2", 2, base), repo, 7)
+        assert "Request subagent.request with an explicit model_id, the purpose" in text
+        assert "profile" not in text
+        assert texts.REVIEW2_POSTING.format(run=2) in text
+        assert texts.REVIEW2_ANSWER.format(run=2) not in text
+        assert texts.REVIEW_LOOP[-1] in text
+        assert texts.REVIEW2_LOOP[-1] not in text
+    # and the policy that does not load governs nothing either
+    monkeypatch.setattr(hub, "SHIPPED", {"schema": "broken"})
+    text = texts.text(_order("review_2", 2), REPO, 7)
+    assert "Request subagent.request with an explicit model_id, the purpose" in text
+    assert texts.REVIEW2_POSTING.format(run=2) in text
 
 
 # the record: truthful lanes of a session the hub recorded

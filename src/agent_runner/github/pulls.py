@@ -178,16 +178,18 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
     return {"mergeable": value, "mergeable_state": ops.text(pull.get("mergeable_state", "unknown"), MERGEABLE_STATE_RE)}
 
 
-def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str]:
-    """`review2_model` of the answer (ADR-1882): the model Review 2 of this pull request must run with now - the base's
-    model of the shipped approval policy, for a base with a preferred model the hub's decision of the device state
-    (`review_rule.central_model`, `review2_decision`) -, so a session starts its Review 2 subagent with it before the
-    review runs; absent where the policy names none for the base or the decision is not known (the merge's review rule
-    then refuses, `review_unreadable`)."""
+def review2_of(repo: str, result: dict[str, Any]) -> dict[str, str | None]:
+    """`review2_model` of the answer (ADR-1882), only for the centrally governed Review 2 scope
+    (`review_rule.governed_model`): the model Review 2 of this pull request must run with now, so a session starts its
+    Review 2 subagent with it and the profile `review` before the review runs; null while the rule applies but the
+    hub's decision is not known on this device yet (wait: the merge's review rule refuses `review_unreadable` then);
+    absent where no central Review 2 model rule applies, so a review there goes on exactly as before."""
     from agent_runner.github import review_rule  # noqa: PLC0415 - the review rule imports the guard's modules
 
-    model = review_rule.central_model(repo, str(result["base"]["ref"]))
-    return {} if model is None else {"review2_model": model}
+    model = review_rule.governed_model(repo, str(result["base"]["ref"]))
+    if model is None:
+        return {}
+    return {"review2_model": None if model == review_rule.GOVERNED_UNKNOWN else model}
 
 
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:

@@ -46,7 +46,12 @@ What stood in the way:
    The child goes only to a device that announces the program's runtime; access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is refused while such a reviewer runs.
    Any other profile, model or program takes the ordinary path, which refuses a model outside the task's pin: there is no general way across providers.
 5. **Selection before the review runs.**
-   The coordinator's Review 2 job names the model to start the reviewer with (`agent_hub.coordinator.texts.review2_model`); outside the coordinator `github.get_pull_request` names it (`review2_model`), and the refusal `review_rule=review2_model` names it too.
+   Only where the central policy governs Review 2 of the base (a base of a repository it serves that names a `review2_model`):
+   - the coordinator's Review 2 job names the model and the rights profile `review` (`agent_hub.coordinator.texts.review2_model`), and outside the coordinator the answer of `github.get_pull_request` names the model (`review2_model`), which the harness tells the session to start the reviewer with under that profile;
+   - the profile writes nothing on GitHub, so the reviewer answers with the A38 record and the session posts it unchanged, and the platform checks its lanes against the reviewer's recorded model;
+   - `review2_model` is null while the device does not know the hub's decision yet, and the session waits instead of choosing a model.
+
+   Where no such rule applies the answer carries no `review2_model` and Review 2, Review 1 and every other review run exactly as before; the refusal `review_rule=review2_model` names the model as well.
 6. **Truthful records.**
    A record names the model its review session ran with ([KONZEPT E-80](../KONZEPT.md#e-80)); `a38_models` checks every pass lane against the models the hub recorded for the task's subagent sessions, unchanged.
    It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (`PROGRAM_LABELS`, kept a subset of the hub's family table by a test).
