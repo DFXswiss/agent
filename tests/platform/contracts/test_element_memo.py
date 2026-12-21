@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import ValidationError
 
 from tests.platform.contracts import harness
 from tests.platform.contracts.harness import CONTRACTS, Contracts, StrictValidator, fixture_dir, is_library, load_json
@@ -39,7 +41,7 @@ def _same(contracts: Contracts, rel: str, instance: Any) -> list[Any]:
     """Plain and reusing validator agree, twice (the second time with the elements kept)."""
     expected = _errors(_plain(contracts, rel), instance)
     for _ in range(2):
-        assert _errors(contracts.validator(rel), instance) == expected
+        assert _errors(contracts.text_validator(rel), instance) == expected
     return expected
 
 
@@ -60,6 +62,57 @@ def test_the_contracts_directory_reuses_elements(loaded: Contracts) -> None:
     assert loaded.elements is not None
 
 
+def test_only_the_decoded_text_path_reuses(loaded: Contracts) -> None:
+    """`validator`, `errors` and `validate` take Python values of any kind and stay the plain `StrictValidator`;
+    only `validate_text`, which meets values `json.loads` just built, reuses elements."""
+    assert type(loaded.validator(FLEET)) is type(_plain(loaded, FLEET))
+    assert type(loaded.text_validator(FLEET)) is not type(_plain(loaded, FLEET))
+    fleet = _fleet()
+    text = json.dumps(fleet).encode()
+    loaded.validate_text(FLEET, text)
+    fleet["devices"][0]["kind"] = "nope"
+    with pytest.raises(ValidationError) as text_error:
+        loaded.validate_text(FLEET, json.dumps(fleet).encode())
+    with pytest.raises(ValidationError) as plain_error:
+        _plain(loaded, FLEET).validate(fleet)
+    assert (text_error.value.message, list(text_error.value.path)) == (
+        plain_error.value.message,
+        list(plain_error.value.path),
+    )
+
+
+def test_a_key_that_cannot_be_written_is_no_key() -> None:
+    """An integer beyond the digit limit, nesting beyond the recursion limit and a cycle give no key (the element is
+    then checked in full, as without the memo) - never an error of their own."""
+    huge = 10 ** (sys.get_int_max_str_digits() + 10)
+    assert harness.ElementMemo.key({}, "base", {"n": huge}) is None
+    deep: list[Any] = []
+    for _ in range(sys.getrecursionlimit() * 2):
+        deep = [deep]
+    assert harness.ElementMemo.key({}, "base", deep) is None
+    cyclic: dict[str, Any] = {}
+    cyclic["self"] = cyclic
+    assert harness.ElementMemo.key({}, "base", cyclic) is None
+    assert harness.ElementMemo.key({}, None, {"a": 1}) is None
+    assert harness.ElementMemo.key({}, "base", 1) is None
+    assert harness.ElementMemo.key({}, "base", {"a": 1}) is not None
+
+
+def test_a_schema_changed_in_place_meets_no_kept_element() -> None:
+    """The text path validates against a private copy of the schemas, so a change made to `schemas` in place never
+    meets a key of the memo; the plain path sees the change, as before."""
+    contracts = Contracts.load()
+    fleet = _fleet()
+    contracts.validate_text(FLEET, json.dumps(fleet).encode())
+    assert contracts.frozen is not None
+    frozen_schemas, _registry = contracts.frozen
+    assert frozen_schemas[FLEET] is not contracts.schemas[FLEET]
+    items = contracts.schemas[FLEET]["properties"]["devices"]["items"]
+    assert items is not frozen_schemas[FLEET]["properties"]["devices"]["items"]
+    kept_ids = {key[0] for key in (contracts.elements.kept if contracts.elements else set())}
+    assert id(items) not in kept_ids
+
+
 def test_every_fixture_gives_the_errors_of_the_plain_validator(loaded: Contracts) -> None:
     """All fixtures one after another through one `Contracts` (elements kept across schemas and fixtures), then again
     in reverse order: each time the errors of `StrictValidator`."""
@@ -68,7 +121,7 @@ def test_every_fixture_gives_the_errors_of_the_plain_validator(loaded: Contracts
         _same(loaded, rel, load_json(path))
     # the valid ones are valid, the invalid ones invalid, as before
     for rel, path in CASES:
-        assert (not _errors(loaded.validator(rel), load_json(path))) == (path.parent.name == "valid")
+        assert (not _errors(loaded.text_validator(rel), load_json(path))) == (path.parent.name == "valid")
 
 
 def _fleet() -> dict[str, Any]:
@@ -178,7 +231,7 @@ def test_readers_at_once(loaded: Contracts) -> None:
 
     def check(index: int) -> None:
         for _ in range(5):
-            found[index] = _errors(loaded.validator(FLEET), variants[index])
+            found[index] = _errors(loaded.text_validator(FLEET), variants[index])
 
     threads = [threading.Thread(target=check, args=(index,)) for index in range(len(variants))]
     for thread in threads:
@@ -211,6 +264,6 @@ def test_a_directory_with_a_keyword_outside_the_whitelist_reuses_nothing(tmp_pat
     (tmp_path / "api" / "x.json").write_text(json.dumps(schema))
     contracts = Contracts.load(tmp_path)
     assert contracts.elements is None
-    assert _errors(contracts.validator("api/x.json"), [{}, 1]) == _errors(
+    assert _errors(contracts.text_validator("api/x.json"), [{}, 1]) == _errors(
         StrictValidator(schema, registry=contracts.registry), [{}, 1]
     )

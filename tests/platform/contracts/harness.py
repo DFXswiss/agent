@@ -14,6 +14,7 @@ the messages they send and receive.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Iterator, Mapping
@@ -227,6 +228,20 @@ class ElementMemo:
 
     kept: set[tuple[int, str, str]] = field(default_factory=set)
 
+    @staticmethod
+    def key(items: Schema, base: str | None, element: object) -> tuple[int, str, str] | None:
+        """The key of `element`, or None - then it is checked in full, as without the memo. Building the key never
+        raises: a value it cannot write (an integer beyond the digit limit, nesting beyond the recursion limit) is
+        simply not reused, so the result is the plain validator's whatever the schema would have visited."""
+        if base is None or type(element) not in (dict, list):
+            return None
+        try:
+            if not json_native(element):
+                return None
+            return (id(items), base, json.dumps(element, ensure_ascii=False, separators=(",", ":")))
+        except (ValueError, RecursionError):
+            return None
+
     def validator_class(self) -> type[Validator]:
         memo = self
 
@@ -238,11 +253,9 @@ class ElementMemo:
             base = getattr(getattr(validator, "_resolver", None), "_base_uri", None)
             for index in range(prefix, len(instance)):
                 element = instance[index]
-                key = None
-                if base is not None and type(element) in (dict, list) and json_native(element):
-                    key = (id(items), base, json.dumps(element, ensure_ascii=False, separators=(",", ":")))
-                    if key in memo.kept:
-                        continue
+                key = memo.key(items, base, element)
+                if key is not None and key in memo.kept:
+                    continue
                 failed = False
                 for error in validator.descend(instance=element, schema=items, path=index):
                     failed = True
@@ -273,8 +286,15 @@ class Contracts:
     answer 35 distinct texts). At most `PASSED_MAX` of them; a failure is never kept."""
 
     elements: ElementMemo | None = field(default=None, repr=False, compare=False)
-    """The array elements found valid against their `items` schema (`ElementMemo`); None when a schema of the directory
-    uses a keyword outside the whitelist, so that an element's validity could depend on more than itself."""
+    """The array elements `validate_text` found valid against their `items` schema (`ElementMemo`); None when a schema
+    of the directory uses a keyword outside the whitelist, so that an element's validity could depend on more than
+    itself. `validator`, `errors` and `validate` never use it."""
+    text_validators: dict[str, Validator] = field(default_factory=dict, repr=False, compare=False)
+    """The validators of `validate_text` (`text_validator`), over `frozen`."""
+    frozen: tuple[dict[str, Schema], Registry[Any]] | None = field(default=None, repr=False, compare=False)
+    """A private copy of the schemas and their registry, taken at the first `validate_text`: the memo's keys name
+    schema objects nobody else holds, so a change made to `schemas` in place can never be met by a kept element (the
+    texts `passed` keeps already assume the schemas as loaded)."""
 
     @classmethod
     def load(cls, root: Path = CONTRACTS) -> Contracts:
@@ -291,8 +311,22 @@ class Contracts:
     def validator(self, rel: str) -> Validator:
         found = self.validators.get(rel)
         if found is None:
-            kind = StrictValidator if self.elements is None else self.elements.validator_class()
-            found = self.validators[rel] = kind(self.schemas[rel], registry=self.registry)
+            found = self.validators[rel] = StrictValidator(self.schemas[rel], registry=self.registry)
+        return found
+
+    def text_validator(self, rel: str) -> Validator:
+        """The validator of `validate_text`: the plain one where no element may be reused, else one with the
+        `ElementMemo` over the private copy `frozen` - it only ever meets values `json.loads` just built."""
+        if self.elements is None:
+            return self.validator(rel)
+        found = self.text_validators.get(rel)
+        if found is None:
+            if self.frozen is None:
+                copied = copy.deepcopy(self.schemas)
+                resources = [(ID_BASE + name, DRAFT202012.create_resource(schema)) for name, schema in copied.items()]
+                self.frozen = (copied, Registry().with_resources(resources))
+            schemas, registry = self.frozen
+            found = self.text_validators[rel] = self.elements.validator_class()(schemas[rel], registry=registry)
         return found
 
     def errors(self, rel: str, instance: Any) -> list[ValidationError]:
@@ -302,12 +336,18 @@ class Contracts:
         """Raise `jsonschema.ValidationError` unless `instance` matches the schema at `rel` (`api/me.response.json`)."""
         self.validator(rel).validate(instance)
 
+    def validate_decoded(self, rel: str, instance: Any) -> None:
+        """`validate` of a value `json.loads` just built from a text (`validate_text`): the same errors, with the
+        elements reused where an equal one was found valid before (`text_validator`)."""
+        self.text_validator(rel).validate(instance)
+
     def validate_text(self, rel: str, text: bytes) -> None:
-        """`validate` of the JSON text `text` (`json.loads`), checked once per distinct text and schema (`passed`)."""
+        """`validate` of the JSON text `text` (`json.loads`), checked once per distinct text and schema (`passed`), with
+        the elements of the text reused where an equal one was found valid before (`text_validator`)."""
         key = (rel, text)
         if key in self.passed:
             return
-        self.validate(rel, json.loads(text))
+        self.validate_decoded(rel, json.loads(text))
         if len(self.passed) >= PASSED_MAX:
             self.passed.clear()
         self.passed.add(key)
