@@ -136,6 +136,21 @@ itself. It decides centrally **who** watches what and keeps the result:
   when they changed; `nonconforming` reads them for the hub's central pull request state. A report without `text` (not
   judged) keeps what is stored. The device tells the task's live main session itself, once per text (`agent_runner.
   github.watch`), and `github.merge` and auto-merge refuse such a pull request on their own reads.
+- **The state from the hub's reader** (ADR-1316 work package P3, ADR-1137): the hub keeps the pull requests of the
+  core repositories itself (`hub.core_pull`), so the watching device does not read their state at GitHub. A link is a
+  sealed tag, so the hub learns which pull request it is only from the device: a report item of a link of a workgroup
+  of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) names it in the clear (`pull {repo, number}`) when the
+  repository is one the assignment lists (`core_repos`, the coordinated core repositories as `GET /v1/device/core-repos`
+  lists them, ADR-1137 section 6); the hub keeps it on the link's watch row (`pull_repo_id`, `pull_number`, by the
+  report's two set-based writes, no statement of its own) only for a listed coordinated core repository of the core
+  organization, and ignores every other name. From then on the link's assignment item carries `pull`, the reader's row
+  (state, head, base, the merge state with the head and base tip GitHub computed it for, whether that is current, and
+  GitHub's `updated_at`), while the reader keeps the repository current (`reader` `ok`, no read error or failure); the
+  device takes the link's state from it and reads GitHub only for what that state does not hold (the conflicting files
+  and the notice of a conflict, the title and text when the state shows a change). Every item carries `core`; a link
+  the reader keeps nothing of - another organization, a repository it does not read, a reader that is not `ok` - is
+  read by the device as before. The report's `state` stays the device's word, so a runner before P3 works unchanged:
+  it ignores `core`, `pull` and `core_repos` and names no pull request.
 """
 
 from __future__ import annotations

@@ -26,7 +26,21 @@ differently on the same tip was never told.
    the keeper's candidate: the keeper would merge into a branch of a pull request that belongs to another task). It
    is never reported to the hub and never sealed for it (the hub keeps state and notices per link of a task, and this
    task has none); a failed session of such a task is not started again for it.
-2. **State**: per link, with the identity the task's operations use (as the keeper, `keeper._client_data`: one of the
+2. **State from the hub's reader** (ADR-1316 P3, `_hub_round`): an item that carries `pull` - the hub's reader of
+   ADR-1137 keeps the link's pull request of a core repository (`agent_hub.contexts.watch`, "The state from the hub's
+   reader") - takes the link's state from it and reads none of it at GitHub: `merged` or `closed` when it ended,
+   `checking` while GitHub's merge state is not computed for the current head and base (`HubPull.settled`), else
+   `conflict` or `clean` - GitHub's answer for exactly that head and base tip, so no merge of this device confirms it.
+   The conflict's base tip is the one the reader names (`mergeable_base_sha`). GitHub is read with the task's identity
+   (below) only for what that state does not hold: the conflicting files and the notice of a conflict (steps 3 and 4),
+   and the title and text (step 10) when the hub's head, base, base tip or GitHub's `updated_at` changed since the last
+   judgement (`Memory.text_marks`). A skip of that identity, a low quota or no connection then ends only a conflict's
+   round; every other state is reported as the hub keeps it. The reader names no fork: a link takes the fork of the
+   task's own fork pull request (`Memory.own_forks`), else none. A `pull` that names another pull request than the link
+   opens to, or is out of form, is ignored. Every other link is read at GitHub as follows.
+2a. **State read at GitHub** (a link the reader keeps nothing of: another organization, a repository it does not read,
+   a reader that is not current, or a link before its first report named it): per link, with the identity the task's
+   operations use (as the keeper, `keeper._client_data`: one of the
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
    (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
    `no_owner` while the owner is not known, and no connection is used), scoped to the
@@ -97,7 +111,10 @@ differently on the same tip was never told.
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
    only `polled_at`, so the link goes behind the ones not reported for longer and never holds the head of every
    assignment. A conflict the hub reports as told already (`told_key`) is not told again here: the session that took
-   it handed its context on.
+   it handed its context on. An item of a link of the core organization (`core` of the assignment item) whose
+   repository the assignment lists (`core_repos`) names its pull request in the clear (`pull {repo, number}`,
+   `_pull_named`), as an involvement row does (ADR-1137 section 6), so the hub joins the link to its reader's row (step
+   2); every other item names none, and so does every item to a hub that lists none (an older hub refuses `pull`).
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
    session; it carries the prompt ID of the conflict's row and the text the round built for that row (`Found.text`;
