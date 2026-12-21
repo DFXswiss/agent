@@ -456,41 +456,43 @@ function Landing({ org }: { readonly org: string }) {
         <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <Heading org={org} />
           <ReadAt at={read.readAt} />
-          {/* the filter of the whole page, part of its head: the chart and the counts read its choice */}
-          <div className="w-full min-w-0">
-            <PersonBar org={org} />
-          </div>
         </header>
-        {/* the open pull requests over time, at the very top of the page directly below its head, the summary directly
-            after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10) */}
+        {/* the open pull requests over time, at the very top of the page directly below its heading, the summary
+            directly after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10); the filter "Responsible
+            person" stands above the table and the chart reads its choice from the address as well */}
         <OpenPullHistory org={org} />
         <Read read={read} />
-        {answer !== null &&
-          (answer.repos.length === 0 ? (
-            <Empty />
-          ) : (
-            <Overview
-              figures={figures(answer)}
-              inline
-              total={answer.repos.length}
-              limit={OVERVIEW_LIMIT}
-              allTo={allReposPath(org, choice)}
-              testId="open-pulls.overview"
-            >
-              {/* no number beside a title: the card has none, the hub's figures are the summary's (rule E-58) */}
-              <Card testId="open-pulls.repos">
-                <ResponsiveTable<OpenCount>
-                  label={t('repos.open.label')}
-                  columns={columns}
-                  rows={answer.repos}
-                  getKey={(row) => row.repo}
-                  limit={OVERVIEW_LIMIT}
-                  rowAttributes={(row) => ({ className: 'md:h-[52px]', 'data-repo': row.repo })}
-                  testId="open-pulls.table"
-                />
-              </Card>
-            </Overview>
-          ))}
+        {answer === null || answer.repos.length === 0 ? (
+          // no table (reading, failed or an empty setting): the filter follows the state, so the choice stays at hand
+          <>
+            {answer !== null && <Empty />}
+            <PersonBar org={org} />
+          </>
+        ) : (
+          <Overview
+            figures={figures(answer)}
+            inline
+            total={answer.repos.length}
+            limit={OVERVIEW_LIMIT}
+            allTo={allReposPath(org, choice)}
+            testId="open-pulls.overview"
+          >
+            {/* the filter of the table and of the chart above, directly above the table */}
+            <PersonBar org={org} />
+            {/* no number beside a title: the card has none, the hub's figures are the summary's (rule E-58) */}
+            <Card testId="open-pulls.repos">
+              <ResponsiveTable<OpenCount>
+                label={t('repos.open.label')}
+                columns={columns}
+                rows={answer.repos}
+                getKey={(row) => row.repo}
+                limit={OVERVIEW_LIMIT}
+                rowAttributes={(row) => ({ className: 'md:h-[52px]', 'data-repo': row.repo })}
+                testId="open-pulls.table"
+              />
+            </Card>
+          </Overview>
+        )}
         <WorkgroupPulls org={org} />
       </div>
     </Page>

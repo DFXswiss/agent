@@ -73,6 +73,16 @@ describe('the chart of the open pull requests over time', () => {
     // above the table of the page
     const table = await screen.findByTestId('open-pulls.table');
     expect(section.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // ADR-796 section 10: directly below the heading - no control between them -, then the summary, then the filter
+    // "Responsible person" of the table (#1828)
+    const heading = screen.getByTestId('open-pulls.title');
+    const figures = screen.getByTestId('open-pulls.overview.figures');
+    const filter = screen.getByTestId('open-pulls.person');
+    expect(heading.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filter.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(section.compareDocumentPosition(figures) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(figures.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filter.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section).toContainElement(chart);
     expect(section).toHaveAttribute('data-days', '30');
     expect(section).toHaveAttribute('data-person', '');
