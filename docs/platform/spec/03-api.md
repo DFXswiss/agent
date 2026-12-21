@@ -5783,7 +5783,8 @@ interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 
 the workgroup beyond GitHub's own rules) and `separate_duties` (false), and `fixed_tasks` (CI-04, ADR-670: repository → its fixed task,
 default none; the CI area drives the platform browser of `agent-ci setup` only for the main session of such a task,
 `16-ci-runners.md` §17.9).
-Whatever the criteria say, `github.merge` and auto-merge always apply the review rule (`review_rule=<code>`) and the light-check rule (`checks_rule=<code>`) of ADR-1153; the criteria only add to them.
+Whatever the criteria say, `github.merge` and auto-merge always apply the review rule and the light-check rule of ADR-1153; the criteria only add to them.
+Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both; a runner of versions 6 and 7 still refuses with `review_rule=<code>` or `checks_rule=<code>` in its own pre-check.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
@@ -6128,12 +6129,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the pull request's current title and text against the binding rule of its repository (CONTRIBUTING.md "Pull request text" at the base branch, ADR-702 amendment of 2026-12-14;
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
-    the review rule of ADR-1153 decision 1, whatever the workgroup's criteria say, in the pre-check and again right before the merge call, on a base whose rule in the shipped approval policy asks for `a38` reviews: `rights_denied` with `review_rule=<code>`, the first that holds of `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`;
-    `review2_model` is the model the hub decided for the base, and `review_unreadable` names `decision_missing review2_models` while the device holds no decision of the hub for a base with a preferred Review 2 model (ADR-1882);
-    Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the review rule of ADR-1153 decision 1 and the light-check rule of ADR-1153 decision 10 are, since WP-29c (ADR-1932, amendment of 2026-12-21), no check of the runner: the hub's merge executor judges them on its kept facts of exactly the pinned head and refuses with its reason (ADR-1660);
+    Review 1 and a Review 2 without any defect, of the model the hub decided for the base, must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
-    the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
-    the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head
+    the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
+    a runner before this change (versions 6 and 7) still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
   - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.

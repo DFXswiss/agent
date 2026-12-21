@@ -44,3 +44,19 @@ Their move to the hub is a later change; removing the runner's own copy is then 
 
 - A hub release no longer holds back devices for a business rule; the release order of [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version) applies only to a release that raises `MINIMUM`.
 - Until the gates are central, the preferred Review 2 model of ADR-1882 cannot take effect: accepting its program fails the test above.
+
+## Amendment of 2026-12-21: no runner gate reads the Review 2 model (WP-29c)
+
+The release's acceptance artifact now accepts `codex-app-server`, so the hub decides the preferred model `gpt-6.3-astra` for `develop` while `MINIMUM` stays 6; the pin of section 2 failed on develop.
+The owner's rules stand: `MINIMUM` does not rise for it and the acceptance stays.
+Instead the gates leave the runner (section 3), and the pin is replaced.
+
+1. The pre-check of `github.merge` judges no A38 reviews, no Review 2 model and no light checks any more (items RG-02 and RG-03): the hub's merge executor decides them alone from its kept facts of exactly the pinned head (ADR-1660, `agent_hub.mergepolicy.assess`).
+   The auto-merge attempt's re-check (RG-04) goes with WP-29a and the Ready rule (RG-01) with WP-29b.
+2. The pin of section 2 ("the hub's decision of a base differs from that base's `review2_model`") is withdrawn.
+   `tests/platform/hub/device/test_runner_minimum_vm_only.py` instead fails when a module of `agent_runner` or `agent_guest` outside its allow-list imports the runner's review rule, light-check rule or Review 2 decision, or reads a Review 2 model key of the approval policy or the device state, and when an allowed module no longer does (the list only shrinks).
+   The allow-list names two remaining readers that decide no merge and no Ready: the review facts the hub asks for of a merged pull request and the `review2_model` hint of `github.get_pull_request` ([additions-github-gates.md](../runner-logic-inventory/additions-github-gates.md), RG-02).
+3. Runners of versions 6 and 7 under this hub keep their own code unchanged and fail closed: their merge pre-check, Ready rule and auto-merge re-check take the Review 2 model from their own policy (version 6: `claude-fable-5-2`) or from `review2_models` (version 7).
+   So a session on a runner of version 6 cannot have a pull request whose Review 2 ran with the hub's model marked ready or merged through that runner.
+   A runner of this release refuses no merge for reviews, a Review 2 model or light checks; the hub's executor refuses with its reason.
+   No runner version is raised for this, and none needs to be.
