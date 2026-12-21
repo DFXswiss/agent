@@ -8,7 +8,9 @@ Review 2 or its model, and a task whose start for the head had ended got `gave_u
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -18,6 +20,8 @@ from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
 from agent_hub.openpulls import jobs, store
+from agent_hub.pulls import a38_reviews
+from agent_hub.pulls import store as pulls_store
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
@@ -64,18 +68,23 @@ def _review2(
     result: str = "no_defect",
     head: str = HEAD,
     author: str = "dev-one",
-) -> None:
-    """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947); by default of
-    the pull request's author (`dev-one`, `_pull`)."""
+    blocks: bool | str | None = "default",
+) -> int:
+    """A Review 2 record of the head as the reader keeps it (`hub.core_review` with its model, #1947, and whether it
+    blocks the merge, `pulls.store.write_blocks`); by default of the pull request's author (`dev-one`, `_pull`), a
+    record with defects blocking, one without clearing, an invalid one without a flag. Its comment ID."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    flag = {"no_defect": False, "defects": True, "invalid": None}[result] if blocks == "default" else blocks
+    comment = int(at.timestamp() * 1000) % 2_000_000_000 + 1
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at, model, model_read) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " at, read_at, model, model_read, blocks_merge)"
+        " VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
-        int(at.timestamp() * 1000) % 2_000_000_000 + 1,
+        comment,
         head,
         result,
         defects,
@@ -84,7 +93,9 @@ def _review2(
         at,
         model,
         read,
+        flag,
     )
+    return comment
 
 
 def _orders(ops: Ops, repo: str) -> list[tuple[Any, ...]]:
@@ -176,12 +187,13 @@ def test_a_notice_that_waits_undelivered_is_handed_first(ops: Ops) -> None:
     assert [row[3] for row in _orders(ops, repo)] == [None, PREFERRED]
 
 
-def test_a_new_review2_is_due_exactly_when_the_gate_refuses_its_model(ops: Ops) -> None:
-    """Due exactly when the merge gate refuses the head with `review2_model`: the Review 2 record it counts - the
-    newest valid one of the pull request's author at the head, an invalid one skipped for an older valid one - reports
-    no defect and names another model, read by the reader. Never without a Review 2, for a counted record whose model
-    is unread, for one with defects (the gate's `review2_defects`) or for one of the decided model (the gate accepts
-    it); a record of another poster counts for nothing."""
+def test_a_new_review2_is_due_when_the_gate_refuses_the_heads_own_review2_for_its_model(ops: Ops) -> None:
+    """Due when the merge gate refuses the head's own Review 2 with `review2_model`: the record it counts - the newest
+    valid one of the pull request's author at the head, an invalid one skipped for an older valid one - does not block
+    the merge (no defect, or defects with `blocks_merge` false: the gate checks the model of a clearing record before
+    its defects) and names another model, read by the reader. Never without a Review 2, for a counted record whose
+    model is unread, for one that blocks (the gate's `review2_defects`), for one with defects whose flag is not stored
+    yet, or for one of the decided model (the gate accepts it); a record of another poster counts for nothing."""
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
@@ -191,7 +203,11 @@ def test_a_new_review2_is_due_exactly_when_the_gate_refuses_its_model(ops: Ops) 
     _review2(ops, repo, now + timedelta(seconds=1), model=None, result="invalid")
     assert _due(ops, repo) is None  # skipped: the unread one still counts
     _review2(ops, repo, now + timedelta(seconds=2), model=OTHER, result="defects")
-    assert _due(ops, repo) is None  # the gate refuses its defects first
+    assert _due(ops, repo) is None  # it blocks: the gate refuses its defects first
+    _review2(ops, repo, now + timedelta(milliseconds=2500), model=OTHER, result="defects", blocks=None)
+    assert _due(ops, repo) is None  # whether it blocks is not stored yet
+    _review2(ops, repo, now + timedelta(milliseconds=2700), model=OTHER, result="defects", blocks=False)
+    assert _due(ops, repo) == PREFERRED  # defects that do not block: the gate refuses it for its model
     _review2(ops, repo, now + timedelta(seconds=3), model=PREFERRED)
     assert _due(ops, repo) is None  # the gate accepts it: no second Review 2
     _review2(ops, repo, now + timedelta(seconds=4), model=OTHER)
@@ -229,6 +245,49 @@ def test_the_base_model_decided_or_no_preferred_model_orders_nothing_new(
 
     monkeypatch.setattr(policy, "load", broken)
     assert store.decided_preferred(SERVED, "develop") is None
+
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "a38_review_comments"
+"""The shared review comments of the parsers' parity tests."""
+
+
+@pytest.mark.parametrize(
+    ("name", "flag"),
+    [
+        ("second-blocking", True),
+        ("second-non-blocking", False),
+        ("second-no-defect", False),
+        ("second-v1", False),
+        ("first-no-defect", None),
+        ("second-v1-defects", None),
+    ],
+)
+def test_the_reader_reads_whether_a_review2_blocks_the_merge_as_the_guard_does(name: str, flag: bool | None) -> None:
+    """`pulls.store.blocks_merge_of` gives the guard's own signal of a valid Review 2 record
+    (`guard_copy._second_run_merge_signal`); none for Review 1 and an invalid record."""
+    body = (FIXTURES / f"{name}.txt").read_text(encoding="utf-8")
+    review = a38_reviews.read_comment(body)
+    assert review is not None
+    assert pulls_store.blocks_merge_of(body, review) is flag
+
+
+def test_the_reader_writes_the_flag_only_when_it_changed(ops: Ops) -> None:
+    """`pulls.store.write_blocks` writes `hub.core_review.blocks_merge` of each comment after its row was written, and
+    a write that changes nothing writes no row (so it keeps no version)."""
+    now = _now(ops)
+    task, _session_id = ops.session()
+    repo = _pull(ops, task, name=SERVED)
+    body = (FIXTURES / "second-non-blocking.txt").read_text(encoding="utf-8")
+    review = a38_reviews.read_comment(body)
+    assert review is not None
+    comment = _review2(ops, repo, now, model=OTHER, result="defects", blocks=None)
+    read = SimpleNamespace(body=body, comment_id=comment)
+    found = SimpleNamespace(id=UUID(repo))
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert pulls_store.write_blocks(connection, cast(Any, found), [(read, review)]) is True
+        assert pulls_store.write_blocks(connection, cast(Any, found), [(read, review)]) is False
+    assert ops.desk.rows("SELECT blocks_merge FROM hub.core_review WHERE comment_id = %s", comment) == [(False,)]
+    assert _due(ops, repo) == PREFERRED
 
 
 def test_the_notice_text_of_a_new_review2() -> None:

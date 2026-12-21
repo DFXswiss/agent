@@ -18,7 +18,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
   also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
-  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row.
+  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row;
+  with it `write_blocks`, whether each valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -550,6 +551,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = _write_reviews(connection, repo, pull, reviewed, now)
+    write_blocks(connection, repo, reviewed)  # no read of section 7 shows the flag: no frame for it
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 
@@ -560,3 +562,36 @@ _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
 def mergeable_unanswered(pull: Pull) -> bool:
     """GitHub still computes the merge state of an open pull request."""
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
+
+
+def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+    """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
+    `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
+    record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
+    with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
+    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
+
+    if review.run != 2 or review.result == "invalid":
+        return None
+    try:
+        payload = a38_reviews.parse_review_block(body or "")
+    except a38_reviews.ReviewError:
+        return None
+    return _second_run_merge_signal(payload)
+
+
+def write_blocks(connection: Any, repo: Repo, comments: Sequence[Any]) -> bool:
+    """`hub.core_review.blocks_merge` of the A38 review comments of a pull request (`blocks_merge_of`, hub migration
+    `20261221221500_core_pull_order_review2`), after `_write_reviews` wrote their rows; a row is written only when its
+    flag changed, so an unchanged re-read keeps no version. True when one changed."""
+    changed = False
+    for comment, review in comments:
+        flag = blocks_merge_of(comment.body, review)
+        row = connection.execute(
+            "UPDATE hub.core_review SET blocks_merge = %s WHERE repo_id = %s AND comment_id = %s"
+            " AND blocks_merge IS DISTINCT FROM %s RETURNING 1",
+            (flag, repo.id, comment.comment_id, flag),
+        ).fetchone()
+        changed = changed or row is not None
+    return changed

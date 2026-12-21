@@ -1777,6 +1777,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("author", T),
         ("at", TS),
         ("read_at", TS),
+        # whether a valid Review 2 record blocks the merge (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a flag, no personal data
+        ("blocks_merge", BOOL),
     ],
     "core_pull_change": [
         ("id", U),

@@ -1,8 +1,8 @@
--- 20261221221500_core_pull_order_review2: an order of the guard of open pull requests names the model of a new Review 2 (ADR-1882 decision 8, amendment of 2026-12-21)
+-- 20261221221500_core_pull_order_review2: an order of the guard of open pull requests names the model of a new Review 2, and a Review 2 record keeps whether it blocks the merge (ADR-1882 decision 8, amendment of 2026-12-21)
 -- requires: 20261219185000_open_pull_counts
 --
--- A head whose Review 2 names another model than the one the hub decides for its base now is refused at the merge,
--- and a task that finished its reviews learnt it only from that refusal. The guard of open pull requests
+-- A head whose counted Review 2 the merge gate refuses for its model (`review_rule=review2_model`) learnt it only from
+-- that refusal, so a task that finished its reviews never did. The guard of open pull requests
 -- (`agent_hub.openpulls.store`, `review2_due`) now orders such a head at once, once per pull request and head: a notice
 -- to the idle session or a new main session of a closed or ended task, whose notice asks for a new Review 2 with the
 -- decided model (`agent_hub.notices.pull.text`).
@@ -11,8 +11,16 @@
 -- order and on every existing row. An order of the head with it is the mark of that once. A model number of the
 -- approval policy's form (`agent_hub.automerge.rules.policy.MODEL_RE`), no personal data.
 --
--- The hub does not delete (E-66): no row changes; the history trigger copies the whole row (`hub.keep_row()`), so it
--- needs no change. The previous hub code names its columns in its INSERT, so it runs unchanged and leaves it null.
+-- `hub.core_review.blocks_merge`: whether a valid Review 2 record blocks the merge, as the guard reads its signal
+-- (`agent_hub.automerge.rules.guard_copy._second_run_merge_signal`: true drafts, false clears). The gate checks the
+-- model of a clearing record before its defects, so a record with defects that does not block, of another model, is
+-- refused for its model. The reader writes it with every write of the pull request (`agent_hub.pulls.store`); null for
+-- Review 1, an invalid record and every existing row until the reader writes its pull request again - a record with
+-- defects and a null flag is no ground for the guard. A flag, no personal data.
+--
+-- The hub does not delete (E-66): no row changes; the history triggers copy the whole row (`hub.keep_row()`), so they
+-- need no change. The previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves
+-- them null.
 
 ALTER TABLE hub.core_pull_order
   ADD COLUMN review2_model text
@@ -20,3 +28,7 @@ ALTER TABLE hub.core_pull_order
     review2_model IS NULL
     OR (kind IN ('notice', 'start') AND char_length(review2_model) <= 64 AND review2_model ~ '^[a-z0-9][a-z0-9.-]*$')
   );
+
+ALTER TABLE hub.core_review
+  ADD COLUMN blocks_merge boolean
+  CONSTRAINT core_review_blocks_merge CHECK (blocks_merge IS NULL OR (run = 2 AND result <> 'invalid'));

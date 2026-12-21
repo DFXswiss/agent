@@ -96,7 +96,10 @@ Observed that day: prompts to suspended sessions stayed in the queue, and the qu
 
 The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (decision 8) gives the guard one more ground of its own.
 
-- A head is due exactly when the merge gate refuses it with `review2_model` (`openpulls.store.review2_due`): the hub now decides the base's preferred Review 2 model, and the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), the one the gate counts, reports no defect and names another model, read by the reader.
+- A head is due when the merge gate refuses its own Review 2 with `review2_model` (`openpulls.store.review2_due`): the hub now decides the base's preferred Review 2 model, and the Review 2 record the gate counts names another model, read by the reader.
+- That record is the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), and it must not block the merge: no defect, or defects with `blocks_merge` false.
+- Review 1 is not read, since such a head needs a new Review 2 whatever Review 1 says.
+- A Review 2 of an earlier head the gate counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request, are no ground: the hub keeps no commits or changed files of a pull request (the limits of the ADR-1882 amendment).
 - After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request and head, without waiting for `REPEAT_AFTER` after an earlier order of the head.
 - It orders a `notice` to the newest main session whose turn has ended, unless a notice of the head still waits for that session undelivered.
 - It orders a `start` of a new main session for a closed task or one whose session ended, also after a `gave_up` of the head.

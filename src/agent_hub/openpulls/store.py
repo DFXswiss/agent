@@ -67,11 +67,17 @@ its reviews is idle or ended and learnt it only from that refusal, so its pull r
 guard reads it from the hub's own rows: the base names a preferred Review 2 model and the hub decides it now
 (`agent_hub.automerge.rules.policy.decide`, from the release's acceptance), and the Review 2 record of the current head
 the merge gate counts - the newest valid one of the pull request's author (`hub.core_review`, run 2), as the guard
-selects it - reports no defect and names another model, read by the reader: exactly the heads the gate refuses with
-`review2_model`, never one whose counted Review 2 it accepts. Then, after rules 1 to 5 and once per pull request and
-head, it orders at once - without waiting for `REPEAT_AFTER` after an earlier order of the head - a `notice` to the
-session whose turn has ended (unless a notice of the head still waits for it undelivered) or a `start` of a new main
-session of a task that is closed or whose session ended, also after a `gave_up` of the head. The order keeps the
+selects it - does not block the merge (no defect, or defects whose stored `blocks_merge` is false) and names
+another model, read by the reader: the gate refuses such a head with `review2_model`, since it checks the model of a
+clearing record before its defects; a head whose counted Review 2 it accepts is never ordered so. Review 1 is not read
+(the head needs a new Review 2 whatever it says). Limits, from what the hub stores: the hub keeps no commits or changed
+files of a pull request, so a Review 2 of an earlier head the gate still counts over Markdown-only commits, and an
+`n_a` Review 2 of a Markdown-only pull request (which the reader stores as `invalid`), are no ground; such a head is
+refused at the merge without this notice, and the guard's hourly notice still reaches its task. Then, after rules 1
+to 5 and once per pull request and head, it orders at once - without waiting for `REPEAT_AFTER` after an earlier
+order of the head - a `notice` to the session whose turn has ended (unless a notice of the head still waits for it
+undelivered) or a `start` of a new main session of a task that is closed or whose session ended, also after a
+`gave_up` of the head. The order keeps the
 model in `review2_model`, which is the mark of that once, and its notice names the model Review 2 must run with
 (`agent_hub.notices.pull.text`); the repeats of rule "Again" name it as well while the head stays so. It reads only
 stored rows, so the pass that follows a release that changes the decision, and every pass after it, finds the pull
@@ -235,9 +241,9 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
 
 
 _REVIEW2 = (
-    "SELECT v.result, v.model, v.model_read FROM hub.core_review v JOIN hub.core_pull p ON p.repo_id = v.repo_id"
-    " AND p.number = v.number WHERE v.repo_id = %s AND v.number = %s AND v.head_sha = %s AND v.run = 2"
-    " AND v.result <> 'invalid' AND v.author = p.author ORDER BY v.at DESC, v.comment_id DESC LIMIT 1"
+    "SELECT v.result, v.model, v.model_read, v.blocks_merge FROM hub.core_review v JOIN hub.core_pull p"
+    " ON p.repo_id = v.repo_id AND p.number = v.number WHERE v.repo_id = %s AND v.number = %s AND v.head_sha = %s"
+    " AND v.run = 2 AND v.result <> 'invalid' AND v.author = p.author ORDER BY v.at DESC, v.comment_id DESC LIMIT 1"
 )
 """The Review 2 record of the head the merge gate counts: the newest valid one of the pull request's author, as the
 guard selects the second run (`automerge.rules.guard_copy._second_run_selection`: only the author's comments, an
@@ -266,19 +272,25 @@ def decided_preferred(repo: str, base: str) -> str | None:
 
 def review2_due(connection: Connection, pull: Pull) -> str | None:
     """The model a new Review 2 of the pull request's head must run with, None while none is due (module docstring,
-    "Review 2 of another model"): exactly when the merge gate refuses the head with `review2_model`
-    (`automerge.rules.review._counted`) - the hub decides the base's preferred model, and the Review 2 record the gate
-    counts (`_REVIEW2`) reports no defect and names another model, read by the reader. A counted record with defects is
-    the gate's `review2_defects` (fixed first, then a new Review 2), one of the decided model passes, and a record whose
-    model is unread is no ground until the reader read it."""
+    "Review 2 of another model"): when the merge gate refuses the head's own Review 2 for its model
+    (`automerge.rules.review._counted`, which checks the model of a clearing record before its defects) - the hub
+    decides the base's preferred model, and the Review 2 record the gate counts at the head (`_REVIEW2`) does not
+    block the merge (no defect, or defects whose stored `blocks_merge` is false) and names another model, read by the
+    reader. A counted record that blocks is the gate's `review2_defects` (fixed first, then a new Review 2), one of the
+    decided model passes, and a record whose model, or for defects whose flag, is not stored yet is no ground until
+    the reader wrote it. Review 1 is not read: the head needs a new Review 2 whatever Review 1 says. The limits of the
+    module docstring hold (a Review 2 of an earlier head, an `n_a` one)."""
     model = decided_preferred(pull.repo, pull.base)
     if model is None:
         return None
     row = connection.execute(_REVIEW2, (pull.repo_id, pull.number, pull.head_sha)).fetchone()
     if row is None:
         return None
-    result, named, read = row
-    return model if result == "no_defect" and read and named != model else None
+    result, named, read, blocks = row
+    # a valid record without defects always clears (`guard_copy._second_run_merge_signal`); one with defects clears
+    # only with its stored flag false
+    clears = result == "no_defect" or blocks is False
+    return model if read and clears and named != model else None
 
 
 def _told_review2(connection: Connection, pull: Pull) -> bool:
