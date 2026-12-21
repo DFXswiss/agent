@@ -62,8 +62,8 @@ written anywhere and never leave the controller.
   with it (Review 1 of #900 at b4030829).
 
 - `gate_started` (ADR-1145): `GET /repos/{repo}/actions/workflows/<light workflow>/runs?head_sha=<sha>` for each of
-  `LIGHT_WORKFLOWS` -> whether a light workflow has a run on the head (the gate dispatched it; a heavy suite a person
-  started does not count; Actions read);
+  `LIGHT_WORKFLOWS` -> whether each light workflow the repository has has a run on the head (the gate dispatched
+  them; a heavy suite a person started does not count; Actions read; ADR-1921);
 - `gate_due` (ADR-1145): the comments and the author of the pull request, for a draft its issue events
   (`GET /repos/{repo}/issues/{number}/events`, a `labeled` of `ci`), then for a label after the comment the gate's
   dispatched runs since that label (`…/runs?event=workflow_dispatch&created=>=<time>`, paged; the runs named `gate pr
@@ -199,8 +199,8 @@ GATE = "ci-after-review-1.yml"
 """The gate of the light checks of GitHub Actions (ADR-902) the controller starts for a label `ci` that came after the
 Review 1 comment (`dispatch_gate`, ADR-1145)."""
 LIGHT_WORKFLOWS = ("platform-pr-check.yml", "platform-static.yml")
-"""The light workflows the gate dispatches (its `LIGHT`): a run of one of them on a head means the gate ran for it
-(`gate_started`); a heavy suite a person started on the head does not count."""
+"""The light workflows the gate dispatches (its `LIGHT`): a run of each of them on a head means the gate ran for it
+(`gate_started`, ADR-1921); a heavy suite a person started on the head does not count."""
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
 COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
@@ -969,10 +969,14 @@ class AppGitHub:
         return found
 
     async def gate_started(self, repository: Repository, sha: str) -> bool:
-        """Whether a light workflow (`LIGHT_WORKFLOWS`, the ones the gate dispatches) has a run on the commit `sha`
-        (module docstring, `gate_started`); a heavy suite a person started there does not count."""
+        """Whether every light workflow of the repository (`LIGHT_WORKFLOWS`, the ones the gate dispatches) has a run
+        on the commit `sha` (module docstring, `gate_started`); a heavy suite a person started there does not count. A
+        head with a run of only one of them is not started: the develop merge gate requires each (ADR-1921), and a
+        Review 1 comment from before a workflow became required dispatched only the others, so the controller starts
+        the gate again, which dispatches just the missing ones."""
 
         async def read(client: GitHubClient) -> bool:
+            present = 0
             for workflow in LIGHT_WORKFLOWS:
                 try:
                     answer = await client.request(
@@ -984,9 +988,10 @@ class AppGitHub:
                     if error.kind == "not_found":
                         continue  # the repository has no such workflow
                     raise
-                if _count(answer) > 0:
-                    return True
-            return False
+                if _count(answer) == 0:
+                    return False
+                present += 1
+            return present > 0
 
         found: bool = await self._call(repository, read)
         return found

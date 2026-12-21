@@ -467,10 +467,23 @@ def test_only_runs_of_the_light_workflows_count_as_started() -> None:
     assert started(actions) is False
     assert not any(asked.startswith(f"/repos/{REPO}/actions/runs") for asked in actions.asked)  # no run of any workflow
     actions.light["platform-static.yml"] = 1
+    assert started(actions) is False  # platform-pr-check has no run yet: the gate still has to dispatch it
+    actions.light["platform-pr-check.yml"] = 1
     assert started(actions) is True
     actions = Actions()
     actions.light = {"platform-pr-check.yml": None, "platform-static.yml": None}  # a repository without them
     assert started(actions) is False
+
+
+def test_a_head_with_only_one_light_workflow_run_is_started_again() -> None:
+    """ADR-1921: a Review 1 comment from before static became required dispatched only platform-pr-check; the head
+    counts as not started, so the controller starts the gate again for the missing static run."""
+    actions = Actions()
+    actions.light["platform-pr-check.yml"] = 1
+    assert started(actions) is False
+    actions = Actions()
+    actions.light = {"platform-pr-check.yml": 1, "platform-static.yml": None}  # a repository without static
+    assert started(actions) is True
 
 
 def test_an_answer_without_a_count_is_unavailable() -> None:

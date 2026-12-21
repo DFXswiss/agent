@@ -13,7 +13,7 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`AppGitHub.first_review`) gets the gate `.github/workflows/ci-after-review-1.yml` started once per pull request
    and head (`AppGitHub.dispatch_gate`, kept in the ledger as `gated`) - also when a person set the label on GitHub
    after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
-   skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
+   skipped. It is not started when each light workflow has a run on the head already (`AppGitHub.gate_started`: the
    gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
    label `ci` came after the Review 1 comment and no dispatched run of the gate since it, named `gate pr <n>
    dispatch`, is still queued or running, or the gate's own run of that comment, named `gate pr <n> comment <id>`, has
@@ -1222,7 +1222,7 @@ class Controller:
         """Step 1b of the module docstring (ADR-1145): the gate of the light checks of GitHub Actions for a pull request
         whose light checks may start (`light_allowed`: no draft, or a draft that carries the label `ci`) and whose
         current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
-        and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
+        and head (`gated`, kept in the ledger). It is not started when each light workflow has a run on the head already
         (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
         (`gate_due`: the label `ci` came after the Review 1 comment and no dispatched run of the gate since it is
         still queued or running, or the gate's own run of that comment ended without a dispatch) - never in the window
