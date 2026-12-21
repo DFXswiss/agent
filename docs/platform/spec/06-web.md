@@ -5140,6 +5140,9 @@ The long-task monitor
 Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
 before it, its routes are the not-found page, its navigation entry, sidebar section and header actions do not render,
 and nothing of it is read.
+Two changes of the one capture form hold with the switch off as well (the form of the task overview and of a
+workgroup's task list): its guard against a second submit, and its handling of a lost answer (the error line and the
+question before a changed input, below).
 
 - **Topics.**
   The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only
@@ -5223,8 +5226,12 @@ and nothing of it is read.
   task" lets it go.
   The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
-  ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form; a refusal of
-  the hub (a 4xx) is said as before.
+  ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
+  switch off.
+  Only a verified refusal of the hub (`400`-`499`, `429` too) created nothing and is said as before; `409 id_conflict`,
+  an answer whose signature does not verify, a malformed `2xx`, no answer, a `5xx` and any other failure after the
+  request went out stay in doubt, and a failure before it went out (the device step of a start) created nothing.
+  While the question cannot send (a sub-task without its parent, the topic's types not read) it says why.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is

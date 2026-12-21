@@ -2546,8 +2546,10 @@ of work management").
   `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
   The count of a number is a route of the organization's members: a reader without the organization's scope asks it
   nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members.
-  The form's guard against a second submit (a double click, Enter twice) also holds with the switch off; it changes
-  no request the form sends.
+  Two changes of the one capture form also hold with the switch off, in the capture form of the task overview and of a
+  workgroup's task list: the guard against a second submit (a double click, Enter twice), and the handling of a lost
+  answer - the error line says that the task may already be captured, and a changed input after it asks first ("Try
+  again with the old input" / "Capture as a new task"); neither changes a request the form sends.
 - *The extension point of the views of a topic.*
   A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
   `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
@@ -2615,13 +2617,20 @@ of work management").
      The question stays while its request is on its way (its buttons only marked busy), so the focus never falls to
      the body; after a lost answer the form's error line says that the task may already be captured, and a changed
      input is not sent as a new task unasked: the form asks first ("Try again with the old input" / "Capture as a new
-     task"), in the dialog and in the overview's form; a refusal of the hub (a 4xx) is said as before and asks nothing.
+     task"), in the dialog and in the overview's form.
+     Only a verified refusal of the hub (`400`-`499`, `429` too: the retry keeps the task ID) created nothing and asks
+     nothing; `409 id_conflict` (the hub holds a task under that ID), an answer whose signature does not verify, a
+     malformed `2xx`, no answer (status 0), a `5xx` and any other failure after the request went out stay in doubt;
+     a failure before it went out (the device step of a start) created nothing (`answerInDoubt` of
+     `web/src/core/tasks/send.ts`).
+     While the question cannot send - a sub-task without its parent, the topic's types not read - it says why and its
+     buttons are marked busy.
      A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
      hanging read is said as failed, so none is invented here.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
-  header item do not render, nothing of this package is read, and the capture form is as before (type and parent are
-  not shown and not written).
+  header item do not render, nothing of this package is read, and the capture form shows and writes no type and parent;
+  only its guard against a second submit and its handling of a lost answer also hold with the switch off (above).
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
   check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.4
@@ -3020,9 +3029,11 @@ three; a package that adds another names it in its pull request.
   - For: the dialogs, the lazy parts and the announcements
 - Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
   - For: the look of the sidebar's topics and of the topic's page bar
-- Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:110`, `web/src/core/org/workgroups.ts:56`)
+- Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:127`, `web/src/core/org/workgroups.ts:56`)
   - For: the search's option, the chosen parent and the workgroups of the dialog
 - Added: the registry of a topic's views `web/src/ui/work/topicViews.tsx` and the topic pages `web/src/ui/screens/topics/` (`TopicsScreen.tsx`, `TopicShell.tsx`, `TopicSummary.tsx`, `hooks.ts`, `context.ts`, `routes.tsx`, `nav.ts`, `topic-views.ts`, `ReadFailed.tsx`, `focusHeading.ts`)
+- Added: `answerInDoubt` (`web/src/core/tasks/send.ts:102`) beside `sendErrorCode`, the `onPosting` step of `sendTask`, and a `choose` of `useHandling` that takes the choice back (`null`)
+  - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
 - New beside an existing element: `focusHeadingAfter` (`web/src/ui/screens/topics/focusHeading.ts`)
   - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
   - Its different job: after "Try again" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
