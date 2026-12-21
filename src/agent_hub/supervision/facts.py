@@ -21,7 +21,8 @@
   GitHub answers again, `agent_hub.pulls.handoff`) keeps the pull request with `Pull.conflicted`: the rule holds the
   decision for it (`rules.case`) and never takes it for a case. The reviews are the newest
   record of each run at the current head (`hub.core_review`), as the coordinator mode reads them: where the approval
-  policy names the model of Review 2 for the base, only a Review 2 of that model or an invalid one (`review2_of`); a
+  policy names the model of Review 2 for the base, the newest Review 2 only when it is of that model or invalid, never
+  an older one in its place (`review2_of`); a
   head that counts none while a valid Review 2 record's model was never read leaves the pull request unread.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then

@@ -22,15 +22,16 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
-`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read. The runs count
-a Review 2 only of the model the approval policy requires for the base, or an invalid one (`counted_review`), as the
-coordinator does; `hub.core_review` keeps every review comment with its model.
+`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read. Where the
+approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
+model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
+with its model.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -484,12 +485,21 @@ def review2_model(repo: str | None, base: str) -> str | None:
 
 
 def counted_review(review: a38_reviews.Review, model: str | None) -> bool:
-    """Whether a review comment counts for the pull request's runs (`rules.reviews`, and so `review2_result`,
-    `merge_ready` and the class `merge_ready`): every Review 1; a Review 2 only of the policy's `model` for the base, or
-    an invalid one, while the policy names one (ADR-1153 decision 3, as the coordinator counts it,
-    `coordinator.store.reviews_of`). Review 1 of #1947 on e1d3b14: a clean Review 2 of another model made the head
-    merge-ready in the overview, although the guard and auto-merge refuse it (`review_rule=review2_model`)."""
-    return review.run != 2 or model is None or review.result == "invalid" or review.model == model
+    """Whether the newest Review 2 of a pull request counts for its run (`review2_result`, and so `merge_ready` and the
+    class `merge_ready`): always while the policy names no `model` for the base; else only an invalid one or one of
+    that model (ADR-1153 decision 3, as the guard and auto-merge choose it and the coordinator counts it,
+    `coordinator.store.reviews_of`). An older Review 2 never stands in for it. Review 1 of #1947 on e1d3b14: a clean
+    Review 2 of another model made the head merge-ready in the overview, although the guard and auto-merge refuse it
+    (`review_rule=review2_model`)."""
+    return model is None or review.result == "invalid" or review.model == model
+
+
+def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_reviews.Review | None:
+    """The newest Review 2 comment of `(comment, review)` pairs, as `rules.reviews` takes the newest (`at`, then ID)."""
+    found = [(comment, review) for comment, review in reviewed if review.run == 2]
+    if not found:
+        return None
+    return max(found, key=lambda pair: (pair[0].at, pair[0].comment_id))[1]
 
 
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
@@ -501,13 +511,14 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
     reviewed = [(comment, review) for comment, review in found if review is not None]
-    model = review2_model(repo.full_name, pull.base) if any(review.run == 2 for _, review in reviewed) else None
     review_comments = [
         rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
         for comment, review in reviewed
-        if counted_review(review, model)
     ]
     first, second = rules.reviews(review_comments)
+    last_review2 = newest_review2(reviewed)
+    if last_review2 is not None and not counted_review(last_review2, review2_model(repo.full_name, pull.base)):
+        second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(
         state=pull.state,

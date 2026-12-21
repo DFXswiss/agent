@@ -9,13 +9,14 @@ coordinator does (`coordinator.store.reviews_of`), and keeps every comment with 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import texts
-from agent_hub.pulls import rules, store
+from agent_hub.pulls import store
 from agent_hub.pulls.a38_reviews import Review
 
 AT = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
@@ -39,26 +40,24 @@ def test_a_policy_that_does_not_load_names_no_model(monkeypatch: pytest.MonkeyPa
     assert store.review2_model("DFXswiss/agent", "develop") is None
 
 
-def test_only_a_review_2_of_the_model_counts_for_the_runs() -> None:
+def test_only_a_newest_review_2_of_the_model_counts_for_the_runs() -> None:
+    """The newest Review 2 counts only when it is invalid or of the policy's model; no older one stands in for it, as
+    the guard and auto-merge choose it (Review 1 of #1947 on c8a6164)."""
     model = "model-a"
-    first = Review(1, HEAD, "no_defect", 0)
     other = Review(2, HEAD, "no_defect", 0, "model-b")
     unnamed = Review(2, HEAD, "no_defect", 0)  # a block whose lanes name no model alike
     own = Review(2, HEAD, "defects", 1, model)
     invalid = Review(2, None, "invalid", None)
-    assert store.counted_review(first, model)
     assert not store.counted_review(other, model)
     assert not store.counted_review(unnamed, model)
     assert store.counted_review(own, model)
     assert store.counted_review(invalid, model)
-    assert all(
-        store.counted_review(review, None) for review in (first, other, unnamed, own, invalid)
-    )  # no model: as before
-    comments = [(1, first), (2, own), (3, other)]  # the newest comment is the Review 2 of another model
-    counted = [
-        rules.ReviewComment(comment, review.run, review.head, review.result, AT + timedelta(minutes=comment))
-        for comment, review in comments
-        if store.counted_review(review, model)
-    ]
-    _, second = rules.reviews(counted)
-    assert (second.count, second.result) == (1, "defects")  # the clean Review 2 of another model makes no head ready
+    assert all(store.counted_review(review, None) for review in (other, unnamed, own, invalid))  # no model: as before
+    first = Review(1, HEAD, "no_defect", 0)
+    comment = SimpleNamespace
+    older, newer = comment(at=AT, comment_id=2), comment(at=AT + timedelta(minutes=1), comment_id=3)
+    assert store.newest_review2([(comment(at=AT, comment_id=1), first)]) is None  # Review 1 only
+    assert store.newest_review2([(older, own), (newer, other)]) is other  # an older one of the model does not count
+    assert store.newest_review2([(newer, own), (older, other)]) is own
+    tie = comment(at=AT, comment_id=4)  # the same time: the higher comment ID is the newer, as `rules.reviews` takes it
+    assert store.newest_review2([(tie, own), (older, other)]) is own

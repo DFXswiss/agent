@@ -200,7 +200,8 @@ So the copy cannot drift, one test (`tests/platform/hub/pulls/test_a38_review_pa
 A change of `agent_cli.a38_review` that changes one of these answers fails that test until the copy follows; `src/agent_cli/a38_review.py` is a protected path, and nothing in it changes.
 
 Per pull request the row holds `review1` and `review2`: the number of such comments, the result of the newest (`no_defect`, `defects`, `invalid`), the head it names and whether that is the current head (`on_head`).
-Amended by the ADR-1417 addendum of 2026-12-21: where the approval policy names the model of Review 2 for the base, `review2` counts only a Review 2 comment of that model or an invalid one (`pulls.store.counted_review`, ADR-1153 decision 3), and so does `merge_ready` below; `hub.core_review` keeps every comment with its model.
+Amended by the ADR-1417 addendum of 2026-12-21: where the approval policy names the model of Review 2 for the base, the newest Review 2 comment gives `review2` its result only when it is of that model or invalid, and no older one stands in for it, as the guard chooses it (`pulls.store.counted_review`, ADR-1153 decision 3).
+The same holds for `merge_ready` below, and `hub.core_review` keeps every comment with its model.
 
 **Ready to merge** (the owner's rule, point 4 of the owner's list of 2026-12-14).
 The stored flag is `merge_ready`, and its count is `merge_ready`; there is no other meaning of "ready".

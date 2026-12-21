@@ -135,29 +135,33 @@ _REVIEWS = (
 
 
 def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
-    """The review of each run the head counts (`_REVIEWS` rows): the newest comment of the run; for Review 2, where the
-    approval policy names its model for the base (`model`, `texts.review2_model`, ADR-1882), the newest one of that
-    model or an invalid one - a valid Review 2 of another model is no Review 2 of the head (ADR-1153 decision 3), so
-    the machine orders Review 2 again with the model its job names (second live test of 2026-12-21: an Opus Review 2
-    moved the machine on where develop requires `claude-fable-5-2`)."""
+    """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
+    run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
+    ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
+    of lanes that name none alike) leaves the head without a Review 2, never an older one in its place, as the guard
+    and auto-merge choose it (ADR-1153 decision 3, `automerge.rules.review._counted`). So the machine orders Review 2
+    again with the model its job names (second live test of 2026-12-21: an Opus Review 2 moved the machine on where
+    develop requires `claude-fable-5-2`)."""
     found: dict[int, machine.Review] = {}
+    seen: set[int] = set()
     for run, result, comment_id, at, named, *_read in rows:
-        if run in found:
+        if run in seen:
             continue
+        seen.add(run)
         if run == 2 and model is not None and result != machine.INVALID and named != model:
-            continue
+            continue  # the newest Review 2 names another model: none counts
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found
 
 
 def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
-    """The head counts no Review 2 (`reviews_of`) while a valid Review 2 row of it was written before its model was read
-    (`hub.core_review.model_read` false, migration `20261221172108_core_review_model`): its model is unknown until the
-    reader reads the pull request once more (`agent_hub.pulls.reader`), so the machine holds the decision instead of
-    ordering Review 2 on data not read yet (`machine.Facts.review2_unread`; Review 1 of #1947 on e087fb9)."""
-    if model is None or 2 in reviews_of(rows, model):
-        return False
-    return any(row[0] == 2 and row[1] != machine.INVALID and not row[5] for row in rows)
+    """The newest Review 2 row of the head is valid and was written before its model was read
+    (`hub.core_review.model_read` false, migration `20261221172108_core_review_model`), while the policy names a model:
+    whether it counts (`reviews_of`) is unknown until the reader reads the pull request once more
+    (`agent_hub.pulls.reader`), so the machine holds the decision instead of ordering Review 2 on data not read yet
+    (`machine.Facts.review2_unread`; Review 1 of #1947 on e087fb9)."""
+    newest = next((row for row in rows if row[0] == 2), None)
+    return model is not None and newest is not None and newest[1] != machine.INVALID and not newest[5]
 
 
 _SESSION = (

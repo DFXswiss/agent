@@ -173,7 +173,7 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   `github.get_pull_request` names `review2_model` there already (`agent_runner.github.pulls.review2_of`); the live test's session ran on a runner from before it.
 - An Opus Review 2 moved the machine on, although develop's policy requires `claude-fable-5-2`: `hub.core_review` kept no model, so every Review 2 of the head counted.
   The reader now keeps the model number every pass lane of a valid Review 2 names alike (`hub.core_review.model`, migration `20261221172108_core_review_model`).
-  Step `review_2` of section 3 counts only a Review 2 of the model the policy requires for the base, or an invalid one (`store.reviews_of`).
+  Step `review_2` of section 3 counts the newest Review 2 of the head only when it is of the model the policy requires for the base or invalid, and no older one stands in for it, as the guard and auto-merge choose it (`store.reviews_of`, `automerge.rules.review`).
   A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
   A row written before the column has no model until the reader reads its pull request again (`hub.core_review.model_read` false); until then its model is unknown, and the machine and the supervision hold their decision on the head instead of acting on data not read yet (`store.review2_unread`).
   A reconciliation reads every open pull request whose head has such a row once more, also when GitHub reports it unchanged (`hub.core_review.model_read`, `pulls.reader._differs`), so the old rows and the pull requests' stored runs follow the new counting.

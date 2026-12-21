@@ -21,8 +21,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
-   Where the approval policy names the model of Review 2 for the base, the job names it and only a Review 2 record of
-   that model counts (`store.facts`: a record of another model is no Review 2 of the head, ADR-1153 decision 3); a
+   Where the approval policy names the model of Review 2 for the base, the job names it and the newest Review 2 record
+   counts only when it is of that model (`store.reviews_of`: a newest record of another model leaves the head without
+   a Review 2, no older one stands in for it, ADR-1153 decision 3); a
    record whose model the reader has not read yet holds the decision (`Facts.review2_unread`).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
