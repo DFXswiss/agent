@@ -100,8 +100,8 @@ registration runs in one transaction:
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
    no subagent yet), before any child or device. One with the rights profile `review` of a task without a pin whose
    model the hub's catalog does not offer is `rejected` `model_not_allowed` unless it is the reviewer of ADR-1882
-   decision 4 (the runner passes such a request on, ADR-1882 amendment of 2026-12-21). H4c (ADR-1259 section 3, rule E-76,
-   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   decision 4 (the runner passes such a request on, ADR-1882 amendment of 2026-12-21). H4c (ADR-1259 section 3, rule
+   E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
    `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
@@ -857,14 +857,13 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         return "rejected", combinations.UNAVAILABLE
     if request.child_model is None:
         return None
+    model = str(request.child_model)
     if held is None:
         # ADR-1882 decision 4 as amended 2026-12-21: the runner passes on a `review` request whose model its packaged
         # catalog does not list, so a task without a pin takes only a model the hub's catalog offers
-        unknown = request.child_profile == review_child.PROFILE and not known.catalog.offered(str(request.child_model))
+        unknown = request.child_profile == review_child.PROFILE and not known.catalog.offered(model)
         return ("rejected", "model_not_allowed") if unknown else None
-    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
-        return None
-    return "rejected", "params_invalid"
+    return None if combinations.model_allowed(known.catalog, held, model) else ("rejected", "params_invalid")
 
 
 def _review_decision(
