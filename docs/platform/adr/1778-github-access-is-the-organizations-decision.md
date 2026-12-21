@@ -143,7 +143,7 @@ They cover the device's hub mismatch, no request to any other host, and the scop
 
 ### 9. Proposed amendment (#1890, for the owner's review): a head read installation of the same App
 
-Status: proposed, not an owner decision; default off behind the switch `head_read_installation` in every environment.
+Status: proposed, not an owner decision; behind the switch `head_read_installation` (`src/agent_hub/features.json`).
 It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 1 for one read only, so it takes effect only once the owner accepts it and a reviewed change switches it on.
 
 - **Why**: a central image build may take its recipe from a repository of a second GitHub account on which the same existing App is installed.
@@ -161,7 +161,8 @@ It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-on
 - **Revocation and failure**: a withdrawn authorization, a removed record, another App on the record, any mismatch at GitHub, a refusal of the provider's own binding and a verification older than 600 seconds end it and drop its tokens; a client made before is refused as well.
   Every such refusal leaves the provider's own installation and its users untouched.
 - **Not changed**: the pull reader, the coordinator, the glance and the merge writer read and write only through the installation of section 1; the reader App of ADR-1137 has no head read installation; no write, merge or coordination permission is added, no grant is changed, and DEV and STG stay contained by ADR-1759 section 0.
-- **Tests**: `tests/platform/hub/dfx_app/test_head_read.py` (two accounts of the same App on synthetic doubles: the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use), `tests/platform/hub/github/test_head_read_installation.py` (the route, the binding and the at-use decision on the real database), and `tests/platform/hub/github/test_head_read_installation_timing.py` (ADR-1191, [M62](../hub-call-inventory.md#m62)).
+- **Tests**: `tests/platform/hub/dfx_app/test_head_read.py` (two accounts of the same App on synthetic doubles: the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use), `tests/platform/hub/github/test_head_read_installation.py` (the route, the binding and the at-use decision on the real database), `tests/platform/hub/github/test_head_read_installation_timing.py` (ADR-1191, [V58](../hub-call-inventory.md#v58)) and `tests/platform/hub/github/test_head_read_installation_lock_timing.py` (the route under a held audit lock).
+- **Open under ADR-1191**: under a held audit lock the route waits for it like `.../installation` ([V58](../hub-call-inventory.md#v58)); its repair is the route-specific way of `agent_hub.audit.readwait` that #1889 brings, extended by this route once #1889 is on `develop`.
 
 ## Consequences
 

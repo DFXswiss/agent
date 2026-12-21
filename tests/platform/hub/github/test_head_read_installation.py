@@ -12,13 +12,29 @@ the head read allowed only by the current setting and authorization - also while
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub import github_access
+from agent_hub.centralbuilds import jobs as builds
+from agent_hub.centralbuilds import store as build_store
 from agent_hub.centralbuilds.jobs import head_allowed
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES
+from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.binding import Binding, head_read_bound, org_bound
 from agent_hub.dfx_app.identity import load
+from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppProvider
+from agent_hub.features import HEAD_READ_INSTALLATION, Switches
+from agent_hub.scheduler import settings as scheduler_settings
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.dfx_app.support import INSTALLATION, PRD
+from tests.platform.hub.dfx_app.test_head_read import RECIPE_HEAD, Accounts
 from tests.platform.hub.github.support import Studio
 
 APP_ID: int = load().app_id
@@ -168,6 +184,108 @@ def test_the_route_does_not_exist_while_its_switch_is_off(studio: Studio) -> Non
     refused = _authorize(studio, record_id, SECOND)
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")
     assert studio.audit("github.head_read_installation") == []
+
+
+def test_a_private_organization_authorizes_nothing_through_the_route(studio: Studio) -> None:
+    record_id = _company_with_app(studio)
+    studio.execute("UPDATE hub.org SET private = true WHERE id = %s", studio.org)
+    refused = _authorize(studio, record_id, SECOND)
+    assert (refused.status_code, refused.json()["error"]) == (403, "identity_forbidden")
+    studio.execute("UPDATE hub.org SET private = false WHERE id = %s", studio.org)
+    assert studio.audit("github.head_read_installation") == []
+    assert head_read_bound(studio.hub.pool)(studio.org, APP_ID) is None
+
+
+@pytest.fixture
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _pass(context: Any, rule: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """One pass of `centralbuilds.jobs.run` over the one rule `rule` of the scene's organization: the reads of the
+    pass are real (the scope's list, the authorization and the setting at use, the double's GitHub); the rules in force,
+    the rule's task and the decision after the reads are the test's (they are tested with the central builds)."""
+    seen: dict[str, Any] = {}
+
+    def decide(_connection: Any, _root: bytes, heads: Any, _now: Any, _online: int) -> Any:
+        seen.update(heads)
+        return SimpleNamespace(told=set(), rows=0)
+
+    monkeypatch.setattr(build_store, "to_read", lambda _connection: [rule])
+    monkeypatch.setattr(build_store, "decide", decide)
+    monkeypatch.setattr(builds, "task_orgs", lambda _connection, rules: {item.id: context.org for item in rules})
+    monkeypatch.setattr(scheduler_settings, "bind", lambda _config: None)
+    builds.run(context)
+    return seen[rule.id]
+
+
+def test_a_pass_reads_the_recipe_only_while_the_current_setting_and_authorization_hold(
+    studio: Studio, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`centralbuilds.jobs.run` with the switch on, a verified provider and real rows: the recipe of the second
+    account is read through its installation; after the repository leaves the setting (the projected list unchanged:
+    its sync lags) and after the authorization is withdrawn (the provider's verification still in memory), the next
+    pass reads `not_found`; with the switch off as well."""
+    record_id = _company_with_app(studio)
+    chosen = studio.scene.admin.browser.put(f"/v1/github-identities/{record_id}/installation", json=CHOICE)
+    assert chosen.status_code == 200, chosen.text
+    assert _authorize(studio, record_id, SECOND).status_code == 200
+    _setting(studio, ["DFXswiss/agent", RECIPE])
+    studio.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, coordinated) VALUES (%s, %s, %s, %s, false)",
+        uuid7(),
+        studio.org,
+        RECIPE,
+        studio.hub.clock(),
+    )
+    accounts = Accounts()
+    made = DfxAppProvider(
+        DfxAppCredentials(INSTALLATION, key),
+        identity_file.load(),
+        tenant=studio.org,
+        origin=PRD,
+        binding=org_bound(studio.hub.pool),
+        head_read=head_read_bound(studio.hub.pool),
+        transport=httpx.MockTransport(accounts.handler),
+        clock=lambda: accounts.primary.clock[0],
+    )
+    made.verify()
+    assert made.verify_head_read() is not None
+    on = Switches("local", frozenset({HEAD_READ_INSTALLATION}))
+    config = SimpleNamespace(
+        platform_root_key=b"\x01" * 32,
+        features=on,
+        dfx_app=object(),
+        core_repos_org=studio.org,
+        device_online_seconds=60,
+        github_app=None,
+        github_api_url=None,
+    )
+    context = SimpleNamespace(config=config, pool=studio.hub.pool, clock=studio.hub.clock, org=studio.org)
+    rule = SimpleNamespace(id="rule-1", field=lambda name: {"repo": RECIPE, "branch": "main"}[name])
+    shared.configure(made)
+    github_access.reset()
+    builds._state["heads"] = None
+    try:
+        assert _pass(context, rule, monkeypatch).head == RECIPE_HEAD
+        _setting(studio, ["DFXswiss/agent"])  # taken off the setting; `hub.core_repo` still lists it
+        assert _pass(context, rule, monkeypatch).code == "not_found"
+        _setting(studio, ["DFXswiss/agent", RECIPE])
+        assert _pass(context, rule, monkeypatch).head == RECIPE_HEAD
+        assert _authorize(studio, record_id, NONE).status_code == 200  # withdrawn; the provider still verified
+        assert made.head_read_installation() == (7373, 3003)
+        assert _pass(context, rule, monkeypatch).code == "not_found"
+        assert _authorize(studio, record_id, SECOND).status_code == 200
+        assert _pass(context, rule, monkeypatch).head == RECIPE_HEAD
+        config.features = Switches("local")  # the switch off: no client of it at all
+        assert _pass(context, rule, monkeypatch).code == "not_found"
+    finally:
+        heads = builds._state["heads"]
+        if heads is not None:
+            heads.loop.close()
+        builds._state["heads"] = None
+        github_access.reset()
+        shared.configure(None)
 
 
 def _allowed(studio: Studio, verified: tuple[int, int] | None) -> frozenset[str]:

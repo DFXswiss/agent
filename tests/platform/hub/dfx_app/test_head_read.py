@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
-from types import SimpleNamespace
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import httpx
@@ -33,6 +33,7 @@ from agent_hub.dfx_app.binding import HEAD_READ_BOUND, Binding
 from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxAppError, DfxAppProvider
 from agent_hub.dfx_app.reader_app import HeadReaderApp, ReaderApp
 from agent_hub.features import HEAD_READ_INSTALLATION, Switches
+from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
@@ -48,6 +49,8 @@ from tests.platform.hub.dfx_app.support import (
 SECOND_INSTALLATION = 7373
 SECOND_ACCOUNT = "recipe-org"
 SECOND_ACCOUNT_ID = 3003
+THIRD_INSTALLATION = 9191
+"""A further installation of the App on the second account, to which the organization may move its authorization."""
 RECIPE = f"{SECOND_ACCOUNT}/image-recipe"
 RECIPE_HEAD = "b" * 40
 OTHER_TENANT = "01a20964-2442-7c23-b94c-000000000002"
@@ -60,39 +63,42 @@ class Second(GitHub):
     """The second account's installation of the same App: its tokens carry a mark of their own, so the transport routes
     every read with such a token to this double, as GitHub decides a token's reach by its installation."""
 
+    mark: str = "ghs_second"
+
     def _token(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         status, answer = super()._token(body)
         if status == 201:
-            answer["token"] = "ghs_second" + answer["token"][4:]
+            answer["token"] = self.mark + answer["token"][4:]
         return status, answer
 
 
 @dataclass
 class Accounts:
-    """Both installations of the one App behind one transport (module docstring)."""
+    """The installations of the one App behind one transport (module docstring): the provider's own, the second
+    account's, and a third installation on the second account the organization may move its authorization to."""
 
     primary: GitHub = field(default_factory=GitHub)
     second: Second = field(default_factory=lambda: _second())  # noqa: PLW0108 - `_second` is defined below
+    third: Second = field(default_factory=lambda: _second(THIRD_INSTALLATION, "ghs_third"))
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        if path.startswith(f"/app/installations/{SECOND_INSTALLATION}"):
-            return self.second.handler(request)
-        if path.startswith("/app"):
-            return self.primary.handler(request)
-        if "ghs_second" in request.headers.get("authorization", ""):
-            return self.second.handler(request)
+        authorization = request.headers.get("authorization", "")
+        for double in (self.second, self.third):
+            if path.startswith(f"/app/installations/{double.installation_id}") or double.mark in authorization:
+                return double.handler(request)
         return self.primary.handler(request)
 
 
-def _second() -> Second:
+def _second(installation_id: int = SECOND_INSTALLATION, mark: str = "ghs_second") -> Second:
     found = Second(
         installation=installation_of(
-            SECOND_INSTALLATION, SECOND_ACCOUNT, SECOND_ACCOUNT_ID, {"metadata": "read", "contents": "read"}
+            installation_id, SECOND_ACCOUNT, SECOND_ACCOUNT_ID, {"metadata": "read", "contents": "read"}
         ),
         selected=frozenset({"image-recipe"}),
+        mark=mark,
     )
-    found.installation_id = SECOND_INSTALLATION
+    found.installation_id = installation_id
     found.answers[("GET", f"/repos/{RECIPE}/branches/main")] = (200, {"commit": {"sha": RECIPE_HEAD}}, {})
     return found
 
@@ -495,3 +501,130 @@ def test_a_pass_reads_the_recipe_head_and_refuses_it_after_the_setting_dropped_i
         assert (found["rule-1"].head, found["rule-1"].code, found["rule-1"].status) == (None, "not_found", 404)
     finally:
         heads.loop.close()
+
+
+# --- every further branch of the changed code -------------------------------------------------------------------------
+
+
+def test_a_moved_authorization_drops_the_old_installations_tokens_and_refuses_its_clients(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    accounts = Accounts()
+    authorized = Authorized()
+    made = _verified(accounts, key, authorized)
+    client = made.head_client(RECIPE, tenant=TENANT)  # a client of the first installation
+    assert SECOND_INSTALLATION in {key.installation_id for key in made.kept_keys()}
+    authorized.bound = Binding(THIRD_INSTALLATION, SECOND_ACCOUNT_ID)
+    assert made.head_read_installation() == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
+    made.verify_head_read()
+    assert made.head_read_installation() == (THIRD_INSTALLATION, SECOND_ACCOUNT_ID)
+    assert SECOND_INSTALLATION not in {key.installation_id for key in made.kept_keys()}
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", f"/repos/{RECIPE}/branches/main")
+    assert raised.value.code == "head_read_mismatch"
+    assert _branch(HeadReaderApp(made)).data == {"commit": {"sha": RECIPE_HEAD}}
+    [read] = [call for call in accounts.third.calls if call.path.startswith("/repos/")]
+    assert read.authorization.startswith("Bearer ghs_third")
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [(503, None, "unavailable"), (403, None, "invalid_answer"), (200, [], "invalid_answer")],
+)
+def test_an_unusable_answer_for_the_installation_refuses(
+    key: rsa.RSAPrivateKey, status: int, body: Any, code: str
+) -> None:
+    accounts = Accounts()
+    accounts.second.installation_status = status
+    if body is not None:
+        accounts.second.installation = body
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == code
+    assert made.head_read_installation() is None
+
+
+def test_a_failed_scope_mint_refuses_and_a_missing_account_is_unverified(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    accounts.second.mint = lambda _body, _token: (500, {"message": "boom"})
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "invalid_answer"
+    made = _provider(Accounts(), key, Authorized())
+    made.verify()
+    made._account = None  # a verification that named no account (the provider never keeps one, defensively refused)
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "unverified"
+    assert made.installed_repositories() is None
+
+
+def test_without_the_operation_in_the_identity_file_nothing_is_read(key: rsa.RSAPrivateKey) -> None:
+    loaded = identity_file.load()
+    without = replace(
+        loaded,
+        operations=MappingProxyType({name: found for name, found in loaded.operations.items() if name != "heads.read"}),
+    )
+    made = _provider(Accounts(), key, Authorized())
+    made.identity = without
+    made.verify()
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "unknown_operation"
+    made = _verified(Accounts(), key)
+    made.identity = without
+    with pytest.raises(DfxAppError) as raised:
+        made.head_client(RECIPE, tenant=TENANT)
+    assert raised.value.code == "unknown_operation"
+
+
+def test_a_permission_the_verified_installation_lacks_is_refused_before_a_token(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    made = _verified(accounts, key)
+    before = len(_second_mints(accounts))
+    head = made._head
+    assert head is not None
+    made._head = replace(head, permissions={"metadata": "read"})  # as if the installation granted no contents
+    with pytest.raises(DfxAppError) as raised:
+        made.head_client(RECIPE, tenant=TENANT)
+    assert (raised.value.code, raised.value.message) == ("permission_missing", "contents")
+    assert len(_second_mints(accounts)) == before
+
+
+def test_the_read_of_the_reached_repositories_follows_every_page_up_to_its_bound(key: rsa.RSAPrivateKey) -> None:
+    """A full page asks for the next one, and a reach of `MAX_INSTALLED` ends after its last page (the double answers
+    every page full)."""
+    accounts = Accounts()
+    accounts.primary.selected = frozenset(f"repo-{index:03d}" for index in range(100))
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    found = made.installed_repositories()
+    assert found is not None
+    assert len(found) == 100
+    pages = [call for call in accounts.primary.calls if call.path == "/installation/repositories"]
+    assert len(pages) == MAX_INSTALLED // 100
+
+
+def test_the_job_logs_a_refusal_and_a_withdrawal_and_keeps_its_own_verification(
+    key: rsa.RSAPrivateKey, caplog: pytest.LogCaptureFixture
+) -> None:
+    authorized = Authorized(bound=Binding(ambiguous=True))
+    made = _provider(Accounts(), key, authorized)
+    shared.configure(made)
+    on = SimpleNamespace(config=SimpleNamespace(features=Switches("prd", frozenset({HEAD_READ_INSTALLATION}))))
+    try:
+        with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
+            assert verify_jobs.verify(on) == 1
+            assert "dfx_app.head_read refused code=head_read_ambiguous" in caplog.text
+            authorized.bound = None
+            caplog.clear()
+            assert verify_jobs.verify(on) == 1
+            assert "dfx_app.head_read" not in caplog.text
+        assert made.head_read_installation() is None
+        assert made.ready()
+    finally:
+        shared.configure(None)

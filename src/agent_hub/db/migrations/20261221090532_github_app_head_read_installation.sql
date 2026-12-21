@@ -1,7 +1,7 @@
 -- 20261221090532_github_app_head_read_installation: the one more installation of the same GitHub App an organization authorizes for the central builds' head read
 -- requires: 20261219114809_github_app_installation
 --
--- ADR-1778 section 9 (a proposal for the owner's review, default off behind the switch `head_read_installation`). The
+-- ADR-1778 section 9 (a proposal for the owner's review, behind the switch `head_read_installation`). The
 -- organization's chosen installation of its company record's App (`installation_id`, `account_id`) stays exactly as it
 -- is. An active admin of the organization may additionally name, on that record, one more installation of the same
 -- App on another GitHub account (`PUT /v1/github-identities/{id}/head-read-installation`): the hub's provider of the

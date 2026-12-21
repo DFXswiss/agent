@@ -46,17 +46,17 @@ the merge writer, the coordination writes and the approval check - takes its tok
   retry rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer
   sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints.
 
-- **Head read installation** (ADR-1778 section 9, default off): the organization may authorize, on its company record
-  that holds the App, one more installation of the same App on another GitHub account for exactly one read, the
-  branch head the central builds read (`PUT /v1/github-identities/{id}/head-read-installation`,
-  `binding.HEAD_READ_BOUND`). The provider's own installation, its account and every operation above stay as they
-  are. In the
-  job `dfx_app.verify`, after the provider's own verification passed and only while the switch
-  `head_read_installation` is on, `verify_head_read` reads that authorization (none: nothing is kept), refuses an
-  ambiguous one, the provider's own installation or account (`head_read_same_as_primary`), and requires with the App
-  JWT that GitHub names it as an installation of this App on exactly the authorized account (by its ID, of type
-  Organization), not suspended, granting the one operation `heads.read` (metadata and contents at read), and reads the
-  repositories its account's owners selected for it with a token of metadata at read. `head_client` then gives a
+- **Head read installation** (ADR-1778 section 9, behind the switch `head_read_installation`): the organization may
+  authorize, on its company record that holds the App, one more installation of the same App on another GitHub
+  account for exactly one read, the branch head the central builds read
+  (`PUT /v1/github-identities/{id}/head-read-installation`, `binding.HEAD_READ_BOUND`). The provider's own
+  installation, its account and every operation above stay as they are. In the job `dfx_app.verify`, after the
+  provider's own verification passed and only while the switch `head_read_installation` is on, `verify_head_read`
+  reads that authorization (none: nothing is kept), refuses an ambiguous one, the provider's own installation or
+  account (`head_read_same_as_primary`), and requires with the App JWT that GitHub names it as an installation of
+  this App on exactly the authorized account (by its ID, of type Organization), not suspended, granting the one
+  operation `heads.read` (metadata and contents at read), and reads the repositories its account's owners selected
+  for it with a token of metadata at read. `head_client` then gives a
   client of `heads.read` only, for the provider's organization only, only for a repository of that account that GitHub
   reports, with the same exact mint, echo check and path rules as every other client, and only while that
   verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a

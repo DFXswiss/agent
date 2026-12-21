@@ -27,6 +27,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 577 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 128 rows - 90 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 38 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V58](#v58), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
@@ -1550,6 +1551,19 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: #1807 for the wait behind the read log's sweep; none yet for the rest.
 - #1807 named this entry V51, which moved to V52 when #1844 took V50 on develop first.
 
+### V58
+
+- Call: `PUT /v1/github-identities/{id}/head-read-installation` (ADR-1778 section 9, behind the switch `head_read_installation`), new with #1890, a write that appends its audit row (`github.head_read_installation`) the same way as [V52](#v52).
+- Without another holder of the audit lock (`tests/platform/hub/github/test_head_read_installation_timing.py`, 50,000 company records of other organizations with a chosen and an authorized installation and 50,000 overview settings, synthetic data), 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement at most 0.6 ms.
+  The job `centralbuilds.loop` reads at use, outside every request, the current authorization (`HEAD_READ_BOUND`) and the overview setting (by its primary key), 200 runs: at most 0.42 and 0.15 ms.
+- Cells over 100 ms, `tests/platform/hub/github/test_head_read_installation_lock_timing.py` at #1890 on develop fcdce54e: another transaction holds the global audit lock 500 ms at a time, 20 ms apart, and every request is sent while it is held; 20 requests per kind.
+  - A changed authorization: 20 of 20 over, slowest 503.8 ms; a withdrawal: 20 of 20 over, slowest 498.6 ms; both in the statement `42389f250fe9` (`append_audit`'s wait for the audit lock), as [V52](#v52).
+  - The same authorization again: 1 of 20 over, slowest 496.3 ms; the record's own installation, refused `400`: 1 of 20 over, slowest 403.7 ms; both the write log's first row of its key (`request.write`, `request.refused`), which waits for the lock the same way.
+  - The job's statements beside them (`centralbuilds.jobs.head_allowed`, `binding.HEAD_READ_BOUND`) take no lock: none over 100 ms.
+- Measured: 2026-12-21 by #1890 at the hub (`agent_hub.http.timing`, ADR-1191 section 2) on a work VM with 1 core and PostgreSQL 16.
+- Repair: none on `develop` yet. The route's row and its write log rows can take the route-specific way of `agent_hub.audit.readwait` that #1889 brings for its own route (`ORDERED`, its write log route, the check of `hub.audit_read_wait`), extended by this route alone; measured on #1889's head merged with #1890 in a work VM, figures in #1890.
+  It needs #1889 on `develop` first, so the call stays a violation until that extension is in and a run of CI measures it within the bound.
+
 ### V53
 
 - Call: `POST /v1/orgs/{org}/merge-managers/{manager}/end` and `POST /v1/orgs/{org}/merge-managers` (until #1762 held in [M52](#m52)).
@@ -1949,15 +1963,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Every statement lies within its request's figure, so none is over 100 ms; the test suite's statement guard reported none over the bound.
 - Measured: 2026-12-19 on a work VM with 2 cores, head of #1830 after the merge of #1827; the p99 equals the slowest over 100 values.
 - Before the trust check (head d4c0a417): 6.3, 7.8, 14.4 and 1.3 ms as the slowest of the same calls.
-
-### M62
-
-- Call: `PUT /v1/github-identities/{id}/head-read-installation` (ADR-1778 section 9, behind the switch `head_read_installation`, off in every environment), a write that takes the global audit lock and appends its audit row (`github.head_read_installation`), the same way as [V52](#v52).
-- Volume: 50,000 company records of other organizations, each holding the App with a chosen installation and an authorized head read installation, and 50,000 overview settings of other organizations; synthetic data.
-- 200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization with its audit row 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement of it at most 0.6 ms (the hub's own figures under the route).
-- The job `centralbuilds.loop` reads at use, outside every request, the organization's current authorization (`HEAD_READ_BOUND`) and its overview setting (`hub.core_pull_overview` by its primary key), 200 runs: at most 0.42 and 0.15 ms.
-- Measured: 2026-12-21 by #1890 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/github/test_head_read_installation_timing.py` on a work VM with 1 core and PostgreSQL 16; CI has not reported a figure of it.
-- Not measured: a wait for another holder of the global audit lock, which made [V52](#v52) a violation in production; this route waits for it as that one does, and the repair of that wait (#1889 for the overview's save) does not cover it.
 
 ## Partly measured
 
@@ -2397,7 +2402,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5; holds [M59](#m59) |
-| PUT | `/v1/github-identities/{id}/head-read-installation` | browser | plain | holds [M62](#m62) |
+| PUT | `/v1/github-identities/{id}/head-read-installation` | browser | plain | violation [V58](#v58) |
 | PUT | `/v1/github-identities/{id}/installation` | browser | plain | violation [V52](#v52) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |
