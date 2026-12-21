@@ -24,6 +24,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
   release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
   read them either.
+- **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
+  `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
+  listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
+  (`public_ci_on_github`), whether the head changes no workflow, action or `.github/pr-guard.json` and whether the
+  guard enforces A38 on the base (`evaluate_a38_scope`). The pull request orchestration approves the held runs of the
+  head on it (`agent_hub.prflow.facts`); auto-merge's decision does not read it.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -73,7 +79,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.rules import checks, methods, paths, reviews
+from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
@@ -560,6 +566,49 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
+FORK_APPROVAL = "fork_approval"
+"""The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
+CI_PREFIXES = (".github/workflows/", ".github/actions/")
+"""The paths whose change runs other code in the repository's CI: a fork's head that changes one is never approved."""
+CI_FILES = frozenset({guard_config.CONFIG_PATH})
+"""The exact paths a fork's head may not change either: the guard's `.github/pr-guard.json`, whose change the guard
+refuses without a maintainer's approval (`check_pr_guard_config_migration`), so it approves no run of such a head."""
+
+
+def _ci_changed(path: str) -> bool:
+    return path.startswith(CI_PREFIXES) or path in CI_FILES
+
+
+def _enforced(config: Mapping[str, Any], base_ref: str, default: str) -> bool:
+    """The guard enforces A38 on the base (`guard_config.evaluate_a38_scope`, a repository without the trusted file,
+    `{}`, as the guard's missing file); false for a scope the configuration cannot decide."""
+    try:
+        return guard_config.evaluate_a38_scope(config or None, base_ref, default)[0] == "enforce"
+    except ValueError:
+        return False
+
+
+def fork_approval(
+    config: Mapping[str, Any], pull: Mapping[str, Any], changed: Sequence[str] | None, *, base_ref: str, default: str
+) -> dict[str, bool]:
+    """The fact `FORK_APPROVAL` of a fork's head (module docstring, "Fork approval"), every flag fail closed: the
+    trusted configuration enables `workflow_approval`; the opener is listed in its `one_review_authors`; the guard's
+    report waiver of a public repository holds (`public_ci_on_github` with an enabled lifecycle that requires workflows,
+    and the repository is public); the head changes no workflow or action and not the guard's configuration
+    (`CI_PREFIXES`, `CI_FILES`, the old path of a rename included; false when the file list may be cut or does not
+    read); the guard enforces A38 on the base (`_enforced`)."""
+    approval = config.get("workflow_approval")
+    login = _obj(pull.get("user")).get("login")
+    private = _obj(_obj(pull.get("base")).get("repo")).get("private")
+    return {
+        "workflow_approval": isinstance(approval, dict) and approval.get("enabled") is True,
+        "one_review_author": isinstance(login, str) and guard_config.one_review_for(config, login),
+        "public_ci": private is False and guard_config.public_ci_on_github(config),
+        "ci_unchanged": changed is not None and not any(_ci_changed(path) for path in changed),
+        "enforced": _enforced(config, base_ref, default),
+    }
+
+
 async def build(
     read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime, triage: bool = False
 ) -> Built:
@@ -603,6 +652,8 @@ async def build(
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
+    if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
+        facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(

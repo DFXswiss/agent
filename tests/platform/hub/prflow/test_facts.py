@@ -66,6 +66,45 @@ def test_a_head_in_no_class_is_not_merged_unattended() -> None:
     assert (found.merge_allowed, found.explanation) == (False, "not_eligible")
 
 
+FORK = replace(CLASSED, fork=True)
+ALLOWING = {
+    "workflow_approval": True,
+    "one_review_author": False,
+    "public_ci": True,
+    "ci_unchanged": True,
+    "enforced": True,
+}
+"""The fact `fork_approval` of a fork's head whose held runs may be approved (`hubfacts.FORK_APPROVAL`)."""
+
+
+def _approval(found: Any = ALLOWING, **changes: Any) -> bool:
+    kept = {hubfacts.FORK_APPROVAL: found}
+    return facts.assessment_of(replace(FORK, **changes), NOW, kept).fork_approval_allowed
+
+
+def test_the_held_runs_of_a_fork_may_be_approved_on_the_hub_s_own_facts() -> None:
+    assert _approval() is True
+    # the one-review waiver of the trusted file stands for Review 2, never for Review 1
+    assert _approval({**ALLOWING, "one_review_author": True}, review2="missing") is True
+    assert _approval({**ALLOWING, "one_review_author": True}, review1="missing") is False
+
+
+def test_each_condition_of_the_fork_approval_fails_closed() -> None:
+    assert _approval(fork=False) is False
+    assert _approval(open=False) is False
+    assert _approval(review1="defects") is False
+    assert _approval(review2="missing") is False
+    assert _approval(review2="waived") is False
+    for name in ("workflow_approval", "public_ci", "ci_unchanged", "enforced"):
+        assert _approval({**ALLOWING, name: False}) is False
+        assert _approval({key: value for key, value in ALLOWING.items() if key != name}) is False
+        assert _approval({**ALLOWING, name: "true"}) is False
+    assert _approval(None) is False
+    assert _approval(["workflow_approval"]) is False
+    # without the kept facts (the decision's `Facts` carry no `fork_approval`) nothing is approved
+    assert facts.assessment_of(FORK, NOW).fork_approval_allowed is False
+
+
 def _kept_facts() -> dict[str, Any]:
     known = {name: value for name, value in CLASSED.__dict__.items() if name not in ("head_key", "facts_key")}
     known["head_at"] = format_time(known["head_at"])
@@ -105,11 +144,74 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
     assert (found.head_sha, found.merge_allowed) == (HEAD, True)
 
 
+def test_the_assessor_reads_the_fork_approval_the_build_kept(owner: psycopg.Connection[Any]) -> None:
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert found.fork_approval_allowed is False  # a head of the repository itself
+    kept = {**_kept_facts(), "fork": True, hubfacts.FORK_APPROVAL: ALLOWING}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s AND number = 7", (json.dumps(kept), pull.repo_id)
+    )
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert found.fork_approval_allowed is True
+
+
+def test_a_fork_whose_facts_allow_it_records_the_approval_of_its_held_runs_once(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """End to end on the shadow job's decision (`jobs.decide`) with the shipped assessor: the facts the build kept for a
+    fork's head allow the approval, so `ci_approve` is recorded once for the head and its cycle, in the mode the pass
+    records in; a head of the repository itself, or facts that do not allow it, record none."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+
+    def keep(**changes: Any) -> None:
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s AND number = 7",
+            (json.dumps({**_kept_facts(), **changes}), pull.repo_id),
+        )
+
+    def approvals() -> list[tuple[str, dict[str, Any], str]]:
+        rows = owner.execute(
+            "SELECT head_sha, detail, mode FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_approve'",
+            (pull.repo_id,),
+        )
+        return [(str(row[0]), dict(row[1]), str(row[2])) for row in rows]
+
+    def decide() -> None:
+        jobs.decide(
+            owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(), mode=store.LIVE
+        )
+
+    decide()
+    assert approvals() == []  # a head of the repository itself
+    keep(fork=True, **{hubfacts.FORK_APPROVAL: {**ALLOWING, "public_ci": False}})
+    decide()
+    assert approvals() == []
+    keep(fork=True, **{hubfacts.FORK_APPROVAL: ALLOWING})
+    decide()
+    decide()
+    assert approvals() == [(HEAD, {"cycle": "0"}, "live")]
+
+
 def test_old_facts_or_facts_of_another_head_are_no_assessment(owner: psycopg.Connection[Any]) -> None:
     aged = _seed(owner, built_ago=timedelta(seconds=hubfacts.MAX_AGE_S + 60))
     assert facts.FactsAssessor().assess(owner, aged) is None
     other = _seed(owner, built_ago=timedelta(seconds=1), built_head="b" * 40)
     assert facts.FactsAssessor().assess(owner, other) is None
+
+
+def test_fresh_facts_of_another_base_are_no_assessment(owner: psycopg.Connection[Any]) -> None:
+    """A pull request retargeted without a push keeps fresh facts of its old base: they decide nothing (the intent is
+    deferred) until the reader builds them for the base the view names."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    assert facts.FactsAssessor().assess(owner, pull) is not None
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'main' WHERE repo_id = %s", (pull.repo_id,))
+    assert facts.FactsAssessor().assess(owner, pull) is None
+    assert facts.FactsAssessor().assess(owner, replace(pull, view=replace(pull.view, base="main"))) is not None
 
 
 def _deliver(owner: psycopg.Connection[Any], pull: store.Pull, kind: str, name: str) -> None:
