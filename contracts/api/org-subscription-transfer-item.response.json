@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfer-item.response.json",
+  "title": "PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription} response",
+  "description": "done with the stored version, or failed.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "done",
+        "failed"
+      ]
+    },
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

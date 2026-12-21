@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfer-create.response.json",
+  "title": "POST /v1/orgs/{org}/subscription-transfers response",
+  "description": "The stored job with every item.",
+  "type": "object",
+  "properties": {
+    "transfer": {
+      "$ref": "#/$defs/transfer"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      },
+      "minItems": 1,
+      "maxItems": 200
+    }
+  },
+  "required": [
+    "transfer",
+    "items"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "transfer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "to_org",
+            "to_user"
+          ]
+        },
+        "filter": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "finished"
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "org_id",
+        "started_by",
+        "direction",
+        "filter",
+        "items",
+        "done",
+        "failed",
+        "state",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_owner": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "to_owner": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "done",
+            "failed"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9_]{1,64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "subscription_id",
+        "from_owner",
+        "to_owner",
+        "state",
+        "reason",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
