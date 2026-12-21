@@ -702,6 +702,28 @@ describe('logs, corrections and notes', () => {
     expect(t.client.of(`POST /v1/tasks/${TASK}/worklogs`)).toHaveLength(1);
   });
 
+  it('gives the focus to the row when a note is read again, also once it was read, never the body', async () => {
+    const { t, row } = await world({ time });
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null, head: 0 };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [log(t, 1)], next_before: null, time }));
+    mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
+    const retry = await screen.findByTestId('task.time.log.note.retry');
+    const item = document.querySelector<HTMLElement>(`[data-worklog="${id(1)}"]`)!;
+    retry.focus();
+    fail = false;
+    fireEvent.click(retry);
+    // the button goes while the note is read: the row holds the focus
+    expect(screen.queryByTestId('task.time.log.note.retry')).toBeNull();
+    expect(document.activeElement).toBe(item);
+    // and still once the note was read
+    await waitFor(() => expect(screen.queryByTestId('task.time.log.note')).toBeNull());
+    expect(document.activeElement).toBe(item);
+  });
+
   it('saves a note again that could not be stored, and closes the form without one left empty', async () => {
     const { t, row } = await world({ time });
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: [], next_before: null, time }));
