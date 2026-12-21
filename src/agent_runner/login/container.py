@@ -83,6 +83,9 @@ CONNECT_TIMEOUT_S = 10.0
 HEAD_LIMIT = 8192
 MAX_TUNNELS = 64
 """Proxy connections of one login at once; a further one is refused."""
+MAX_BRIDGE_WAITING = 4
+"""Local connections to a login's bridge that may wait for their first line at once (the client needs one); a further
+one is closed at once, like a dial beyond `MAX_DIALED`."""
 MAX_DIALED = 4
 """Connections the container dialed in that wait to be used; a further one is closed at once, so the container cannot
 hold the executor's file descriptors (the image's two dialers keep at most two waiting)."""
@@ -416,6 +419,9 @@ class Proxy:
     hosts: frozenset[str] = SIGNIN_HOSTS
     server: asyncio.Server | None = None
     tunnels: set[asyncio.Task[None]] = field(default_factory=set)
+    refused: dict[str, int] = field(default_factory=dict)
+    """Refusals of this login by reason: each reason is logged once, the counts once at `close`, so a browser that
+    sends refused requests in a loop cannot fill the executor's log."""
 
     async def start(self) -> None:
         self.server = await asyncio.start_unix_server(self._serve, path=str(self.path))
@@ -482,7 +488,9 @@ class Proxy:
         return opened
 
     async def _refuse(self, writer: asyncio.StreamWriter, status: bytes, reason: str) -> None:
-        self.log(f"proxy_refused reason={reason}")
+        self.refused[reason] = self.refused.get(reason, 0) + 1
+        if self.refused[reason] == 1:  # the first of each reason only; the counts follow once at `close`
+            self.log(f"proxy_refused reason={reason}")
         with contextlib.suppress(Exception):
             writer.write(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             await writer.drain()
@@ -499,6 +507,9 @@ class Proxy:
         if self.server is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.server.wait_closed(), 1.0)
+        if any(count > 1 for count in self.refused.values()):  # one line of counts for the whole login
+            counts = " ".join(f"{reason}={count}" for reason, count in sorted(self.refused.items()))
+            self.log(f"proxy_refused_total {counts}")
 
 
 def _public(address: str) -> bool:
@@ -575,15 +586,21 @@ class Bridge:
     token: str
     server: asyncio.Server | None = None
     links: set[asyncio.Task[None]] = field(default_factory=set)
+    waiting: int = 0
+    """Connections that wait for their first line now; beyond `MAX_BRIDGE_WAITING` a new one is closed at once."""
 
     async def start(self) -> int:
         self.server = await asyncio.start_server(self._serve, host="127.0.0.1", port=0)
         return int(self.server.sockets[0].getsockname()[1])
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.waiting >= MAX_BRIDGE_WAITING:  # another local account cannot hold our descriptors and buffers
+            writer.close()
+            return
         task = cast(asyncio.Task[None], asyncio.current_task())  # a handler of the server always runs in its own task
         self.links.add(task)
         try:
+            self.waiting += 1
             try:
                 line = await asyncio.wait_for(reader.readline(), HEAD_TIMEOUT_S)
                 if not hmac.compare_digest(line, f"GET /{self.token} HTTP/1.1\r\n".encode()):
@@ -592,6 +609,8 @@ class Bridge:
             except (TimeoutError, OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
                 writer.close()
                 return
+            finally:
+                self.waiting -= 1  # also when the login ends meanwhile (a cancel of this handler)
             inner[1].write(line)
             await _join((reader, writer), inner)
         finally:

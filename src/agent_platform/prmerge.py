@@ -39,6 +39,17 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   answer.
 - **The hub's rows** are read in the form `merge target` reads them (`pullstate.valid_pull`, the base and the full
   head); a row out of form is `response_invalid`.
+- **Provisioning after a refused `no_grant`** (amendment of ADR-1822, 2026-12-20). Only when the hub itself refused the
+  request with `no_grant`, the blocked result carries `remediation`: the supported steps that provide the right
+  (ADR-1660 section 1 and its amendment of 2026-12-18), each with its exact command - an admin's `merge manager-set`
+  when the hub lists no live merge manager of the organization (`GET /v1/orgs/{org}/merge-managers`), then a merge
+  manager's `merge grant-set` for exactly the caller, the repository and the base. The tool judges no right
+  and no blocker itself: the hub decided the refusal, and the managers' list only chooses which steps to show; a list
+  that cannot be read shows both. The tool never grants, appoints or writes anything for it.
+- **Completion.** A `merged` answer is confirmed against the hub's own synchronized row of the pull request
+  (`verified`, KONZEPT E-93): true only when that row is merged at exactly the head the request pinned. While that row
+  does not show it merged yet, cannot be read, or shows it merged at another head (`verification` `head_mismatch`),
+  the answer stays `merged` with `verified` false and one line that says what to check.
 
 The tool never calls GitHub, never merges and decides nothing (KONZEPT E-58): every line comes from the hub.
 """
@@ -47,6 +58,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
@@ -93,6 +105,16 @@ UNANSWERED = (
 )
 """The text of an `unclear` outcome (with the error's code): a request may exist (the call may have reached the hub),
 so it is never reported `blocked`; the other pull requests go on."""
+UNVERIFIED = (
+    "The hub merged it, but its synchronized row of the pull request does not show it merged yet: confirm with"
+    " pr show <owner>/<name>#<n> once the hub read it."
+)
+"""The line of a `merged` answer whose hub row does not show the merge yet (module docstring, "Completion")."""
+HEAD_MISMATCH = (
+    "The hub's row of the pull request shows it merged at another head than the one asked for: this merge is not"
+    " confirmed; check merge show <request_id> --wg <wg_id> and pr show <owner>/<name>#<n>."
+)
+"""The line of a `merged` answer whose hub row is merged at another head (module docstring, "Completion")."""
 
 
 def _blocker(code: str, text: str | None = None) -> dict[str, str]:
@@ -104,13 +126,89 @@ def _blocked(ref: str, codes: list[dict[str, str]], **fields: Any) -> dict[str, 
 
 
 def lines_of(result: dict[str, Any]) -> list[str]:
-    """The answer in lines (module docstring): the merge commit, or one line per blocker, or that it still waits."""
+    """The answer in lines (module docstring): the merge commit, or one line per blocker and one per remediation step,
+    or that it still waits."""
     head = f"{result['outcome']}: {result['pull']}"
     if result["outcome"] == "merged":
-        return [f"{head} -> {result['merge_sha']}"]
+        if result.get("verified") is not False:
+            return [f"{head} -> {result['merge_sha']}"]
+        note = HEAD_MISMATCH if result.get("verification") == "head_mismatch" else UNVERIFIED
+        return [f"{head} -> {result['merge_sha']}", f"  ! {note}"]
     if result["outcome"] == "pending":
         return [f"{head} (request {result.get('request_id')} still {result.get('state')}; merge show --follow)"]
-    return [head, *(f"  - {item['code']}: {item['text']}" for item in result.get("blockers") or [])]
+    lines = [head, *(f"  - {item['code']}: {item['text']}" for item in result.get("blockers") or [])]
+    for remedy in result.get("remediation") or []:
+        lines.extend(f"  > {step['who']}: {step['command']}" for step in remedy["steps"])
+    return lines
+
+
+# --- provisioning after the hub's `no_grant` ---
+
+
+@dataclass
+class Provisioning:
+    """The supported steps that provide a merge right the hub refused (`no_grant`, module docstring): the organization's
+    merge managers are read at most once per command, only after such a refusal."""
+
+    account: Account
+    org: str
+    managers: dict[str, Any] | None = None
+    managers_read: bool = False
+
+    def _managers(self) -> dict[str, Any] | None:
+        if not self.managers_read:
+            self.managers_read = True
+            try:
+                self.managers = mergerequests.merge_managers(self.account, self.org)
+            except PlatformError:
+                self.managers = None
+        return self.managers
+
+    def grant_remedy(self, wg: str, repo: str, base: str) -> dict[str, Any]:
+        """The steps after the hub's `no_grant`, with the exact supported commands (ADR-1660 section 1 and its amendment
+        of 2026-12-18): a live merge manager of the organization sets the grant; when the hub lists none (or the list
+        cannot be read) an admin first appoints one. The tool sets nothing."""
+        person = self.account.user_id
+        listed = self._managers()
+        live = None if listed is None else [m["person_id"] for m in listed["managers"] if m.get("ended_at") is None]
+        steps: list[dict[str, str]] = []
+        if not live:
+            appoint = "an admin of the organization appoints a merge manager (never a session)"
+            steps.append(
+                {
+                    "who": appoint if live == [] else f"{appoint}, if the organization has none",
+                    "command": f"agent-platform merge manager-set --org {self.org} --person <user_id>",
+                }
+            )
+        steps.append(
+            {
+                "who": "a merge manager of the organization grants it (never a session)",
+                "command": f"agent-platform merge grant-set --wg {wg} --person {person}"
+                f" --repo {repo.lower()} --base {base}",
+            }
+        )
+        return {
+            "missing": "merge_grant",
+            "org_id": self.org,
+            "wg_id": wg,
+            "person_id": person,
+            "repo": repo.lower(),
+            "base": base,
+            "can_manage": None if listed is None else listed.get("can_manage"),
+            "managers": live,
+            "steps": steps,
+        }
+
+
+@dataclass
+class Run:
+    """The parts of one command: the account, the hub's reads, the workgroups and the provisioning steps."""
+
+    account: Account
+    hub: Hub
+    org: str
+    places: _Places
+    provisioning: Provisioning
 
 
 # --- the hub's row ---
@@ -187,8 +285,10 @@ def _live(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] |
     return None
 
 
-def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
-    """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result."""
+def _ask(run: Run, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Ask the hub for one merge of exactly the row's head into its base; the request, or the blocked result (a refused
+    `no_grant` with its remediation, module docstring "Provisioning after a refused `no_grant`")."""
+    account = run.account
     repo, number = str(row["repo"]), int(row["number"])
     body = {
         "repo": repo.lower(),
@@ -211,7 +311,11 @@ def _ask(account: Account, wg: str, ref: str, row: dict[str, Any]) -> dict[str, 
             if live is not None:
                 return {"request": live}
             raise
-        return _blocked(ref, [_blocker(reason if isinstance(reason, str) else code)], wg_id=wg)
+        refused = reason if isinstance(reason, str) else code
+        if refused == "no_grant":
+            remedy = run.provisioning.grant_remedy(wg, repo, str(row["base"]))
+            return _blocked(ref, [_blocker(refused)], wg_id=wg, remediation=[remedy])
+        return _blocked(ref, [_blocker(refused)], wg_id=wg)
     found = mergerequests.request_of(answer.get("request", answer))
     if (found["repo"].lower(), found["number"], found["head_sha"]) != (repo.lower(), number, row["head_sha"]):
         raise unverified("response_invalid")
@@ -261,17 +365,42 @@ def _wait(wait: int | None) -> int:
     return chosen
 
 
-def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[dict[str, Any]]:
-    """Ask for every `(ref, row)` that the row does not block, follow the requests and report each pull request."""
+def _verified(run: Run, ref: str, result: dict[str, Any]) -> dict[str, Any]:
+    """A `merged` result confirmed against the hub's own synchronized row of the pull request (module docstring,
+    "Completion"), read by the same name the command read it: `verified` true only when that row is merged at exactly
+    the head the request pinned (`verification` `merged`); false while it is not merged yet (`not_merged`), when it
+    cannot be read (`unreadable`), and when it is merged at another head (`head_mismatch`) - a merge of another head is
+    never confirmed."""
+    if result["outcome"] != "merged":
+        return result
+    repo, number = pulls.parse_ref(ref)
+    try:
+        found = run.hub.row(run.org, repo, number)
+    except PlatformError:
+        found = None
+    if found is None:
+        verification = "unreadable"
+    elif found.get("state") != "merged":
+        verification = "not_merged"
+    elif found.get("head_sha") != result.get("head_sha"):
+        verification = "head_mismatch"
+    else:
+        verification = "merged"
+    return {**result, "verified": verification == "merged", "verification": verification}
+
+
+def _run(run: Run, items: list[tuple[str, dict[str, Any]]], wait: int) -> list[dict[str, Any]]:
+    """Ask for every `(ref, row)` that the row does not block, follow the requests and report each
+    pull request; a merged one is confirmed against the hub's row."""
     results: dict[str, dict[str, Any]] = {}
     waiting: dict[str, tuple[str, str]] = {}
     for ref, row in items:
-        results[ref], live = _one(account, places, ref, row)
+        results[ref], live = _one(run, ref, row)
         if live is not None:
             waiting[live] = (str(results[ref]["wg_id"]), ref)
     if waiting and wait > 0:
         try:
-            followed = _follow(account, waiting, wait)
+            followed = _follow(run.account, waiting, wait)
         except PlatformError:
             followed = {}  # the requests stay `pending` with their IDs: `merge show --follow` reads them again
         for ident, request in followed.items():
@@ -280,7 +409,8 @@ def _run(account: Account, places: _Places, items: list[tuple[str, dict[str, Any
                 results[ref] = _settled(ref, wg, request)
             except PlatformError as error:
                 results[ref] = _unclear(ref, wg, error, request_id=ident)
-    return [{**result, "lines": lines_of(result)} for result in results.values()]
+    done = [_verified(run, ref, result) for ref, result in results.items()]
+    return [{**result, "lines": lines_of(result)} for result in done]
 
 
 def _unclear(ref: str, wg: str, error: PlatformError, **fields: Any) -> dict[str, Any]:
@@ -302,25 +432,25 @@ def _recovered(
     return _settled(ref, wg, live), str(live["id"])
 
 
-def _one(account: Account, places: _Places, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _one(run: Run, ref: str, row: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """The result of one pull request and the ID of its live request to follow (None: nothing to follow). A failure of
     one pull request is its own blocker line; the others go on (no refusal wider than its cause)."""
     code = _precheck(row)
     wg: str | None = None
     if code is None:
         try:
-            wg = places.of(row)
+            wg = run.places.of(row)
         except PlatformError:
             code = "task_unreadable"
     if code is not None or wg is None:
         return _blocked(ref, [_blocker(code or "no_task")]), None
     try:
-        asked = _ask(account, wg, ref, row)
+        asked = _ask(run, wg, ref, row)
         if "request" not in asked:
             return asked, None
         settled = _settled(ref, wg, asked["request"])
     except PlatformError as error:
-        return _recovered(account, wg, ref, row, error)
+        return _recovered(run.account, wg, ref, row, error)
     live = asked["request"]["state"] in mergerequests.LIVE
     return settled, str(asked["request"]["id"]) if live else None
 
@@ -332,6 +462,10 @@ def _failure(error: PlatformError) -> str:
     return code if mergerequests.CODE.fullmatch(code) else "unanswered"
 
 
+def _prepared(account: Account, hub: Hub, org: str, wg: str | None) -> Run:
+    return Run(account, hub, org, _Places(account, wg), Provisioning(account, org))
+
+
 def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) -> dict[str, Any]:
     """`pr merge <pull>`: ask the hub to merge one pull request now and report the merge commit or every blocker."""
     seconds = _wait(wait)
@@ -340,10 +474,10 @@ def pr_merge(account: Account, ref: str, *, wg: str | None, wait: int | None) ->
     hub = Hub(account)
     org = _org_of(hub, _orgs(account, wg), repo)
     row = None if org is None else hub.row(org, repo, number)
-    if row is None:
+    if org is None or row is None:
         result = _blocked(shown, [_blocker("not_kept")])
         return {**result, "lines": lines_of(result)}
-    [result] = _run(account, _Places(account, wg), [(shown, _checked(row))], seconds)
+    [result] = _run(_prepared(account, hub, org, wg), [(shown, _checked(row))], seconds)
     return result
 
 
@@ -376,7 +510,7 @@ def pr_merge_all(account: Account, repo: str, *, wg: str | None, wait: int | Non
         raise PlatformError("hub_refused", hub_error="not_found", reason="not_kept")
     rows = sorted(_open_rows(account, org, repo), key=lambda item: int(item.get("number", 0)))
     items = [(f"{repo.lower()}#{int(item['number'])}", item) for item in rows]
-    results = _run(account, _Places(account, wg), items, seconds)
+    results = _run(_prepared(account, hub, org, wg), items, seconds)
     names = ("merged", "blocked", "pending", "unclear")
     groups = {name: [r for r in results if r["outcome"] == name] for name in names}
     others = [r for r in results if r["outcome"] not in groups]

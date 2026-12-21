@@ -57,6 +57,7 @@ import psycopg
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
@@ -226,7 +227,7 @@ def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -
     rows = connection.execute(
         f"SELECT s.id::text FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
         " WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0",
-        ([str(session) for session in session_ids],),
+        (uuid_array(session_ids),),
     ).fetchall()
     return {str(row[0]) for row in rows}
 

@@ -10,7 +10,8 @@ equal). Today the catalogue holds:
   (`DEVICE_BUDGET`, owner decision of 2026-12-14, decided but not built: the runner gives them 24 GiB), still billed as
   12 packages with 180 GiB disk;
 - class M5, the operator's own workspace devices: never sold and never charged, handed out several times over as
-  before the packages (`overcommit`): 1, 2, 4, 8 and 16 cores (16 with 48 GiB RAM), disk 25 to 200 GiB;
+  before the packages (`overcommit`): 1, 2, 4, 8 and 16 cores (16 with 48 GiB RAM), disk 15 GiB per core, 15 to
+  240 GiB (ADR-1085 addendum of 2026-12-19);
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the tuples `(N, memory_mib, disk_gib)` of the
   sizes of a class; `SIZES` are the sizes of the class sold, the offer of every organization (ADR-1085 D1);
   `ALL_SIZES` every size of any class; `next_size(n)` is the smallest size sold of at least `n` packages.

@@ -93,11 +93,12 @@ def test_the_next_offered_size(needed: int, offered: int | None) -> None:
         ("M6", 4, 8192, 60),
         ("M6", 8, 16384, 120),
         ("M6", 12, 24576, 180),
-        ("M5", 1, 2048, 25),
-        ("M5", 2, 4096, 25),
-        ("M5", 4, 8192, 50),
-        ("M5", 8, 16384, 100),
-        ("M5", 16, 49152, 200),
+        # owner decision of 2026-12-19 (#1858): 15 GiB of disk per core on M5 as on M6
+        ("M5", 1, 2048, 15),
+        ("M5", 2, 4096, 30),
+        ("M5", 4, 8192, 60),
+        ("M5", 8, 16384, 120),
+        ("M5", 16, 49152, 240),
     ],
 )
 def test_ram_and_disk_follow_the_size_table_of_the_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:

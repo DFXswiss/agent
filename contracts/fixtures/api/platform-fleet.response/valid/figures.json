@@ -65,12 +65,14 @@
         "pool": 1,
         "work": 1,
         "ci": 0,
+        "test_run": 0,
         "stopped": 1,
         "broken": 1
       },
       "active": {
         "sessions": 2,
-        "vms": 1
+        "vms": 1,
+        "tests": 0
       },
       "work_starts": {
         "waiting": 3,
@@ -233,7 +235,15 @@
     "vms": 7,
     "memory_alarms": 1,
     "active_vms": 1,
-    "active_sessions": 2
+    "active_sessions": 2,
+    "test_vms": {
+      "ci": 0,
+      "test_run": 0
+    },
+    "active_test_vms": {
+      "ci": 0,
+      "test_run": 0
+    }
   },
   "hardware_total": {
     "devices": 1,
