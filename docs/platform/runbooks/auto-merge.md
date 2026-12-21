@@ -120,8 +120,7 @@ The conditions of ADR-695 §3 stay the same.
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
 - The pull request's link on the task shows the first missing condition, in a class or not (in no class `not_eligible`, ADR-1276 below).
-  After the merge of a head in the class `markdown` or `tests` the merge account comments on the pull request with the class and the head, and the task's audit rows `pr.auto_merge` carry `change_class`.
-  A head in `bugfix` or `feature_off` gets no such comment (the device words only the two older classes, and a new word would need a new runner version); its class is in the audit rows.
+  The task's audit rows `pr.auto_merge` carry `change_class`; since WP-29a no merge comment is posted (no device merges).
 - A pull request set `off` is never merged.
 
 ## Only changes that alter nothing in production (ADR-1276)

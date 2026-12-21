@@ -627,6 +627,7 @@ It narrows the merge by default of the owner decision of 2026-12-14: every link 
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
+Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order names the class and no merge comment is posted; `by_class` only marks that the link is decided by its class, and the class stays in the audit (`change_class`).
 
 ## Consequences
 

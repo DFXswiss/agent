@@ -7834,7 +7834,7 @@
           ]
         },
         "change_class": {
-          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts, which the merge comment names",
+          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts; since WP-29a only an order of a hub before WP-29a names it, and a runner of WP-29a writes no merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "type": "string",
           "enum": [
             "markdown",
@@ -7914,7 +7914,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: the device reports change_class with the facts; since ADR-1276 only a head in a class merges",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: it marks a link decided by its class alone; since ADR-1276 only a head in a class merges, and since WP-29a no device merges or posts a merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "const": true
         },
         "finished": {
