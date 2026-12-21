@@ -142,6 +142,11 @@ def test_the_scopes_of_a_write_are_checked(fleet: Fleet) -> None:
         _write(fleet, "idle.vm_s", 600, kind="central")
     with pytest.raises(decisions.DecisionInvalid):
         _write(fleet, "idle.vm_s", None)
+    # operator root has only the defaults of the two kinds: withdrawing one would leave those devices without it
+    with pytest.raises(decisions.DecisionInvalid, match="no platform default"):
+        _write(fleet, "guest_operator_root", None, kind="org")
+    _write(fleet, "idle.vm_s", 900, kind="org")
+    _write(fleet, "idle.vm_s", None, kind="org")  # the platform default applies again
     _write(fleet, "browser.search_url", "https://search.example/?q={q}", device_id=UUID(device))
     assert _state(fleet, device)["browser"]["search_url"] == "https://search.example/?q={q}"
 

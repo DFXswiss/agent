@@ -405,7 +405,8 @@ class VmManager:
         # the workgroup VMs admitted and still in flight count for every kind (the device's one admission): the pool's
         # VMs with the pool's size, a clone or restart with the RAM of its own size
         env.admission.pending = lambda: (
-            self.pool.filling * vm_footprint_mib(env.settings.memory_mib) + self.reserved_mib
+            (self.pool.filling * vm_footprint_mib(env.settings.memory_mib) if self.pool.filling else 0)
+            + self.reserved_mib
         )
         # the disk in flight likewise: a restart's growth, a clone before its row (ADR-1085 D3, review 1 of #1306)
         env.admission.pending_disk = self.pool.disk_in_flight
@@ -503,7 +504,8 @@ class VmManager:
             report.update(env.host_load(env.physical_mib(), env.measured_now_mib()))
         # `vm_pool_cpus`: the cores of the ready agent pool VMs - the hub counts one as a session VM without new disk
         # only where the session VM has these cores (`Pool.take`; #1855, contracts/changes/DISK-MEASURED.md)
-        report["vm_pool_cpus"] = env.settings.cpus
+        if env.settings.size_known():  # absent while the hub names no `vm_size` (ADR-820), as from an older runner
+            report["vm_pool_cpus"] = env.settings.cpus
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value

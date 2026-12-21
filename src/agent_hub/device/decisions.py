@@ -314,6 +314,16 @@ def operation_fields(request: OperationDecisionRequest, body: dict[str, Any]) ->
             body[name] = value
 
 
+def _platform_default(connection: Connection, field: str) -> bool:
+    """Whether `field` has a platform default with a value (one index lookup)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.device_decision WHERE field = %s AND device_id IS NULL AND device_kind IS NULL"
+        " AND value IS NOT NULL",
+        (field,),
+    ).fetchone()
+    return row is not None
+
+
 def write(
     connection: Connection,
     field: str,
@@ -334,6 +344,10 @@ def write(
         raise DecisionInvalid(f"{kind} is no device kind")
     if value is None and device_id is None and kind is None:
         raise DecisionInvalid("the platform default is never withdrawn")
+    if value is None and kind is not None and not _platform_default(connection, field):
+        # the kind default is the only value of its field for the devices of that kind (`guest_operator_root`): they
+        # would lose the decision
+        raise DecisionInvalid(f"{field} has no platform default: its kind default is never withdrawn")
     if device_id is not None:
         conflict = "(device_id, field) WHERE device_id IS NOT NULL"
     elif kind is not None:
