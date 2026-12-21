@@ -1647,6 +1647,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `GET /v1/monitoring/overview`: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run.
 - Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415.
+- With many work VMs (#1887, `tests/platform/hub/monitoring/test_overview_workvm_timing.py`: 1,000 resting sessions of the org, 1,000 running and 1,000 deleted work VMs sampled every 15 s over the 15-minute grace, 5,000 work VMs ended an hour before; 4 CPUs, PostgreSQL 16, 2026-12-21):
+  - develop d04334b: cold 143.0 ms, 20 warm requests median 133.1 ms, slowest 145.0 ms, 21 of 21 over 100 ms; the read of the work VMs over every raw sample of the grace 48.6 ms, the count of the work VM alarms 38.0 ms.
+  - #1887 (work VMs from `hub.metric_latest`), two runs: cold 80.2 and 74.9 ms, warm median 69.5 and 69.6 ms, slowest 75.2 and 73.2 ms, 0 of 42 over 100 ms; the read of the work VMs 4.4 ms, the slowest statement the count of the alarms, 38.6 ms.
+  - So the call held at #1415's volume and broke the bound with many work VMs before #1887.
 
 ### M18
 

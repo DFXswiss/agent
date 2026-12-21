@@ -14,10 +14,10 @@ sessions) and `truncated` (ADR-086 section 2). The devices are those of the org'
 Work VMs (KOR-29): the work VMs of those sessions
 with a sample within `SESSION_GRACE` (the hub keeps no row per work VM; a work VM that was torn down disappears 15
 minutes after its last sample, and at once when its newest sample has the state `ENDED`, the one sample a runner sends
-for a work VM whose deletion it confirmed), under the device that sampled them, with the session's task and workgroup.
-An ended
-session is kept by the sample of a starting or running work VM only: a runner reports stopped work VMs too (with
-their sizes, for the platform overview `agent_hub.platform.fleet`), which would otherwise keep it for good.
+for a work VM whose deletion it confirmed; both read from the newest sample `hub.metric_latest` keeps, rule E-87),
+under the device that sampled them, with the session's task and workgroup. An ended session is kept by the sample of
+a starting or running work VM only: a runner reports stopped work VMs too (with their sizes, for the platform overview
+`agent_hub.platform.fleet`), which would otherwise keep it for good.
 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
@@ -413,11 +413,12 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     ).fetchone()
     # an aggregate always answers one row
     assert alarms is not None
+    # the newest sample of each work VM from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox
+    # handler, rule E-87) instead of every raw sample of the grace; a VM whose runner confirmed its deletion is no VM
     workvms = connection.execute(
-        "SELECT entity_id, device_id, session_id FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id,"
-        " ts FROM hub.metric_sample WHERE entity_kind = 'workvm' AND session_id = ANY(%s::uuid[]) AND ts > %s"
-        " ORDER BY entity_id, ts DESC) w ORDER BY ts DESC, entity_id",
-        ([str(row[0]) for row in sessions], now - SESSION_GRACE),
+        "SELECT entity_id, device_id, session_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND ts > %s"
+        " AND session_id = ANY(%s::uuid[]) AND state IS DISTINCT FROM %s ORDER BY ts DESC, entity_id",
+        (now - SESSION_GRACE, [str(row[0]) for row in sessions], ENDED),
     ).fetchall()
     return OrgView(
         devices=devices,
@@ -511,8 +512,6 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = []
     for workvm_id, device_id, session_id in view.workvms:
         latest = workvm_latest[workvm_id]  # the work VM was found by a sample within the grace
-        if latest["state"] == ENDED:
-            continue  # its runner confirmed its deletion (module docstring): no VM any more
         task_id, wg_id = of_session[session_id]
         workvms.append(
             {

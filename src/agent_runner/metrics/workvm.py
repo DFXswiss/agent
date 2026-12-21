@@ -236,10 +236,9 @@ async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
     15 minutes (task 01a297b9). A login VM (`NO_ENDED_SAMPLE`) gets none: its session is a login request, no hub
     session, and the hub would refuse the whole item for it. A VM that only stopped being sampled - a runner offline,
     a deletion that failed - gets no such sample and stays until the hub's grace ends. The first round of a process
-    looks back
-    `ENDED_FIRST`; a VM reported twice across a restart is kept once by the hub (`hub.metric_latest` keeps the newest
-    sample, `hub.test_vm` the first row of a VM and session). A round that finds more than `records.ENDED_LIMIT` reports
-    the oldest and goes on from the last one's end at the next round, so none is lost."""
+    looks back `ENDED_FIRST`; a VM reported twice across a restart is kept once by the hub (`hub.metric_latest` keeps
+    the newest sample, `hub.test_vm` the first row of a VM and session). A round that finds more than
+    `records.ENDED_LIMIT` reports the oldest and goes on from the last one's end at the next round, so none is lost."""
     since = workvms.ended_through or at - ENDED_FIRST
     rows, cut_at = await records.ended_since(workvms.deps.db, since, NO_ENDED_SAMPLE)
     workvms.ended_through = at if cut_at is None else cut_at

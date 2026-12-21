@@ -1319,8 +1319,8 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - An ordinary VM larger than the cap takes no new job and is not resumed for one (`unavailable`, `limit_exceeded` of
   `workvm.request`); `workvm_output`, `workvm_kill`, `workvm_sync` and `workvm_status` stay, and nothing deletes it.
 - While the device state carries `report_vm_purpose`, a work VM sample names its purpose (`work`, `test_run`, `ci`) and
-  every work VM whose deletion the runner confirmed (its row `deleted`, every scope but `login`, whose session is no hub session; task 01a297b9) gets one sample of
-  state `deleted`, so the overviews drop it at once instead of after their 15 minutes; a VM whose deletion failed
+  every work VM whose deletion the runner confirmed (its row `deleted`, every scope but `login`, whose session is no
+  hub session; task 01a297b9) gets one sample of state `deleted`, so the overviews drop it at once instead of after their 15 minutes; a VM whose deletion failed
   (`deleting`) or whose runner went silent gets none and stays until then. The hub records test VMs in `hub.test_vm`.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
