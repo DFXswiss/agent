@@ -1,20 +1,25 @@
 """The coordinator's GitHub writes the hub makes itself (owner decision of 2026-12-21: D-1 of ADR-1316 extended from
-merges to the process writes; ADR-1417 section 6, ADR-1660 section 7).
+merges to the process writes; ADR-1417 section 6).
 
 David May decided on 2026-12-21 that the hub makes the process writes of the working mode `coordinator` itself: the
 review comments, the label `ci`, the closing comment and Ready. Ready is the hub's write of ADR-1932 (WP-29b,
-`agent_hub.prflow.ready`); this module makes the others, with the same writer and the same credential path: the merge
-executor's `merging.github_writer.AppWriter` (`merging.policy.writer`), which takes its tokens from the hub's shared
-credential provider of DFX Agent's one App, here for the writer's operation `pull.write` (`pull_requests` write and
-`metadata` read: a comment, a label - no `contents`, so it never moves a ref). It writes only what a job of the state
-machine produced (`machine.State.writes`), only on the pull request of a task with the mode, never code, never a push,
-never a deletion (E-66); `merge_base` and the resolution of a conflict stay with the session, because they write code.
+`agent_hub.prflow.ready`); this module makes the others. It is the hub's coordination executor for them (KONZEPT E-93
+point 7: only the responsible central executors write, and the merge executor sends nothing but the merge): it writes
+with DFX Agent's App on the credential path of ADR-1660's merge executor - the hub's shared credential provider of that
+App (`agent_hub.dfx_app.shared`, ADR-1759) - but through the provider's role `coordinator` and its existing operation
+`pull.comment` (`pull_requests` write, `metadata` read: a comment or an added label on exactly one pull request; no
+`contents`, so it never moves a ref), never through the merge writer. It writes only what a job of the state machine
+produced (`machine.State.writes`), only on the pull request of a task with the mode, never code, never a push, never a
+deletion (E-66); `merge_base` and the resolution of a conflict stay with the session, because they write code.
 
-- `writes_for(org)`: whether the hub can write for the organization now, from memory only - the hand-over of ADR-1660
-  is on and the shared provider gives a writer's token for the organization (`policy.hands_over`,
-  `policy.hand_over_orgs`, as `agent_hub.operations.readying.writes_for` of ADR-1932 decides Ready) - and the writer in
-  use can make these writes (`ready_writer`). The machine reads it as `Facts.hub_writes`: only then are the label and
-  the closing comment the hub's writes; without it the jobs are those of ADR-1417.
+- `Coordination` (`WRITER`): the executor's writer. `available` and `organizations` read the process's provider from
+  memory (ready, its organization); `comment` and `label` send one `POST` through the provider's scoped client of
+  `pull.comment` for the write's organization and repository and answer the outcome: `done` for GitHub's `200`/`201`,
+  `refused:<code>` when nothing was sent or GitHub refused (`http_<status>`, the provider's code), `unclear:<code>` when
+  the request may have reached GitHub (`SENT`, a `5xx` or `429`), which is never written again.
+- `writes_for(org)`: the executor can write for the organization now (memory only). The machine reads it as
+  `Facts.hub_writes`: only then are the label and the closing comment the hub's writes; without it the jobs are those
+  of ADR-1417.
 - `record_review`: the seam of the hub's review runs (T2, the hub starts the review subagents). The reviewer's text and
   verdict are sealed for the hub (`agent_hub.operations.reviews`: the hub never sees the parameters) and the hub keeps
   no text (E-67), so a review comment the hub posts is the record of a run without any defect built from facts
@@ -22,18 +27,21 @@ never a deletion (E-66); `merge_base` and the resolution of a conflict stay with
   model fields and the auto-merge class it confirmed, once the reviewer reported a complete pass of both lanes without
   a defect and with nothing set aside. It records the write only while the task's current job is that review run of
   exactly that head, the session is a subagent of the task whose recorded model is the model number (KONZEPT E-80),
-  and the pull request's author is DFX Agent's App - the A38 guard counts only the author's review comments, so a
-  comment of the hub on another author's pull request would count for nothing and the session posts it as before.
-- `run_pass` (the job `coordinator.writes`, every `INTERVAL_SECONDS`): for each task with the mode whose state holds a
-  write not claimed yet, at most `LIMIT` a pass, each write at most once, as `prflow.live` carries out its writes:
+  the pull request's author is DFX Agent's App - the A38 guard counts only the author's review comments, so a comment
+  of the hub on another author's pull request would count for nothing - and the executor can write for the
+  organization; else it answers why (`REFUSALS`) and the session posts as before.
+- `run_pass` (the job `coordinator.writes`, every `INTERVAL_SECONDS`): the tasks with the mode whose state holds a write
+  not claimed yet, at most `LIMIT` a pass, each pass going on after the last task of the one before (`_after`, as
+  `jobs.sweep` takes its tasks), each write at most once, as `prflow.live` carries out its writes:
   1. in a transaction on the mode's row (`store.ROW`, `FOR UPDATE SKIP LOCKED`), the write is revalidated against the
-     reader's row of the pull request: open at exactly the write's head, the label only on a draft without `ci`; a
-     write that no longer applies is ended `stale`; while the hub cannot write for the organization it stays for the
-     next pass. Its text is built (`texts.hub_closing_comment`, `texts.review_record`; a record the hub's own copy of
-     the guard's parser does not read as a clean review of the run and head is ended `refused:record_invalid`), and the
-     write is claimed (`claimed_at`);
-  2. outside every transaction the writer writes it (ADR-1191 section 3);
-  3. a second transaction records the outcome on the write: `done`, `refused:<code>`, `unclear:<code>` or `failed`.
+     reader's row of the task's pull request (`store._PULL`): open at exactly the write's head, the label only on a
+     draft without `ci`; a write that no longer applies is ended `stale`; one the executor cannot write for the
+     organization now is ended `refused:hub_writer_unavailable`, visibly, and the machine gives a label or closing
+     comment back to the session (`machine._given_back`). Its text is built (`texts.hub_closing_comment`,
+     `texts.review_record`; a record the hub's own copy of the guard's parser does not read as a clean review of the
+     run and head is ended `refused:record_invalid`), and the write is claimed (`claimed_at`);
+  2. outside every transaction the executor writes it (ADR-1191 section 3);
+  3. a second transaction records the outcome on the write, when the state still holds it (a new head dropped it).
   A claimed write is never written again, whatever its outcome; the history of the mode's row keeps every state.
 """
 
@@ -41,7 +49,8 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -52,10 +61,9 @@ from psycopg.types.json import Jsonb
 from agent_hub.automerge.conditions import CLASSES
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.dfx_app import identity
+from agent_hub.dfx_app import identity, shared
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.jobs import Job
-from agent_hub.merging import policy
-from agent_hub.merging.github_writer import WriterError
 from agent_hub.modes import store as modes
 from agent_hub.pulls import a38_reviews
 from agent_hub.sessions.taskstate import TaskRow
@@ -66,12 +74,17 @@ LOG = logging.getLogger("agent_hub.coordinator")
 INTERVAL_SECONDS = 10.0
 LIMIT = 50
 CI = "ci"
-ORIGIN = "coordinator"
+ROLE, OPERATION = "coordinator", "pull.comment"
+"""The provider's role and operation of these writes (`dfx_app.json`, ADR-1759)."""
+SENT = frozenset({"timeout", "unreachable", "invalid_answer", "rate_limited"})
+"""The provider's codes after which the request may have reached GitHub: `unclear`, never written again."""
+UNAVAILABLE = "refused:hub_writer_unavailable"
 _OPEN = (
     "SELECT tm.task_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %s"
-    " AND tm.state = 'on' AND t.state <> 'closed' AND tm.driver_state -> 'writes' @> %s ORDER BY tm.task_id LIMIT %s"
+    " AND tm.state = 'on' AND t.state <> 'closed' AND tm.driver_state -> 'writes' @> %s AND tm.task_id > %s"
+    " ORDER BY tm.task_id LIMIT %s"
 )
-"""The tasks with the mode whose state holds a write not claimed yet (module docstring, `run_pass`)."""
+"""The tasks with the mode whose state holds a write not claimed yet, after a task (module docstring, `run_pass`)."""
 _SESSION = "SELECT model_id FROM hub.session WHERE id = %s AND task_id = %s AND depth > 0"
 """The recorded model of a subagent session of the task (KONZEPT E-80)."""
 _FIELD = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/@+()-]{0,63}")
@@ -87,21 +100,68 @@ REFUSALS = (
 )
 """Why `record_review` records nothing (its answer), in the order checked."""
 Connection = psycopg.Connection[Any]
+_after: list[UUID] = [store.FIRST]
+"""The last task of the pass before (`run_pass`); a position of this process only, never a fact."""
 
 
-def ready_writer(writer: object) -> bool:
-    """The writer in use can make the coordinator's writes (`comment` and `label`) and is available now."""
-    if not (callable(getattr(writer, "comment", None)) and callable(getattr(writer, "label", None))):
-        return False
-    return bool(cast(Any, writer).available())
+@dataclass(frozen=True)
+class Target:
+    """The pull request a write goes to: its repository, its number and its organization."""
+
+    repo: str
+    number: int
+    org: str
+
+
+class Coordination:
+    """The coordination executor's writer (module docstring): the provider's role `coordinator`, operation
+    `pull.comment`; `source` answers the process's provider."""
+
+    def __init__(self, source: Callable[[], DfxAppProvider | None] = shared.current) -> None:
+        self._source = source
+
+    def available(self) -> bool:
+        provider = self._source()
+        return provider is not None and provider.ready()
+
+    def organizations(self) -> frozenset[str]:
+        provider = self._source()
+        return frozenset({provider.tenant.lower()}) if provider is not None and provider.ready() else frozenset()
+
+    def comment(self, target: Target, body: str) -> str:
+        return self._post(target, "comments", {"body": body})
+
+    def label(self, target: Target, name: str) -> str:
+        """Add the label `name`, keeping the pull request's other labels."""
+        return self._post(target, "labels", {"labels": [name]})
+
+    def _post(self, target: Target, kind: str, body: dict[str, Any]) -> str:
+        provider = self._source()
+        if provider is None:
+            return _code("refused", shared.refusal())
+        try:
+            client = provider.role(ROLE).client(OPERATION, target.repo, tenant=target.org)
+            answer = client.request("POST", f"/repos/{target.repo}/issues/{target.number}/{kind}", json=body)
+        except DfxAppError as error:
+            return _code("unclear" if error.code in SENT else "refused", error.code)
+        if answer.status in (200, 201):
+            return machine.DONE_WRITE
+        return _code("unclear" if answer.status >= 500 or answer.status == 429 else "refused", f"http_{answer.status}")
+
+
+WRITER: list[Any] = [Coordination()]
+"""The executor's writer of the passes and of `writes_for` (tests set a double)."""
+
+
+def _code(kind: str, code: str) -> str:
+    """`<kind>:<code>` with the code in lower case, at most 40 characters of `[a-z0-9_]`."""
+    return f"{kind}:" + (re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown")
 
 
 def writes_for(org: UUID) -> bool:
-    """The hub can write for `org` now (module docstring), from memory only."""
-    if not policy.hands_over() or not ready_writer(policy.writer()):
-        return False
-    found = policy.hand_over_orgs()
-    return found is None or str(org).lower() in found
+    """The executor can write for `org` now (module docstring), from memory only."""
+    writer = WRITER[0]
+    return bool(writer.available()) and str(org).lower() in writer.organizations()
 
 
 def app_author() -> str:
@@ -154,11 +214,12 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
         return "hub_writer_unavailable"
     if state.write_of(machine.REVIEW_COMMENT, run) is not None:
         return "recorded"
+    at = store.in_ms(now)
     found = machine.Write(
         id=UUID(uuid7()),
         kind=machine.REVIEW_COMMENT,
         head=head,
-        at=store.in_ms(now),
+        at=at,
         run=run,
         session_id=session_id,
         passes=passes,
@@ -166,7 +227,7 @@ def record_review(  # noqa: PLR0911 - one answer per check, in the order of `REF
         confirmed=confirmed,
     )
     after = replace(state, writes=(*state.writes, found))
-    modes.keep_hub_driver(connection, task, store.MODE, after.json(store.in_ms(now)), now=now, audited=False)
+    modes.keep_hub_driver(connection, task, store.MODE, after.json(at), now=now, audited=False)
     return None
 
 
@@ -206,58 +267,46 @@ def _ended(state: machine.State, write_id: UUID, now: datetime, outcome: str | N
     return replace(state, writes=writes)
 
 
-Claimed = tuple[machine.Write, policy.Pinned, str]
+Claimed = tuple[machine.Write, Target, str]
 
 
 def _claim(connection: Connection, task_id: UUID, now: datetime) -> Claimed | str | None:
     """Step 1 for the task's first open write: the claimed write with its target and text, the outcome of a write
-    ended at once (`stale`, `refused:record_invalid`), or None when nothing is to do now (the row is held, no open
-    write, or the hub cannot write for the organization)."""
+    ended at once (`stale`, `UNAVAILABLE`, `refused:record_invalid`), or None when nothing is to do (another
+    transaction holds the row, the mode is off, no open write)."""
     row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
     if row is None:
         return None
     state, task = machine.State.of(row[0]), TaskRow(*row[1:])
     write = next((found for found in state.writes if found.open), None)
-    if write is None or not writes_for(task.org_id):
+    if write is None:
         return None
     pull = _pull(connection, task_id, state)
     text = _text(write, cast(str, state.repo), cast(int, state.number), None if pull is None else pull[4])
-    outcome = "stale" if not _checked(state, write, pull) else "refused:record_invalid" if text is None else None
+    outcome: str | None = None
+    if not _checked(state, write, pull):
+        outcome = machine.STALE_WRITE
+    elif not writes_for(task.org_id):
+        outcome = UNAVAILABLE
+    elif text is None:
+        outcome = "refused:record_invalid"
     after = _ended(state, write.id, now, outcome)
     modes.keep_hub_driver(connection, task, store.MODE, after.json(now), now=now, audited=False)
     if outcome is not None:
         return outcome
-    target = policy.Pinned(
-        id=str(write.id),
-        repo=cast(str, state.repo),
-        number=cast(int, state.number),
-        base=str(cast(tuple[Any, ...], pull)[4]),
-        head_sha=write.head,
-        policy_version=None,
-        attempts=0,
-        origin=ORIGIN,
-        person=False,
-        org=str(task.org_id),
-    )
+    target = Target(repo=cast(str, state.repo), number=cast(int, state.number), org=str(task.org_id))
     return write, target, cast(str, text)
 
 
-def _written(writer: Any, write: machine.Write, target: policy.Pinned, text: str) -> str:
+def _written(writer: Any, write: machine.Write, target: Target, text: str) -> str:
     """Step 2, outside every transaction: the outcome of the write."""
     try:
-        written = writer.label(target, CI) if write.kind == machine.LABEL_CI else writer.comment(target, text)
-    except WriterError as error:
-        return _code("refused", error.code)
+        if write.kind == machine.LABEL_CI:
+            return str(writer.label(target, CI))
+        return str(writer.comment(target, text))
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("coordinator.writes write=%s failed", write.id)
         return "failed"
-    if written.outcome in ("posted", "labelled"):
-        return "done"
-    return _code("unclear" if written.outcome == "unclear" else "refused", written.code or written.outcome)
-
-
-def _code(kind: str, code: str) -> str:
-    return f"{kind}:" + (re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown")
 
 
 def _record(connection: Connection, task_id: UUID, write_id: UUID, outcome: str, now: datetime) -> None:
@@ -291,23 +340,29 @@ def _one(pool: Any, task_id: UUID, now: datetime, writer: Any) -> str | None:
 
 
 def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
-    """One pass (module docstring); the count of each outcome. Nothing while the writer cannot make these writes."""
-    if not ready_writer(writer):
-        return {}
+    """One pass (module docstring); the count of each outcome. A write the executor cannot make is ended visibly
+    (`UNAVAILABLE`), so no task waits for a write nobody makes."""
     now = store.in_ms(now)
     with transaction(pool) as connection:
-        rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), LIMIT)).fetchall()
+        rows = connection.execute(_OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), _after[0], LIMIT)).fetchall()
+        if len(rows) < LIMIT and _after[0] != store.FIRST:  # going round to the first ones, as `store.candidates`
+            more = connection.execute(
+                _OPEN, (store.MODE, Jsonb([{"claimed_at": None}]), store.FIRST, LIMIT - len(rows))
+            ).fetchall()
+            rows += [row for row in more if row not in rows]
+    tasks = [cast(UUID, row[0]) for row in rows]
+    _after[0] = tasks[-1] if tasks else store.FIRST
     counted: dict[str, int] = {}
-    for row in rows:
-        name = _one(pool, cast(UUID, row[0]), now, writer)
+    for task_id in tasks:
+        name = _one(pool, task_id, now, writer)
         if name is not None:
             counted[name] = counted.get(name, 0) + 1
     return counted
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """The job: one pass with the merge executor's writer in use (module docstring)."""
-    return run_pass(context.pool, context.clock(), policy.writer())
+    """The job: one pass with the executor's writer (module docstring)."""
+    return run_pass(context.pool, context.clock(), WRITER[0])
 
 
 JOBS = (Job("coordinator.writes", INTERVAL_SECONDS, sweep),)

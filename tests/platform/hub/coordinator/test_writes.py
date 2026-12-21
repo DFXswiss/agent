@@ -1,21 +1,22 @@
 """U-HUB-coordinator writes: the GitHub writes of the working mode `coordinator` that the hub makes itself (owner
-decision of 2026-12-21, ADR-1417 section 6; `agent_hub.coordinator.writes`), against a real PostgreSQL, with a writer
-double in place of the merge executor's `AppWriter`."""
+decision of 2026-12-21, ADR-1417 section 6; `agent_hub.coordinator.writes`), against a real PostgreSQL with a writer
+double, and the coordination executor's writer `Coordination` against the inert GitHub double of the App's provider."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any, cast
+from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.coordinator import machine, texts, writes
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.merging import policy
-from agent_hub.merging.policy import Pinned, Written
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -31,55 +32,65 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _state,
     _sweep,
 )
+from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, provider
 from tests.platform.hub.operations.support import Ops
 
 MODEL = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
 
 
 class Writer:
-    """The merge executor's writer as the coordinator uses it: every write is recorded, its answer is `answer`."""
+    """The coordination executor's writer as the job uses it: every write is recorded, its outcome is `answer`."""
 
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, Pinned, str]] = []
-        self.answer: Written | None = None
+    def __init__(self, org: str) -> None:
+        self.calls: list[tuple[str, writes.Target, str]] = []
+        self.answer = "done"
+        self.up = True
+        self.org = org
 
     def available(self) -> bool:
-        return True
+        return self.up
 
-    def comment(self, request: Pinned, body: str) -> Written:
-        self.calls.append(("comment", request, body))
-        return self.answer or Written("posted")
+    def organizations(self) -> frozenset[str]:
+        return frozenset({self.org.lower()}) if self.up else frozenset()
 
-    def label(self, request: Pinned, name: str) -> Written:
-        self.calls.append(("label", request, name))
-        return self.answer or Written("labelled")
+    def comment(self, target: writes.Target, body: str) -> str:
+        self.calls.append(("comment", target, body))
+        return self.answer
+
+    def label(self, target: writes.Target, name: str) -> str:
+        self.calls.append(("label", target, name))
+        return self.answer
 
 
 @pytest.fixture
 def writer(ops: Ops) -> Iterator[Writer]:
-    """The hub writes for the test's organization with the writer double (`writes.writes_for`)."""
-    double = Writer()
-    assessor = policy.current()
-    policy.configure(assessor=assessor, writer_=cast(Any, double))
-    policy.set_hand_over(True, writable=lambda: frozenset({str(ops.desk.org)}))
+    """The executor writes for the test's organization with the writer double (`writes.writes_for`)."""
+    double = Writer(str(ops.desk.org))
+    kept, after = writes.WRITER[0], writes._after[0]
+    writes.WRITER[0] = double
     try:
         yield double
     finally:
-        policy.set_hand_over(False)
-        policy.configure(assessor=assessor)
+        writes.WRITER[0], writes._after[0] = kept, after
 
 
 def _pass(ops: Ops, now: datetime, writer: Any) -> dict[str, int]:
     return writes.run_pass(ops.hub.pool, now, writer)
 
 
-def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops, writer: Writer) -> None:
-    now = _now(ops)
+def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
+    """A task whose Review 1 of the head is clean and whose draft lacks `ci`: the sweep records the hub's label."""
     task, session = _on(ops)
     repo = _pull(ops, task)
     _review(ops, repo, 1, "no_defect", comment=501, at=now)
     _session(ops, session, "idle")
     assert _sweep(ops, now) == 1
+    return task, session, repo
+
+
+def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops, writer: Writer) -> None:
+    now = _now(ops)
+    task, session, repo = _labelled(ops, now)
     state = _state(ops, task)
     assert state.order is not None
     assert (state.order.kind, state.order.labels, state.order.hub) == ("review_2", None, True)
@@ -87,14 +98,7 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     assert (label.kind, label.open) == (machine.LABEL_CI, True)
     assert _pass(ops, now, writer) == {"done": 1}
     [(kind, target, name)] = writer.calls
-    assert (kind, target.repo, target.number, target.head_sha, target.org, name) == (
-        "label",
-        REPO,
-        NUMBER,
-        HEAD,
-        str(ops.desk.org),
-        "ci",
-    )
+    assert (kind, target, name) == ("label", writes.Target(REPO, NUMBER, str(ops.desk.org)), "ci")
     [label] = _state(ops, task).writes
     assert (label.outcome, label.claimed_at is not None) == ("done", True)
     assert _pass(ops, now, writer) == {}  # never twice
@@ -112,43 +116,98 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(ops: Ops
     assert closing.comments == (501, 502)
     assert _pass(ops, now + timedelta(minutes=16), writer) == {"done": 1}
     kind, target, body = writer.calls[-1]
-    assert (kind, target.head_sha, body) == ("comment", HEAD, texts.hub_closing_comment(closing, REPO, NUMBER))
+    assert (kind, body) == ("comment", texts.hub_closing_comment(closing, REPO, NUMBER))
+    # the job function takes the executor's writer of the process
+    assert writes.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now)) == {}
 
 
 def test_a_write_that_no_longer_applies_is_stale_and_a_refusal_is_kept(ops: Ops, writer: Writer) -> None:
     now = _now(ops)
-    task, session = _on(ops)
-    repo = _pull(ops, task)
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
-    _session(ops, session, "idle")
-    assert _sweep(ops, now) == 1
+    task, _session_id, repo = _labelled(ops, now)
     _set(ops, repo, labels=["ci"])  # a person set it meanwhile
     assert _pass(ops, now, writer) == {"stale": 1}
     assert writer.calls == []
-    [label] = _state(ops, task).writes
-    assert label.outcome == "stale"
-    # another task: GitHub refuses the label
-    task, session = _on(ops)
-    other = _pull(ops, task)
-    _review(ops, other, 1, "no_defect", comment=601, at=now)
-    _session(ops, session, "idle")
-    assert _sweep(ops, now) == 1
-    writer.answer = Written("refused", code="http_403")
+    assert _state(ops, task).writes[0].outcome == "stale"
+    task, _session_id, repo = _labelled(ops, now)
+    _set(ops, repo, state="closed")  # closed: stale as well
+    assert _pass(ops, now, writer) == {"stale": 1}
+    task, _session_id, _repo = _labelled(ops, now)
+    writer.answer = "refused:http_403"
     assert _pass(ops, now, writer) == {"refused:http_403": 1}
     assert _state(ops, task).writes[0].outcome == "refused:http_403"
 
 
-def test_without_the_hub_s_writer_nothing_is_recorded_or_written(ops: Ops) -> None:
+def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:
+    """Review 1 of #1950: a write the session was told to skip never stays open - while the executor cannot write for
+    the organization it ends `refused:hub_writer_unavailable`, and the machine gives the label back to the session once
+    as the job `write_back`."""
     now = _now(ops)
-    task, session = _on(ops)
-    repo = _pull(ops, task)
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
-    _session(ops, session, "idle")
-    assert _sweep(ops, now) == 1
+    task, session, _repo = _labelled(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    assert _post(ops, str(order.id), session).status_code == 200
+    writer.up = False
+    assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
+    assert writer.calls == []
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.step, state.order.kind, state.order.reason, state.order.outcome) == (
+        "review_2",
+        machine.WRITE_BACK,
+        machine.LABEL_CI,
+        writes.UNAVAILABLE,
+    )
+    prompt = texts.text(state.order, REPO, NUMBER)
+    assert texts.WRITE_BACK_LABEL.split("(", 1)[0] in prompt
+    assert '["ci"] with github.update_pull_request' in prompt
+    assert state.writes[0].back is True
+    assert _post(ops, str(state.order.id), session).status_code == 200
+    assert _sweep(ops, now + timedelta(minutes=2)) == 0  # given back once
+
+
+def test_the_pass_goes_round_from_the_last_task_and_survives_a_failing_task(
+    ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = _now(ops)
+    first, _s, _r = _labelled(ops, now)
+    writes._after[0] = UUID(int=2**128 - 1)  # after every task: the pass goes round to the first ones
+    assert _pass(ops, now, writer) == {"done": 1}
+    assert writes._after[0] == UUID(first)
+    _labelled(ops, now)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(writes, "_claim", broken)
+    assert _pass(ops, now, writer) == {"error": 1}
+
+
+def test_a_record_the_guard_would_not_count_is_refused_and_nothing_is_done_without_a_mode_row(
+    ops: Ops, writer: Writer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = _now(ops)
+    task, _session_id, repo = _labelled(ops, now)
+    _set(ops, repo, labels=["ci"])
+    assert _pass(ops, now, writer) == {"stale": 1}
+    with transaction(ops.hub.pool) as connection:
+        assert writes._claim(connection, UUID(str(uuid7())), now) is None  # no mode row
+        assert writes._claim(connection, UUID(task), now) is None  # no open write
+        writes._record(connection, UUID(task), UUID(str(uuid7())), "done", now)  # a write the state no longer holds
+        writes._record(connection, UUID(str(uuid7())), UUID(str(uuid7())), "done", now)
+    assert _state(ops, task).writes[0].outcome == "stale"
+    review = machine.Write(UUID(str(uuid7())), machine.REVIEW_COMMENT, HEAD, now, run=1, passes=1, model=MODEL)
+    monkeypatch.setattr(texts, "review_record", lambda *_args: "not a record")
+    assert writes._text(review, REPO, NUMBER, "develop") is None
+
+
+def test_without_the_executor_nothing_is_recorded_or_written(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session_id, _repo = _labelled(ops, now)
     state = _state(ops, task)
     assert state.order is not None
     assert (state.order.labels, state.order.hub, state.writes) == (("ci",), False, ())
-    assert writes.run_pass(ops.hub.pool, now, policy.writer()) == {}  # the fail-closed writer writes nothing
+    assert writes.writes_for(UUID(str(ops.desk.org))) is False  # the process has no provider
 
 
 def _child(ops: Ops, task: str, model: str) -> UUID:
@@ -170,7 +229,7 @@ def _child(ops: Ops, task: str, model: str) -> UUID:
 def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops: Ops, writer: Writer) -> None:
     """T2's seam (`writes.record_review`): the hub posts the record of a clean review run only for the task's current
     review job of exactly that head, for a subagent of the task with that model, on a pull request of DFX Agent's
-    App."""
+    App, while the executor writes for the organization."""
     now = _now(ops)
     task, session = _on(ops)
     repo = _pull(ops, task)
@@ -179,7 +238,7 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
     assert _state(ops, task).step == "review_1"
     reviewer = _child(ops, task, MODEL[2])
 
-    def record(**changes: Any) -> str | None:
+    def record(task_id: str = task, **changes: Any) -> str | None:
         found: dict[str, Any] = {
             "run": 1,
             "head": HEAD,
@@ -191,20 +250,87 @@ def test_the_review_record_seam_records_only_the_current_run_of_its_reviewer(ops
             **changes,
         }
         with transaction(ops.hub.pool) as connection:
-            return writes.record_review(connection, UUID(task), **found)
+            return writes.record_review(connection, UUID(task_id), **found)
 
+    assert record(str(uuid7())) == "not_coordinated"
     assert record(run=2) == "not_current"
     assert record(head="d" * 40) == "not_current"
     assert record(confirmed="anything") == "not_clean"
+    assert record(passes=0) == "not_clean"
+    assert record(model=("Anthropic", "Claude\nOpus", "claude-opus-5-5")) == "not_clean"
     assert record(session_id=UUID(str(uuid7()))) == "not_reviewer"
     assert record(model=("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")) == "not_reviewer"
     assert record() == "not_app_author"  # the guard counts only the author's review comments
     _set(ops, repo, author=writes.app_author())
+    writer.up = False
+    assert record() == "hub_writer_unavailable"
+    writer.up = True
     assert record() is None
     assert record() == "recorded"
     [review] = _state(ops, task).writes
     assert (review.kind, review.run, review.passes, review.model) == (machine.REVIEW_COMMENT, 1, 1, MODEL)
     assert _pass(ops, now, writer) == {"done": 1}
-    [(kind, target, body)] = writer.calls
-    assert (kind, target.head_sha) == ("comment", HEAD)
+    [(kind, _target, body)] = writer.calls
+    assert kind == "comment"
     assert body == texts.review_record(review, REPO, NUMBER, "develop")
+
+
+# --- the coordination executor's writer ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def _executor(github: GitHub, key: rsa.RSAPrivateKey) -> writes.Coordination:
+    made = provider(github, key)
+    made.verify()
+    return writes.Coordination(lambda: made)
+
+
+def test_the_executor_comments_and_labels_through_the_coordinator_role_s_pull_comment(key: rsa.RSAPrivateKey) -> None:
+    """E-93 point 7 (Review 1 of #1950): the writes go through the provider's role `coordinator` and its operation
+    `pull.comment` - a token of exactly pull requests write for exactly the repository - never the merge writer."""
+    github = GitHub()
+    executor = _executor(github, key)
+    assert executor.available() is True
+    assert executor.organizations() == frozenset({TENANT.lower()})
+    target = writes.Target("DFXswiss/agent", 7, TENANT)
+    github.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (201, {}, {})
+    assert executor.comment(target, "Finished.") == "done"
+    assert executor.label(target, "ci") == "done"
+    (mint,) = github.mints()
+    assert mint.body == {"repositories": ["agent"], "permissions": {"metadata": "read", "pull_requests": "write"}}
+    posts = [(call.method, call.path, call.body) for call in github.requests()]
+    assert posts == [
+        ("POST", "/repos/DFXswiss/agent/issues/7/comments", {"body": "Finished."}),
+        ("POST", "/repos/DFXswiss/agent/issues/7/labels", {"labels": ["ci"]}),
+    ]
+
+
+def test_the_executor_names_every_refusal_and_never_writes_for_another_organization(key: rsa.RSAPrivateKey) -> None:
+    github = GitHub()
+    executor = _executor(github, key)
+    target = writes.Target("DFXswiss/agent", 7, TENANT)
+    path = ("POST", "/repos/DFXswiss/agent/issues/7/comments")
+    github.answers[path] = (404, {"message": "Not Found"}, {})
+    assert executor.comment(target, "x") == "refused:http_404"
+    github.answers[path] = (502, {}, {})
+    assert executor.comment(target, "x") == "unclear:http_502"
+    sent = len(github.requests())
+    assert executor.label(replace(target, org=OTHER_TENANT), "ci") == "refused:cross_tenant"
+    assert len(github.requests()) == sent
+    nothing = writes.Coordination(lambda: None)
+    assert (nothing.available(), nothing.organizations()) == (False, frozenset())
+    assert nothing.comment(target, "x") == "refused:not_configured"
+    assert writes._code("refused", "") == "refused:unknown"
+
+    def broken(*_args: Any) -> str:
+        raise RuntimeError("an error the writer did not name")
+
+    assert writes._written(SimpleNamespace(label=broken), _label(), target, "") == "failed"
+
+
+def _label() -> machine.Write:
+    return machine.Write(UUID(str(uuid7())), machine.LABEL_CI, HEAD, datetime(2026, 12, 21, 12, 0))

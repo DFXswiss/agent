@@ -60,9 +60,12 @@ always reviews the whole diff.
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
 Review 2 and the closing comment of a finished head are no step of a job any more: the machine records them as the
 hub's own writes of the head (`State.writes`, kinds `WRITE_KINDS`), once per head and kind, and the job says that the
-hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out with the merge executor's writer. A review
-comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's seam).
-Without the writer the jobs are those of ADR-1417. A new head drops the writes of the old one that were not claimed.
+hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out as the hub's coordination executor. A
+review comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's
+seam). Without the writer the jobs are those of ADR-1417. A label or closing comment the hub could not write (an
+outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`); a
+review comment it could not post is no result of the run, so the run's wait goes on as without one. A new head starts a
+new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 """
 
 from __future__ import annotations
@@ -80,8 +83,8 @@ from . import light
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
 STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
-FIX_REVIEW, FIX_CHECKS, ASK = "fix_review", "fix_checks", "ask"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK)
+FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK = "fix_review", "fix_checks", "ask", "write_back"
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK)
 """The kinds of job (`Order.kind`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
@@ -118,6 +121,8 @@ it give the job `fix_checks`."""
 LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT = "label_ci", "closing_comment", "review_comment"
 WRITE_KINDS = (LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT)
 """The GitHub writes the hub makes itself (module docstring, "The hub's own writes"); never code, push or deletion."""
+DONE_WRITE, STALE_WRITE = "done", "stale"
+"""The outcomes of a hub write that need nothing from the session (module docstring)."""
 Runs = tuple[tuple[int, int], ...]
 """GitHub Actions runs as `(run id, attempt)`."""
 ReadFacts = tuple[tuple[str, str | int], ...]
@@ -317,11 +322,14 @@ class Order:
     hub: bool = False
     """The hub makes the GitHub write of this job itself (module docstring, "The hub's own writes"): the label `ci` of a
     `review_2` job, the closing comment of a `closing` job."""
+    outcome: str | None = None
+    """The outcome of the hub's write a `write_back` job gives back (its kind is `reason`)."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
+            **({"outcome": self.outcome} if self.outcome is not None else {}),
             "id": str(self.id),
             "kind": self.kind,
             "head": self.head,
@@ -353,6 +361,7 @@ class Order:
             branch=value.get("branch"),
             base=value.get("base"),
             hub=value.get("hub") is True,  # nor before the hub's own writes
+            outcome=value.get("outcome"),
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -409,11 +418,18 @@ class Write:
     confirmed: str | None = None
     claimed_at: datetime | None = None
     outcome: str | None = None
+    back: bool = False
+    """The machine gave the write back to the session (`_given_back`): once."""
 
     @property
     def open(self) -> bool:
         """Not claimed yet: the writes job may still take it."""
         return self.claimed_at is None and self.outcome is None
+
+    @property
+    def failed(self) -> bool:
+        """It ended without being written and not because it no longer applied (module docstring)."""
+        return self.outcome is not None and self.outcome not in (DONE_WRITE, STALE_WRITE)
 
     def json(self) -> dict[str, Any]:
         return {
@@ -430,6 +446,7 @@ class Write:
             "confirmed": self.confirmed,
             "claimed_at": None if self.claimed_at is None else format_time(self.claimed_at),
             "outcome": self.outcome,
+            **({"back": True} if self.back else {}),
         }
 
     @staticmethod
@@ -450,6 +467,7 @@ class Write:
             confirmed=value.get("confirmed"),
             claimed_at=None if claimed is None else parse_time(claimed),
             outcome=value.get("outcome"),
+            back=value.get("back") is True,
         )
 
 
@@ -621,6 +639,9 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
+    back = _given_back(facts, state, now, make_id)
+    if back is not None:
+        return back
     state, reviews = _reviews_of(facts, state, now)
     review2 = reviews[2]
     if facts.light and facts.ci == "failure" and (review2 is None or review2.result == INVALID):
@@ -744,8 +765,35 @@ def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     order = cast(Order, state.order)
     if order.kind != REVIEW_2 or order.labels is None or not facts.hub_writes:
         return state
+    earlier = state.write_of(LABEL_CI)
+    if earlier is not None and earlier.failed:
+        return state  # the hub could not set it on this head: the session sets it, as without the hub's writer
     state = replace(state, order=replace(order, labels=None, hub=True))
     return _recorded(state, LABEL_CI, now, make_id)
+
+
+def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
+    """A label or closing comment of the head the hub could not write (`Write.failed`) goes back to the session once,
+    as the job `write_back` (module docstring); the step and its wait stay as they are. None when there is none."""
+    found = next(
+        (write for write in state.writes if write.failed and not write.back and write.kind != REVIEW_COMMENT), None
+    )
+    if found is None:
+        return None
+    labels = (*facts.labels, "ci") if found.kind == LABEL_CI else None
+    order = Order(
+        id=make_id(),
+        kind=WRITE_BACK,
+        head=cast(str, state.head),
+        at=now,
+        reason=found.kind,
+        outcome=found.outcome,
+        comments=found.comments,
+        carried=found.carried,
+        labels=labels,
+    )
+    writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
+    return replace(state, order=order, writes=writes)
 
 
 def _recorded(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:

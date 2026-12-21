@@ -9,6 +9,7 @@ the job `closing` posts, filled from the review comments and the checks of the h
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import cast
 
 from . import light, machine
@@ -239,10 +240,34 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
         return _red(order, repo)
     if kind == machine.CONFLICT:
         return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
-    if kind == machine.CLOSING:  # the hub posts the comment itself (`Order.hub`), else the session does
+    if kind in (machine.CLOSING, machine.WRITE_BACK):
+        return _closing(order, repo, number)
+    return _ask(order, repo, number)
+
+
+WRITE_BACK_LABEL = (
+    '1. The hub could not set the label "ci" of this draft ({outcome}). Set the labels of the draft to [{labels}] with'
+    " github.update_pull_request, so its light checks start (ADR-902)."
+)
+WRITE_BACK_CLOSING = (
+    "1. The hub could not post the closing comment of this head ({outcome}). Post this closing comment with"
+    " github.comment, unchanged:"
+)
+"""The steps of a job `write_back`: the hub's write the machine gives back to the session (`machine._given_back`)."""
+
+
+def _closing(order: Order, repo: str, number: int) -> list[str]:
+    """The closing job - the hub posts the comment itself (`Order.hub`), else the session does - or a hub's write
+    given back (`write_back`)."""
+    if order.kind == machine.CLOSING:
         posted = [HUB_CLOSING] if order.hub else [CLOSING_STEPS[0], closing_comment(order, repo, number)]
         return [*posted, CLOSING_STEPS[1]]
-    return _ask(order, repo, number)
+    outcome = order.outcome or "not written"
+    if order.reason == machine.LABEL_CI:
+        labels = ", ".join(f'"{label}"' for label in order.labels or ("ci",))
+        return [WRITE_BACK_LABEL.format(outcome=outcome, labels=labels)]
+    closing = replace(order, kind=machine.CLOSING)
+    return [WRITE_BACK_CLOSING.format(outcome=outcome), closing_comment(closing, repo, number)]
 
 
 def review_prompt(order: Order, repo: str, number: int) -> str:

@@ -23,13 +23,6 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
   waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
   enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
-- **The coordinator's process writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6):
-  `comment` posts a comment on the pull request (`POST /repos/{repo}/issues/{number}/comments`) and `label` adds one
-  label (`POST /repos/{repo}/issues/{number}/labels`, never a replacement or a removal), each with `PULL_WRITE`
-  (`pull_requests` write, `metadata` read; the writer's operation `pull.write` of `dfx_app.json`), only inside the
-  organization's scope and only for what a job of the coordinator produced (`agent_hub.coordinator.writes`). `201` or
-  `200` is `posted` / `labelled`; a refusal (`REFUSED`, `410`) is `refused` with `http_<status>`; a timeout, a transport
-  error, a `5xx` or the rate limit is `unclear`, which the coordinator never writes again.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
@@ -57,10 +50,6 @@ READ: Mapping[str, str] = MappingProxyType({"metadata": "read", "pull_requests":
 """The permissions of the writer's reads (`merged_at`, the merge queue's state)."""
 WRITE: Mapping[str, str] = MappingProxyType({"contents": "write", "metadata": "read", "pull_requests": "write"})
 """The permissions of the merge and of the merge queue's mutations (`enqueuePullRequest`, `dequeuePullRequest`)."""
-PULL_WRITE: Mapping[str, str] = MappingProxyType({"metadata": "read", "pull_requests": "write"})
-"""The permissions of the coordinator's comment and label (`comment`, `label`): no `contents`, so no ref moves."""
-COMMENT_MAX = 65_536
-"""GitHub's limit of a comment body, in characters; a longer one is refused before any call (`too_long`)."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -283,35 +272,6 @@ class AppWriter:
         except WriterError:
             return False
         return again is None or again[1] is None
-
-    # --- the coordinator's process writes ---------------------------------------------------------------------------
-
-    def comment(self, request: Pinned, body: str) -> Written:
-        """Post `body` as a comment on the pull request (module docstring, "The coordinator's process writes")."""
-        if not body or len(body) > COMMENT_MAX:
-            return Written("refused", code="too_long" if body else "empty")
-        return self._pull_write(request, f"/repos/{request.repo}/issues/{request.number}/comments", {"body": body})
-
-    def label(self, request: Pinned, name: str) -> Written:
-        """Add the label `name` to the pull request, keeping its other labels (module docstring)."""
-        return self._pull_write(request, f"/repos/{request.repo}/issues/{request.number}/labels", {"labels": [name]})
-
-    def _pull_write(self, request: Pinned, path: str, body: dict[str, Any]) -> Written:
-        if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)
-            if not self._known():
-                raise WriterError(SCOPE_UNKNOWN)
-            return Written("refused", code=SCOPE_REFUSED)
-        self._token(request, PULL_WRITE)  # a token not given raises before anything is written
-        try:
-            answer = self._call("POST", path, request, PULL_WRITE, json=body)
-        except (httpx.TimeoutException, httpx.TransportError):
-            return Written("unclear", code="timeout")
-        status = answer.status_code
-        if status in (200, 201):
-            return Written("labelled" if path.endswith("/labels") else "posted")
-        if status == 403 and _rate_limited(answer):
-            return Written("unclear", code="rate_limited")
-        return Written("refused" if status in REFUSED or status == 410 else "unclear", code=f"http_{status}")
 
     # --- the write -------------------------------------------------------------------------------------------------
 

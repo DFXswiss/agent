@@ -23,8 +23,6 @@ from tests.platform.hub.dfx_app.support import FULL, OTHER_TENANT, TENANT, Bindi
 READ = {"metadata": "read", "pull_requests": "read"}
 WRITE = {"contents": "write", "metadata": "read", "pull_requests": "write"}
 """The two scopes of the merge writer of #1682 (`github_writer.READ`, `github_writer.WRITE`)."""
-PULL_WRITE = {"metadata": "read", "pull_requests": "write"}
-"""The scope of the coordinator's comment and label (`github_writer.PULL_WRITE`, owner decision of 2026-12-21)."""
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +45,7 @@ def hub_tokens(made: DfxAppProvider) -> HubTokens:
     return HubTokens(lambda: made)
 
 
-@pytest.mark.parametrize("scope", [READ, WRITE, {**WRITE, "workflows": "write"}, PULL_WRITE])
+@pytest.mark.parametrize("scope", [READ, WRITE, {**WRITE, "workflows": "write"}])
 def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
     hub_tokens: HubTokens, github: GitHub, scope: dict[str, str]
 ) -> None:
@@ -60,11 +58,7 @@ def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
 
 
 @pytest.mark.parametrize(
-    # `pull.comment` of the role coordinator holds exactly the permissions of the writer's own `pull.write` (owner
-    # decision of 2026-12-21: the merge executor's writer posts the coordinator's comments), so its set is no other
-    # role's scope here; the token minted for it is the writer's (`TokenKey.role`)
-    "operation",
-    ["pulls.read", "status.hub", "actions.dispatch", "actions.runs", "approval.check"],
+    "operation", ["pulls.read", "status.hub", "actions.dispatch", "actions.runs", "pull.comment", "approval.check"]
 )
 def test_no_other_roles_scope_gives_a_raw_token(hub_tokens: HubTokens, github: GitHub, operation: str) -> None:
     with pytest.raises(TokenUnavailable) as raised:

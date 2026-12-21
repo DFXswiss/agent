@@ -49,15 +49,6 @@
         "workflows": "write"
       }
     },
-    "pull.write": {
-      "role": "writer",
-      "graphql": false,
-      "protected": true,
-      "permissions": {
-        "metadata": "read",
-        "pull_requests": "write"
-      }
-    },
     "status.hub": {
       "role": "coordinator",
       "permissions": {

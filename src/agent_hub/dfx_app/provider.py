@@ -103,16 +103,15 @@ METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "merge": (("PUT", re.compile(r"pulls/([0-9]{1,10})/merge")),),
     "merge.workflows": (("PUT", re.compile(r"pulls/([0-9]{1,10})/merge")),),
-    # the coordinator's comment and label (owner decision of 2026-12-21): written by the merge executor's writer with
-    # its own token (`writer_token`, `merging.github_writer.AppWriter.comment` and `label`); add-only, never a deletion
-    "pull.write": (
-        ("POST", re.compile(r"issues/([0-9]{1,10})/comments")),
-        ("POST", re.compile(r"issues/([0-9]{1,10})/labels")),
-    ),
     "status.hub": (("POST", re.compile(r"statuses/[0-9a-f]{40}")),),
     "actions.dispatch": (("POST", re.compile(r"actions/workflows/[A-Za-z0-9._-]{1,100}/dispatches")),),
     "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs)")),),
-    "pull.comment": (("POST", re.compile(r"issues/[0-9]{1,10}/comments")),),
+    # a comment and, for the coordinator's label `ci` (owner decision of 2026-12-21, `agent_hub.coordinator.writes`), an
+    # added label; add-only, never a replacement (`PUT`) or a removal (`DELETE`)
+    "pull.comment": (
+        ("POST", re.compile(r"issues/[0-9]{1,10}/comments")),
+        ("POST", re.compile(r"issues/[0-9]{1,10}/labels")),
+    ),
     "approval.check": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),

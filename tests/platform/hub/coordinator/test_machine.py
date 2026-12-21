@@ -326,6 +326,44 @@ def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organi
     assert State.of(done.json(NOW)) == done
 
 
+def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
+    """Review 1 of #1950: a label or closing comment that ended without being written is given back to the session
+    once as the job `write_back`, in the same step; a stale one and a review comment are not; a later `review_2` job
+    of the head names the label again for the session."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [write] = closing.writes
+    failed = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    back = step(facts(**reviewed), failed)
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.outcome) == (
+        "closing",
+        machine.WRITE_BACK,
+        machine.CLOSING_COMMENT,
+        "unclear:http_502",
+    )
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_CLOSING.split("(", 1)[0] in prompt
+    assert "Finished at head" in prompt
+    assert back.writes[0].back is True
+    assert State.of(back.json(NOW)) == back
+    assert step(facts(**reviewed), delivered(back)).order == delivered(back).order  # once
+    stale = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="stale"),))
+    assert step(facts(**reviewed), stale).order == closing.order
+    # the label: given back, and a second Review 2 job of the head names it for the session
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:hub_writer_unavailable"),))
+    given = delivered(step(found, refused))
+    assert given.order is not None
+    assert (given.step, given.order.kind, given.order.labels) == ("review_2", machine.WRITE_BACK, ("platform", "ci"))
+    assert '["platform", "ci"]' in texts.text(given.order, REPO, 7)
+    again = step(found, given, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
+
+
 def test_a_state_without_writes_keeps_its_stored_form() -> None:
     """A state and a job of a task without the hub's writes are stored as before (no `writes`, no `hub` key)."""
     state = delivered(step(facts(), State()))

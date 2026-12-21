@@ -170,6 +170,7 @@ def facts(
     """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
     task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`)."""
     from . import writes  # noqa: PLC0415 - the writes module reads this one
+
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None

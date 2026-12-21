@@ -8,11 +8,9 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   the organization the App acts for (`cross_tenant` before any request otherwise) - for exactly one repository
   (`owner/name`, any case) of the account of the installation that organization chose (ADR-1759 section 1), only one
   selected for that installation, and exactly `permissions`, which must equal the permissions of one operation of
-  the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`, and `pull.write` for the
-  coordinator's comment and label, owner decision of 2026-12-21); any other set - a reader's, the approval check's, a
-  coordination write's, a wider or a narrower one - is refused (`scope_refused`), never widened or narrowed, and no
-  installation-wide token exists on this path. `pull.write` holds the same permissions as the coordinator role's
-  `pull.comment`; a token of this path is always kept under the role `writer`.
+  the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`); any other set - a reader's, the
+  approval check's, a coordination write's, a wider or a narrower one - is refused (`scope_refused`), never widened
+  or narrowed, and no installation-wide token exists on this path.
 - `HubTokens.ready() -> bool`: whether the provider can give tokens now, read from memory only (the provider exists,
   a verification passed and no refusal stands since); the writer's `available()` is exactly this, so the merge
   executor claims, assesses and audits nothing before the provider is ready, after a refusal or a lost binding, and
