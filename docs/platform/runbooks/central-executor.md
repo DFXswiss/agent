@@ -601,7 +601,7 @@ Only a subscription whose refresh token the provider refuses then needs a new lo
 ### 13.1 Gates
 
 1. **Before step 13.5 - V20** of the hub-call inventory is repaired and confirmed on GitHub's runners (§11): the executor calls those routes on every reconcile.
-2. **Before step 13.5 - the hub host's runner is at the current production release and in container mode**: the check of step 13.4 is green (`agent-runner doctor` shows no `fail`, `os` ok `linux-container`, `login_container` ok `ready`) and `hub.device.runner_version` of the host is the version the hub expects.
+2. **Before step 13.5 - the hub host's runner is at the current production release and in container mode**: the check of step 13.4 is green (`agent-runner doctor`, run with the unit's environment as 13.4 says, shows no `fail`, `os` ok `linux-container`, `login_container` ok `ready`) and `hub.device.runner_version` of the host is the version the hub expects.
 3. **Before step 13.7 - the code of the order is in production** (hub, runners and the admin's `agent-platform`):
    the election that names only central executors for an organization's subscriptions and, once an executor measures, no device but a central executor for any owner (platform runner devices and devices of an organization alike) (`agent_hub.usage.polling`, `agent_hub.credentials.renewal`), and the key rule that makes an organization's key readable among devices only by central executors (rule W2 of an organization's `cred` scope, hub, runner and web core).
    There is no exception: the executor joins DFX only with DFX's platform access (ADR-471), and with it every platform runner device joins DFX by itself as well, so under today's rule the rotation would always wrap DFX's key for them.
@@ -633,13 +633,23 @@ Production follows as soon as DEV and STG are green; it waits for nothing else.
 Its rootless Docker engine runs (`uidmap`, `dbus-user-session` and `docker-ce-rootless-extras` installed, `/etc/subuid` and `/etc/subgid` set, linger on).
 So it was enrolled and certified while the hold of §2 stood; the hold's reason was that such a device is an ordinary platform device that may receive sessions (§3).
 The runner admits a Linux host only with `LOGIN_SANDBOX=container` and answers every other Linux setting `unsupported_os` (§2), and on Linux it has no Lima, so it cannot have run a VM; the operator confirms that no session, work, test or CI VM was ever placed on `01a29803-a493-7e70-9b24-4d669a6228a8` (its rows in the hub's placement and the platform's device list) and reports any finding before step 13.5.
-Missing, and done in this step in this order:
+A daemon that runs and is online on Linux runs with `AGENT_RUNNER_LOGIN_SANDBOX=container` in its unit already: the runner refuses Linux without it at its start (`agent_runner.config`).
+`agent-runner doctor` reads the settings from the environment of the shell that calls it, not from the unit, so from a plain shell of `agentrun` it fails `os` `unsupported` whatever the unit says.
+Read the unit's real settings first, and run every doctor of this section with them:
+
+```sh
+systemctl show agent-runner.service -p Environment --value
+sudo -u agentrun env $(systemctl show agent-runner.service -p Environment --value) agent-runner doctor
+```
+
+Missing (what that read shows; as found, at least the cgroup drop-in and the login image), done in this step in this order:
 
 1. As root: the drop-in `Delegate=cpu cpuset io memory pids` for `user@.service` (for example `/etc/systemd/system/user@.service.d/delegate.conf`), `systemctl daemon-reload`, then a new login session of `agentrun` (or `systemctl restart user@<uid>.service`) so its user manager takes the controllers; check `cat /sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/cgroup.controllers` names `cpu memory pids`.
 2. As `agentrun`: the login image of the release's Playwright version in its rootless engine (§2 "The image"); its ID is `LOGIN_CONTAINER_IMAGE`.
-3. The runner of the current release with `LOGIN_SANDBOX=container` and that image in the unit: §12 by hand, `runner_update.py … all --commit <commit> --set LOGIN_CONTAINER_IMAGE=<image ID>` (Linux support of the script: #1946), and `LOGIN_SANDBOX=container` in the unit's environment in the form §12 describes.
+3. The runner of the current release with that image in the unit: §12 by hand, `runner_update.py … all --commit <commit> --set LOGIN_CONTAINER_IMAGE=<image ID>` (Linux support of the script: #1946), which writes `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` into the unit.
+   Only if the read above shows no `AGENT_RUNNER_LOGIN_SANDBOX=container`: add it with `sudo systemctl edit --full agent-runner.service` in the quoting §12 names for `Environment=`, then `sudo systemctl daemon-reload` and a restart.
 
-Check: `agent-runner doctor` as `agentrun` shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready` (today `os` fails `unsupported` because `LOGIN_SANDBOX=container` is not set).
+Check: the doctor with the unit's environment (the command above) shows no `fail`, `os` ok `linux-container` and `login_container` ok `ready`.
 
 ### 13.5 Name it (owner's root key, run by the operator)
 
@@ -668,7 +678,7 @@ It draws a new epoch of DFX's key, wraps it for the readers of the released rule
 Check: the third read of 13.2 lists the executor and no other device.
 A refusal `author_not_writer` names a record written by a device that is no reader: ADR-1892 §2 gives its remedy.
 The rotation also seals DFX's company GitHub records (ADR-078) under the new epoch, so from then on no runner device opens them: a GitHub operation of a DFX session that acts with a company identity runs only where the central executor executes operations (`operations` in `central.functions`, ADR-538 section 4b).
-Check before this step whether `central.functions` names `operations`; if it does not, such operations fail until it does, and the operator reports that to the owner with the count of DFX's company identities (`agent-platform github accounts` of an admin of DFX) before running the rotation.
+Check before this step whether `central.functions` names `operations`; if it does not, such operations fail until it does: the operator reports that to the owner with the count of DFX's company identities (`agent-platform github accounts` of an admin of DFX), and the rotation waits until `operations` is named or the owner decides to rotate anyway.
 
 ### 13.8 Model access of sessions (operator)
 
