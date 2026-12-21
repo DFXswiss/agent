@@ -305,6 +305,14 @@
         "local": true
       }
     },
+    "head_read_installation": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "admin_private_accesses": {
       "environments": {
         "dev": true,
