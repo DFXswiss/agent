@@ -201,20 +201,19 @@ def _conflict(order: Order, call: str) -> list[str]:
 
 
 READY = (
-    "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
-    " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
-    " otherwise, while the pull request is a draft, request github.update_pull_request with draft false (the platform"
-    " grants it only under ADR-1298)."
+    "2. While the pull request is a draft, request github.update_pull_request with draft false: the platform grants it"
+    " only with Review 1 and a clean Review 2 of exactly this head (ADR-1298), also where the trusted"
+    " .github/pr-guard.json sets lifecycle.auto_ready (ADR-1905)."
 )
-"""Ready as today's rules have it (images/harness/RULES.md: "the draft stays open until the repository's own rules
-make it ready"; ADR-1298: the platform never marks ready where the guard owns Ready)."""
+"""Ready of the closing job (ADR-1905, the owner's decision of 2026-12-21: no person has to take a finished draft out
+of draft; ADR-1298 keeps the reviews of the head as the only condition)."""
 CLOSING_STEPS = (
     "1. Both reviews of this head report no defect and every check of the head passed. Post this closing comment with"
     " github.comment, unchanged:",
     READY,
 )
 """The closing job: the closing comment is the owner's order of 2026-12-16 for this mode (ADR-1417, "Owner decisions"),
-Ready follows the repository's own rules as today (`READY`)."""
+and the session takes the draft out of draft itself (`READY`)."""
 HUB_CLOSING = (
     "1. Both reviews of this head report no defect and every check of the head passed. The hub posts the closing"
     " comment itself (owner decision of 2026-12-21, ADR-1417 section 6): post no comment."

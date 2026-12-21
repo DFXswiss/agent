@@ -263,6 +263,10 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
 CONFIG_PATH = ".github/pr-guard.json"
+MERGE_METHODS = ("merge", "squash", "rebase")
+MERGE_SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
+"""GitHub's merge methods and their repository settings, as `github.merge`'s device writer named them
+(`merge.METHODS`, `merge.SETTING_OF`) before ADR-1905 retired it; kept here with the original they belong to."""
 CLASSES_PATH = ".github/auto-merge.json"
 """The trusted file of a repository's classes (module docstring, "Classes"), read on the default branch's tip."""
 CLASSES_SCHEMA = "auto-merge/v1"
@@ -1475,7 +1479,7 @@ async def merge_methods(client: GitHubClient, repo: str, base_ref: str) -> list[
     does not show to the account restricts nothing, but at least one source must name the methods: with neither a
     setting nor such a rule, or with an answer that does not read, none (the hub then orders nothing).
 
-    The methods and their settings are `github.merge`'s (`merge.METHODS`, `merge.SETTING_OF`). The reading is not
+    The methods and their settings are `github.merge`'s (`MERGE_METHODS`, `MERGE_SETTING_OF`). The reading is not
     `merge.base_rules`: that one only words a refusal after the fact, so it allows every method when nothing names one,
     reads a missing ruleset list (`404`) or an `allowed_merge_methods` out of form as no limit and raises on any other
     failure; the hub orders a merge on this fact, so it fails closed on each of them."""
@@ -1485,7 +1489,7 @@ async def merge_methods(client: GitHubClient, repo: str, base_ref: str) -> list[
         rules = (await client.request("GET", f"/repos/{repo}/rules/branches/{base_ref}", params=params)).data
         if not isinstance(rules, list):
             raise ops.invalid()
-        flags = {method: data.get(flag) for method, flag in merge.SETTING_OF.items()}
+        flags = {method: data.get(flag) for method, flag in MERGE_SETTING_OF.items()}
         allowed = {method for method, value in flags.items() if value is not False}
         known = any(isinstance(value, bool) for value in flags.values())
         for raw in rules:
@@ -1499,7 +1503,7 @@ async def merge_methods(client: GitHubClient, repo: str, base_ref: str) -> list[
             known = True
     except GitHubError:
         return []
-    return [method for method in merge.METHODS if method in allowed] if known else []
+    return [method for method in MERGE_METHODS if method in allowed] if known else []
 
 
 async def migration_files(client: GitHubClient, repo: str, base_ref: str, paths: list[str] | None) -> bool:

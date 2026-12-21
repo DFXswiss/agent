@@ -9,6 +9,8 @@ Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enf
 Amended on 2026-12-21 by the owner's decision on D-1 for the process writes (section 7): David May, 21.12.2026, "D-1 of ADR-1316 is extended from merges to these process writes:
 review comments, label `ci`, closing comment, Ready." - the hub makes these writes of the working mode `coordinator` on the executor's credential path (section 7), while the executor itself still sends nothing but the merge.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
+Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
+The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
