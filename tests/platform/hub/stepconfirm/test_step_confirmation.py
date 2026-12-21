@@ -342,7 +342,8 @@ def test_a_step_is_bound_to_its_query_and_a_target_too_long_is_refused() -> None
     plain = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"", b"")
     queried = gate.Step.of("DELETE", route, "/v1/me/agents/a", b"all=1", b"")
     assert (plain.target, queried.target) == ("/v1/me/agents/a", "/v1/me/agents/a?all=1")
-    assert plain.request_sha256 == queried.request_sha256 != gate.Step.of("DELETE", route, "/x", b"", b"{}").request_sha256
+    other_body = gate.Step.of("DELETE", route, "/x", b"", b"{}")
+    assert plain.request_sha256 == queried.request_sha256 != other_body.request_sha256
     longest = "/v1/me/agents/" + "a" * (gate.TARGET_BYTES - len("/v1/me/agents/"))
     assert gate.Step.of("DELETE", route, longest, b"", b"").target == longest
     with pytest.raises(HubError) as refused:
