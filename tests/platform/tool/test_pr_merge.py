@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import mergerequests, prmerge, relay
+from agent_platform import mergerequests, prmerge, relay, tasks
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -642,7 +642,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         sent.append((task, text))
         return {"task_id": task, "session_id": None, "url": f"https://agent.example/t/{task}"}
 
-    monkeypatch.setattr(prmerge.tasks, "task_prompt", prompt)
+    monkeypatch.setattr(tasks, "task_prompt", prompt)  # the module `prmerge` calls it through
     return sent
 
 

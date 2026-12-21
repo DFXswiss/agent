@@ -11,6 +11,7 @@ answer). The median and the 99th percentile are printed only as an aid."""
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -97,7 +98,10 @@ def test_the_registration_of_a_session_s_merge_stays_below_100_ms(
             ops.request(session, "github.merge", merge_release=RELEASE, merge_target=target(repo="DFXswiss/app"))
         )
 
-    calls = {"new": new, "refused": refused, "repetition": lambda: ops.register(repeated)}
+    def repetition() -> Any:
+        return ops.register(repeated)
+
+    calls: dict[str, Callable[[], Any]] = {"new": new, "refused": refused, "repetition": repetition}
     for name, call in calls.items():
         call()  # warm
         found = []

@@ -99,7 +99,7 @@ def test_the_refusal() -> None:
     assert releases.refusal("github.merge", None) == releases.OUTDATED_CODE == "runner_outdated"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True))) == "merge_release_base"
     assert releases.refusal("github.comment", None) is None
-    target = releases.MergeTarget(**MERGE_TARGET)
+    target = releases.MergeTarget.model_validate(MERGE_TARGET)
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) == "runner_outdated"  # no target
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts()), target) is None
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True)), target) == (

@@ -501,11 +501,9 @@ def _for_task(
     if not REPO_NAME.fullmatch(name):
         return {"error": "params_invalid", "reason": "repo"}
     org = rights.wg_org(connection, wg)
-    found = (
-        None
-        if org is None
-        else connection.execute(OWN, {"org": org, "repo": name, "number": target.number, "task": task}).fetchone()
-    )
+    if org is None:
+        return {"error": "not_found"}
+    found = connection.execute(OWN, {"org": org, "repo": name, "number": target.number, "task": task}).fetchone()
     if found is None:
         return {"error": "not_found"}
     base = str(found[0])
