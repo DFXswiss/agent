@@ -97,7 +97,7 @@ from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials import notices, personal_rules, records, renewal
-from agent_hub.credentials.eligibility import holds, is_eligible
+from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -368,7 +368,10 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
         notices.clear(connection, device, owner_id, kind, now)
-        return records.get_record(connection, owner_id, kind) if served else None
+        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended); a company record of an
+        # organization is no primary record, so it stays `404` here as before
+        owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        return records.get_record(connection, owner_id, kind, owner_kind) if served else None
 
     record = await _in_transaction(context, work)
     if record is None:
@@ -387,7 +390,7 @@ async def put_device_credential(
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
 
-    def allowed(connection: Any) -> bool:
+    def allowed(connection: Any, owner_kind: str) -> bool:
         if body.request_id is not None:
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
@@ -396,20 +399,31 @@ async def put_device_credential(
             connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
         ):
             return False
-        if records.stored_epoch(connection, owner_id, kind) is None:
+        if records.stored_epoch(connection, owner_id, kind, owner_kind) is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
+
+    def writer(connection: Any, owner_kind: str) -> bool:
+        """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
+        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended) - a device that holds the organization's credential key
+        (`writes_for`, ADR-1892)."""
+        if owner_kind == records.USER:
+            return is_eligible(connection, device, owner_id)
+        return records.primary_kind(owner_kind, kind) and writes_for(
+            connection, device, owner_id, context.config.platform_root_key
+        )
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
-        if not is_eligible(connection, device, owner_id) or not allowed(connection):
+        owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # the time of the write is read once the owner's principal is held, as in `put_credential`
-        records.lock_owner(connection, owner_id)  # the write takes it next as well (`records.put_record`)
+        records.lock_owner(connection, owner_id, owner_kind)  # the write takes it next as well (`records.put_record`)
         written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
@@ -433,12 +447,15 @@ async def put_device_credential(
             now=written,
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
+            owner_kind=owner_kind,
         )
-        # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
-        model_retry.after_credential(connection, owner_id, kind, written, effects)
-        # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
-        # after the answer (`agent_hub.models.pending`), at the time of the write
-        pending.credential(connection, effects, owner_id, kind, written)
+        if owner_kind == records.USER:
+            # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
+            model_retry.after_credential(connection, owner_id, kind, written, effects)
+            # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
+            # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is
+            # read by the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)
+            pending.credential(connection, effects, owner_id, kind, written)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

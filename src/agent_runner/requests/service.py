@@ -196,9 +196,11 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
-ORG_KINDS = frozenset({"claude.login", "mailbox.check"})
+ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
-organization's subscription, by an active admin."""
+organization's subscription, by an active admin, and the login of the organization's subscription of the second agent
+program (ADR-1882 as amended on 2026-12-21), which the handler stores as the organization's `openai_subscription`
+record under its credential key (`Flow.user` is the organization)."""
 
 
 @dataclass(frozen=True)

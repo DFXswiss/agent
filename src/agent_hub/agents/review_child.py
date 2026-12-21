@@ -15,10 +15,12 @@ its own combination (`hub.session_combination`), while the task and every other 
   first one (whose own subagents need no exception);
 - `Refused` - such a request the hub refuses with `combination_unavailable`: the task has read production logs (ADR-775
   section 3: its sessions stay with Anthropic, so it gets no session of another provider, also not as a reviewer), or
-  the task owner holds no own record of the family (`openai_subscription`, else `openai_api_key`): nothing falls back
-  to another model, program or credential (ADR-1027 decision 6);
-- the `Combination` of the child: the program, its family and the kind of the owner's own record - the subscription
-  where the owner holds one, else the API key.
+  neither the task's organization holds a subscription of the family nor the task owner an own record of it
+  (`openai_subscription`, else `openai_api_key`): nothing falls back to another model, program or credential
+  (ADR-1027 decision 6);
+- the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
+  organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
+  held like its Claude subscriptions, ADR-1892) or the owner holds an own one, else the owner's API key.
 
 The child is otherwise an ordinary subagent of the task (`agent_hub.operations.children.create_child`): its session's
 `requested_model` is the model, the hub records it (`session.model_id`), and the review record names it (KONZEPT E-80,
@@ -28,8 +30,9 @@ session reads it before the task's pin (`SESSION_PIN`): the access decision and 
 (`agent_hub.central.relay`), the outside claims of production logs (`agent_hub.loki.service`), and the placement of the
 child, which goes only to a device that announces the program's runtime (`agent_hub.operations.placement.device_for`).
 The child sees only what its parent hands it in the prompt and what its `review` profile reads; it opens no record of
-the parent's family and copies no credential: its access is the owner's own record of the family, opened like that of
-any session of the program.
+the parent's family and copies no credential: its access is the organization's subscription of the family, else the
+owner's own record of it, opened like that of any session of the program (`agent_hub.models.access.org_program_step`,
+`program_step`).
 """
 
 from __future__ import annotations
@@ -104,10 +107,10 @@ def decide(
     profile: str | None,
     model: str | None,
     features: Switches,
+    org: UUID | None = None,
 ) -> Combination | Refused | None:
-    """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin."""
-    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
-
+    """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin, `org` the task's
+    organization, whose subscription of the family comes first (`access.org_record`)."""
     if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
         return None
     program = preferred_program(model)
@@ -118,12 +121,29 @@ def decide(
     row = connection.execute(LOGS_READ, (task_id,)).fetchone()
     if row is not None and row[0]:
         return Refused(LOGS)
-    family = FAMILY_OF[program]
+    found = _held(connection, program, FAMILY_OF[program], owner, org)
+    return Refused(CREDENTIAL) if found is None else found
+
+
+def _held(connection: Connection, program: str, family: str, owner: UUID, org: UUID | None) -> Combination | None:
+    """The combination of the access the reviewer runs on (module docstring): the subscription of the family when the
+    task's organization holds one (ADR-1882 as amended, `access.org_record`) or the owner holds an own one, else the
+    owner's API key of it; None without any of them."""
+    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
+
+    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
+    if (
+        subscription is not None
+        and org is not None
+        and access.org_record(connection, org, subscription.credential_kind) is not None
+    ):
+        # the organization's subscription of the family, held like its Claude subscriptions (ADR-1882 as amended)
+        return subscription
     for kind in (combinations.SUBSCRIPTION, combinations.API_KEY):
         found = combinations.find(program, family, kind)
         if found is not None and access.has_record(connection, owner, found.credential_kind):
             return found
-    return Refused(CREDENTIAL)
+    return None
 
 
 SCOPE = frozenset(

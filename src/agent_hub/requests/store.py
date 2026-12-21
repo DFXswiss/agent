@@ -416,9 +416,11 @@ def _check_follows(
 
 ORG_REQUEST_KINDS = frozenset({"github.connect"})
 """The kinds a request of an admin may name an organization for: a company identity (ADR-078)."""
-ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check"})
+ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", PROGRAM_LOGIN})
 """The kinds an admin's request names an organization for while the switch `org_subscriptions` is on (ADR-1892): the
-login and the mailbox check of the organization's subscription."""
+login and the mailbox check of the organization's subscription, and the login of the organization's subscription of
+the second agent program (ADR-1882 as amended on 2026-12-21: its `openai_subscription` record, held by the organization
+like its Claude subscriptions, which the device stores under the organization's credential key)."""
 
 
 def _admin_of_named_org(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:

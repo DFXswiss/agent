@@ -1328,6 +1328,50 @@ def has_record(connection: Connection, owner: UUID, kind: str, kept: dict[Any, A
     return row is not None
 
 
+ORG_RECORD = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
+"""The organization's one record of a kind it holds as its primary record (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
+amended): one probe of the unique index `credential_owner_primary`."""
+
+
+def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any] | None = None) -> UUID | None:
+    """The ID of the organization's primary record of `kind` (`ORG_RECORD`), None without one. `kept`: the reads of a
+    pass of `decide_again` (`Pass.shared`), where the answer is read once per organization and kind."""
+    key = ("org_record", org, kind)
+    if kept is not None and key in kept:
+        known: UUID | None = kept[key]
+        return known
+    row = connection.execute(ORG_RECORD, (org, kind)).fetchone()
+    found = None if row is None else UUID(str(row[0]))
+    if kept is not None:
+        kept[key] = found
+    return found
+
+
+def org_program_step(connection: Connection, facts: Facts) -> Step | None:
+    """The step of the organization's subscription of the pinned family (ADR-1882 as amended on 2026-12-21: the second
+    program's `openai_subscription` held by the organization like its Claude subscriptions, ADR-1892), which a session
+    pinned to the second program's family takes before its owner's own record (`_program_order`); None for an API key
+    and while the session's organization holds no such record. Its order is the subscription of the organization
+    (`SHARED` with the record's ID), so the observations of its sessions and the hub's limits are kept under the
+    record's ID (`limits.ACCESS_KEY`), and the reading the measuring device takes of it under the family's key of the
+    organization (`limits.own_key` with the organization). Not usable on the device until `RECHECK` while the device
+    does not hold the organization's credential key (`eligible_owners`, `ORG_KEY_HOLDER`); else judged by the rule of
+    the owner's own subscription (`_subscription_step`)."""
+    pinned = facts.pinned
+    assert pinned is not None
+    if pinned.kind != "subscription":
+        return None
+    kept = None if facts.verified is None else facts.verified.shared
+    record = org_record(connection, facts.org, pinned.credential_kind, kept)
+    if record is None:
+        return None
+    if facts.org not in eligible_owners(connection, facts.device, [facts.org]):
+        return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
+    keys = [str(record), limits.own_key(facts.org, pinned.family)]
+    found = _subscription_step(connection, facts, facts.org, keys)
+    return replace(found, source=SHARED, key=str(record))
+
+
 def _own_record(connection: Connection, facts: Facts, kind: str) -> Step | None:
     """The one check of an own record of `kind` for every program (module docstring): `missing` without the owner's
     primary record, `unusable` until `RECHECK` while the session's device cannot open it (no `CK`), None when the
@@ -1361,13 +1405,24 @@ def program_step(connection: Connection, facts: Facts) -> Step:
         return found
     subscription = pinned.kind == "subscription"
     own = (limits.own_key if subscription else limits.own_api_key)(facts.owner, pinned.family)
-    # one read of the record's limits serves the runner's refusal and the marks of its provider
+    if subscription:
+        return _subscription_step(connection, facts, facts.owner, [own])
     held = limits.active(connection, [own], facts.now).get(own, [])
+    barred_until = limits.refused_by(held, facts.device, facts.now)
+    return Step(FREE) if barred_until is None else Step(UNUSABLE, until=barred_until)
+
+
+def _subscription_step(connection: Connection, facts: Facts, owner: UUID, keys: Sequence[str]) -> Step:
+    """The state of a subscription login of the pinned further family that `owner` holds (`program_step`, and with the
+    organization `org_program_step`): the limits the hub keeps of it under `keys` and its newest reading."""
+    pinned = facts.pinned
+    assert pinned is not None
+    # one read of the record's limits serves the runner's refusal and the marks of its provider
+    active = limits.active(connection, keys, facts.now)
+    held = [limit for key in keys for limit in active.get(key, [])]
     barred_until = limits.refused_by(held, facts.device, facts.now)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
-    if not subscription:
-        return Step(FREE)
     # every limit that holds has an end after `now` (`limits.active`), except a block
     ends = [
         limit.until
@@ -1378,7 +1433,7 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     # the newest reading of the record (own_step's rule for the first program's own subscription): used up until its
     # last reset, or - a used-up window without a known reset, `subscription_state` answers `now` - for a time nobody
     # knows, tried again after `limits.PROBE`: a wait, never an order without one
-    reading = family_reading(connection, facts.owner, pinned.family)
+    reading = family_reading(connection, owner, pinned.family)
     release = None if reading is None else quotas.subscription_state(reading["windows"], facts.now)
     if release is not None and release > facts.now:
         ends.append(release)
@@ -2171,12 +2226,19 @@ def _program_order(connection: Connection, facts: Facts) -> Order | None:
     if facts.logs:
         out.logs = True  # the pinned step would serve the session: marked, never taken (`walk`)
         return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
-    found = program_step(connection, facts)
-    # a subscription its provider refused is no access for any session and names no release, as the first program's
-    # (`walk`): the session fails with `combination_unavailable` (`_pinned_order`) - one that runs on it keeps its
-    # order (`_holds`)
-    if found.state not in (MISSING, REFUSED):
-        _take(out, pinned.kind, found)
+    # the organization's subscription of the family first (ADR-1882 as amended on 2026-12-21, `org_program_step`):
+    # held like its Claude subscriptions, it serves every session of the organization; the owner's own record of the
+    # same family and model only when it is missing, not usable or used up - never another model or family
+    held = org_program_step(connection, facts)
+    if held is not None and held.state not in (MISSING, REFUSED):
+        _take(out, OPERATOR, held)
+    if out.found is None:
+        found = program_step(connection, facts)
+        # a subscription its provider refused is no access for any session and names no release, as the first
+        # program's (`walk`): the session fails with `combination_unavailable` (`_pinned_order`) - one that runs on it
+        # keeps its order (`_holds`)
+        if found.state not in (MISSING, REFUSED):
+            _take(out, pinned.kind, found)
     return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
 
 

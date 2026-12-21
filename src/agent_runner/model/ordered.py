@@ -144,18 +144,30 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
     wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family - no subscription of
     the organization, no token file and no DFX access -, so any other order is `order_invalid`. Its models are not
     Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
-    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it."""
+    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it.
+
+    The subscription of the organization (ADR-1882 as amended on 2026-12-21): an order `shared` of the kind
+    `subscription` names the organization's record of the family (`subscription_id`), held like its Claude
+    subscriptions under the organization's credential key (ADR-1892); it is opened as the organization's record
+    (`access.org_opened`: the record of the session's organization with exactly that ID), never through the pool of the
+    first program's subscriptions."""
     family = provision.family_of(desired.agent_program)
-    if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
+    shared = order.source == orders.SHARED and order.kind == "subscription" and order.subscription_id is not None
+    if family is None or order.kind not in provision.ACCESS_KINDS or (order.source != orders.OWN and not shared):
         raise Refused(orders.ORDER_INVALID)
     kind = str(order.kind)
     if start and not access.anthropic(kind, family):
         await outside(env, desired)
-    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
+    credential_kind = provision.credential_kind(family, kind)
+    if shared:
+        found = await access.org_opened(env, desired.org_id, credential_kind, str(order.subscription_id))
+    else:
+        found = await access.owner_opened(env, desired.owner_id, credential_kind)
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
+    # the stamp names the record's owner, so a renewal tells the organization's record from the owner's own one
+    stamp = Stamp(access=kind, owner_id=desired.org_id if shared else desired.owner_id, version=found.version)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 
@@ -447,10 +459,12 @@ async def _waits(env: Any, desired: Desired, found: Resolved, wait: Wait) -> Non
 
 def key_of(env: Any, desired: Desired, order: Order) -> str | None:
     """The access key (`model.limits`) of the access an order names, None for one that cannot run out."""
+    if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
+        # a further program's own record or its organization's subscription: no limit of the first program measures
+        # it (`_program_own`); the hub keeps the limits of either
+        return None
     if order.entry is not None:
         return limits.operator_key(order.entry)
-    if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
-        return None  # a further program's own record: no limit of the first program measures it (`_program_own`)
     if order.kind == "subscription":
         return limits.own_key(desired.owner_id)
     return access.dfx_key(env) if order.kind == "platform" else None

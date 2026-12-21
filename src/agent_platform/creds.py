@@ -59,11 +59,13 @@
   subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
   chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
   another one the answer is `no_device` with `login_cli_missing`.
-- `program login`: the second agent program's subscription login (`program.login {kind: "openai_subscription"}`, the
-  owner decision of 2026-12-14), to a device that runs it (the purpose `program_login`: it announced `login.program`,
-  as the web chooses it; without one `no_device`, with `device_outdated` when no device can): the device answers the
-  address (opened in the user's browser) and, where the program shows one, the code to confirm there, and stores the
-  `openai_subscription` record under `CK` itself; nothing goes back from the tool. Only on a hub with `multi_agent` on
+- `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
+  "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it (the purpose `program_login`:
+  it announced `login.program`, as the web chooses it; without one `no_device`, with `device_outdated` when no device
+  can): the device answers the address (opened in the user's browser) and, where the program shows one, the code to
+  confirm there, and stores the `openai_subscription` record under `CK` itself; nothing goes back from the tool. With
+  `--org` (an admin of it, ADR-1882 as amended on 2026-12-21) the organization's subscription: a device that reads the
+  organization's credential key stores it under that key. Only on a hub with `multi_agent` on
   (`features.multi_agent` of `GET /v1/config`), else `hub_refused` with `multi_agent_off` before anything is sent.
 """
 
@@ -102,6 +104,7 @@ from agent_platform.devicereq import (
     SUBSCRIPTION_LOGIN,
     choose_device,
     finish,
+    org_serving_device,
     resume,
     serving_device,
     show_in_browser,
@@ -625,15 +628,29 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     and answers `authorize` with the address (opened in the user's browser) and, where the program
     shows one, the code to confirm there; it stores the owner's `openai_subscription` record under `CK` itself and
     answers `done`. No code goes back from here. Only on a hub with `multi_agent` on (else `hub_refused`
-    `multi_agent_off`, nothing is sent)."""
+    `multi_agent_off`, nothing is sent).
+
+    `--org <org>` (an admin of it; ADR-1882 as amended on 2026-12-21, ADR-1892): the organization's subscription of the
+    second program - the request names the organization (`owner` in the sealed body, `org_id` in plaintext) and goes to
+    a device that reads the organization's credential key (`org_serving_device`), which stores the login as the
+    organization's `openai_subscription` record under that key. Every session of the organization pinned to the
+    program's family then runs on it before its owner's own record."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
+    org = getattr(args, "org", None)
+    org = None if org is None else uuid_argument(org)
     if args.request is not None:
-        prepared = resume(account, args.request, (PROGRAM_LOGIN,))
+        prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
-    # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web chooses it
-    device, keys, _can = serving_device(account, args.device, PROGRAM_LOGIN_PURPOSE, assign=True)
-    prepared = submit(account, (device, keys), PROGRAM_LOGIN, {"kind": PROGRAM_KIND})
+    body: dict[str, Any] = {"kind": PROGRAM_KIND}
+    if org is None:
+        # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
+        # chooses it
+        device, keys, _can = serving_device(account, args.device, PROGRAM_LOGIN_PURPOSE, assign=True)
+    else:
+        device, keys, _can = org_serving_device(account, org, args.device, PROGRAM_LOGIN_PURPOSE)
+        body["owner"] = org
+    prepared = submit(account, (device, keys), PROGRAM_LOGIN, body, org=org)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         code = found.get("user_code")
@@ -898,7 +915,11 @@ def _register_program(tree: Tree) -> None:
         "log a device in to the second agent program's subscription (the device stores it; needs multi_agent)",
         writes=True,
         example="agent-platform program login",
-        words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in",
+        words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"
+        " organisation firma organization company",
         then="agent-platform program login --request <request_id> --wait 120",
+    )
+    sub.add_argument(
+        "--org", help="the subscription of this organization (admins; stored under its key for all of its sessions)"
     )
     _flow_options(sub)

@@ -405,6 +405,8 @@ async def taken(
 async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
     """`ordered_target` of an order of the session's kind; `ordered.Refused` when the runner's own check fails."""
     known = provisions(env.context).stamps.get(session.id)
+    if order.source == orders.SHARED and await family_of_session(env, session) != provision.CLAUDE:
+        return await _organization_target(env, session, wanted, order, known)
     if order.label != orders.OPERATOR:
         if await operator.bound(env.context, session.id) is None:
             return None
@@ -423,6 +425,33 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         return known, None
     upstream = access.upstream_anthropic(env.context)
     return stamp, provision.owner_credential(kind="subscription", secret=token, upstream=upstream, catalog=env.catalog)
+
+
+async def _organization_target(
+    env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order, known: Stamp | None
+) -> Target | None:
+    """`_ordered_entry` of a session of a further program on its organization's subscription (ADR-1882 as amended on
+    2026-12-21, `ordered._program_own`): renewed like the owner's own record (`owner_target`) - the cached version of
+    the organization's record that the gateway holds stays, a new version is opened and provisioned (the one renewing
+    device wrote it, `quota.program_renewal`) -, never through the pool of the first program's subscriptions. A record
+    that is not cached here is renewed by nothing (None, as `owner_target`); one that does not open now `KEEP`."""
+    if wanted is None or wanted.program is None:
+        return KEEP  # no hub entry to take the family's allow-list from: the gateway keeps what it holds
+    family = await family_of_session(env, session)
+    credential_kind = provision.credential_kind(family, str(order.kind))
+    org = str(wanted.org_id)
+    async with store_session(env.db) as conn:
+        found = await cache.cached(conn, org, credential_kind)
+    if found is None:
+        return None
+    if known is not None and (known.owner_id, known.version) == (org, found[0]):
+        return known, None
+    opened = await access.org_opened(env, org, credential_kind, str(order.subscription_id))
+    if isinstance(opened, str):
+        return KEEP
+    body = access.own_body(env, wanted, str(order.kind), opened, family)
+    # the stamp names the organization: the owner's own record of the same version is another access (`owner_target`)
+    return Stamp(access=str(order.kind), owner_id=org, version=opened.version), body
 
 
 def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read) -> None:
@@ -461,7 +490,8 @@ async def owner_target(
     if found is None:
         return None
     known = provisions(env.context).stamps.get(session.id)
-    if known is not None and known.version == found[0]:
+    # the owner's own version: a stamp of the organization's subscription (`_organization_target`) names another owner
+    if known is not None and (known.owner_id, known.version) == (owner, found[0]):
         return known, None
     return await _opened_target(env, session, wanted, family)
 

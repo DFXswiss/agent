@@ -304,6 +304,8 @@ class Opened:
     secret: str
     version: int
     account: str | None = None
+    record_id: str | None = None
+    """The ID of the record it opened from (its header's), so the caller can check the one an order names."""
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -316,12 +318,26 @@ async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | s
     return await _opened(env, owner, credential_kind)
 
 
+async def org_opened(env: Any, org: str, credential_kind: str, record_id: str) -> Opened | str:
+    """The organization's record of a further program's family as an order names it (ADR-1882 as amended on
+    2026-12-21: `shared` with its `subscription_id`), opened like an owner's own record (`owner_opened`) under the
+    organization's credential key - the cache keys the `cred` scope by the owner's ID, the organization's for its
+    records (ADR-1892) -; `MISSING` while the organization's record is another one than the ordered."""
+    if env.context is None:
+        return MISSING
+    found = await _opened(env, org, credential_kind)
+    if isinstance(found, Opened) and found.record_id != record_id:
+        return MISSING  # the organization holds another record than the ordered one: no access of it
+    return found
+
+
 async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
     try:
         async with store_session(context.pool) as conn:
             before = await cache.cached(conn, owner, credential_kind)
-        async with cache.opened(context, owner, credential_kind) as body:
+        async with cache.opened_header(context, owner, credential_kind) as (header, body):
+            record_id = str(header.get("id"))
             further = provision.further(credential_kind, body)
             secret = provision.owner_secret(credential_kind, body)
             account = provision.owner_account(credential_kind, body)
@@ -343,8 +359,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
     if found is None or (before is not None and before[0] != found[0]):
-        return Opened(secret, UNKNOWN_VERSION, account)
-    return Opened(secret, found[0], account)
+        return Opened(secret, UNKNOWN_VERSION, account, record_id)
+    return Opened(secret, found[0], account, record_id)
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:
