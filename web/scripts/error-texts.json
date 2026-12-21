@@ -383,6 +383,18 @@
       "action": "Bitte DFX, Guthaben aufzuladen."
     }
   },
+  "decision_missing": {
+    "en": {
+      "title": "Waiting for the platform's decision",
+      "body": "This device has not received the platform's decision this work needs, so it does not start it.",
+      "action": "Try again in a minute; if it stays, contact support with the error code."
+    },
+    "de": {
+      "title": "Entscheid der Plattform fehlt",
+      "body": "Dieses Gerät hat den Entscheid der Plattform, den diese Arbeit braucht, noch nicht erhalten und startet sie deshalb nicht.",
+      "action": "Versuche es in einer Minute erneut; bleibt es so, melde dich mit dem Fehlercode beim Support."
+    }
+  },
   "decrypt_failed": {
     "en": {
       "title": "Cannot be opened",

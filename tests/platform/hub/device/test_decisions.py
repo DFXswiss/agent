@@ -1,0 +1,214 @@
+"""The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
+device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
+the form of the contract, within 100 ms per request (ADR-1191)."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import vm_size
+from agent_hub.device import decisions
+from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSION_DECISION_FIELDS, RegistryError
+from tests.platform.hub.conftest import HubDatabase, contracts_registry
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
+from tests.platform.hub.orgs.support import World
+
+BUDGET_S = 0.1
+"""Every request and statement within 100 ms (ADR-1191, the owner's rule of priority 1)."""
+
+
+def _whole(fleet: Fleet, device: str) -> dict[str, Any]:
+    """The device state of `device`, checked against its contract."""
+    response = fleet.client(_ACTORS[device]).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    found: dict[str, Any] = response.json()
+    contracts_registry().validate("api/device-state.response.json", found)
+    return found
+
+
+_ACTORS: dict[str, Any] = {}
+"""The enrolled devices of a test by ID (their signing keys)."""
+
+
+def _state(fleet: Fleet, device: str) -> dict[str, Any]:
+    response = fleet.client(_ACTORS[device]).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["decisions"])
+
+
+def _platform(fleet: Fleet) -> str:
+    device, _ = fleet.platform_device()
+    _ACTORS[device.id] = device
+    return str(device.id)
+
+
+def _write(fleet: Fleet, field: str, value: object, **scope: Any) -> None:
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        decisions.write(connection, field, value, now=fleet.hub.clock(), **scope)
+
+
+def test_a_platform_device_gets_the_seeded_defaults_in_the_form_of_the_contract(fleet: Fleet) -> None:
+    device = _platform(fleet)
+    assert _whole(fleet, device)["decisions"] == PLATFORM_DECISIONS
+
+
+def test_vm_size_follows_the_class_of_the_device(fleet: Fleet) -> None:
+    """The cores stored; RAM and disk of that size in the device's class; none without a class (the hub places no new
+    VM there either) and none for cores the class does not offer."""
+    device = _platform(fleet)
+    assert "vm_size" not in _state(fleet, device)
+    fleet.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_size.SOLD, device)
+    expected = {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_size.SOLD), "disk_gib": vm_size.disk_gib(4)}
+    assert _whole(fleet, device)["decisions"]["vm_size"] == expected
+    missing = next(cpus for cpus in range(1, 17) if cpus not in vm_size.CLASSES[vm_size.SOLD].cpus)
+    _write(fleet, "vm_size.cpus", missing, device_id=UUID(device))
+    assert "vm_size" not in _state(fleet, device)
+
+
+def test_the_most_specific_value_wins_and_a_withdrawn_override_falls_back(world: World, fleet: Fleet) -> None:
+    device, other = _platform(fleet), _platform(fleet)
+    _write(fleet, "idle.session_s", 900, device_id=UUID(device))
+    _write(fleet, "idle.vm_s", 1200, kind="platform")
+    found = _state(fleet, device)
+    assert (found["idle"]["session_s"], found["idle"]["vm_s"]) == (900, 1200)
+    # another device keeps the platform default; two devices of one kind get the same values whatever they ran with
+    assert (_state(fleet, other)["idle"]["session_s"], _state(fleet, other)["idle"]["vm_s"]) == (1800, 1200)
+    _write(fleet, "idle.session_s", None, device_id=UUID(device))
+    assert _state(fleet, device)["idle"]["session_s"] == 1800
+    # the platform default changes every device at once
+    _write(fleet, "pool.workvm", 0)
+    assert _state(fleet, device)["pool"]["workvm"] == _state(fleet, other)["pool"]["workvm"] == 0
+    # rule E-66: every overwritten value is kept
+    kept = fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'device_decision'")[0][0]
+    assert kept == 2  # the withdrawn override and the changed platform default
+
+
+def test_an_org_device_gets_no_operator_root(world: World, fleet: Fleet) -> None:
+    draft = world.public_org()
+    device = fleet.org_device(draft, {})
+    _ACTORS[device.id] = device
+    found = _state(fleet, device.id)
+    assert found["guest_operator_root"] is False
+    assert {name: value for name, value in found.items() if name != "guest_operator_root"} == {
+        name: value for name, value in PLATFORM_DECISIONS.items() if name != "guest_operator_root"
+    }
+
+
+def test_a_leaf_without_a_value_is_left_out(fleet: Fleet) -> None:
+    """The device then refuses the work that needs it (`decision_missing <field>`); the hub sends no stand-in."""
+    device = _platform(fleet)
+    fleet.execute("UPDATE hub.device_decision SET value = NULL WHERE field IN ('queue.workvm_s', 'queue.mac_s')")
+    fleet.execute("UPDATE hub.device_decision SET value = NULL WHERE field = 'log_max_mib'")
+    found = _state(fleet, device)
+    assert "queue" not in found
+    assert "log_max_mib" not in found
+    fleet.execute("UPDATE hub.device_decision SET value = 'false' WHERE field = 'idle.mac_s'")  # outside its form
+    assert "mac_s" not in _state(fleet, device)["idle"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("idle.session_s", 59),
+        ("idle.session_s", "1800"),
+        ("idle.session_s", True),
+        ("pool.session", 2),
+        ("workvm.max_size", 17),
+        ("guest_operator_root", 1),
+        ("browser.search_url", "https://search.example/?q=x"),
+        ("browser.search_url", "ftp://search.example/?q={q}"),
+        ("vm_size.memory_mib", 8192),
+        ("nothing", 1),
+    ],
+)
+def test_a_value_outside_its_form_is_never_written(fleet: Fleet, field: str, value: object) -> None:
+    device = _platform(fleet)
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, field, value, device_id=UUID(device))
+
+
+def test_the_scopes_of_a_write_are_checked(fleet: Fleet) -> None:
+    device = _platform(fleet)
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", 600, device_id=UUID(device), kind="org")
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", 600, kind="central")
+    with pytest.raises(decisions.DecisionInvalid):
+        _write(fleet, "idle.vm_s", None)
+    _write(fleet, "browser.search_url", "https://search.example/?q={q}", device_id=UUID(device))
+    assert _state(fleet, device)["browser"]["search_url"] == "https://search.example/?q={q}"
+
+
+def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
+    """A later package adds a file of its own area (`<area>/decisions.py`, `<area>/session_decisions.py`,
+    `<area>/operation_decisions.py`); a field is provided by one area only, and never replaces a field of the entry."""
+
+    def provide(_request: object) -> object:
+        return 1
+
+    with pytest.raises(RegistryError, match="provided by a and b"):
+        decisions.collect([("a", {"x": provide}), ("b", {"x": provide})], DECISION_FIELDS)
+    with pytest.raises(RegistryError, match="must be a mapping"):
+        decisions.collect([("a", [provide])], SESSION_DECISION_FIELDS)
+    with pytest.raises(RegistryError, match="needs a name and a provider"):
+        decisions.collect([("a", {"x": 1})], OPERATION_DECISION_FIELDS)
+    device = _platform(fleet)
+    try:
+        decisions.configure(DECISION_FIELDS, [("device", decisions.FIELDS), ("later", {"vm_health": lambda _r: {}})])
+        assert _state(fleet, device)["vm_health"] == {}
+        decisions.configure(DECISION_FIELDS, [("later", {"later": lambda _r: decisions.OMIT})])
+        assert _state(fleet, device) == {}
+        sessions = [{"session_id": "a", "vm": "kept"}, {"session_id": "b"}, {"session_id": "c"}]
+        decisions.configure(SESSION_DECISION_FIELDS, [("later", {"vm": lambda _s, _e: {"a": "x", "b": "y"}})])
+        decisions.session_fields(Any, sessions)  # type: ignore[arg-type]
+        assert sessions == [{"session_id": "a", "vm": "kept"}, {"session_id": "b", "vm": "y"}, {"session_id": "c"}]
+        body: dict[str, Any] = {"state": "accepted", "hold": "kept"}
+        decisions.configure(OPERATION_DECISION_FIELDS, [("later", {"hold": provide, "wait": provide})])
+        decisions.operation_fields(Any, body)  # type: ignore[arg-type]
+        assert body == {"state": "accepted", "hold": "kept", "wait": 1}
+    finally:
+        for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
+            decisions.configure(point)
+    # as discovered: the fields of WP-00 alone, no session or operation field yet
+    assert sorted(decisions.providers(DECISION_FIELDS)) == sorted(decisions.FIELDS)
+    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
+    assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
+
+
+def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
+    """ADR-1191: one statement per device state, three index lookups; measured with 2,000 other devices' overrides
+    (8,000 rows, in a transaction that is rolled back, so no device row is needed for them)."""
+    device = _platform(fleet)
+    _write(fleet, "idle.session_s", 3600, device_id=UUID(device))
+    with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction(force_rollback=True):
+        connection.execute("ALTER TABLE hub.device_decision DROP CONSTRAINT device_decision_device_id_fkey")
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.device_decision (id, device_id, field, value, updated_at)"
+                " VALUES (%s, %s, %s, %s, now())",
+                [
+                    (uuid.uuid4(), other, field, json.dumps(600))
+                    for other in (uuid.uuid4() for _ in range(2000))
+                    for field in ("idle.session_s", "idle.vm_s", "idle.workvm_s", "idle.browser_s")
+                ],
+            )
+        connection.execute("ANALYZE hub.device_decision")
+        plan = "\n".join(
+            str(row[0]) for row in connection.execute("EXPLAIN " + decisions.STORED_SQL, (UUID(device),)).fetchall()
+        )
+        assert "Seq Scan on device_decision" not in plan, plan
+        worst = 0.0
+        for _ in range(20):
+            started = time.perf_counter()
+            row = connection.execute(decisions.STORED_SQL, (UUID(device),)).fetchone()
+            worst = max(worst, time.perf_counter() - started)
+        assert row is not None
+        assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
+    assert worst < BUDGET_S, worst

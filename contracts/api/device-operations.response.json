@@ -14,6 +14,30 @@
         "child_session_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
         "replayed": {
           "type": "boolean"
         },
@@ -255,6 +279,30 @@
           ],
           "additionalProperties": false
         },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
         "replayed": {
           "type": "boolean"
         }
@@ -278,6 +326,30 @@
         },
         "error_code": {
           "$ref": "../common.json#/$defs/operation_error_code"
+        },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
         },
         "replayed": {
           "type": "boolean"

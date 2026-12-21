@@ -181,6 +181,177 @@
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
           "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted, else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
+        "decisions": {
+          "type": "object",
+          "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS)",
+          "properties": {
+            "vm_size": {
+              "type": "object",
+              "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
+              "properties": {
+                "cpus": {
+                  "$ref": "../common.json#/$defs/vm_cpus"
+                },
+                "memory_mib": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "disk_gib": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "cpus",
+                "memory_mib",
+                "disk_gib"
+              ],
+              "additionalProperties": false
+            },
+            "idle": {
+              "type": "object",
+              "properties": {
+                "session_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "vm_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "workvm_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "workvm_keep_stopped_s": {
+                  "type": "integer",
+                  "minimum": 600,
+                  "maximum": 2592000
+                },
+                "browser_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 3600
+                },
+                "mac_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 604800
+                },
+                "mac_lost_s": {
+                  "type": "integer",
+                  "minimum": 30,
+                  "maximum": 86400
+                }
+              },
+              "additionalProperties": false
+            },
+            "queue": {
+              "type": "object",
+              "properties": {
+                "workvm_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400
+                },
+                "mac_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400
+                }
+              },
+              "additionalProperties": false
+            },
+            "pool": {
+              "type": "object",
+              "properties": {
+                "session": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "workvm": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 16
+                }
+              },
+              "additionalProperties": false
+            },
+            "workvm": {
+              "type": "object",
+              "properties": {
+                "max_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "additionalProperties": false
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "interval_s": {
+                  "type": "integer",
+                  "minimum": 30,
+                  "maximum": 86400
+                },
+                "workspace_mib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 999999999
+                },
+                "transcript_mib": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999999
+                },
+                "wait_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                }
+              },
+              "additionalProperties": false
+            },
+            "log_max_mib": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "browser": {
+              "type": "object",
+              "properties": {
+                "live_max_kbps": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 100000
+                },
+                "search_url": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "empty: automated search is off; else an http(s) URL template with {q}"
+                }
+              },
+              "additionalProperties": false
+            },
+            "guest_operator_root": {
+              "type": "boolean",
+              "description": "the runner account gets root in the guest VMs of this device (ADR-465 section 6)"
+            },
+            "image": {
+              "description": "WP-02 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-02): the image version (golden, work) the device builds and runs; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+            },
+            "vm_health": {
+              "description": "WP-16 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-16): the thresholds of the memory light, the alarms and the disk of a VM; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+            }
+          },
+          "additionalProperties": true
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
@@ -232,6 +403,24 @@
             "type": "object",
             "description": "desired session (03-api.md section 6.1)",
             "properties": {
+              "vm": {
+                "description": "WP-01 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-01): the VM the session runs on, or wait with its reason; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "profile": {
+                "description": "WP-09 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-09): the session's effective rights profile; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "restore": {
+                "description": "WP-11 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-11): the checkpoint the session starts from; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "credit": {
+                "description": "WP-14 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-14): the billing directive of the session; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "model": {
+                "description": "WP-21 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-21): the model and access of the session; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
+              "turn_retry": {
+                "description": "WP-22 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-22): the retry of a turn that failed for model reasons; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+              },
               "session_id": {
                 "$ref": "../common.json#/$defs/uuid"
               },

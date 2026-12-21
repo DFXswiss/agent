@@ -269,13 +269,15 @@ def providers(point: ExtensionPoint) -> Mapping[str, Callable[..., Any]]:
 
 
 STORED_SQL = (
-    f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value,"
-    " CASE WHEN c.device_id IS NOT NULL THEN 2 WHEN c.device_kind IS NOT NULL THEN 1 ELSE 0 END))"
-    " FROM hub.device_decision c WHERE c.value IS NOT NULL AND (c.device_id = d.id"
-    " OR (c.device_id IS NULL AND (c.device_kind IS NULL OR c.device_kind = d.kind)))), '[]'::jsonb)"
+    f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value, c.rank))"
+    " FROM (SELECT o.field, o.value, 2 AS rank FROM hub.device_decision o WHERE o.device_id = d.id"
+    " UNION ALL SELECT k.field, k.value, 1 FROM hub.device_decision k WHERE k.device_kind = d.kind"
+    " UNION ALL SELECT p.field, p.value, 0 FROM hub.device_decision p"
+    " WHERE p.device_id IS NULL AND p.device_kind IS NULL) c WHERE c.value IS NOT NULL), '[]'::jsonb)"
     " FROM hub.device d WHERE d.id = %s"
 )
-"""The kind, the class and every stored value that applies to one device, in one statement (module docstring)."""
+"""The kind, the class and every stored value that applies to one device, in one statement (module docstring): each
+part one of the three partial unique indexes of the table."""
 
 
 def compose(state: StateRequest) -> dict[str, Any]:

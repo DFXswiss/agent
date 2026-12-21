@@ -169,6 +169,11 @@
     "body": "Bezahlte Ressourcen sind pausiert, bis DFX Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
     "action": "Bitte DFX, Guthaben aufzuladen."
   },
+  "decision_missing": {
+    "title": "Entscheid der Plattform fehlt",
+    "body": "Dieses Gerät hat den Entscheid der Plattform, den diese Arbeit braucht, noch nicht erhalten und startet sie deshalb nicht.",
+    "action": "Versuche es in einer Minute erneut; bleibt es so, melde dich mit dem Fehlercode beim Support."
+  },
   "decrypt_failed": {
     "title": "Nicht lesbar",
     "body": "Dieser Inhalt lässt sich auf diesem Gerät nicht öffnen.",

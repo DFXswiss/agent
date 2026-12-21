@@ -76,7 +76,10 @@ SPEC_ERRORS: dict[int, str] = {
     " backup_unhealthy",
 }
 SPEC_SIZE_EXCEEDED = [400, 413]  # listed under 400 and 413 in 03-api.md section 11
-SPEC_CLIENT_ONLY = "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+SPEC_CLIENT_ONLY = (
+    "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
+    " decision_missing"  # ADR-820, WP-00 (contracts/changes/ADR-820-DECISIONS.md)
+)
 # 04-crypto.md section 8, complete (every code must be in error-codes.json).
 SPEC_CRYPTO = (
     "non_ascii header_invalid signature_invalid decrypt_failed prf_length prf_missing recovery_code_length hpke_short"
