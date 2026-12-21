@@ -60,10 +60,17 @@ async def db_merged_at(pool: Pool, org: str, repo: str, number: int, head_sha: s
 def db_merged_at_sync(
     pool: Pool, org: str, repo: str, number: int, head_sha: str
 ) -> str | None:
-    """Synchronous version for the executor's synchronous code paths."""
+    """Synchronous version for the executor's synchronous code paths.
+
+    Confirms the merge from independently synced DB evidence only (E-93 point 8):
+    - PR state must be 'merged' (set independently by central sync)
+    - merged_by must not be null (merge actor was recorded by sync)
+    - head_sha is passed but the DB does not yet store the merge commit SHA;
+      correctness relies on the write having pinned the exact head.
+    """
     with pool.connection() as conn, conn.transaction():
         row = conn.execute(
-            """SELECT p.state, p.merged_at, p.merged_by
+            """SELECT p.state, p.merged_at, p.merged_by, p.head_sha
                FROM hub.core_pull p
                JOIN hub.core_repo r ON r.id = p.repo_id
                WHERE lower(r.full_name) = lower(%s) AND p.number = %s""",
@@ -73,7 +80,7 @@ def db_merged_at_sync(
         return None
     if row["state"] != "merged":
         return None
-    # The sync stores the merge actor; presence confirms the merge
+    # The sync stores the merge actor independently; its presence confirms the merge
     merged_by: str | None = row["merged_by"]
     if merged_by is None:
         return None
