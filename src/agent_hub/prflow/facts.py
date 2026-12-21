@@ -4,8 +4,8 @@
 (`hub.core_pull_facts`), decided by the same functions auto-merge decides with today
 (`agent_hub.automerge.conditions`): the merge is allowed exactly when `first_missing` names nothing, Ready exactly when
 `ready_wanted` holds. The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`: built for
-exactly the current head, after the reader's newest change, while the reader reads the repository); otherwise the
-answer is None and the job plans only what needs no assessment.
+exactly the current head, after the reader's newest change, while the reader reads the repository) and only for the
+base the view names (`base_ref`); otherwise the answer is None and the job plans only what needs no assessment.
 
 The mapping:
 
@@ -20,6 +20,18 @@ The mapping:
   conditions (no extra approvals, checks or quiet time), the switch and the merge account taken as given. A person's
   merge order, the link's own conditions, the workgroup's switch and the merge account are not read here: the merge
   queue's executor (ADR-1660) revalidates every request against them before it merges, and refuses what they refuse.
+- `fork_approval_allowed` (ADR-1661 step 5, the A38 guard's `workflow_approval` of `agent_cli.workflow_approval`):
+  the head is an open fork's (`fork` and `open` exactly true), and the kept fact `fork_approval`
+  (`hubfacts.FORK_APPROVAL`) says that the guard enforces A38 on the base as its trusted configuration's scope decides
+  it (`enforced` exactly true: `a38.enforce`, `a38.exclude` and `a38.default`, enforce without the file), and that the
+  trusted guard configuration enables `workflow_approval`; the local report gate holds as the guard decides it for a
+  public repository whose trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true)
+  and the head changes no workflow, action or `.github/pr-guard.json`, whose change the guard refuses as a policy
+  migration (`ci_unchanged` exactly true); and the
+  review rule of Ready holds: Review 1 `clean` and Review 2 `clean`, or Review 1 `clean` for an opener listed in
+  `one_review_authors` (`one_review_author` exactly true). Everything else - an accepted local report of a private
+  repository, the author's write access, the owner's Review 2 waiver, facts without `fork_approval` - is not decided
+  from the facts and so allows nothing.
 
 The comparison with the decision engine of ADR-1658 (`agent_hub.mergepolicy`) stays the engine's shadow; this assessor
 reads only what auto-merge reads, so the orchestration never acts on facts the hub would not merge by.
@@ -27,6 +39,7 @@ reads only what auto-merge reads, so the orchestration never acts on facts the h
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, cast
 
@@ -37,7 +50,7 @@ from .store import Pull
 
 _FACTS = (
     "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    " r.read_error, r.read_failure, f.checks_read, now()"
+    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -56,8 +69,25 @@ def _light(facts: conditions.Facts) -> LightState:
     return "passed" if facts.checks == "success" else "pending"
 
 
-def assessment_of(facts: conditions.Facts, now: datetime) -> Assessment:
-    """The assessment of `facts` (module docstring, "The mapping")."""
+def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
+    """`Assessment.fork_approval_allowed` from the kept facts (module docstring, "The mapping"); fail closed."""
+    found = kept.get(hubfacts.FORK_APPROVAL)
+    if facts.fork is not True or facts.open is not True:
+        return False
+    if (
+        not isinstance(found, Mapping)
+        or found.get("workflow_approval") is not True
+        or found.get("enforced") is not True
+    ):
+        return False
+    if found.get("public_ci") is not True or found.get("ci_unchanged") is not True:
+        return False
+    return facts.review1 == "clean" and (facts.review2 == "clean" or found.get("one_review_author") is True)
+
+
+def assessment_of(facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None) -> Assessment:
+    """The assessment of `facts` (module docstring, "The mapping"); `kept` the kept facts as built, whose fact
+    `fork_approval` the decision's `conditions.Facts` do not carry (none: no fork approval)."""
     defaults = conditions.Conditions()
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
     holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
@@ -70,6 +100,7 @@ def assessment_of(facts: conditions.Facts, now: datetime) -> Assessment:
         merge_allowed=missing is None,
         holds=holds,
         explanation=missing or "",
+        fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
     )
 
 
@@ -77,13 +108,15 @@ class FactsAssessor:
     """The assessor of the hub's own facts of the head (module docstring)."""
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
-        """The assessment of the head, None without fresh facts of exactly it. The time is the transaction's
-        (`now()` of the same statement), the instant every statement of the decision runs at."""
+        """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
+        request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt, as the
+        guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same statement),
+        the instant every statement of the decision runs at."""
         row = connection.execute(_FACTS, (pull.repo_id, pull.view.number)).fetchone()
         if row is None:
             return None
         now = cast(datetime, row[11])
-        if not hubfacts.fresh(row[:10], now):
+        if not hubfacts.fresh(row[:10], now) or row[12] != pull.view.base:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
-        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now)
+        return assessment_of(hubfacts.facts_of(kept, conditions.Conditions()), now, kept.facts)

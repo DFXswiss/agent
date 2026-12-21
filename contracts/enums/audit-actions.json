@@ -1922,6 +1922,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_open_history",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_overview",
       "group": "read"
     },
