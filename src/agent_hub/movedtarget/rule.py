@@ -23,6 +23,12 @@ text (`causes` a list of them). The guest's algorithm (`agent_guest.moved_target
 The patterns are the ones the runner applied itself before P9b (`agent_runner.github.moved_target`, removed), built from
 the same parts with their reasons below. A change of any pattern raises `VERSION`, so every report names the rule it
 was matched with.
+
+How the patterns combine - the split into sentences, clauses and parts, the negation, the reported work and which
+part may follow which (`agent_guest.moved_target.reason`) - is guest code that ships with the golden under the guest
+change `MOVED-TARGET-RULE`. A change of that algorithm is a new guest change (`src/agent_guest/contract_changes/`, a
+new golden and a runner gate on it), never a `VERSION` bump of this rule: an older guest would apply new patterns with
+its old algorithm.
 """
 
 from __future__ import annotations

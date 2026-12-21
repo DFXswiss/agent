@@ -250,6 +250,8 @@ the task's own session may now keep its branch current as well.
 The check of section 3 left the runner with ADR-1316 work package P9, decision D-5 (contracts/changes/ADR-1316-P9b.md).
 The hub writes the text rule of item 2 (`agent_hub.movedtarget.rule`, the same patterns), and the guest of a main session applies it to the final text of each turn (`agent_guest.moved_target`).
 The guest names only the rule's version, never the text; the runner carries it as the outbox audit `session.target_moved`.
+The hub's rule holds only the patterns, and a change of them raises its version.
+How the patterns combine (`agent_guest.moved_target.reason`) is guest code under the guest change `MOVED-TARGET-RULE`, shipped with the golden: a change of that algorithm is a new guest change, never a new version of the rule.
 The hub decides items 1, 3 and 4 from its own state (`agent_hub.movedtarget.store`): the session, the task's operations and subagents, and the task's own pull requests in its pull request state (ADR-1137) instead of a GitHub read.
 Every passing `review.verdict` of item 3 is now every succeeded one, since the hub keeps no verdict's outcome in the clear; a pull request outside the core repositories is not checked.
 The answer goes to the session through the hub's notices (kind `moved_target`) with the same sender line, without the quote of the session's sentence; at most two answers in a row stay the bound.
