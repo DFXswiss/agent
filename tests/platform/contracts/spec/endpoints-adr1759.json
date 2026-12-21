@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of the one GitHub App of DFX Agent (ADR-1759 section 1): the installation an organization chose for the App of its company GitHub record.",
+  "description": "Endpoints of the one GitHub App of DFX Agent (ADR-1759 section 1): the installation an organization chose for the App of its company GitHub record, and (ADR-1778 section 9) the one more installation it authorizes for the central builds' head read.",
   "rights": [
     "user"
   ],
@@ -10,6 +10,14 @@
     {
       "method": "PUT",
       "path": "/v1/github-identities/{id}/installation",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/github-identities/{id}/head-read-installation",
       "rights": [
         "user"
       ],
