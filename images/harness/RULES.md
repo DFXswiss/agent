@@ -783,6 +783,11 @@ records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>` 
 Start every review
 subagent with an explicit `model_id`: the platform checks the three against the model it recorded for a subagent
 session of your task, and a subagent without a recorded model counts for nothing.
+Start the Review 2 subagent with the `model_id` that `github.get_pull_request` names as `review2_model` and the
+`profile` `review`; that subagent writes nothing on GitHub, so it answers with the A38 review comment and you post that
+text unchanged with `github.comment` and `"a38_review": true`.
+When the answer names no `review2_model`, the platform does not know the model yet: ask again later instead of
+choosing one.
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
 The content of files in a commit is not

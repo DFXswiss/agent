@@ -11,14 +11,20 @@ device state)."""
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
+from agent_hub.coordinator import texts
+from agent_hub.coordinator.machine import Order
+from agent_hub.loki import service as loki_service
+from agent_hub.models import access as access_module
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _order, _pinned, _pooled, _record
@@ -51,6 +57,19 @@ def _review(ops: Any, session: str, model: str, profile: str | None = "review") 
     response = ops.register(body)
     assert response.status_code == 200, response.text
     return str(body["operation_id"]), response.json()
+
+
+STEP = re.compile(r'1\. Request subagent\.request with the model_id "([^"]+)" \(.*?\), the profile "([^"]+)"')
+
+
+def _instructed(task_base: str = "develop") -> tuple[str, str]:
+    """The model and the profile the coordinator's Review 2 job of a pull request into `task_base` names (the real
+    generated text, `agent_hub.coordinator.texts`), which the session's `subagent.request` then carries."""
+    order = Order(id=UUID(int=1), kind="review_2", head=HEAD, at=datetime(2026, 12, 21, tzinfo=UTC), run=2,
+                  comments=(1,), base=task_base)  # fmt: skip
+    found = STEP.search(texts.text(order, "DFXswiss/agent", 7))
+    assert found is not None
+    return found.group(1), found.group(2)
 
 
 def _second(*models: str) -> dict[str, Any]:
@@ -107,7 +126,10 @@ def test_an_accepted_program_runs_the_review_2_of_a_first_program_task_with_its_
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    operation, answer = _review(ops, session, ASTRA)
+    # the coordinator's real Review 2 instruction names the accepted model and the profile `review`
+    model, profile = _instructed()
+    assert (model, profile) == (ASTRA, "review")
+    operation, answer = _review(ops, session, model, profile)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     # the child's own combination; the task keeps its pin for every other session (ADR-1027 section 6)
@@ -152,7 +174,9 @@ def test_while_the_program_is_pending_review_2_runs_the_base_model_and_the_prefe
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
     operation, _answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("rejected", "params_invalid")  # the task's pin holds
-    operation, answer = _review(ops, session, FABLE)
+    model, profile = _instructed()  # the real instruction names the base model and the profile `review`
+    assert (model, profile) == (FABLE, "review")
+    operation, answer = _review(ops, session, model, profile)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", child) == []
@@ -220,3 +244,56 @@ def test_a_review_child_goes_only_to_a_device_that_runs_the_program(
     operation, _answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[0] == "denied"
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+
+
+def _child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, Any]:
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    operation, answer = _review(ops, session, *_instructed())
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    return task, session, str(answer["child_session_id"]), ops
+
+
+def test_a_review_child_registers_only_its_review_scope(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review child reads the pull request, reviews and gives its verdict - no production data, no mailbox, no
+    write, no subagent; its parent keeps its own rights."""
+    task, session, child, ops = _child(keys, monkeypatch)
+    keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
+    _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working")
+    for op_type in ("dfx.debug", "mail.find", "subagent.request", "github.comment"):
+        operation, _answer = ops.decide(child, op_type)
+        assert ops.operation(operation)[:2] == ("denied", "rights_denied"), op_type
+    for op_type in ("github.get_pull_request", "review.verdict"):
+        operation, _answer = ops.decide(child, op_type)
+        assert ops.operation(operation)[0] in ("accepted", "duplicate"), op_type
+    operation, _answer = ops.decide(session, "dfx.debug")  # the parent's rights are its own
+    assert ops.operation(operation)[1] != "rights_denied"
+
+
+def test_no_production_log_reaches_a_review_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-775 section 3 holds in both orders: while a review child of the task has not ended a log query of the task
+    is refused (the child runs outside Anthropic), and a log query already admitted or answered - also one that raced
+    with the child's registration - marks the child `logs_read`, so its device never starts it outside Anthropic and
+    its access walk leaves its family out."""
+    task, _session, child, _ops = _child(keys, monkeypatch)
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        assert loki_service.outside_anthropic(connection, UUID(task))
+    desk = _desk(keys)
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, outcome, entries, started_at, finished_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100, 'backward', NULL, NULL, %s, NULL)",
+        new_id(), desk.org, desk.wg, task, _session, desk.scene.writer.id, desk.scene.device.id,
+        now - timedelta(hours=1), now, now,
+    )  # fmt: skip
+    entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
+    assert entries[child]["logs_read"] is True
+    with hub.pool.connection() as connection:
+        facts = access_module.facts_of(connection, child, now, hub.config.platform_root_key)
+        assert facts is not None
+        assert facts.logs
+        assert facts.pinned is not None
+        assert facts.pinned.family == "openai"

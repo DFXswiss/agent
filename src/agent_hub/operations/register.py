@@ -718,7 +718,11 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
+    if (
+        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
+        # ADR-1882: a review child of the second program registers only its review scope
+        or review_child.out_of_scope(connection, request.session_id, request.type)
+    ):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:

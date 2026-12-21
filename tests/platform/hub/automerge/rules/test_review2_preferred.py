@@ -312,18 +312,31 @@ def _order(kind: str, run: int, base: str | None = "develop") -> Order:
 
 
 def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch: pytest.MonkeyPatch) -> None:
-    accepting(monkeypatch, False)
-    review2 = texts.text(_order("review_2", 2), REPO, 7)
-    assert f'Request subagent.request with the model_id "{FABLE}"' in review2
-    accepting(monkeypatch, True)
-    review2 = texts.text(_order("review_2", 2), REPO, 7)
-    assert f'Request subagent.request with the model_id "{ASTRA}"' in review2
+    review1_before = texts.text(_order("review_1", 1), REPO, 7)
+    for accepted, model in ((False, FABLE), (True, ASTRA)):
+        accepting(monkeypatch, accepted)
+        review2 = texts.text(_order("review_2", 2), REPO, 7)
+        assert (
+            f'1. Request subagent.request with the model_id "{model}" (the Review 2 model of the base now), the profile'
+            ' "review", the purpose "Review 2 of DFXswiss/agent#7' in review2
+        )
+        # the subagent of the profile `review` writes nothing: it answers with the comment, the session posts it
+        assert texts.REVIEW2_ANSWER.format(run=2) in review2
+        assert texts.REVIEW2_POSTING.format(run=2) not in review2
+        assert texts.REVIEW2_LOOP[-1] in review2
+        assert texts.REVIEW_LOOP[-1] not in review2
+    # Review 1 is unchanged: no model, no profile, it posts its own comment, whatever the acceptance says
     review1 = texts.text(_order("review_1", 1), REPO, 7)
-    assert "Request subagent.request with an explicit model_id" in review1  # Review 1 is unchanged
+    assert review1 == review1_before
+    assert "Request subagent.request with an explicit model_id, the purpose" in review1
+    assert "profile" not in review1
+    assert texts.REVIEW2_POSTING.format(run=1) in review1
+    assert texts.REVIEW_LOOP[-1] in review1
     assert ASTRA not in review1
     assert FABLE not in review1
-    assert "an explicit model_id" in texts.text(_order("review_2", 2), "Other/repo", 7)
-    assert "an explicit model_id" in texts.text(_order("review_2", 2, base=None), REPO, 7)
+    # no model known: still the profile, never a model of the session's own choice
+    for text in (texts.text(_order("review_2", 2), "Other/repo", 7), texts.text(_order("review_2", 2, None), REPO, 7)):
+        assert 'with an explicit model_id, the profile "review", the purpose' in text
 
 
 # the record: truthful lanes of a session the hub recorded

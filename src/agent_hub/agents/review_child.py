@@ -110,6 +110,35 @@ def decide(
     return Refused(CREDENTIAL)
 
 
+SCOPE = frozenset(
+    {
+        "github.get_pull_request",
+        "github.get_issue",
+        "github.list_issues",
+        "github.list_pull_requests",
+        "github.list_commits",
+        "github.list_reviews",
+        "github.get_checks",
+        "github.get_job_logs",
+        "github.bundle",
+        "github.checkout",
+        "review.verdict",
+        "workvm.request",
+        "workvm.release",
+    }
+)
+"""The operations a review child may register (module docstring): it reads the pull request and its code, reviews it in
+a work VM and gives its verdict - nothing else. No production data (`loki.query`, `dfx.debug`), no mailbox, chat,
+vault or web request, no laptop, no subagent, no write on GitHub: the profile `review` already writes nothing, and this
+scope also keeps every read of production or personal data from a session of another provider (ADR-775 section 3)."""
+
+
+def out_of_scope(connection: Connection, session: UUID | str, operation_type: str) -> bool:
+    """Whether `session` is a review child and `operation_type` lies outside its `SCOPE` (the registration refuses it
+    `rights_denied`); one lookup of the session's key, and none for a type of the scope."""
+    return operation_type not in SCOPE and of_session(connection, session) is not None
+
+
 def pin(connection: Connection, session: UUID, combination: Combination, model: str, now: datetime) -> None:
     """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it."""
     connection.execute(
