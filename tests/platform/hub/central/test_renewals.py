@@ -177,8 +177,9 @@ def test_the_election_runs_among_central_executors_only(desk: Desk, pair: tuple[
     assert polls(desk, runner) == [writer.id]
 
 
-def test_a_device_of_an_organization_keeps_its_place(desk: Desk, pair: tuple[Actor, Actor]) -> None:
-    """D-538-1 stays open: a device of an organization is a candidate as before, next to the central executors."""
+def test_a_device_of_an_organization_yields_to_the_central_executor(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """Once a central executor is eligible for the owner, only central executors are candidates: an online device of
+    an organization is none (the owner's order of 2026-12-21, ADR-1892 section 6 as amended)."""
     runner, executor = pair
     writer, own = desk.scene.writer, desk.scene.device
     further(desk, writer)
@@ -192,8 +193,8 @@ def test_a_device_of_an_organization_keeps_its_place(desk: Desk, pair: tuple[Act
             for device in (own, runner, executor)
         }
         assert polling.central_for(connection, writer.id, now, WINDOW, central)
-    assert found == {own.id: own.id < executor.id, runner.id: False, executor.id: executor.id < own.id}
-    assert polls(desk, own) == ([writer.id] if own.id < executor.id else [])
+    assert found == {own.id: False, runner.id: False, executor.id: True}
+    assert polls(desk, own) == []
 
 
 def test_an_owner_no_executor_is_eligible_for_keeps_the_election(desk: Desk) -> None:
