@@ -26,9 +26,12 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   created without a device, the registration answers `child_elsewhere` (its device is not its parent's), the parent's
   device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
   and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
-  `agent_hub.sessions.child_retry.candidates`). Otherwise - that runner cannot follow a child elsewhere, or no device
-  but the parent's could ever take it - the request is denied with `workvm_unavailable`
+  `agent_hub.sessions.child_retry.candidates`). Otherwise - that runner cannot follow a child elsewhere, no device
+  but the parent's could ever take it, or the child runs a program of its own (ADR-1882: the sweep judges the task's
+  program, not the child's) - the request is denied with `workvm_unavailable`
   (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so a parent never waits for a child that cannot start.
+  A child of its own program for which no device of the workgroup runs that program is refused `model_not_allowed`
+  (`device_for` answers None), as ADR-1882 refuses it.
 
 **The parent's location is no condition** (rule E-92, ADR-1774 section 1 point 3, gap V5): the parent's device is one
 candidate among the others, judged and ordered like each of them, with no tie-break, no check of its own and no
@@ -193,8 +196,10 @@ def device_for(
     holds a bound child below the minimum runner version or without the child's program: the request is refused.
     `runtime`: the child runs another program than its task (a review subagent of the second program, ADR-1882,
     `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the parent's
-    device only when it announced it; such a child never waits without a device (the sweep judges the task's program,
-    not the child's), so without a usable device with room its request is denied."""
+    device only when it announced it; with no candidate that runs it the answer is None (`model_not_allowed`, as
+    ADR-1882 refuses it), and such a child never waits without a device (the sweep judges the task's program, not the
+    child's), so with candidates that run it but none usable with room the request is denied as well (`Waits`,
+    `routable` False: `workvm_unavailable`)."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
@@ -219,6 +224,8 @@ def device_for(
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
+    if runtime is not None and not candidates:
+        return None  # no device of the workgroup runs the child's program: refused as ADR-1882 refuses it
     # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
     # lock costs nothing)
     candidates = load.refreshed(connection, candidates)
@@ -259,8 +266,8 @@ class Waits:
     """No usable eligible device has room for the child now (module docstring, "No room"): with `routable` the child is
     created without a device and waits, listed to its parent's device with `reason`, until the sweep places it
     (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.candidates`); without (the parent's runner has
-    not announced `capacity.move` and cannot follow a child elsewhere, or no other active device of the workgroup
-    announced it, `other_mover`) the registration denies the request
+    not announced `capacity.move` and cannot follow a child elsewhere, no other active device of the workgroup
+    announced it, `other_mover`, or the child runs a program of its own, ADR-1882) the registration denies the request
     (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`)."""
 
     reason: str

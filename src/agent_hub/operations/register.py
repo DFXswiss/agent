@@ -238,8 +238,9 @@ existing code of the closed list that an older runner reads, and that says what 
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
 CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
 """The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
-parent's runner has not announced `capacity.move`, so the child cannot wait for a device elsewhere (rule E-92,
-`agent_hub.operations.placement.Waits`): the same existing code of the closed list as `CHILD_VERSION_REFUSAL`, read
+child cannot wait for a device: the parent's runner has not announced `capacity.move`, no other active device of the
+workgroup did, or the child runs a program of its own (ADR-1882) (rule E-92, `agent_hub.operations.placement.Waits`):
+the same existing code of the closed list as `CHILD_VERSION_REFUSAL`, read
 by every runner, and what is true - no place for a work VM of the child now, ask again later. No full or ineligible
 device is named instead."""
 
@@ -974,9 +975,10 @@ def _child_placement(
 ) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); one with
-    no usable eligible device with room whose parent's runner cannot follow a child elsewhere (`placement.Waits`, not
-    `routable`) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
+    would not start it on the model of its owner's setting for subagents, or of its own program (ADR-1882) for which no
+    device runs that program, is refused (`CHILD_MODEL_REFUSAL`); one with no usable eligible device with room that
+    cannot wait for one (`placement.Waits`, not `routable`: the parent's runner cannot follow a child elsewhere, no
+    other device could take it, or it runs a program of its own) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
     version), a routable one is accepted and waits without a device; every other decision unchanged, without a
     device."""
     state, error_code = decision

@@ -5732,8 +5732,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   with none, no device: the child is accepted as a child on another device that waits (`child_elsewhere`, listed
   `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room -
   never its parent's, which starts only children it requested itself - or ends it `stopped` once its request ended;
-  where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the
-  workgroup did) the request is denied with `workvm_unavailable`; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
+  where it could never start (the parent's runner has not announced `capacity.move`, no other active device of the
+  workgroup did, or the child is a review subagent of its own program, ADR-1882) the request is denied with
+  `workvm_unavailable`, and a subagent of its own program that no device of the workgroup runs with `model_not_allowed`; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   A child placed on another device is reached through the hub (a child on another

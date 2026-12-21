@@ -23,16 +23,27 @@ from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
 
 
+RUNTIME = "agent.codex-app-server"
+"""The runtime feature of a second program a review subagent runs (ADR-1882)."""
+
+
 @pytest.fixture
 def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     """`placement.device_for` over the given candidates (no database, module docstring)."""
     found: list[Candidate] = []
     older: set[str] = set()
     old: set[str] = set()
+    running: set[str] = set()
+    """The devices that announced the child's own program (`runtime`, ADR-1882)."""
 
     def announced(_connection: Any, device_id: Any, feature: str) -> bool:
+        if feature == RUNTIME:
+            return str(device_id) in running
         assert feature == CAPACITY_MOVE
         return str(device_id) not in older
+
+    def with_runtime(_connection: Any, candidates: list[Candidate], runtime: str | None) -> list[Candidate]:
+        return candidates if runtime is None else [item for item in candidates if item.device_id in running]
 
     def outdated(_connection: Any, devices: Any, feature: str) -> list[str]:
         assert feature == CAPACITY_MOVE
@@ -46,6 +57,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(load, "inputs", lambda *_args, **_kwargs: load.Inputs(list(found)))
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
+    monkeypatch.setattr(load, "with_runtime", with_runtime)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
     monkeypatch.setattr(
@@ -57,15 +69,23 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     )
 
     def run(
-        parent: str, *candidates: Candidate, outdated: tuple[str, ...] = (), below: tuple[str, ...] = ()
+        parent: str,
+        *candidates: Candidate,
+        outdated: tuple[str, ...] = (),
+        below: tuple[str, ...] = (),
+        runs: tuple[str, ...] | None = None,
     ) -> UUID | placement.Waits | None:
+        """`runs`: the child runs its own program (ADR-1882), which only these devices announced; None: the task's."""
         found[:] = candidates
         older.clear()
         older.update(outdated)
         old.clear()
         old.update(below)
+        running.clear()
+        running.update(runs or ())
         task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()
-        return placement.device_for(None, task, UUID(parent), NOW, 30)  # type: ignore[arg-type]
+        runtime = None if runs is None else RUNTIME
+        return placement.device_for(None, task, UUID(parent), NOW, 30, runtime=runtime)  # type: ignore[arg-type]
 
     return run
 
@@ -222,6 +242,46 @@ def test_one_device_and_two_devices_give_the_same_device(placed: Any) -> None:
     for scene in scenes:
         answers = _each_parent(placed, *scene)
         assert len(answers) == 1, answers
+
+
+FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
+"""A device's capacity without room for a child (its capacity warning on)."""
+
+
+def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) -> None:
+    """ADR-1882 merged with rule E-92 (Review 2 of #1845 at f08d668): the parent and another device announced
+    `capacity.move` and both run the child's program, but neither has room. A child of the task's program waits there
+    (routable); a child of its own program does not - the sweep judges the task's program, not the child's - so the
+    registration denies it (`routable` False: `workvm_unavailable`)."""
+    parent = device(STUDIO, studio(**FULL), 10)
+    other = device(ULTRA, studio(**FULL), 60)
+    assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)
+    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == placement.Waits(
+        "capacity_exhausted", routable=False
+    )
+
+
+def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:
+    """The only device with room does not run the child's own program: it is passed over, never named, and the
+    request is denied; a device that runs the program and has room takes the child, also when the parent's device
+    does not run it."""
+    parent = device(STUDIO, studio(**FULL), 10)
+    roomy = device(ULTRA, studio(), 60)
+    assert placed(STUDIO, parent, roomy, runs=(STUDIO,)) == placement.Waits("capacity_exhausted", routable=False)
+    assert placed(STUDIO, parent, roomy, runs=(STUDIO, ULTRA)) == UUID(ULTRA)
+    assert placed(STUDIO, parent, roomy, runs=(ULTRA,)) == UUID(ULTRA)
+
+
+def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(placed: Any) -> None:
+    """No device of the workgroup runs the child's own program: `device_for` answers None, so the registration
+    refuses it `model_not_allowed` as on develop; so does an older parent's runner (no `capacity.move`) without the
+    program, whatever another device runs."""
+    parent = device(STUDIO, studio(), 10)
+    other = device(ULTRA, studio(), 60)
+    assert placed(STUDIO, parent, other, runs=()) is None
+    assert placed(STUDIO, parent, other, runs=(ULTRA,), outdated=(STUDIO,)) is None
+    # an older parent's runner with the program and room keeps its child on its own device
+    assert placed(STUDIO, parent, other, runs=(STUDIO,), outdated=(STUDIO,)) == UUID(STUDIO)
 
 
 def test_the_order_never_names_the_parent() -> None:
