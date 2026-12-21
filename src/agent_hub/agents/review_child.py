@@ -108,9 +108,8 @@ def decide(
     features: Switches,
 ) -> Combination | Refused | None:
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin."""
-    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
-
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
 
     if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
         return None
