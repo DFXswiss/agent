@@ -287,6 +287,10 @@ class Stored:
     review2_head_sha: str | None
     pull_class: str
     merge_ready: bool
+    unmodelled: bool = False
+    """The current head has a valid Review 2 row whose model was never read (`hub.core_review.model_read` false: written
+    before migration `20261221172108_core_review_model`): the reconciliation reads the pull request once more, so its
+    runs and `merge_ready` count the base's model (`reader._differs`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -312,7 +316,9 @@ def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
-        " review2_result, review2_head_sha, class, merge_ready FROM hub.core_pull WHERE repo_id = %s",
+        " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
+        " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
+        " AND v.result <> 'invalid' AND NOT v.model_read) FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
     found: dict[int, Stored] = {}
@@ -378,12 +384,14 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
     stored = {row[0]: tuple(row[1:]) for row in rows}
     changed = False
     for comment, review in comments:
-        # the model of a Review 2 (`a38_reviews.model_of`): a row written before the column gets it at its next read
+        # the model of a Review 2 (`a38_reviews.model_of`), read (`model_read`): a row written before the column gets
+        # it at this read, which the reconciliation orders for it (`Stored.unmodelled`)
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " model, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " model, model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
-            " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, read_at = EXCLUDED.read_at",
+            " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, model_read = true,"
+            " read_at = EXCLUDED.read_at",
             (
                 new_id(now),
                 repo.org_id,
@@ -402,6 +410,11 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
         changed = changed or stored.get(comment.comment_id) != found
+    # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
+    connection.execute(
+        "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",
+        (repo.id, pull.number),
+    )
     return changed
 
 

@@ -1760,8 +1760,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("author", T),
         ("at", TS),
         ("read_at", TS),
-        # the model of a Review 2 (migration 20261221172108_core_review_model): a model number, no personal data
+        # the model of a Review 2 and whether it was read (migration 20261221172108_core_review_model): a model number
+        # and a flag, no personal data
         ("model", T),
+        ("model_read", BOOL),
     ],
     "core_pull_change": [
         ("id", U),

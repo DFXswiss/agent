@@ -7,15 +7,24 @@
 -- Review 2 names alike (`agent_hub.pulls.a38_reviews.model_of`), null for Review 1, an invalid record and lanes that
 -- name none or not one alike; bound like `hub.review_claim.model` (`agent_hub.operations.reviews.MODEL_PATTERN`). The
 -- coordinator counts only a Review 2 of the base's model (`agent_hub.coordinator.store.reviews_of`, ADR-1153 decision
--- 3). The reader writes it at every read of a pull request (`agent_hub.pulls.store._write_reviews`), so an existing row
--- gets its model at the next read of its pull request; until then it is null, and the coordinator orders Review 2 of
--- the base's model once more for a head whose only Review 2 row has none (fail closed). The column holds a model
--- number, no personal data; the history trigger copies the whole row (`hub.keep_row()`), so it needs no change. The
--- previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves the column null.
+-- 3). The reader writes it at every read of a pull request (`agent_hub.pulls.store._write_reviews`).
+--
+-- `hub.core_review.model_read`: the row was written by a reader that reads the model, so a null model means the lanes
+-- name none alike. False for every existing row (the default). A reconciliation reads an open pull request whose current
+-- head has a valid Review 2 row with `model_read` false once more, although GitHub reports it unchanged
+-- (`agent_hub.pulls.reader._differs`, `store.Stored.unmodelled`); that read writes the model and the pull request's runs,
+-- `review2_result`, `merge_ready` and its class anew under the counting of the base's model
+-- (`agent_hub.pulls.store.counted_review`), and marks every row of the pull request read, also one whose comment GitHub
+-- no longer lists, so each pull request is read at most once for it. Until that read the coordinator and the
+-- supervision count such a row as no Review 2 of the policy's model (fail closed). The columns hold a model number and
+-- a flag, no personal data; the history trigger copies the whole row (`hub.keep_row()`), so it needs no change. The
+-- previous hub code names its columns in its INSERT and UPDATE, so it runs unchanged and leaves them null and false.
 
 ALTER TABLE hub.core_review
   ADD COLUMN model text
   CONSTRAINT core_review_model CHECK (
     model IS NULL
     OR (run = 2 AND char_length(model) BETWEEN 1 AND 128 AND model ~ '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$')
-  );
+  ),
+  ADD COLUMN model_read boolean NOT NULL DEFAULT false,
+  ADD CONSTRAINT core_review_model_read CHECK (model IS NULL OR model_read);

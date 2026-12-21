@@ -16,10 +16,11 @@ pass at a time. A pass:
    differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
    facts no longer give under the current waiver list (the one just read, else the one this process or the database
-   keeps), and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
-   `reconcile`). The waiver comparison rests on the stored row, not on a change of the list: a changed list written
-   to the database while its re-reads were lost (a restart) or failed still finds every stale row at the next
-   reconciliation;
+   keeps), whose current head has a valid Review 2 row whose model was never read (`store.Stored.unmodelled`, once
+   per pull request after migration `20261221172108_core_review_model`), and every one the hub holds open that
+   GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`). The waiver comparison rests on
+   the stored row, not on a change of the list: a changed list written to the database while its re-reads were lost
+   (a restart) or failed still finds every stale row at the next reconciliation;
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -432,9 +433,9 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`)."""
-    if stored is None or stored.state != "open":
-        return True
+    changed `one_review_authors`), or its head has a Review 2 row whose model was never read (`Stored.unmodelled`)."""
+    if stored is None or stored.state != "open" or stored.unmodelled:
+        return True  # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once
     if stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
     derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))

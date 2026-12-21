@@ -210,6 +210,32 @@ def test_a_review_2_of_another_model_than_the_policy_s_makes_no_head_ready(
     assert models == [(reviews.NUMBER,)]
 
 
+def test_a_review_2_row_from_before_the_model_is_read_once_more(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #1947 on d1eee023: rows written before migration 20261221172108_core_review_model have no model, and
+    a reconciliation reads only a pull request GitHub reports changed, so an unchanged one kept its old runs and
+    `merge_ready`. A reconciliation reads such a pull request once more (`model_read` false on a valid Review 2 row of
+    its head), its runs count the base's model, every row of it is read, and it is not read again."""
+    scene.run()
+    scene.run(30)
+    assert scene.pull(11, "merge_ready") == (True,)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # GitHub reports it unchanged and every row was read: no read
+    # the policy names another model for the base, and the rows are as written before the column: no model, unread
+    monkeypatch.setattr(store, "review2_model", lambda repo, base: "another-model")
+    scene.writer.execute("UPDATE hub.core_review SET model = NULL, model_read = false WHERE number = 11 AND run = 2")
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1  # read once, although GitHub reports it unchanged
+    assert scene.pull(11, "merge_ready, review2_result") == (False, None)
+    assert scene.writer.execute(
+        "SELECT model, model_read FROM hub.core_review WHERE number = 11 AND run = 2"
+    ).fetchall() == [(reviews.NUMBER, True)]
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # read for its model once, never again
+
+
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:
     changed = scene.run()
     assert changed == {UUID(ORG)}

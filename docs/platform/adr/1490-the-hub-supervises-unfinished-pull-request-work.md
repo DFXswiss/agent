@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-17).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) (its guard skips a head the supervision woke or escalated, section 5).
+Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): a Review 2 counts only with the model the approval policy requires for the base (section 1).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -47,6 +48,7 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
   A conflict stored at the current head that is not current (`hub.core_pull.mergeable_current` false) is no answer either way: every push to the base sets that flag false for all its open pull requests until GitHub answers again (`agent_hub.pulls.handoff`).
   Such a head is never taken for a case; it holds the decision (section 2, `Pull.conflicted`).
 - The newest Review 1 and Review 2 record of each such head (`hub.core_review`); a head lacks its reviews unless both are `no_defect`.
+  Amended by the ADR-1417 addendum of 2026-12-21: where the approval policy names the model of Review 2 for the base, the Review 2 record is the newest one of that model or an invalid one (`supervision.facts.review2_of`, ADR-1153 decision 3), so a head with only a Review 2 of another model lacks its reviews.
 - Only pull requests of coordinated repositories count (`hub.core_repo.coordinated`, ADR-1516): a repository the hub reads only for the overview takes part in no coordination of A38, the guard of ADR-1517 neither, and the task links it kept from its time as a core repository (E-66) wake no session.
 - Whether the hub read each such pull request since the turn end: its row was written since then (`hub.core_pull.read_at`), or a reconciliation of its repository that started since then completed (`hub.core_repo.reconciled_at`, without `read_error` and `read_failure`).
   The reader rewrites a pull request's row only when its state differs, so an unchanged draft keeps its older `read_at`; the completed reconciliation that listed it is what says it was read.
