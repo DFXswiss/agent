@@ -1,0 +1,6 @@
+{
+  "summary": "The waiting reason github_quota says the quota is low or used up and is checked again at until (ADR-1914, ADR-1051 addendum of 2026-12-21).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}
