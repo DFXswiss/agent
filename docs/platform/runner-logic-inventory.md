@@ -111,7 +111,7 @@ are their own tasks already and only referenced here.
   - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
   - Items: 9
   - Depends on: none
-  - State: planned
+  - State: in review (#1966); MI-14 waits for WP-02
 - Package: [WP-01](runner-logic-inventory/work-packages.md)
   - Title: The hub names the VM of a session and orders the life cycle of session VMs
   - Items: 19

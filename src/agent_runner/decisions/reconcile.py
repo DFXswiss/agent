@@ -61,22 +61,28 @@ async def _alert(run: Run, field: str, count: int) -> None:
         _line(run.context, f"alert_unrecorded field={field} error={type(exc).__name__}")
 
 
+REPORTED = "_decisions_reported"
+"""The context attribute with the missing leaves this daemon reported last (once per change, also at its start)."""
+
+
 async def decisions_step(run: Run, ask: Any = None) -> None:
     """The step (module docstring)."""
     if run.desired is None:
         return
     found = decisions.parse(run.desired.get(decisions.FIELD))
     before = decisions.current()
+    gaps = missing(found)
+    if gaps and getattr(run.context, REPORTED, None) != gaps:
+        setattr(run.context, REPORTED, gaps)
+        _line(run.context, f"decision_missing field={gaps[0]} leaves={len(gaps)}")
+        await _alert(run, gaps[0], len(gaps))
     if found == before:
         return
     decisions.install(found)
     home = run.context.config.home
     await asyncio.to_thread(decisions.write, home, found)
-    gaps = missing(found)
-    if gaps:
-        _line(run.context, f"decision_missing field={gaps[0]} leaves={len(gaps)}")
-        await _alert(run, gaps[0], len(gaps))
-    else:
+    if not gaps:
+        setattr(run.context, REPORTED, gaps)
         _line(run.context, f"changed leaves={len(found or {})}")
     if before is None or found is None:
         return  # first values: the areas start with them; none: running work is left alone, new work refused

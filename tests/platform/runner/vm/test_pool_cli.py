@@ -13,6 +13,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.vm import capacity, cli_pool
+from tests.platform.runner import decided
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
 
@@ -81,8 +82,10 @@ def test_status_ignores_a_left_over_pool_setting(status: Any, left_over: str) ->
 
 
 def test_status_while_a_test_holds_the_pool_empty(status: Any) -> None:
+    """The hub's `pool.session` 0 holds the pool empty (ADR-820; formerly `TEST_POOL_EMPTY` of the device)."""
     status.exists["value"] = False
-    code, out, err = status(AGENT_RUNNER_TEST_MODE="1", AGENT_RUNNER_TEST_POOL_EMPTY="1")
+    decided.install({"pool.session": 0})
+    code, out, err = status(AGENT_RUNNER_TEST_MODE="1")
     assert (code, err) == (0, "")
     assert out.splitlines()[0] == "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown"
 

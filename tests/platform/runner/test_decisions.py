@@ -206,6 +206,21 @@ def test_the_step_takes_each_device_state(tmp_path: Path) -> None:
     assert decisions.current() is None
 
 
+def test_a_new_daemon_beside_an_older_hub_reports_the_missing_decisions_once(tmp_path: Path) -> None:
+    """A runner of this release beside a hub without the field: nothing is held, new work is refused, and the device
+    says so visibly - once, not at every reconcile run."""
+    enqueued: list[dict[str, Any]] = []
+    decided.install(None, base=None)
+    run = _run(tmp_path, {"state": "active"}, enqueued)
+    for _ in range(3):
+        asyncio.run(reconcile.decisions_step(run, ask=None))
+    assert decisions.current() is None
+    assert run.context.log.lines == ["runner.decisions decision_missing field=decisions leaves=1\n"]
+    assert [body["detail"] for body in enqueued] == [{"alert": "decision_missing", "value": 1}]
+    with pytest.raises(decisions.DecisionMissing, match="decision_missing decisions"):
+        decisions.require("pool.session")
+
+
 def test_a_partial_section_holds_what_it_names(tmp_path: Path) -> None:
     enqueued: list[dict[str, Any]] = []
     decided.install(None, base=None)
