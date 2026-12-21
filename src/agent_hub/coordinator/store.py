@@ -398,16 +398,18 @@ def step(
     earlier = (before.start_reason, before.start_code) if after.start_reason is not None else None
     if earlier is None:
         earlier = (before.wait_reason, before.wait_code)
-    new_reason = named[:2] != earlier
+    new_step = after.step != before.step
     new_job = _new(old, order)
-    audited = after.step != before.step or (named[0] is not None and new_reason) or new_job
-    reason: dict[str, str | int] = {"reason": named[0]} if named[0] is not None else {}
-    if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
-        reason["read_code"] = named[1]
-    reason.update(named[2])
-    if new_job:
-        reason.update(_job(cast(machine.Order, order)))
-    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)
+    # the row of a step or a job never carries a reason; a reason is a row of its own after it, so the measurement
+    # counts every entry into a step as that step (`scripts/measure_pr_process.py` `audit_steps`)
+    job = _job(cast(machine.Order, order)) if new_job else {}
+    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=new_step or new_job, why=job)
+    if named[0] is not None and (named[:2] != earlier or new_step):
+        reason: dict[str, str | int] = {"mode": MODE, "step": after.step, "reason": named[0]}
+        if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
+            reason["read_code"] = named[1]
+        reason.update(named[2])
+        audit(connection, HUB, "task.mode_driver", task, now, detail=reason)
     if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
         detail = {"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)

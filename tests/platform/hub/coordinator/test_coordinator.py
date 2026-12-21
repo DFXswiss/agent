@@ -638,7 +638,8 @@ def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None
     assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     checks = {"mode": "coordinator", "step": "checks"}
-    assert hub[-5:] == [
+    assert hub[-6:] == [
+        checks,  # the entry into `checks` is a step row of its own, the measurement counts it (Review 1 of #1944)
         {**checks, "reason": "not_read_yet"},
         {**checks, "reason": "read_failed", "read_code": "not_configured"},
         {**checks, "reason": "light_missing"},

@@ -482,8 +482,11 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     # the same attempts red again: the re-run's wait counts from the delivery of the job `rerun`, also after the
     # machine went back to the wait for Review 1, whose step began earlier
     late = replace(rerun, order=replace(rerun.order, delivered_at=NOW + timedelta(minutes=10)))
-    back_to_review = step(replace(red, ci="pending"), late, timedelta(minutes=12))
-    assert (back_to_review.step, back_to_review.since) == ("review_1", NOW)
+    waited = step(red, late, timedelta(minutes=11))
+    assert (waited.step, waited.wait_reason) == ("rerun", machine.RERUN_PENDING)
+    back_to_review = step(replace(red, ci="pending"), waited, timedelta(minutes=12))
+    # back to the review left running: a new step, so the reason of the re-run's wait is gone (Review 1 of #1944)
+    assert (back_to_review.step, back_to_review.since, back_to_review.wait_reason) == ("review_1", NOW, None)
     # 10 minutes after the re-run's delivery: still waiting for it, named
     assert step(red, back_to_review, timedelta(minutes=20)) == replace(
         back_to_review, wait_reason=machine.RERUN_PENDING

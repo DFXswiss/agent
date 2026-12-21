@@ -198,6 +198,7 @@ Item 6b of the report of the second live test (task #2369): the driver sat about
 The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`pr.auto_merge` rows 17171715 to 17186412).
 
 - A step that waits without a job names why on the state (`wait_reason`, `wait_code`, `wait_read`), as `start` does since section 2's reason of `start`, and each new reason or code is audited once as `task.mode_driver {mode, step, reason, read_code?, read_*?}`; a changed time or count of the same failed read is kept on the state and writes no row.
+  The row of a new step or job carries no reason: the reason is a row of its own after it, so every entry into a step still counts as that step in the measurement.
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head, else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
 - After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).

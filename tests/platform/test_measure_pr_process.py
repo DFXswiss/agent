@@ -767,6 +767,14 @@ def test_platform_figures(tmp_path: Path) -> None:
         {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "start", "reason": "not_read_yet"}},
         {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "observe"}},
     ]
+    entered = [  # the hub writes the entry into `checks` and the reason of its wait as two rows (ADR-1417 addendum)
+        {"action": "task.mode_driver", "details": {"mode": "coordinator", "step": "checks"}},
+        {
+            "action": "task.mode_driver",
+            "details": {"mode": "coordinator", "step": "checks", "reason": "checks_pending"},
+        },
+    ]
+    assert m.audit_steps(entered, {})["mode_driver_steps"] == {"checks": 1}  # the entry still counts as the step
     assert m.audit_steps(reasons, {}) == {  # a reason of `start` is no step of its own (ADR-1417 section 2)
         "mode_driver_steps": {"observe": 1},
         "mode_driver_reasons": {"not_read_yet": 2, "read_failed": 1},

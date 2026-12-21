@@ -714,7 +714,16 @@ def _review(
     if state.step != kind and state.running == run:
         # ADR-1478: a `rerun` or `fix_checks` job of a red light check left this run's subagent running: back to its
         # wait from where it began, not a second job (an invalid record posted meanwhile is a result of that wait)
-        state = replace(state, step=kind, since=state.running_since, running=None, running_since=None)
+        state = replace(
+            state,
+            step=kind,
+            since=state.running_since,
+            running=None,
+            running_since=None,
+            wait_reason=None,  # a new step: the reason of the wait before (`rerun_pending`) is gone
+            wait_code=None,
+            wait_read=(),
+        )
     if state.step != kind:
         first = _review_facts(facts, state, run, reviews)
         if run == 1 and facts.light and not state.lit:
