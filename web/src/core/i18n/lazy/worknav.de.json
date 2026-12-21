@@ -30,7 +30,7 @@
   "search.number-unavailable": "Einen Task nach seiner Nummer suchen können die Mitglieder der Organisation. Du kannst die Titel durchsuchen.",
   "search.former": "{key} ist ein früherer Schlüssel dieses Tasks.",
   "search.options.none": "Keine Ergebnisse.",
-  "search.options.one":"{count} Ergebnis. Öffne es mit der Eingabetaste.",
+  "search.options.one": "{count} Ergebnis. Öffne es mit der Eingabetaste.",
   "search.options.other": "{count} Ergebnisse. Wähle mit den Pfeiltasten eines und öffne es mit der Eingabetaste.",
   "search.untitled": "Task",
   "create": "Erstellen",
