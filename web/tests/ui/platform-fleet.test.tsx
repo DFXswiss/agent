@@ -538,7 +538,7 @@ describe('platform overview: the landing page', () => {
 });
 
 describe('platform overview: one device', () => {
-  it('shows the values of the device and its VMs in six groups, closed unless they need attention', async () => {
+  it('shows the values of the device and its VMs in seven groups, closed unless they need attention', async () => {
     const w = await adminWorld();
     mount(w, at, `/platform/fleet/${DEVICE}`);
     const studio = await screen.findByTestId('platform-fleet.device');
@@ -585,6 +585,7 @@ describe('platform overview: one device', () => {
       ['pool', '1', 'false'],
       ['work', '1', 'false'],
       ['ci', '0', 'false'],
+      ['test_run', '0', 'false'],
       ['stopped', '0', 'false'],
       ['broken', '1', 'true'],
     ]);
@@ -596,7 +597,7 @@ describe('platform overview: one device', () => {
     // open: the groups that need attention (a memory alarm, a VM set aside); closed: the others
     expect(
       groups.map((node) => within(node).getByTestId('platform-fleet.group.vms').getAttribute('data-open')),
-    ).toEqual(['true', 'false', 'false', 'false', 'false', 'true']);
+    ).toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'true']);
     expect(screen.getAllByTestId('platform-fleet.vm')).toHaveLength(3);
     const vm = within(group('agent')).getAllByTestId('platform-fleet.vm')[0]!;
     // a VM is named by what it is; its state is a word, never the code; its ID is behind the copy control
@@ -902,7 +903,7 @@ describe('platform overview: one device', () => {
       /^a private organization of another person$/,
     );
     expect(screen.getAllByTestId('platform-fleet.group.vms').map((node) => node.dataset.open)).toEqual(
-      Array.from({ length: 6 }, () => 'false'),
+      Array.from({ length: 7 }, () => 'false'),
     );
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(UUID);
   });
@@ -934,7 +935,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getByTestId('platform-fleet.device.orgs')).toHaveTextContent('None');
     // no cores reported: the total is none and there is no share
     expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/^CPU1\.5 of – cores$/);
-    expect(screen.getAllByTestId('platform-fleet.group.vms')).toHaveLength(6);
+    expect(screen.getAllByTestId('platform-fleet.group.vms')).toHaveLength(7);
     // the full list says that its hub cannot reach it
     void view.router.navigate('/platform/fleet/all');
     expect(await screen.findByTestId('platform-fleet.device.unreachable')).toHaveTextContent('Unreachable');
@@ -2587,5 +2588,281 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     });
     await waitFor(() => expect(outdated(DEVICE)).toBeNull());
     expect(row(DEVICE)).toHaveAttribute('data-outdated', 'false');
+  });
+});
+
+describe('platform overview: the real RAM and disk of every device (FLEET-HARDWARE)', () => {
+  const BARE = '01930014-0000-7000-8000-000000000020';
+  /** The hub's total of the three devices: the first two reported their disk. */
+  const HARDWARE_TOTAL = {
+    devices: 3,
+    cpus: 48,
+    cpus_devices: 2,
+    memory_total_mib: 64 * 1024,
+    memory_devices: 2,
+    disk_total_bytes: 1024 * GIB,
+    disk_free_bytes: 300 * GIB,
+    disk_devices: 2,
+  };
+
+  /** A 32 GiB Mac mini with 17 GiB in use and 90 of 100 GiB free, a Mac Studio with 30 of 64 GiB and 210 of 924 GiB,
+   *  and a device whose sample names no RAM size and a disk of size zero (the hub gives no share and no free space). */
+  function hardware(w: OrgWorld, extra: Record<string, unknown> = {}) {
+    const now = new Date().toISOString();
+    return fleetBody(w, {
+      devices: [
+        deviceJson({
+          name_hint: 'Mac mini M4',
+          memory_use: { used_mib: 17 * 1024, budget_mib: 28 * 1024, share: 0.6, short: false, low_below_mib: 1 },
+          disk_free_bytes: 90 * GIB,
+          latest: sample(now, {
+            mem_used_bytes: 17 * GIB,
+            mem_limit_bytes: 32 * GIB,
+            mem_share: 17 / 32,
+            disk_used_bytes: 10 * GIB,
+            disk_limit_bytes: 100 * GIB,
+            disk_share: 0.1,
+          }),
+        }),
+        deviceJson({
+          device_id: OTHER_DEVICE,
+          name_hint: 'Mac Studio M4 Max',
+          disk_free_bytes: 210 * GIB,
+          latest: sample(now, {
+            mem_used_bytes: 30 * GIB,
+            mem_limit_bytes: 64 * GIB,
+            mem_share: 30 / 64,
+            disk_used_bytes: 714 * GIB,
+            disk_limit_bytes: 924 * GIB,
+            disk_share: 714 / 924,
+          }),
+        }),
+        deviceJson({
+          device_id: BARE,
+          name_hint: 'Mac mini M5',
+          disk_free_bytes: null,
+          latest: sample(now, {
+            mem_limit_bytes: null,
+            mem_share: null,
+            disk_used_bytes: 0,
+            disk_limit_bytes: 0,
+            disk_share: null,
+          }),
+        }),
+      ],
+      vms: [],
+      summary: { devices: 3, online: 3, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      hardware_total: HARDWARE_TOTAL,
+      ...extra,
+    });
+  }
+
+  const switched = (w: OrgWorld, on: boolean) =>
+    setConfig(w.store, { features: { fleet_device_hardware: on } } as unknown as PlatformConfig);
+
+  /** The landing page with the switch (`null`: an older hub without `features`). */
+  async function landing(
+    on: boolean | null,
+    locale: 'en' | 'de' = 'en',
+    answer: (w: OrgWorld) => unknown = hardware,
+    count = 3,
+  ) {
+    const w = await adminWorld();
+    if (on !== null) switched(w, on);
+    w.client.on(GET, () => answer(w));
+    mount(w, at, '/platform/fleet', {}, locale);
+    await waitFor(() => expect(devices()).toHaveLength(count));
+    return w;
+  }
+
+  const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+  const headers = () =>
+    within(screen.getByTestId('platform-fleet.devices'))
+      .getAllByRole('columnheader')
+      .map((cell) => cell.textContent);
+  const sortBy = (column: string) =>
+    fireEvent.click(
+      screen.getAllByTestId('platform-fleet.devices.sort').find((button) => button.dataset.column === column)!,
+    );
+  const order = () => devices().map((item) => item.dataset.device);
+
+  it('shows the table as before while the switch is off or the hub sends none', async () => {
+    for (const on of [false, null]) {
+      await landing(on);
+      expect(within(row(DEVICE)).getByTestId('platform-fleet.device.capacity')).toHaveTextContent('17 / 28');
+      expect(screen.queryByTestId('platform-fleet.device.ram')).toBeNull();
+      expect(screen.queryByTestId('platform-fleet.device.disk')).toBeNull();
+      expect(headers().some((text) => /^Capacity/.test(text ?? ''))).toBe(true);
+      expect(headers().some((text) => /^(RAM|Disk)/.test(text ?? ''))).toBe(false);
+      expect(screen.queryByTestId('platform-fleet.total.glance.disk')).toBeNull();
+      expect(screen.queryByRole('option', { name: 'Disk' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('shows the physical RAM in use and the disk with its free space, a dash where the hub has none', async () => {
+    await landing(true);
+    expect(headers().some((text) => /^RAM/.test(text ?? ''))).toBe(true);
+    expect(headers().some((text) => /^Disk/.test(text ?? ''))).toBe(true);
+    expect(headers().some((text) => /^Capacity/.test(text ?? ''))).toBe(false);
+    expect(screen.queryByTestId('platform-fleet.device.capacity')).toBeNull();
+    // the 32 GiB Mac mini: 17 GiB in use measured on the host, never the 17 / 28 of the VM budget
+    const mini = row(DEVICE);
+    expect(within(mini).getByTestId('platform-fleet.device.ram.value')).toHaveTextContent(/^17 GiB of 32 GiB in use$/);
+    expect(within(mini).getByRole('img', { name: 'Memory use of Mac mini M4: 53 %' })).toBeInTheDocument();
+    expect(within(mini).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB free$/);
+    expect(within(mini).getByRole('img', { name: 'Disk use of Mac mini M4: 10 %' })).toBeInTheDocument();
+    expect(within(mini).getByTestId('platform-fleet.device.disk')).toHaveAttribute(
+      'title',
+      '90 GiB free of 100 GiB disk',
+    );
+    // no size, no share: a dash, never a full disk
+    const bare = row(BARE);
+    expect(within(bare).getByTestId('platform-fleet.device.ram')).toHaveTextContent(/^–$/);
+    expect(within(bare).getByTestId('platform-fleet.device.disk')).toHaveTextContent(/^–$/);
+    expect(within(bare).queryByRole('img', { name: /Disk use/ })).toBeNull();
+  });
+
+  it("orders by the hub's RAM and disk shares, the most first, a device without a share last", async () => {
+    await landing(true);
+    sortBy('memory');
+    expect(order()).toEqual([DEVICE, OTHER_DEVICE, BARE]);
+    sortBy('memory');
+    expect(order()).toEqual([BARE, OTHER_DEVICE, DEVICE]);
+    sortBy('disk_use');
+    expect(order()).toEqual([OTHER_DEVICE, DEVICE, BARE]);
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'memory' } });
+    expect(order()).toEqual([DEVICE, OTHER_DEVICE, BARE]);
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'disk_use' } });
+    expect(order()).toEqual([OTHER_DEVICE, DEVICE, BARE]);
+  });
+
+  it('shows a dash for a device without a sample and orders it last by RAM and by disk', async () => {
+    const SILENT = '01930014-0000-7000-8000-000000000021';
+    // without a sample the hub gives no share of it: no CPU share and no free disk
+    const silent = deviceJson({
+      device_id: SILENT,
+      name_hint: 'Mac mini M2',
+      latest: null,
+      cpu_share: null,
+      disk_free_bytes: null,
+    });
+    await landing(
+      true,
+      'en',
+      (w) => {
+        const body = hardware(w) as unknown as { devices: unknown[] };
+        return { ...body, devices: [...body.devices, silent] };
+      },
+      4,
+    );
+    // no sample at all: a dash in both columns, never a bar of a value the device did not report
+    for (const id of ['platform-fleet.device.ram', 'platform-fleet.device.disk', 'platform-fleet.device.cpu']) {
+      const cell = within(row(SILENT)).getByTestId(id);
+      expect(cell).toHaveTextContent(/^–$/);
+      expect(within(cell).queryByTestId('platform-fleet.host-value')).toBeNull();
+    }
+    sortBy('memory');
+    expect(order().at(-1)).toBe(SILENT);
+    sortBy('disk_use');
+    expect(order().at(-1)).toBe(SILENT);
+  });
+
+  /** The landing page with the Mac mini of `hardware` changed by `extra` (offline, or an old sample). */
+  async function oldMini(extra: Record<string, unknown>) {
+    await landing(true, 'en', (w) => {
+      const body = hardware(w) as unknown as { devices: Record<string, unknown>[] };
+      return { ...body, devices: body.devices.map((item, index) => (index === 0 ? { ...item, ...extra } : item)) };
+    });
+    return row(DEVICE);
+  }
+
+  /** The RAM, the disk and the CPU of a row are each greyed with "(last report)". */
+  function expectLastReport(mini: HTMLElement) {
+    for (const id of ['platform-fleet.device.ram', 'platform-fleet.device.disk']) {
+      const cell = within(mini).getByTestId(id);
+      expect(within(cell).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+      expect(cell).toHaveTextContent(/\(last report\)$/);
+    }
+    const cpu = within(mini)
+      .getByTestId('platform-fleet.device.cpu')
+      .closest('[data-testid="platform-fleet.host-value"]');
+    expect(cpu).toHaveAttribute('data-stale', 'true');
+    expect(cpu).toHaveTextContent(/\(last report\)$/);
+  }
+
+  it('greys the RAM, the disk and the CPU of an offline device as its last report', async () => {
+    expectLastReport(await oldMini({ online: false }));
+    // the other devices are online with a fresh sample: shown as current
+    const studio = row(OTHER_DEVICE);
+    for (const value of within(studio).getAllByTestId('platform-fleet.host-value')) {
+      expect(value).toHaveAttribute('data-stale', 'false');
+    }
+    expect(studio).not.toHaveTextContent('(last report)');
+  });
+
+  it('greys the RAM, the disk and the CPU of an old sample as its last report', async () => {
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    const mini = await oldMini({
+      stale: true,
+      latest: sample(old, {
+        mem_used_bytes: 17 * GIB,
+        mem_limit_bytes: 32 * GIB,
+        mem_share: 17 / 32,
+        disk_used_bytes: 10 * GIB,
+        disk_limit_bytes: 100 * GIB,
+        disk_share: 0.1,
+      }),
+    });
+    expectLastReport(mini);
+    // the values stay readable beside the words
+    expect(within(mini).getByTestId('platform-fleet.device.ram.value')).toHaveTextContent(/^17 GiB of 32 GiB in use$/);
+    expect(within(mini).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB free$/);
+  });
+
+  it("greys the CPU of the hub's load measurement only while the device is offline", async () => {
+    const load = { score_pct: 20, cpu_pct: 17, memory_pct: 59, measured_at: new Date().toISOString(), fresh: true };
+    // no share of a sample: the CPU is the load measurement, which no old sample makes old
+    const stale = await oldMini({ cpu_share: null, load, stale: true });
+    const value = () =>
+      within(row(DEVICE)).getByTestId('platform-fleet.device.cpu').closest('[data-testid="platform-fleet.host-value"]');
+    expect(within(stale).getByRole('img', { name: /CPU .*: 17 %/ })).toBeInTheDocument();
+    expect(value()).toHaveAttribute('data-stale', 'false');
+    cleanup();
+    await oldMini({ cpu_share: null, load, online: false });
+    expect(value()).toHaveAttribute('data-stale', 'true');
+  });
+
+  it("adds the hub's disk total with the devices that reported it", async () => {
+    await landing(true);
+    const glance = screen.getByTestId('platform-fleet.total.glance.disk');
+    expect(glance).toHaveTextContent(/^300 GiB free of 1.0 TiB diskreported by 2 of 3 devices$/);
+    cleanup();
+    // every device reported it: no count below the sum
+    await landing(true, 'en', (w) => hardware(w, { hardware_total: { ...HARDWARE_TOTAL, disk_devices: 3 } }));
+    expect(screen.getByTestId('platform-fleet.total.glance.disk')).toHaveTextContent(/^300 GiB free of 1.0 TiB disk$/);
+    cleanup();
+    // no device reported it, or an older hub without disk sums: no disk total
+    for (const total of [
+      { ...HARDWARE_TOTAL, disk_total_bytes: null, disk_free_bytes: null, disk_devices: 0 },
+      { devices: 3, cpus: 48, cpus_devices: 2, memory_total_mib: 64 * 1024, memory_devices: 2 },
+    ]) {
+      await landing(true, 'en', (w) => hardware(w, { hardware_total: total }));
+      expect(screen.getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^48 logical CPU cores/);
+      expect(screen.queryByTestId('platform-fleet.total.glance.disk')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('speaks German in the columns, the cells and the total', async () => {
+    await landing(true, 'de');
+    expect(headers().some((text) => /^RAM/.test(text ?? ''))).toBe(true);
+    expect(headers().some((text) => /^Speicherplatz/.test(text ?? ''))).toBe(true);
+    const mini = row(DEVICE);
+    expect(within(mini).getByTestId('platform-fleet.device.ram.value')).toHaveTextContent(/^17 GiB von 32 GiB belegt$/);
+    expect(within(mini).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei$/);
+    expect(screen.getByTestId('platform-fleet.total.glance.disk')).toHaveTextContent(
+      /^300 GiB frei von 1,0 TiB Speicherplatzgemeldet von 2 der 3 Geräte$/,
+    );
   });
 });

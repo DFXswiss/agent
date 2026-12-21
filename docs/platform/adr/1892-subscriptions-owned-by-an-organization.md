@@ -52,12 +52,20 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member is no reader; a removed or demoted admin is no reader from the entry on.
 - Writes of an organization's subscription are sealed under the current epoch, as a user's further subscription; unlike a company GitHub record they create no new epoch.
   Authors: an active admin, an admin's agent that is not revoked, or a device that holds the key.
-- **Platform devices**: an admin's client (or a platform device that holds `OCK`) seals `OCK` for the platform key in `hub.platform_cred_wrap` (`user_id` holds the organization's ID; the column has no foreign key), as ADR-470 does for a user's `CK`, so the central executor opens, renews and measures the organization's subscriptions like a user's.
-  `readable_for_platform` answers for an organization: an active platform device that is a member of the organization.
+- **Platform devices**: `OCK` is never sealed for the platform key (amended after the review after the merge of #1913): a platform device holds it only as a device reader, that is while it is assigned to a workgroup of the organization (KM-35), like every other device.
+  The organization's member platform devices outside its workgroups therefore read neither its subscriptions nor its company records; the readers stay those of the owner's decision of 2026-12-21 (the devices of KM-35 and the admins).
+  A central executor measures and renews the organization's subscriptions only while it is assigned to one of its workgroups; otherwise the organization's own devices that hold `OCK` do.
+  Records written before this amendment by a member platform device outside the organization's workgroups (a renewal it made while it held `OCK` through the platform key) carry an author no reader accepts any more: every runner refuses such a version (`wrap_unauthorized`), so it is neither measured nor renewed.
+  A login over it and `org-rotate` open the stored version and refuse it too (`author_not_writer`; `org-rotate` is all or nothing, so one such version blocks the rotation of the whole organization).
+  The remedy opens nothing: an admin removes that subscription (`agent-platform subscriptions remove --id <id>`, `DELETE /v1/subscriptions/{id}`, which checks the right and not the record).
+  The admin then adds it anew as an own subscription (`agent-platform subscriptions add`, its own mailbox set again) and moves it to the organization by a transfer (`agent-platform subscriptions transfer --org <org> --domain <domain>`, which opens only the admin's own record); then `org-rotate` runs again.
+- **The key rule holds with the release, the switch gates the features**: the hub stores a wrap of `OCK` for an admin or an admin's agent whatever the switch `org_subscriptions`, and answers only a wrap that exists already as `ignored`.
+  A runner takes `ignored` for done, so a wrap the hub dropped while the switch was off would never be sent again once it is on; the owner's decision (all admins have the owner's access, option A on the company records) needs no switch for the key.
+  The switch gates every route, request and new record of an organization's subscriptions; the elected device's renewal of a stored one is written whatever the switch, because the provider rotates the refresh token with the renewal and a refused write would leave a dead login.
 - **Admin added**: catch-up (04-crypto.md section 5.11) wraps every epoch of `OCK` for the new admin, from any holder; no step of a person.
 - **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
   The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
-  An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing); the platform devices of the organization seal the new epoch for the platform key by themselves.
+  An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).
   The rotation is a step of an admin, not automatic: no client runs it by itself yet, which is the gap this decision leaves; until then the hub refuses every route of a removed admin at once (section 3), and what the former admin read before stays with it, as for every rotation.
 
 ### 3. Rights
@@ -66,6 +74,8 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - There is no difference between admins: the check is `rights.ORG_ADMIN` on the owning organization at the time of the request, read from the projection of the verified membership log.
 - A non-admin member, a former admin and anybody else get `404 not_found` for the record (its existence does not leak), as for another user's record today.
 - A device request (`claude.login`) for an organization's subscription is signed by the admin and accepted by a device only while its verified log names the signer an active admin of the owning organization.
+  The hub admits, lists, delivers and keeps such a request by one rule (`_serves` of `agent_hub.requests.store`): the device holds the organization's key while the sender is an active admin - never the sender's own `CK`, so an admin without own access to the device's workgroup is served like any other.
+- The routes of this ADR declare the right `org:admin` and check it with `rights.ORG_ADMIN` (`rights.can`, `rights.require`), the existing check, `404 not_found` otherwise.
 - Sessions of the organization use the subscription by its sealed `use`, as before; the release rule of ADR-788 takes an organization as owner when the use names that organization.
 - **Dashboard**: the figure "Action needed" and the case "subscriptions waiting for login or check" (`owner_requests`, the attention list) show an organization's subscription to every active admin of it.
 
@@ -89,10 +99,18 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 
 - Readings, limits, usage and history stay keyed by the record ID, which the transfer keeps, so summaries, pools and the usage of the past stay correct.
 - The use mirror keeps its organizations; the release rule names the organization as owner, so sessions of DFX keep using the moved subscriptions.
+- The election of the measuring device (`agent_hub.usage.polling`) takes an organization as an owner: its devices are those that hold `OCK` now (`eligibility.ORG_KEY_HOLDER`: its active devices assigned to one of its workgroups with a wrap of the current epoch), the central executors among them first as for a user; the release of a subscription to a device (`eligible_owners`) reads the same rule.
+  Deviation: the election reads the hub's tables, `holds` and `writes_for` the verified log (`org_cred_readers`, without the devices `PlatformState.excluded` names).
+  A device the log no longer names a reader - a platform device certified again with new keys, or one of an organization that lost its platform access - keeps its wrap of the current epoch and so stays a candidate.
+  Elected, its readings and renewals are refused, and the organization's subscriptions wait until the organization's key rotates (`rotation_due` marks it due, `agent-platform subscriptions org-rotate`).
+  Both cases are rare steps of the operator; filtering them in the election needs a fact of the log in the tables, left for a later change (test `test_a_device_the_log_excludes_but_that_holds_a_wrap_is_still_a_candidate`).
+  The elected device measures the organization's subscriptions (`quota` items, `quota.need`) and renews them without a request (`renewal.may_renew`); a renewal handed to a central executor goes to one that holds `OCK` (`writes_for`).
 
 ### 7. Performance
 
 - Every new route reads or writes one job, one item or one record by key with an index, within 100 ms (ADR-1191); the list of a job is bounded by the at most 200 records an owner holds (`MAX_SUBSCRIPTIONS`).
+  A new job reads its up to 200 records and the rollback's condition in two statements, not one per record.
+- `tests/platform/hub/subscriptions/test_org_owned_timing.py` measures every new route and the routes before this ADR whose statements it extends (`GET /v1/subscriptions/{id}` and its limits, `PUT` and `DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`, `POST /v1/device-requests`, the attention summary) at that bound.
 - The bulk work is client-side, one request per item, with its status through the Agent API.
 - The web client reads only the Agent API.
 

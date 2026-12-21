@@ -141,6 +141,17 @@
             ],
             "description": "cpu_ratio of the newest device sample over the device's CPUs (capacity.cpus); null without both or above 100 %"
           },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/FLEET-HARDWARE.md: the free space of the volume the device's VMs write to, disk_limit_bytes less disk_used_bytes of the newest device sample (agent_hub.platform.fleet.disk_free); null without both, without a positive limit or when the used value exceeds it - exactly when latest.disk_share is null; absent from an older hub"
+          },
           "group_counts": {
             "type": "object",
             "description": "the listed VMs of the device per group (the group of each VM)",
@@ -707,6 +718,32 @@
         "pool_ready": {
           "$ref": "../common.json#/$defs/count",
           "description": "FLEET-ASSIGNMENT: the ready warm pool VMs the listed devices report (capacity.pool_ready); absent from an older hub"
+        },
+        "disk_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_limit_bytes of the newest samples of the disk_devices (the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null); null while none is; absent from an older hub"
+        },
+        "disk_free_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_free_bytes of the disk_devices; null while none is; absent from an older hub"
+        },
+        "disk_devices": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-HARDWARE.md: the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null; an offline device or an old sample is left out of the disk sums; absent from an older hub"
         }
       },
       "required": [

@@ -299,15 +299,66 @@ describe('parseFleet', () => {
       memory_total_mib: null,
       memory_devices: 0,
       pool_ready: 0,
+      // FLEET-HARDWARE: the size and free space of its disk (8000 - 2000 of its sample)
+      disk_total_bytes: 8000,
+      disk_free_bytes: 6000,
+      disk_devices: 1,
     });
+    expect(device.disk_free_bytes).toBe(6000);
+  });
+
+  it('takes the hub’s free disk of a device as it came, and "not known" for none or a malformed one', () => {
+    const free = (value: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ disk_free_bytes: value })] }).devices[0]!.disk_free_bytes;
+    expect(free(90 * 2 ** 30)).toBe(90 * 2 ** 30);
+    expect(free(0)).toBe(0); // really full
+    for (const bad of [null, undefined, -1, 1.5, '90']) expect(free(bad), String(bad)).toBeNull();
+  });
+
+  it('takes the hub’s disk sums as they came, and none from an older hub or a malformed part', () => {
+    const total = {
+      devices: 9,
+      cpus: 212,
+      cpus_devices: 9,
+      memory_total_mib: 1376 * 1024,
+      memory_devices: 9,
+      pool_ready: 3,
+    };
+    const disk = { disk_total_bytes: 4 * 2 ** 40, disk_free_bytes: 2 ** 40, disk_devices: 8 };
+    expect(parseFleet({ ...body(), hardware_total: { ...total, ...disk } }).hardware_total).toEqual({
+      ...total,
+      ...disk,
+    });
+    const none = { disk_total_bytes: null, disk_free_bytes: null, disk_devices: 0 };
+    expect(parseFleet({ ...body(), hardware_total: { ...total, ...none } }).hardware_total).toEqual({
+      ...total,
+      ...none,
+    });
+    const unknown = { disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+    for (const bad of [
+      {},
+      { ...disk, disk_devices: -1 },
+      { ...disk, disk_total_bytes: '4' },
+      { ...disk, disk_free_bytes: 1.5 },
+    ]) {
+      expect(
+        parseFleet({ ...body(), hardware_total: { ...total, ...bad } }).hardware_total,
+        JSON.stringify(bad),
+      ).toEqual({ ...total, ...unknown });
+    }
   });
 
   it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
     const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
-    // an older hub sends no warm pool total: not known, never zero
-    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, pool_ready: null });
+    // an older hub sends neither the warm pool total nor the disk sums: not known, never zero
+    const unknown = { pool_ready: null, disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, ...unknown });
     const warm = { ...total, pool_ready: 4 };
-    expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual(warm);
+    expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual({
+      ...warm,
+      ...unknown,
+      pool_ready: 4,
+    });
     expect(parseFleet(body()).hardware_total).toBeNull();
     for (const bad of [
       null,

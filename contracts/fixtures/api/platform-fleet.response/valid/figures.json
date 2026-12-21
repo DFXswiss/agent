@@ -60,6 +60,7 @@
       },
       "stale": false,
       "cpu_share": 0.25,
+      "disk_free_bytes": 6000,
       "group_counts": {
         "agent": 1,
         "pool": 1,
@@ -251,7 +252,10 @@
     "cpus_devices": 1,
     "memory_total_mib": null,
     "memory_devices": 0,
-    "pool_ready": 0
+    "pool_ready": 0,
+    "disk_total_bytes": 8000,
+    "disk_free_bytes": 6000,
+    "disk_devices": 1
   },
   "devices_truncated": true,
   "vms_truncated": true
