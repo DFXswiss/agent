@@ -84,7 +84,7 @@ The differences that matter for one decision:
 
 - `release_staging` and `release_main` check the pull request's state, the policy's heads of the base (`release_head`), the policy's reviews of the base, every check that ran on the head and on GitHub's merge commit and every check the trusted lifecycle requires (`checks`), migrations, mergeability, change requests and the merge method.
 - The authorization of a release is always `person_order`: the release rules of today let only a person merge a release pull request, and the mandate keeps that stricter rule.
-- Under the mandate the person orders it through the Agent and the hub carries it out; the production release keeps its approval of ADR-758 on top (one valid approval from an allowlisted key since 2026-12-21).
+- Under the mandate the person orders it through the Agent and the hub carries it out; the production release keeps the one valid approval of ADR-758 on top.
 
 ### 5. A repository without staging, CI or guard
 
