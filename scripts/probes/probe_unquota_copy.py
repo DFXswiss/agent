@@ -166,18 +166,24 @@ class Image:
         return "removed"
 
 
-def home(root: Path, as_root: bool) -> Path:
-    """A slot home as a work VM leaves it (module docstring)."""
+DISK_MIB = 8192
+"""The apparent size of the sparse disk: more than the 3 GiB container holds."""
+BLANK_MIB = 1024
+"""The apparent size of the disk never written."""
+
+
+def home(root: Path, as_root: bool, disk_mib: int = DISK_MIB, blank_mib: int = BLANK_MIB) -> Path:
+    """A slot home as a work VM leaves it (module docstring); the tests make the two disks smaller."""
     vm = root / "wvm00" / "lima" / "vm"
     vm.mkdir(parents=True)
     disk = vm / "disk"
     with open(disk, "wb") as handle:
-        handle.truncate(8192 * MIB)
+        handle.truncate(disk_mib * MIB)
         handle.write(os.urandom(2 * MIB))
-        handle.seek(8190 * MIB)
+        handle.seek((disk_mib - 2) * MIB)
         handle.write(os.urandom(2 * MIB))
     with open(vm / "blank", "wb") as handle:  # a disk never written: one hole, no data
-        handle.truncate(1024 * MIB)
+        handle.truncate(blank_mib * MIB)
     (vm / "dense").write_bytes(os.urandom(12 * MIB))
     (vm / "empty").write_bytes(b"")
     (vm / "config.yaml").write_text("cpus: 1\n")
@@ -201,10 +207,10 @@ def inodes(root: Path) -> dict[str, int]:
     return {name: os.lstat(root / name).st_ino for name in os.listdir(root)}
 
 
-def probe(image: Image) -> dict[str, Any]:
+def probe(image: Image, disk_mib: int = DISK_MIB, blank_mib: int = BLANK_MIB) -> dict[str, Any]:
     src, dst, quota = image.src, image.dst, image.quota
     as_root = os.geteuid() == 0
-    disk = home(src, as_root)
+    disk = home(src, as_root, disk_mib, blank_mib)
     result: dict[str, Any] = {"root": as_root, "device": image.device, "container": image.container}
     found = unquota.scan(str(src))
     result["scan"] = {"entries": len(found.entries), "skipped": list(found.skipped), "reasons": list(found.reasons)}

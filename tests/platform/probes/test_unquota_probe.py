@@ -23,6 +23,7 @@ from agent_runner.workvm import unquota
 from tests.platform.runner.workvm.test_unquota import Posix
 
 GIB = 2**30
+MIB = 2**20
 
 
 class Mac:
@@ -194,7 +195,7 @@ def test_the_home_gets_owners_other_than_root_only_as_root(
     chowned: list[tuple[str, int, int]] = []
     monkeypatch.setattr(os, "chown", lambda path, uid, gid: chowned.append((Path(path).name, uid, gid)))
     monkeypatch.setattr(probe, "run", lambda *argv: "")
-    disk = probe.home(tmp_path, as_root)
+    disk = probe.home(tmp_path, as_root, disk_mib=8, blank_mib=4)
     assert disk == tmp_path / "wvm00" / "lima" / "vm" / "disk"
     assert sorted(os.listdir(disk.parent)) == [
         "blank",
@@ -215,14 +216,16 @@ def test_run_returns_what_the_command_printed_and_fails_on_its_exit_code() -> No
         probe.run("/bin/false")
 
 
-@pytest.mark.parametrize("quota_bytes", [256 * 2**20, 4 * GIB])
+@pytest.mark.parametrize("quota_bytes", [32 * MIB, GIB])
 def test_the_probe_runs_the_exact_helpers_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quota_bytes: int
 ) -> None:
-    """`probe` with its slot home on a real file system: the copyfile double stands in for libSystem, a container of
-    3 GiB for `dst` and one of 256 MiB for `quota`; every check holds, the disk keeps its holes, the never-written disk
-    stays without data, and the quota stops the copy before its first file. A quota volume that holds everything (4 GiB)
-    is no stop: that check, and so the probe, fails."""
+    """`probe` with its slot home on a real file system, scaled down by 64 so its manifests read little: a disk of
+    128 MiB with 4 MiB written, a never-written one of 64 MiB, a margin of 64 MiB, a container of 96 MiB for `dst` and
+    one of 32 MiB for `quota`, and the copyfile double in place of libSystem. Every check holds, the disk keeps its
+    holes, the never-written disk stays without data, and the quota stops the copy before its first file. A quota
+    volume that holds everything (1 GiB) is no stop: that check, and so the probe, fails."""
+    monkeypatch.setattr(unquota, "MARGIN_BYTES", 64 * MIB)
     image = probe.Image(tmp_path)
     for path in (image.src, image.dst, image.quota):
         path.mkdir()
@@ -242,13 +245,13 @@ def test_the_probe_runs_the_exact_helpers_end_to_end(
     def free(path: str) -> int:
         if Path(path) == image.quota:
             return quota_bytes - used(image.quota)
-        return 3 * GIB - used(image.dst)
+        return 96 * MIB - used(image.dst)
 
     monkeypatch.setattr(unquota, "free_bytes", free)
-    result = probe.probe(image)
-    if result["disk"]["allocated"] >= 64 * 2**20:
+    result = probe.probe(image, disk_mib=128, blank_mib=64)
+    if result["disk"]["allocated"] >= 64 * MIB:
         pytest.skip("this file system keeps no holes")
-    if quota_bytes > GIB:
+    if quota_bytes >= GIB:
         assert result["guard"] == "no stop"
         assert [name for name, held in result["checks"].items() if not held] == ["space_guard"]
         assert result["ok"] is False
