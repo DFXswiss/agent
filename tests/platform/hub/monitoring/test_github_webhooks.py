@@ -384,11 +384,11 @@ def test_the_request_stores_and_the_relay_hands_on_after_the_commit(
     assert hints(published) == []
 
 
-def test_a_delivery_the_feed_cannot_take_stays_stored_and_the_relay_goes_on(
+def test_a_delivery_the_feed_cannot_take_stays_stored_and_is_handed_on_again(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1937 section 4.5: a reader that fails loses no delivery - the stored row stays, the failure is counted as a
-    failed hand-off, and the next delivery is handed on."""
+    """ADR-1937 section 4.5: a failing feed row rolls the relay's step back - the stored row stays, the position stays,
+    nothing behind it is handed on ahead of it, and the next pass hands both on in order; the feed never skips one."""
     hook = create(admin(watch), watch=watch)
     first = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
     second = gh.deliver("push", gh.push(repo(), "refs/heads/main", SHA, OTHER_SHA, 1001), secret_of(hook))
@@ -396,16 +396,21 @@ def test_a_delivery_the_feed_cannot_take_stays_stored_and_the_relay_goes_on(
 
     def failing(connection: Any, delivery_id: str, *args: Any) -> int | None:
         if delivery_id == first.delivery_id:
-            raise ValueError("a defect of a reader")
+            raise ValueError("the platform key could not be read")
         return original(connection, delivery_id, *args)
 
     monkeypatch.setattr(store, "record", failing)
     post(watch, first)
     post(watch, second)
-    assert relayed(watch) == 2
+    with pytest.raises(ValueError, match="platform key"):
+        relayed(watch)
     assert [row[1] for row in raw_rows(watch)] == [first.delivery_id, second.delivery_id]
-    assert [row[0] for row in stored(watch)] == [second.delivery_id]
-    assert counts(watch) == {("received", "push"): 2, ("handoff_failed", "push"): 1}
+    assert stored(watch) == []
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(0,)]
+    monkeypatch.setattr(store, "record", original)
+    assert relayed(watch) == 2
+    assert [row[0] for row in stored(watch)] == [first.delivery_id, second.delivery_id]
+    assert counts(watch) == {("received", "push"): 2}
     assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(2,)]
 
 

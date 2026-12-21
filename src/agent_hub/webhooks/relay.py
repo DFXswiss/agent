@@ -14,12 +14,14 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
-one (no statement of it waits for a lock another relay holds). A delivery the feed or the hand-off cannot take - an
-error of the code, of a value or a constraint - is rolled back in a savepoint, logged (`webhooks.relay seq= failed`)
-and counted (`hub.github_delivery_count` outcome `handoff_failed` by event, rule `agent-hub-github-handoff-failed`),
-and the relay goes on: the delivery itself stays stored, and the reconciliation of the pull reader covers it. A
-failure of the connection rolls the whole step back, so the next pass hands that delivery on again; a failed reader
-never loses a stored delivery (ADR-1937 section 4.5).
+one (no statement of it waits for a lock another relay holds). The pull reader's hand-off keeps its own savepoint
+(`hand_off_safely`: a failure there is rolled back alone and counted `handoff_failed`, and the reader's reconciliation
+covers it). Any other failure of a step - the feed row, a database or hub state such as the platform key, the
+position - is logged (`webhooks.relay seq= failed`) and rolls the whole step back: the position stays, the pass ends
+with the job's error, and the next pass hands that delivery on again. The feed has no reconciliation, so the relay
+never skips a delivery; a failed reader never loses a stored one (ADR-1937 section 4.5), and a relay that stays stuck
+shows as the job's errors and, for an owner with open pull requests, after 30 minutes as the alert
+`agent-hub-github-hook-silent` (the feed's last delivery of its hook).
 
 A pass relays at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS`. A delivery that is relayed late is
 late for the readers only: the stored row, the answer to GitHub and its 10 seconds do not depend on it.
@@ -87,16 +89,12 @@ def relay_one(connection: Any, now: datetime) -> Step | None:
     stored = store.next_raw(connection)
     if stored is None:
         return None
-    fed, reads = False, list[handoff.Read]()
     try:
-        with connection.transaction():
-            fed, reads = _hand_on(connection, stored, now)
-    except Exception as exc:  # whatever fails, the delivery stays stored and the relay goes on
+        fed, reads = _hand_on(connection, stored, now)
+        store.advance(connection, stored.seq, now)
+    except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
-        with connection.transaction():
-            store.count(connection, store.HANDOFF_FAILED, stored.event, now)
-        fed, reads = False, []
-    store.advance(connection, stored.seq, now)
+        raise
     return Step(stored.seq, fed, reads)
 
 

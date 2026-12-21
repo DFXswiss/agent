@@ -18,8 +18,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed` and `2026122121
   kept there only sealed for the platform key (`sealed_fields`), as the devices read them; the relay writes it, no
   longer the request.
 - `count`: counts a received delivery per UTC day and event (every event, ADR-1937 section 4.2), a refused one per UTC
-  day and reason, and a stored one whose hand-off to the readers failed (`HANDOFF_FAILED`, `agent_hub.pulls.handoff`,
-  `agent_hub.webhooks.relay`) per UTC day and event (migration `20261214184152_handoff_failed_count`).
+  day and reason, and a stored one whose hand-off to the pull reader failed (`HANDOFF_FAILED`,
+  `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
@@ -59,7 +59,7 @@ RAW_LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery_raw'))"
 RELAY_LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery_relay'))"
 """One relay at a time: a try, so a second relay (another hub process) never waits in a statement."""
 HANDOFF_FAILED = "handoff_failed"
-"""The outcome of a stored delivery whose hand-off to the readers failed; its reason is the event."""
+"""The outcome of a stored delivery whose hand-off to the pull reader failed; its reason is the event."""
 
 
 @dataclass(frozen=True)
