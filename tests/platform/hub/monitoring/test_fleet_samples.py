@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import starts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
@@ -80,10 +81,11 @@ def _newest(watch: Watch) -> tuple[Any, ...]:
     return tuple(row)
 
 
-def _written(columns: tuple[Any, ...]) -> str:
-    """What `json.dumps` of `read.sample_json` writes for the columns, as the route encoded every sample before."""
-    width = len(read.LATEST_COLUMNS)
-    sample = read.sample_json(columns[0], columns[1 : 1 + width], columns[1 + width : 4 + width])
+def _written(watch: Watch) -> str:
+    """What the route wrote for `ENTITY`'s newest sample before the database wrote it: `json.dumps` of the sample the
+    hub's own read gives (`read.latest_samples`, every column, independent of the fleet's SQL)."""
+    with watch.hub.pool.connection() as connection:
+        sample = read.latest_samples(connection, "vm", [ENTITY])[ENTITY]
     return json.dumps(sample, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
@@ -100,9 +102,9 @@ def test_the_database_writes_the_sample_as_the_hub_writes_it(watch: Watch, name:
     columns = _newest(watch)
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest), "the database wrote no text for this sample"
-    assert found.text == _written(columns)
+    assert found.text == _written(watch)
     assert json.loads(fleet.encode({"devices": [], "vms": [{"latest": found}]}))["vms"][0]["latest"] == json.loads(
-        _written(columns)
+        _written(watch)
     )
 
 
@@ -129,7 +131,7 @@ def test_a_sample_without_one_before_has_no_rates(watch: Watch) -> None:
     columns = _newest(watch)
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
-    assert found.text == _written(columns)
+    assert found.text == _written(watch)
     assert '"net_rx_rate":null,"net_tx_rate":null' in found.text
 
 
@@ -140,7 +142,7 @@ def test_the_hub_writes_what_the_database_cannot_write_exactly(watch: Watch, nam
     columns = _newest(watch)
     found = fleet.sample_of(columns)
     assert isinstance(found, dict)
-    assert json.dumps(found, ensure_ascii=False, separators=(",", ":")) == _written(columns)
+    assert json.dumps(found, ensure_ascii=False, separators=(",", ":")) == _written(watch)
 
 
 def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
@@ -150,7 +152,7 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     columns = _newest(watch)
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
-    expected = json.loads(_written(columns))
+    expected = json.loads(_written(watch))
     assert found.values == {key: expected[key] for key in ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms")}
     _insert(watch, {"memory": None}, age=2)
     bare = fleet.sample_of(_newest(watch))
@@ -267,15 +269,22 @@ def test_the_join_opens_a_connection_only_where_the_answer_needs_one(
         devices, devices_cut = fleet._devices(connection, now, 60)
         listed = [device["device_id"] for device in devices]
         vms = [*fleet.agent_vms(connection, listed)[0], *fleet.work_vms(connection, None, now)[0]]
-        waits = fleet.starts.waiting(connection, listed, now)
-        refs = [*fleet.device_refs(devices), *(vm["org_id"] for vm in vms)]
-        parts = {"listed_devices": (devices, devices_cut), "listed_vms": (vms, False), "waits": waits}
-        complete = fleet.assemble(read, now, 60, **parts, orgs=fleet.org_rows(connection, refs))
+        waits = starts.waiting(connection, listed, now)
+        orgs = fleet.org_rows(connection, [*fleet.device_refs(devices), *(vm["org_id"] for vm in vms)])
+
+        def joined(found: dict[str, Any], cut: bool) -> dict[str, Any]:
+            return fleet.assemble(
+                read, now, 60, listed_devices=(devices, devices_cut), listed_vms=(vms, cut), waits=waits, orgs=found
+            )
+
+        complete = joined(orgs, False)
         assert reads == []
-        partial = fleet.assemble(read, now, 60, **parts, orgs=fleet.org_rows(connection, fleet.device_refs(devices)))
+        # one org the sides did not ask for (as when a side's cap left it out): read once, the same answer
+        dropped = next(iter(orgs))
+        partial = joined({org: row for org, row in orgs.items() if org != dropped}, False)
         assert (len(reads), partial) == (1, complete)
         reads.clear()
-        cut = fleet.assemble(read, now, 60, **{**parts, "listed_vms": (vms, True)}, orgs=fleet.org_rows(connection, refs))
+        cut = joined(orgs, True)
     assert len(reads) == 1
     assert cut["vms_truncated"] is True
     # the database's count of the same platform (`_summary`) equals the count of the complete lists

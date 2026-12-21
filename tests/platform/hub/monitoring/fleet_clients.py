@@ -32,7 +32,6 @@ from tests.platform.hub.conftest import (
     p256_raw_signature,
 )
 
-
 CLIENT_CPUS = "FLEET_CLIENT_CPUS"
 
 
