@@ -145,6 +145,7 @@ They cover the device's hub mismatch, no request to any other host, and the scop
 
 Status: proposed, not an owner decision; behind the switch `head_read_installation` (`src/agent_hub/features.json`).
 It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 1 for one read only, so it takes effect only once the owner accepts it and a reviewed change switches it on.
+Part of that decision: an admin can name any installation of the App on any account, and the hub verifies the App and the account's ID at GitHub but cannot verify that the organization controls that account.
 
 - **Why**: a central image build may take its recipe from a repository of a second GitHub account on which the same existing App is installed.
   The organization lists the repository, but the hub reads with exactly the installation it chose, so the head read of such a rule is refused (`not_found`), while the executor of the build already finds the repository's installation itself (`agent_runner.central.buildrun.AppReads`, its own key from its socket).
@@ -163,6 +164,7 @@ It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-on
   - GitHub reports the repository for that installation, on its account.
   A token is minted per read for exactly that repository and `heads.read`, with the echo checks of section 1.4.
 - **Revocation and failure**: a withdrawn authorization, a removed record, another App on the record, any mismatch at GitHub, a refusal of the provider's own binding and a verification older than 600 seconds end it and drop its tokens; a client made before is refused as well.
+  A refusal of the provider's own binding while the head read installation is checked at GitHub drops the result of that check.
   Every such refusal leaves the provider's own installation and its users untouched.
 - **Not changed**: the pull reader, the coordinator, the glance and the merge writer read and write only through the installation of section 1; the reader App of ADR-1137 has no head read installation; no write, merge or coordination permission is added, no grant is changed, and DEV and STG stay contained by ADR-1759 section 0.
 - **Tests**:

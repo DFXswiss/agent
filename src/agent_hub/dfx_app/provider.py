@@ -325,6 +325,9 @@ class DfxAppProvider:
         self._head_binding = head_read
         self._head: HeadRead | None = None
         self._head_refusal: str | None = None
+        self._refusals = 0
+        """How often the provider's own binding was refused (`_refuse`): a head read check that saw it change is
+        dropped (`verify_head_read`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = httpx.Client(
@@ -473,6 +476,7 @@ class DfxAppProvider:
         with self._lock:
             self._verified = None
             self._refusal = code
+            self._refusals += 1
             self._tokens.clear()
             # the head read installation acts only under the organization's binding of the App: it ends with it
             self._head, self._head_refusal = None, code
@@ -761,10 +765,21 @@ class DfxAppProvider:
             return None
         if bound.ambiguous or bound.installation_id is None or bound.account_id is None:
             raise self._refuse_head("head_read_ambiguous")
+        with self._lock:
+            refusals = self._refusals
         try:
             head = self._head_checked(bound.installation_id, bound.account_id)
         except DfxAppError as error:
             raise self._refuse_head(error.code, error.status) from None
+        with self._lock:
+            if self._refusals != refusals or self._refusal is not None or self._verified is None:
+                # the provider's own binding was refused while GitHub was asked (`_refuse` in another job thread): the
+                # result of that check is dropped and stays refused until the next verification of both
+                refused = self._refusal or "unverified"
+            else:
+                refused = None
+        if refused is not None:
+            raise self._refuse_head(refused)
         with self._lock:
             kept = self._head
             if kept is not None and kept.installation_id != head.installation_id:

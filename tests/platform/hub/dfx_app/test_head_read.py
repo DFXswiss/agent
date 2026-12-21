@@ -81,9 +81,15 @@ class Accounts:
     second: Second = field(default_factory=lambda: _second())  # noqa: PLW0108 - `_second` is defined below
     third: Second = field(default_factory=lambda: _second(THIRD_INSTALLATION, "ghs_third"))
 
+    meanwhile: list[Any] = field(default_factory=list)
+    """Called once when the second installation is first asked for (`GET /app/installations/{id}`): what another job
+    thread does meanwhile."""
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         authorization = request.headers.get("authorization", "")
+        if self.meanwhile and request.method == "GET" and path == f"/app/installations/{SECOND_INSTALLATION}":
+            self.meanwhile.pop()()
         for double in (self.second, self.third):
             if path.startswith(f"/app/installations/{double.installation_id}") or double.mark in authorization:
                 return double.handler(request)
@@ -356,6 +362,28 @@ def test_the_providers_own_refusal_ends_the_head_read_installation(key: rsa.RSAP
     with pytest.raises(DfxAppError) as raised:
         made.verify_head_read()
     assert raised.value.code == "org_not_bound"
+
+
+def test_a_refusal_of_the_own_binding_during_the_check_drops_its_result(key: rsa.RSAPrivateKey) -> None:
+    """The provider's own binding is refused (`_refuse`, another job thread) while the head read installation is asked
+    for at GitHub: the result of that check is dropped, also once the own binding verifies again, until the head read
+    installation is verified again itself."""
+    accounts = Accounts()
+    bindings = Bindings()
+    made = _provider(accounts, key, Authorized(), binding=bindings)
+    made.verify()
+    accounts.meanwhile.append(lambda: made._refuse("org_not_bound"))
+    with pytest.raises(DfxAppError) as raised:
+        made.verify_head_read()
+    assert raised.value.code == "org_not_bound"
+    assert made.head_read_installation() is None
+    made.verify()  # the own binding holds again
+    assert made.ready()
+    assert made.head_read_installation() is None
+    with pytest.raises(DfxAppError):
+        made.head_client(RECIPE, tenant=TENANT)
+    assert made.verify_head_read() is not None  # its own next verification
+    assert made.head_read_installation() == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
 
 
 def test_a_stale_verification_reads_nothing_until_the_next_one(key: rsa.RSAPrivateKey) -> None:
