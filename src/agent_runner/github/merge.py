@@ -43,8 +43,9 @@
   the pull request's migrations are checked against the current tip of the base in the pre-check (`migration_refusal`,
   ADR-855): a number the base took meanwhile, a number twice, a gap or a changed base migration is `merge_outdated`
   with the number to take, worded as the branch keeper's note (`keeper_migrations.merge_refusal`; a repair the review
-  decides does not block) - also while no CI runs. `serialised` (one merge per repository and base of this store) is
-  the lock of the device's auto-merge path (`automerge`).
+  decides does not block) - also while no CI runs. `serialised` (one merge per repository and base of this store) was
+  the lock of the device's auto-merge path (`automerge`), which WP-29a (RG-04) removed; only the parity copy of that
+  path (`tests/platform/hub/automerge/rules/device_original.py`) still takes it.
   A release is refused by the hub, not here (`merge_release_base`, `agent_hub.operations.releases`, the pattern of
   ADR-983): the pre-check reads the pull request's branches (`merge_release.branches_of`, kept in its data as
   `BRANCHES`), and the registration names the facts against the release branches the hub sends

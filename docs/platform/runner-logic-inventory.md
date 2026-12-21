@@ -668,7 +668,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; `_decide` is also called by the device auto-merge's `merge_checks` (`automerge.py` 691); the merge itself is the hub's merge request (`merge_answer`)
+  - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `list_reviews` (177-191); since ADR-1905 `merge_check` is only the device pre-check of `github.merge`, an early refusal; the device auto-merge's re-check that also called `_decide` is removed by WP-29a (RG-04); the merge itself is the hub's merge request (`merge_answer`)
   - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
