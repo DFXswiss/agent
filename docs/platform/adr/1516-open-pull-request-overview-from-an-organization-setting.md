@@ -51,7 +51,7 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 - The job `pulls.sync_repos` and every change of the setting of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) write the reader's list: the entries of `core_repos.json` and, in addition, every repository of the setting that no entry of the file takes.
 - Such an additional repository is listed in `hub.core_repo` with `coordinated` false and without branches.
-- A change of the setting writes the list in the transaction of the `PUT` and sends the frame `pulls`: the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
+- A change of the setting sends the frame `pulls`, and the list follows it (the amendment below): the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
 - A repository the setting drops is unlisted (`unlisted_at`); nothing is deleted.
 - Only a coordinated repository takes part in A38 coordination: the device's list of core repositories, the task links by operation and by title (written and read), merge obligations, the stages of merged pull requests, automatic conflict resolution, the auto-merge facts the hub builds and their reasons, and the coordinator's facts and carry-over read `coordinated` rows only.
   So does the open-pull guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md).
@@ -59,6 +59,11 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 - For coordination a repository with `coordinated` false is what an unlisted one was before: one moved from `core_repos.json` into the setting keeps its rows and task links (E-66), and no coordination acts on them any more.
 - The reads of ADR-1137 section 7 read `coordinated` rows only as well: the summary, the list, one pull request, the change feed and the ignore list; only the counts of section 3 take the other rows.
 - The job reads the setting under the lock of the list, so a change that commits while a pass waits for that lock is the one the pass writes.
+- Amendment for ADR-1191 V51 (proposed by #1889 for the owner's confirmation, this route only): the save no longer writes the list in its transaction, which made it wait for the lock of the list and, before that, for the global audit lock.
+  - The job `pulls.sync_overview` writes the list within a second once it lags the setting, taking the lock of the list only with a try that answers at once.
+  - A repository the save removes is out of effect at the save's commit: the authorized scope of ADR-1778, the reader's reads and the webhook hand-off take a row the list holds only for the setting while the committed setting still names it (`github_access.IN_EFFECT`); the setting adds nothing by itself.
+  - `list_pending` in the answer of `GET` and `PUT` says whether the list still lags the setting.
+  - The save's audit row and the write log's first row of a key of this route wait for their place in `hub.audit_read_wait` while another transaction holds the global audit lock, as the read log's rows do (ADR-063 section 3); every other route's rows are appended as before.
 - So `core_repos.json` stays the one list of A38 coordination, and the existing views stay as they are.
 - The setting of any other organization lists nothing: the App reads for the core organization only.
 
