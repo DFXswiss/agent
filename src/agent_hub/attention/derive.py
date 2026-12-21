@@ -42,7 +42,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the operation);
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
    item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
-   platform goes on with it by itself, so the task is "In progress" and its text names the time; a time that has
+   platform checks it again at that time and goes on with it by itself or holds it again (ADR-1051 addendum of
+   2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
    passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
    rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
@@ -692,7 +693,7 @@ def _by_state(inputs: Inputs) -> Attention:
 
 
 def _timed(inputs: Inputs) -> Attention | None:
-    """Rules 3c and 3d: the task goes on by itself at a time."""
+    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time."""
     if inputs.task_state not in ("working", "idle"):
         return None
     if inputs.github_wait_until is not None:
