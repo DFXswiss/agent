@@ -466,6 +466,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("access_kind", T),
         ("created_at", TS),
     ],
+    # the own combination of a review child of the second program (ADR-1882, migration
+    # 20261221084416_session_combination)
+    "session_combination": [
+        ("session_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("model_id", T),
+        ("created_at", TS),
+    ],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
     # links between two tasks (ADR-455 section 4, migration 0082_task_links): IDs, a kind code and a time
     "task_link": [
@@ -1423,6 +1433,27 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
     ],
+    # the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):
+    # one snapshot per organization and slot, and its counts per person and workgroup
+    "core_pull_open_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("slot", TS),
+        ("at", TS),
+        ("repos", A),
+        ("total", INT),
+        ("uncounted", INT),
+        ("complete", BOOL),
+        ("unattributed", INT),
+    ],
+    "core_pull_open_person": [
+        ("snapshot_id", U),
+        ("org_id", U),
+        ("slot", TS),
+        ("person_id", U),
+        ("wg_id", U),
+        ("open", INT),
+    ],
     # the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)
     "core_pull_intent": [
         ("id", U),
@@ -2286,6 +2317,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
+    # the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)
+    "metric_latest": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("ts", TS),
+        ("device_id", U),
+        ("session_id", U),
+        ("state", T),
+    ],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -3261,6 +3301,10 @@ APPEND_ONLY = (
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
+    # the counts of one open-pull-request snapshot per person and workgroup (#1831, migration
+    # 20261219191842_core_pull_open_history)
+    "core_pull_open_person": ("snapshot_id", "person_id", "wg_id"),
+    "metric_latest": ("entity_kind", "entity_id"),  # #1832, migration 20261219175412_metric_latest
     # one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)
     "subscription_transfer_item": ("transfer_id", "credential_id"),
     # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
@@ -3644,6 +3688,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),
@@ -4336,6 +4381,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
+            "metric_latest",  # overwritten, never deleted (E-66, migration 20261219175412_metric_latest)
             "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
             "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
@@ -4391,7 +4437,19 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
+        elif table in (
+            "github_delivery",
+            "task_mention",
+            "task_due_day",
+            "core_pull_intent",
+            "core_pull_intent_run",
+            "core_pull_open_snapshot",
+            "core_pull_open_person",
+            "session_combination",
+        ):
+            # a snapshot of the open pull requests and its counts are written once and kept (E-66, #1831, migration
+            # 20261219191842_core_pull_open_history); the combination of a review child is written once and its
+            # trigger refuses a change (E-66, ADR-1882, migration 20261221084416_session_combination);
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a

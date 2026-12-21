@@ -1,0 +1,7 @@
+{
+  "summary": "The result of github.get_pull_request may name review2_model, the model Review 2 must run with (ADR-1882; repairs develop 1080fba, which changed it without a change file).",
+  "parts": [],
+  "covers": [
+    "1080fba7cdc6b1fbe1b78f43c3a7a2bf539fe802"
+  ]
+}
