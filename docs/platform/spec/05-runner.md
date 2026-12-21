@@ -4543,14 +4543,18 @@ the open task where ADR-608 §3 allows it.
 The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
 device are handed over the same way.
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the
-assignment's `core_repos` lists is covered by the hub's reader of ADR-1137. Its report names the pull request in the
+assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
+Its report names the pull request in the
 clear (`pull {repo, number}`), and from then on its item carries the reader's row (`pull`), from which the watch takes
 the state - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base,
 else `conflict` or `clean` for exactly that head and base tip, which no merge of the device has to confirm -, with no
-read of the pull request, its base tip or a batch query. GitHub is read with the task's identity only for the
+read of the pull request, its base tip or a batch query.
+GitHub is read with the task's identity only for the
 conflicting files and the notice of a conflict and for the title and text when the hub's head, base, base tip or
-GitHub's `updated_at` changed. A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
-section 5, no device fallback). A link the reader does not cover (another organization, a repository it does not read,
+GitHub's `updated_at` changed.
+A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
+section 5, no device fallback).
+A link the reader does not cover (another organization, a repository it does not read,
 an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
 A pull request
