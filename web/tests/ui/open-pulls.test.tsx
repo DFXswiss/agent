@@ -980,8 +980,12 @@ describe('the filter by responsible person', () => {
     );
     expect(options.every((option) => !option.textContent!.includes(ada.slice(0, 8)))).toBe(true);
     // a person: the opaque ID in the address, the counts and the total the hub's for that person
+    select.focus();
     fireEvent.change(select, { target: { value: ada } });
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('2'));
+    // the same select keeps its place and the keyboard focus while the new choice is read (Review 2 of #1828)
+    expect(screen.getByRole('combobox', { name: 'Responsible person' })).toBe(select);
+    expect(select).toHaveFocus();
     expect(router.state.location.search).toBe(`?person=${ada}`);
     expect(reads.at(-1)).toBe(ada);
     expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('responsible task');
