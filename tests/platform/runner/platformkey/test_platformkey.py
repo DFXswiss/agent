@@ -435,6 +435,26 @@ def test_a_defect_never_halts_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     assert log.getvalue() == "runner.platform_key skipped error=RuntimeError\n"
 
 
+def test_an_organizations_key_handed_through_the_platform_key_is_not_taken(rig: Rig) -> None:
+    """ADR-1892 (amended): a seal of an organization's key the hub stored while #1892 and #1913 took them is never
+    taken, even if a hub hands it; a user's key of the same page is."""
+
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("a/org", OTHER), cred_wrap("alice", OTHER)]
+            run = await once(env)
+            assert run.halted is None, env.log()
+            found = await held(env)
+            assert ("cred", pid("alice"), 1, "platform") in found
+            assert not any(scope == "cred" and owner == pid("a/org") for scope, owner, _epoch, _src in found)
+            assert "code=organization" in env.log()
+
+    asyncio.run(body())
+
+
 def test_an_org_device_or_an_uncertified_device_does_nothing() -> None:
     class Book:
         org_device = True

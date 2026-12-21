@@ -1,9 +1,10 @@
-"""`agent-runner workvm install|status` and `workvm firewall render|check` (docs/platform/spec/13-work-vm.md 6.1-6.4).
+r"""`agent-runner workvm install|status` and `workvm firewall render|check` (docs/platform/spec/13-work-vm.md 6.1-6.4).
 
 | Command | Effect |
 |---|---|
-| `workvm install --runner-account NAME --quota-gib N [--plan]` | volume, accounts, sudoers, filter; `--plan` dry |
+| `workvm install --runner-account NAME [--plan]` | volume, accounts, sudoers, filter; `--plan` dry |
 | `workvm uninstall [--keep-volume]` | remove everything `install` created, then report what is left (root) |
+| `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
@@ -79,7 +80,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 from agent_runner.vm import cli as vm_cli
 from agent_runner.vm.capacity import physical_memory_mib
-from agent_runner.workvm import accounts, firewall, image, service, volume
+from agent_runner.workvm import accounts, firewall, image, service, unquota, volume
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -180,13 +181,19 @@ def register(subparsers: Any) -> None:
     actions = workvm.add_subparsers(dest="workvm_command", metavar="ACTION", required=True)
     install = actions.add_parser("install", help="create the volume, slot accounts, sudoers and host filter (root)")
     install.add_argument("--runner-account", required=True, help="unprivileged account that runs the daemon")
-    install.add_argument("--quota-gib", type=int, required=True, help="quota of the APFS volume of the slot homes")
+    # retired (#1855): the volume has no quota; accepted so an older call still runs, and ignored
+    install.add_argument("--quota-gib", type=int, default=None, help=argparse.SUPPRESS)
     install.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
     install.add_argument("--plan", action="store_true", help="print what would change, change nothing")
     install.set_defaults(handler=cmd_install)
     uninstall = actions.add_parser("uninstall", help="remove everything install created and check it is gone (root)")
     uninstall.add_argument("--keep-volume", action="store_true", help="keep the APFS volume of the slot homes")
     uninstall.set_defaults(handler=cmd_uninstall)
+    unq = actions.add_parser("unquota", help="move the homes from a volume with a quota to one without (root)")
+    mode = unq.add_mutually_exclusive_group()
+    mode.add_argument("--run", action="store_true", help="copy, check and swap (only when the plan is ready)")
+    mode.add_argument("--rollback", action="store_true", help="serve the kept volume with the quota again")
+    unq.set_defaults(handler=cmd_unquota)
     status = actions.add_parser("status", help="slots, self mode and the boundary (read-only)")
     status.set_defaults(handler=cmd_status)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
@@ -356,13 +363,13 @@ def _group_gid(run: firewall.Run, group: str) -> int | None:
     return int(value)
 
 
-def _install_volume(machine: Machine, quota_gib: int) -> tuple[str, volume.Repair]:
+def _install_volume(machine: Machine) -> tuple[str, volume.Repair]:
     """Create the volume unless it exists (also when it hangs elsewhere after a restart), then make its `fstab` entry
     and its mount point right (`volume.repair`)."""
     action = "present"
     if not machine.is_mount(accounts.HOME_ROOT) and volume.find(machine.run) is None:
         container = accounts.apfs_container(machine.run)
-        _run_all(machine.run, accounts.apfs_volume_commands(container, quota_gib))
+        _run_all(machine.run, accounts.apfs_volume_commands(container))
         action = "created"
     repaired = volume.repair(machine.run, machine.read_file, machine.write_file)
     if repaired is None:
@@ -435,7 +442,7 @@ def _print_plan(args: argparse.Namespace, ctx: Any, config: Config, machine: Mac
         planned_volume = "create" if volume.find(machine.run) is None else "remount"
     out.fact(
         "workvm.plan",
-        {"step": "volume", "action": planned_volume, "path": accounts.HOME_ROOT, "quota_gib": args.quota_gib},
+        {"step": "volume", "action": planned_volume, "path": accounts.HOME_ROOT, "quota": "none"},
     )
     out.fact("workvm.plan", {"step": "images", "path": f"{accounts.HOME_ROOT}/images"})
     used = _ids(run, "/Users", "UniqueID") | _ids(run, "/Groups", "PrimaryGroupID")
@@ -483,7 +490,9 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     if problems:
         raise RunnerError("workvm_firewall_unhooked", problems[0])
 
-    action, repaired = _install_volume(machine, args.quota_gib)
+    if args.quota_gib is not None:  # an older call: the quota is retired and never set (#1855)
+        out.fact("workvm.install", {"step": "quota", "action": "ignored", "quota_gib": args.quota_gib})
+    action, repaired = _install_volume(machine)
     # the daemon may mount this volume back itself (`volume.keep_in_place`): its two commands, by this volume's UUID
     sudoers_text = accounts.sudoers(args.runner_account, names, volume_commands=volume.daemon_commands(repaired.uuid))
     out.fact(
@@ -552,6 +561,73 @@ def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, i
         uid = _uid(run, account)
         if uid is not None:
             found.append((account, uid))
+    return found
+
+
+def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
+    """`workvm unquota` (`agent_runner.workvm.unquota`): the plan by default; `--run` and `--rollback` change the
+    volumes. One fact `runner.workvm.unquota ...` each; then `workvm install` writes the sudoers rule for the serving
+    volume's UUID."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    names = [account for _, account, _ in _slot_accounts(config)]
+    host = unquota.Host(
+        run=machine.run,
+        read_file=lambda path: _read_or_none(machine, path),
+        write_file=machine.write_file,
+        repair=lambda: _repaired(machine),
+    )
+    out = ctx.out
+    if args.rollback:
+        uuid = unquota.rollback(host, names)
+        out.fact("workvm.unquota", {"action": "rolled_back", "serving": uuid, "next": "workvm install"})
+        return EXIT_OK
+    if args.run:
+        found, uuid = unquota.migrate(host, names)
+        out.fact(
+            "workvm.unquota",
+            {
+                "action": "moved",
+                "serving": uuid,
+                "kept": unquota.OLD_NAME,
+                "kept_at": unquota.KEPT,
+                "copied_bytes": found.allocated,
+                "skipped": ",".join(found.skipped) or "none",
+                "next": "workvm install",
+            },
+        )
+        return EXIT_OK
+    found = unquota.plan(host, names)
+    volume_ = found.volume
+    fact: dict[str, object] = {
+        "action": found.action,
+        "quota_bytes": 0 if volume_ is None else volume_.quota,
+        "allocated_bytes": found.allocated,
+        "free_bytes": found.free,
+        "skipped": ",".join(found.skipped) or "none",
+    }
+    if found.reasons:
+        fact["reasons"] = ",".join(found.reasons)
+    out.fact("workvm.unquota.plan", fact)
+    return EXIT_FAILURE if found.action == "blocked" else EXIT_OK
+
+
+def _read_or_none(machine: Machine, path: str) -> str | None:
+    try:
+        return machine.read_file(path)
+    except FileNotFoundError:
+        return None
+
+
+def _repaired(machine: Machine) -> volume.Repair:
+    """The `fstab` entry and mount point of the volume named `accounts.VOLUME_NAME` (`volume.repair`); a repair that
+    finds no such volume is an error of the swap (`unquota` then restores)."""
+    found = volume.repair(machine.run, machine.read_file, machine.write_file)
+    if found is None:
+        raise RunnerError("workvm_unquota", "fstab")
     return found
 
 

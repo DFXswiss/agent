@@ -1222,7 +1222,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Status: gebaut
   - As built today: Rights profiles per task or child as a voluntary restriction (types and read reach), enforced by hub, runner and guest, never more than the parent; built-in roles development, security, review, merge, read only;
     review verdicts, security reports, reviews and checks, `github.merge` with formal merge criteria and separate duties as workgroup settings that default to none ([A1](../KONZEPT.md#a-1), [ADR-094](../adr/094-rights-profiles-and-agent-roles.md)).
-    Since [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) no session merges: the hub refuses every `github.merge` of a session, also of the role merge, and merges itself (auto-merge, a person's merge order).
+    Since [ADR-1905](../adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) a session's `github.merge` is the hub's merge request of the task owner under that person's merge grant, and only the hub's executor merges (ADR-1660); the role still decides whether a session may ask.
   - Package: KOR-51
 - ID: K-43
   - Ref: [Idee 43](../KONZEPT.md#k-idee-43)
@@ -1830,7 +1830,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
     no shared host path, implicit access, runner-local state, location or local credential; the same workspace with uncommitted changes, exactly once, no code copy at the hub.
   - Status: offen
-  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V9 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V10 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-93
   - Ref: [E-93](../KONZEPT.md#e-93)
   - Rule (short): Only the central, independent background synchronizer reads GitHub; the Agent database is the sole authoritative source of GitHub data for the whole platform, served to every client by the Agent API alone, and no step of a check, approval, execution, retry or verification triggers a GitHub read.
@@ -1839,6 +1839,13 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Only central executors write to GitHub, and the merge executor sends only the approved merge command for the exact checked head and confirms success through synchronized database facts.
   - Status: offen
   - Where: no ADR yet; the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-94
+  - Ref: [E-94](../KONZEPT.md#e-94)
+  - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
+    Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
+    Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
+  - Status: offen
+  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

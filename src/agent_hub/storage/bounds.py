@@ -288,6 +288,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
+        "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
         "hosted_orchestrator": (
             "latest",
             "one row per user: the task of the user's hosted orchestrator, for the previous hub code (ADR-320)",
@@ -298,6 +300,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " removed with its task (cascade)",
         ),
         "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
+        "session_combination": (
+            "entity",
+            "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
@@ -558,6 +564,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_request": (
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "merge_operation": (
+            "record",
+            "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
+            " ADR-1905), append-only",
         ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (

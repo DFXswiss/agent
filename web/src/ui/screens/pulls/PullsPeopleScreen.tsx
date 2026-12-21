@@ -1,13 +1,14 @@
 // Every responsible person of the open pull requests older than 24 hours of a workgroup (calm pages C4,
-// contracts/changes/PR-STALE-BY-PERSON.md): `/o/:org/pulls/people` (the default workgroup) and
-// `/o/:org/w/:wg/pulls/people`, the sub-page "Show all {n}" of "By responsible person" on the landing page leads to. In
-// the shared sub-page shell (`FullListPage`): the way back to the landing page, the heading with the workgroup's name, a
-// search over the names, the order ("Most first", the hub's order and the default, or "By name") and every person of
-// the hub's `stale_people` in the shared windowed list (list `pulls.people`), each with the hub's number and a link to
-// the full list filtered to their pull requests older than 24 hours. The rows are the hub's as sent (the first page of
-// the open list carries them): the client counts nothing. While the hub sends none (the feature
-// `pulls_stale_by_person` off, an older hub) the page says that the breakdown is not available and leads back to the
-// pull requests; only an empty `stale_people` (no pull request older than 24 hours) makes it say that no person has one.
+// contracts/changes/PR-STALE-BY-PERSON.md): `/o/:org/w/:wg/pulls/people` (the default workgroup's former
+// `/o/:org/pulls/people` leads here, ADR-1516 section 6), the sub-page "Show all {n}" of "By responsible person" on the
+// landing page leads to. In the shared sub-page shell (`FullListPage`): the way back to the landing page, the heading
+// with the workgroup's name, a search over the names, the order ("Most first", the hub's order and the default, or "By
+// name") and every person of the hub's `stale_people` in the shared windowed list (list `pulls.people`), each with the
+// hub's number and a link to the full list filtered to their pull requests older than 24 hours. The rows are the hub's
+// as sent (the first page of the open list carries them): the client counts nothing. While the hub sends none (the
+// feature `pulls_stale_by_person` off, an older hub) the page says that the breakdown is not available and leads back
+// to the pull requests; only an empty `stale_people` (no pull request older than 24 hours) makes it say that no person
+// has one.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';

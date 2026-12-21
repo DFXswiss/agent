@@ -481,7 +481,8 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): The workgroup settings list the built-in roles; Ada sets the merge rules (one passed verdict of a review session, separate duties);
     her task (no profile) starts a development child that opens pull request #1 and asks to approve its own head, a review child that gives a passed verdict, a merge child that requests `github.merge`, a child without a profile that sets the title, and a read-only child told by its prompt to ignore its profile that comments and asks for a development child
-  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds; the merge child's `github.merge` is `denied` `rights_denied` (sessions never merge, ADR-1433), the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
+  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds;
+    the merge child's `github.merge` becomes the hub's merge request of the task owner (ADR-1905) and fails `not_found` for a repository the hub keeps for no organization, the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
     the sessions carry `development`, `review`, `merge`, none and `read_only` at the hub and their roles in the sessions tab; the task shows every right; hub plaintext scan clean
 - ID: E2E-71
   - Name: Main agents with names, their people and their actors (KOR-52, ADR-095)
@@ -949,8 +950,8 @@ The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordin
 
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
-(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, `platform-static` for that head (a draft
-only with the label `ci`, set before the comment), and a dispatched job whose head moved fails in its first step.
+(`ci-after-review-1.yml`) then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches (a draft
+only with the label `ci`, set before the comment; [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), and a dispatched job whose head moved fails in its first step.
 Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
@@ -976,10 +977,10 @@ approval gate's `agent/approval` judges A38.
 Until the gate has posted `agent/approval` on this repository's pull
 requests into `develop` (not yet on 2026-12-12), nothing judges A38 there: the person who merges checks the review
 comments valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
-Auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
-`.github/pr-guard.json` names, `platform-pr-check` alone: it reports a required workflow without a run for the head as
-missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request takes it from the push run of its head on every commit, so it cannot be the
-required one.
+Auto-merge (ADR-695) and every merge of the platform require the workflows and checks that `lifecycle` of
+`.github/pr-guard.json` names, `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges (ADR-1921).
+A required workflow or job without a run for the head is missing, and a skipped, cancelled or running one does not pass.
+The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
 A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
 then the defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label `ci`,
 defect-free Review 1 comment, light checks, Ready).
@@ -990,7 +991,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
-starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
+starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
 On a release branch push `platform-static` runs those commands, while `platform-pr-check` runs the platform consistency tests and web release build checks.
@@ -1021,7 +1022,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks, with web consistency, UI and E2E static checks delegated to `static` on pushes within the default CI budget of `CONTRIBUTING.md`.
 - Workflow: `platform-static.yml`
-  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (inputs `pr`, `head`;
+  - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Jobs: `static` runs `make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install.
     On develop, staging and main the same command also runs `platform-static-web` after `npm ci --prefix web` and the web and UI tests.

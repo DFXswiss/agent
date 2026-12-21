@@ -211,6 +211,25 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+WARM_VM_POOL = "warm_vm_pool"
+"""The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
+addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
+`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
+back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+without the field (an older hub) counts as off. No route is behind it."""
+ORG_SUBSCRIPTIONS = "org_subscriptions"
+"""Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
+(the hub stores wraps of it for admins and their agents, `agent_hub.wraps.rules.store_wraps`), writes, logs in again,
+changes and removes the organization's subscriptions, sees their cases waiting for a login or check, and moves its own
+subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
+an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
+routes do not exist; records stored while it was on stay stored."""
+FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
+"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
+column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
+the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
+it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
+as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -248,6 +267,9 @@ FEATURES = (
     HUB_PR_LIVE,
     E93_AGENT_DB_AUTHORITY,
     MERGE_CRITERIA_HUB,
+    WARM_VM_POOL,
+    ORG_SUBSCRIPTIONS,
+    FLEET_DEVICE_HARDWARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
