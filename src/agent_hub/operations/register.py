@@ -978,9 +978,9 @@ def _child_placement(
     would not start it on the model of its owner's setting for subagents, or of its own program (ADR-1882) for which no
     device runs that program, is refused (`CHILD_MODEL_REFUSAL`); one with no usable eligible device with room that
     cannot wait for one (`placement.Waits`, not `routable`: the parent's runner cannot follow a child elsewhere, no
-    other device could take it, or it runs a program of its own) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
-    version), a routable one is accepted and waits without a device; every other decision unchanged, without a
-    device."""
+    other device could take it, or it runs a program of its own) is refused `CHILD_CAPACITY_REFUSAL`
+    (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner version), a routable one is accepted and waits
+    without a device; every other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
