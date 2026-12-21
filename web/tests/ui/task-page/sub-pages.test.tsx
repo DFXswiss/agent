@@ -285,12 +285,13 @@ describe('the full list of the work logs', () => {
     mountPage(t, 'worklogs');
     await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item').length).toBeGreaterThan(0));
     expect(document.querySelector(`[data-worklog="${id(150)}"]`)).toBeNull();
-    const reads = t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
+    // the newest page of notes is read once for the rendered rows; it holds every note of the task
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
     await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
     expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(150));
-    // the newest page held every note of the task: nothing more is read, nothing said as pending
-    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(reads);
+    // nothing more is read for the search, nothing said as pending
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(1);
     expect(screen.queryByTestId('task.worklogs.page.notes-pending')).toBeNull();
   });
 
