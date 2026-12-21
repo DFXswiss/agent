@@ -373,7 +373,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only;
-  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`)
+  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (the nominal disk of work VMs and their pool, shown only: no quota bounds it
+  since #1855, the hub allocates by the measured disk)
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs)
@@ -531,6 +532,10 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
+- **The release of freed memory** (`agent_hub.health.memory`, the job `health.memory_release` every 30 s): one INFO line per pass on the logger `agent_hub.memory`, not passed on to the root logger.
+  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms=`
+  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the pass; a figure the process cannot read is `-`.
+  - The line carries only these figures; where the C library is no glibc the job writes none.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 

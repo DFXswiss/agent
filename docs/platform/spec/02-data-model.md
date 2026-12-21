@@ -301,6 +301,9 @@ Size limits from `04-crypto.md` E8.
   - Column `disk_mib` NULL: the disk of the size, derived like `memory_mib`; NULL on a ticket written before migration `20261218034512_work_start_reason` until its next poll.
   - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
   - Column `yield_pool` boolean NOT NULL DEFAULT false: the open grant orders the caller's ready agent pool VMs to give their disk (`grant_yield`), and a renewal answers the same order.
+  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it, a closed one keeps it.
+    The hub counts the disk of every grant its device's last measurement does not hold (`agent_hub.scheduler.diskroom.reservations`, `contracts/changes/DISK-MEASURED.md`).
+  - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
   - CHECK `target` NULL or (`target` = `caller` and `closed_at` NULL): a grant is always on the caller's own device and never on a closed ticket.
   - UNIQUE (`session_id`,`ticket`,`caller`,`kind`).
@@ -433,6 +436,9 @@ Size limits from `04-crypto.md` E8.
   - Notes: the answer of an accepted `milestone.link_pr` or `milestone.link_task` (ADR-1049 §8): a repeated registration answers it and never links again
 - Table: `vm`
   - Columns: `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70)
+  - Column `taken_at` timestamptz NULL (hub migration `20261220024000_vm_taken_at`, #1855): when the VM got its workgroup - its first report with one, or a session taking a pool VM - or left `stopped` again.
+  - Partial index `vm_device_counted` (`device_id`, coalesce(`taken_at`,`created_at`)) WHERE `state` <> 'deleted': a device's live VMs created or taken since a time, whose disk the hub reserves until a measurement holds it (`agent_hub.scheduler.diskroom.reservations`; built concurrently, hub migration `20261220024001_vm_device_counted_index`, ADR-1191)
+  - Partial index `vm_device_stopped` (`device_id`) WHERE `state` = 'stopped': a device's stopped VMs, whose disk the hub reserves while an occupying session names one (its restart; built concurrently, hub migration `20261220024002_vm_device_stopped_index`, ADR-1191)
   - Notes: reported by runner; `upgrade` is the switch status of an outdated workgroup VM (`contracts/common.json#/$defs/vm_upgrade`, NULL once current), `replaced_by` the VM of the newest golden that replaced it; `switch_requested_*` a member with administration rights who asked for the switch now (until the VM is current or deleted, ADR-093)
 
 Model access with fallback (KOR-50, migration `0025_model_fallback`,
@@ -1110,13 +1116,13 @@ board).
   - Notes: a merge order of a person (ADR-1433, hub migration `20261216200512_auto_merge_orders`): the hub merges every pull request of the tasks of `person_id` in `repo` into `base`, opened before `until`, once the mechanical conditions of auto-merge hold, without a class (`agent_hub.automerge.orders`).
     An admin of the organization sets and ends it, never a session but the admin's hosted orchestrator for the admin (ADR-1528); at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_grant`
-  - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (one of the eight repositories of the mandate, lower case), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
+  - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (`owner/name` in lower case; used only within the organization's scope), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
     indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
   - Notes: a merge grant (ADR-1660 section 1, hub migration `20261218170000_merge_requests`): deny by default, `person_id` may request merges of pull requests of `repo` into exactly `base` until `until` (`agent_hub.merging.grants`).
     A live merge manager of the organization (`merge_manager`, appointed and ended by an admin of the organization) sets and revokes it, never a session but the manager's hosted orchestrator (ADR-1528, owner decision of 2026-12-18).
     At most 200 are open per workgroup; a grant stays valid when its setter stops being a manager; revoked, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_request`
-  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (one of the eight repositories of the mandate), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
     `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`), `grant_id` uuid NULL (a person's), `order_id` uuid NULL, `policy_version` text NULL (1-128 octets), `idempotency_key` text (8-64 of `[A-Za-z0-9_-]`),
     `state` (`queued`, `running`, `merged`, `refused`, `cancelled`, `failed`), `reason` text NULL (1-40 of `[a-z_]`), `cancel_requested` boolean, `attempts` integer (0-10), `lease_until` and `claim_id` (both exactly while `running`),
     `merge_sha` text NULL (40 or 64 lower-case hex, exactly when `merged`), `created_at`, `updated_at`, `ended_at` NULL (exactly when ended),

@@ -23,6 +23,7 @@ DEFAULT_DIR=/usr/local/lib/nodejs
 SIDE_ROOT=/opt
 OWNER=0
 NODE_TIMEOUT_S=10
+NODE_ON_PATH=/usr/local/bin/node
 SPEC_RE='^v?[0-9]+(\.[0-9]+(\.[0-9]+)?)?$'
 
 die() {
@@ -106,8 +107,8 @@ selftest() {
   SCRATCH=$(mktemp -d)
   trap 'rm -rf "$SCRATCH"' EXIT
   default=$(resolve default)
-  [ "$(command -v node)" = /usr/local/bin/node ] || die 1 "node on PATH is not the default runtime"
-  [ "$(readlink -f /usr/local/bin/node)" = "$(readlink -f "$default/bin/node")" ] || die 1 "default moved"
+  [ "$(command -v node)" = "$NODE_ON_PATH" ] || die 1 "node on PATH is not the default runtime"
+  [ "$(readlink -f "$NODE_ON_PATH")" = "$(readlink -f "$default/bin/node")" ] || die 1 "default moved"
   while read -r version dir; do
     found=$(resolve "$version")
     [ "$found" = "$dir" ] || die 1 "exact $version resolves to $found"

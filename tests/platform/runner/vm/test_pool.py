@@ -155,7 +155,7 @@ def test_fill_one_pool_vm(harness: Harness) -> None:
         "golden_version": GOLDEN,
         "cpus": 4,
         "memory_mib": 8192,
-        "disk_gib": 20,
+        "disk_gib": 60,  # the row's own disk, 15 GiB per core (#1858), as the hub reserves it (#1855)
         "at": "2026-11-21T12:00:00.000Z",
     }
     assert ("vm.pool_filled", {"vm_id": row.id, "lima_name": row.lima_name}) in harness.logs
@@ -845,9 +845,9 @@ def test_the_refill_counts_the_disk_a_larger_golden_gives_against_the_room(harne
 
     async def body(manager: VmManager) -> Any:
         cores = manager.env.settings.disk_of(manager.env.settings.cpus)
-        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + cores  # 60 GiB of room, the golden 100
+        manager.env.disk_free_mib = lambda: cores * 1024  # 60 GiB of measured room (#1855), the golden 100
         before = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
-        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 100
+        manager.env.disk_free_mib = lambda: 100 * 1024
         after = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
         return before, after
 
