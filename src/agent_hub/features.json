@@ -220,9 +220,17 @@
     "tests_in_run_vm": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
+      }
+    },
+    "work_vm_one_core": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": false
       }
     },
     "merge_requests": {
@@ -236,7 +244,7 @@
     "merge_executor": {
       "environments": {
         "dev": true,
-        "stg": false,
+        "stg": true,
         "prd": true,
         "local": false
       }
@@ -270,6 +278,14 @@
         "dev": false,
         "stg": false,
         "prd": true,
+        "local": false
+      }
+    },
+    "warm_vm_pool": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
         "local": false
       }
     }

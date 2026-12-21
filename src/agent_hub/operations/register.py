@@ -59,8 +59,9 @@ registration runs in one transaction:
      device older than ADR-1145 sends no facts and its comments pass as before, ADR-1145 as amended 2026-12-15), and
      with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
-     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
-     to a device;
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`; a Review 2 of another known
+     model is no repetition, an unknown model on either side is one, ADR-1145 as amended 2026-12-19) - before
+     anything is forwarded to a device;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
@@ -152,6 +153,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, cast
@@ -161,7 +163,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import combinations, pinning
+from agent_hub.agents import combinations, pinning, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -717,7 +719,11 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
+    if (
+        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
+        # ADR-1882: a review child of the second program registers only its review scope
+        or review_child.out_of_scope(connection, request.session_id, request.type)
+    ):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
@@ -825,6 +831,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
+    reviewed = _review_decision(connection, request, task, held, known.features)
+    if reviewed is not None:
+        return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
         # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
         # is asked, never a child that would fail at its guest; the first and the second program run them (the
@@ -836,6 +846,56 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     if combinations.model_allowed(known.catalog, held, str(request.child_model)):
         return None
     return "rejected", "params_invalid"
+
+
+def _review_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    held: combinations.Combination | None,
+    features: Switches,
+) -> combinations.Combination | review_child.Refused | None:
+    """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the accepted
+    second program for a first-program task, its refusal, or None for every other request."""
+    if request.type != SUBAGENT_REQUEST:
+        return None
+    # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
+    kept = _REVIEWED.get()
+    if kept is not None and request.operation_id in kept:
+        return kept[request.operation_id]
+    found = review_child.decide(
+        connection,
+        task_id=task.id,
+        owner=task.owner_id,
+        held=held,
+        profile=request.child_profile,
+        model=None if request.child_model is None else str(request.child_model),
+        features=features,
+    )
+    if kept is not None:
+        kept[request.operation_id] = found
+    return found
+
+
+_REVIEWED: ContextVar[dict[str, combinations.Combination | review_child.Refused | None] | None] = ContextVar(
+    "reviewed", default=None
+)
+"""The review-child decision of the registration under way, by operation (`_review_decision`, ADR-1882): `register`
+starts each registration with an empty one, so the decision and its reads (the task's production logs, the owner's
+records) run once per registration, never across two."""
+
+
+def _review_child(
+    connection: Connection, request: RegistrationRequest, task: TaskRow
+) -> combinations.Combination | None:
+    """The own combination of the child of an accepted `subagent.request` (`_review_decision`), None for an ordinary
+    child; read again where the child is placed and created, in the registration's transaction."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    found = _review_decision(connection, request, task, held, known.features)
+    return found if isinstance(found, combinations.Combination) else None
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -913,12 +973,14 @@ def _child_placement(
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
+    reviewer = _review_child(connection, request, task)
     device = children.child_device(
         connection,
         task,
         parent,
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
+        runtime=None if reviewer is None else reviewer.runtime_feature,
     )
     if device is None:
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
@@ -1084,6 +1146,7 @@ def register(
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
     request.check_form()
+    _REVIEWED.set({})  # this registration's review-child decision, decided once (`_review_decision`)
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
@@ -1213,6 +1276,8 @@ def register(
             ),
             **_requested(connection, task, parent, request),
             device=device_of_child,
+            # ADR-1882: a review child of the accepted second program gets its own combination before its access
+            combination=_review_child(connection, request, task),
         )
         # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
         # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists

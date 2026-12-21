@@ -106,6 +106,7 @@ import psycopg
 from agent_hub.agents.store import acting_user
 from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
 from agent_hub.sessions.derive import DEVICE_FAILED, FAILED, MODEL_OUTDATED, STOPPED, STOPPING
@@ -293,12 +294,15 @@ def steps_since(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime, found[0])
 
 
-_MAIN_COLUMNS = (
-    "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
+_STEPS = (
+    "ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
     " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
     " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
-    " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
-    " s.state,"
+    " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at)"
+)
+"""The steps of a main session `s` (`Main.done`, `Main.done_at`): its `working` transitions and refusals, by time."""
+_MAIN_COLUMNS = (
+    f"SELECT s.task_id, s.id, s.created_at, {_STEPS}, s.state,"
     " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
     " false), s.redeliver_event_id"
 )
@@ -311,13 +315,24 @@ a session's refusals through `audit_session_action`, never through the session's
 millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request,
 2026-12-14, the hub's pool exhausted), its `working` transitions through `session_transition_working` and the reason
 of its first transition through `session_transition_first`, both read from the index alone."""
+_RETRY = (
+    "COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s), false)"
+)
+"""The session is the hub's next attempt after a refusal (`Main.retry`): the reason of its first transition."""
 MAIN_SESSIONS_FROM_SQL = (
-    _MAIN_COLUMNS + " FROM unnest(%s::uuid[], %s::timestamptz[], %s::uuid[]) AS b(task_id, created_at, id)"
+    f"SELECT s.task_id::text, s.id::text, s.created_at, CASE WHEN b.steps THEN {_STEPS} ELSE '{{}}'::timestamptz[] END,"
+    f" s.state, CASE WHEN b.steps THEN {_RETRY} ELSE false END, s.redeliver_event_id::text"
+    " FROM unnest(%s::uuid[], %s::timestamptz[], %s::uuid[], %s::boolean[])"
+    " AS b(task_id, created_at, id, steps)"
     " JOIN hub.session s ON s.task_id = b.task_id AND s.depth = 0"
     " AND (b.id IS NULL OR (s.created_at, s.id) >= (b.created_at, b.id)) ORDER BY s.task_id, s.created_at, s.id"
 )
 """`MAIN_SESSIONS_SQL` for the main sessions of each task from its start (`routing_from`) on: from the given session
-(`created_at`, `id`) on, every one for a NULL start; the same reads per session."""
+(`created_at`, `id`) on, every one for a NULL start, its IDs as text (as `PROMPTS_SINCE_SQL`, no conversion per row in
+the hub); the same reads per session, the steps and the first transition (`Main.retry`) only of a task whose `steps` is
+true (`CASE` evaluates the subquery of its branch only when it is taken): `_tails` asks for neither of a task without a
+prompt since its start, which `route` routes no prompt to whatever they are (ADR-1191: they took 6 ms warm and 28 ms
+cold of `GET /v1/device/state` for the main sessions of 664 tasks)."""
 STOPPED_BY_PERSON_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
     " AND detail->>'action' = 'stop')"
@@ -357,6 +372,10 @@ def _mains(connection: Connection, task_ids: Sequence[str], rows: Sequence[tuple
 
 def route(prompts: Sequence[Prompt], sessions: Sequence[Main], task_id: str) -> list[Routed]:
     """Split the prompts of one task among its main sessions (module docstring)."""
+    if not prompts:
+        # no prompt: every session delivers nothing, keeps nothing pending and hands nothing on (`carried` of an empty
+        # routing is empty), whatever its steps - the loop below gives the same, at a cost per session (ADR-1191)
+        return [Routed(task_id, main.session_id, (), ()) for main in sessions]
     routed: list[Routed] = []
     handed: tuple[Prompt, ...] = ()
     for index, main in enumerate(sessions):
@@ -457,24 +476,32 @@ Start = tuple[datetime, str]
 """A start of the routing: the `created_at` and the ID of its main session."""
 
 
-def _tails(connection: Connection, starts: Mapping[str, Start | None]) -> dict[str, tuple[list[Main], list[Routed]]]:
+def _tails(
+    connection: Connection, starts: Mapping[str, Start | None], *, steps_of_unprompted: bool = True
+) -> dict[str, tuple[list[Main], list[Routed]]]:
     """Per task its main sessions from its start on (every one without a start) and their routed prompts: `route`
-    over these sessions and the prompts the hub received since the start (module docstring, "Starts")."""
+    over these sessions and the prompts the hub received since the start (module docstring, "Starts").
+
+    Without `steps_of_unprompted` (`routing_of`) the sessions of a task without a prompt since its start carry no
+    steps (`Main.done` 0, `done_at` empty) and `retry` false: `route` gives each of them nothing delivered, nothing
+    pending and hands nothing on, whatever these are, so only their routing is exact, not their `Main`
+    (`record_starts` reads them all)."""
     tasks = list(starts)
+    given = _prompts_since(
+        connection, {task: None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks}
+    )
     rows = connection.execute(
         MAIN_SESSIONS_FROM_SQL,
         (
             list(UNCOUNTED_TURNS),
             list(RETRY_REASONS),
-            [UUID(task) for task in tasks],
+            uuid_array(tasks),
             [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
             [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
+            [steps_of_unprompted or bool(given[task]) for task in tasks],
         ),
     ).fetchall()
     sessions = _mains(connection, tasks, rows)
-    given = _prompts_since(
-        connection, {task: None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks}
-    )
     return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
 
 
@@ -488,8 +515,9 @@ def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dic
     "Starts"): only the main sessions and prompts from that start on are read, not the whole history of the task."""
     if not session_ids:
         return {}
-    starts = _starts(connection.execute(STARTS_OF_SESSIONS_SQL, ([UUID(str(s)) for s in session_ids],)).fetchall())
-    return {item.session_id: item for _mains, routed in _tails(connection, starts).values() for item in routed}
+    starts = _starts(connection.execute(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),)).fetchall())
+    tails = _tails(connection, starts, steps_of_unprompted=False)
+    return {item.session_id: item for _mains, routed in tails.values() for item in routed}
 
 
 def _free(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:

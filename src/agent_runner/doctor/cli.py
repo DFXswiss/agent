@@ -15,10 +15,11 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
         supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
-    runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
+    runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the fixed POOL_SIZE while the hub's switch
+        `warm_vm_pool` is on, else 0, ADR-1824; 0 as well under TEST_POOL_EMPTY in test mode)
     runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
-        load_pct=… load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
+        load_pct=… load_max_pct=… disk_used_gib=…   (with a store)
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
@@ -60,6 +61,7 @@ from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
 from agent_runner.vm import records as vm_records
+from agent_runner.vm.pool import WARM_POOL_KEY, warm_pool_size
 from agent_runner.workvm import accounts, firewall
 from agent_runner.workvm.records import SLOT_STATES
 
@@ -241,7 +243,10 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         vm_memory_mib=config.vm_pool_memory_mib,
         vms=slots,
     )
-    out.fact("status.pool", {"size": config.pool_size, "ready": capacity.pool_ready})
+    warm = state.get(WARM_POOL_KEY, "unknown")  # the hub's switch as the daemon applied it last (ADR-1824)
+    out.fact(
+        "status.pool", {"size": warm_pool_size(config.pool_size, warm), "ready": capacity.pool_ready, "warm": warm}
+    )
     out.fact(
         "capacity",
         {
@@ -316,7 +321,6 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
             "load_pct": round(capacity_module.cpu_load_per_core() * 100),
             "load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
             "disk_used_gib": disk_gib,
-            "disk_quota_gib": config.workvm_disk_quota_gib or "none",
         },
     )
 
@@ -378,8 +382,24 @@ def daemon_path(config: Config, ctx: Any) -> str:
     return found if found is not None else str(ctx.host.env.get("PATH", ""))
 
 
+def container_ready(image: str) -> str | None:
+    """`login.container.ready` of the image on this host: None, or the reason it refuses (`login_container`)."""
+    import asyncio  # noqa: PLC0415 - only the central executor's Linux host asks
+    import tempfile  # noqa: PLC0415
+
+    from agent_runner.login import container  # noqa: PLC0415
+    from agent_runner.login.sandbox import SandboxError  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            asyncio.run(container.ready(container.Docker(Path(empty)).call, image))
+        except SandboxError as refused:
+            return refused.reason
+    return None
+
+
 def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
-    system = checks.check_os(ctx.host.platform)
+    system = checks.check_os(ctx.host.platform, ctx.host.env)
     if system.result == checks.FAIL:
         # the configuration refuses other systems (`unsupported_os`): nothing else can be checked
         return _report(ctx, [system])
@@ -389,7 +409,11 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     options = default_options()
     limactl = options.limactl or functools.partial(lima.run_limactl, env=dict(ctx.host.env))
     identity = ctx.identity(config)
-    found: list[checks.Check] = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
+    if config.container_host:
+        # the central executor's Linux host runs no VM: no Lima, golden or work VM check, the login container instead
+        found: list[checks.Check] = [system, checks.check_login_container(config, options.container or container_ready)]
+    else:
+        found = [system, checks.check_lima(limactl), checks.check_vz(limactl)]
     auth = "unknown"
     try:
         with store_cli.existing_store(config, ctx) as dsn:
@@ -399,13 +423,15 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     except RunnerError:
         facts = checks.StoreFacts()
     read = checks.StateRead() if identity is None else checks.read_state(identity, options)
+    found += [checks.check_store(facts, auth), checks.check_store_connections(facts)]
+    if not config.container_host:
+        found += [
+            checks.check_golden(facts),
+            checks.check_guest_stand(facts),
+            checks.check_golden_disk(facts),
+            checks.check_landlock(facts, config.home / "golden"),
+        ]
     found += [
-        checks.check_store(facts, auth),
-        checks.check_store_connections(facts),
-        checks.check_golden(facts),
-        checks.check_guest_stand(facts),
-        checks.check_golden_disk(facts),
-        checks.check_landlock(facts, config.home / "golden"),
         checks.check_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_program_login_cli(config, daemon_path(config, ctx), options.login_timeout),
         checks.check_hardware_only(
@@ -423,6 +449,9 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
     ]
+    if config.container_host:
+        found += [checks.check_open_files(facts), *checks.check_sync(facts)]
+        return _report(ctx, found)
     slots = workvm_slots(config)
     boundary = options.boundary or read_boundary
     found += [

@@ -169,6 +169,14 @@ starting services and containers are allowed there without asking.
    (`standard`, `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
+   While the platform's one-core rule for work VMs is on, the context of your session says so in a line `Work VM
+   size: ...`: then every work VM - `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the
+   platform browser - has exactly 1 core, and only that size is offered.
+   A larger `cpus` or resource declaration is then refused (`params_invalid` of `workvm_exec` and `workvm_browse`,
+   `vm_size_invalid` of `workvm.request`): name no size and lower or remove the declaration; `test.run` keeps its sizes
+   for tests that need more cores.
+   A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
+   `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
    Request a VM
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
    a subagent that needs its own VM, or with `command` for the script it is for.
@@ -738,9 +746,12 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   Never run them in a work VM instead.
   A heavy suite of
   DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
-- Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure), and
-  re-run a run of your pull request with `github.rerun` (for example after a failure that is not your change's): the
-  logs and the re-run need a sign-in at GitHub, so never ask a person for them.
+- Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).
+  Never ask a person for logs.
+  In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
+  Fix the cause or report an unrelated failure and leave the retry to a person.
+  In other repositories re-run a run of your pull request with `github.rerun` when the change did not cause the
+  failure and the repository permits a retry.
   Never re-run a run held for Review 1:
   the repository re-runs it itself once the Review 1 comment of its head exists, and only a few times.
   In
@@ -772,6 +783,12 @@ records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>` 
 Start every review
 subagent with an explicit `model_id`: the platform checks the three against the model it recorded for a subagent
 session of your task, and a subagent without a recorded model counts for nothing.
+Where the platform governs the model of Review 2, the answer of `github.get_pull_request` carries `review2_model`.
+When it names a model, start the Review 2 subagent with exactly that `model_id` and the `profile` `review`; that
+subagent writes nothing on GitHub, so it answers with the A38 review comment and you post that text unchanged with
+`github.comment` and `"a38_review": true`.
+When `review2_model` is null, the platform does not know the model yet: ask again later instead of choosing one.
+When the answer has no `review2_model` at all, no such rule applies to the pull request: run Review 2 as before.
 The names pass only on the exact
 title and lane lines and in the machine block, nowhere else in the comment.
 The content of files in a commit is not

@@ -19,7 +19,7 @@ import '../../core/i18n/lazy/release';
 
 /** Whether the caller holds a live release grant of the one-step release in `wg`; false until known and on any
  *  failure (the entry is a convenience: the release action itself checks the grant again at the hub). */
-function useReleaseGrant(wg: string, on: boolean): boolean {
+export function useReleaseGrant(wg: string, on: boolean): boolean {
   const { app } = useAppEnv();
   const [held, setHeld] = useState<{ readonly wg: string; readonly held: boolean } | null>(null);
   useEffect(() => {

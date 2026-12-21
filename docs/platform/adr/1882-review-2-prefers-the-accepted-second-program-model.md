@@ -1,0 +1,78 @@
+# ADR-1882: Review 2 prefers the second program's model once it is accepted, else the base's model
+
+Status: Accepted (2026-12-21).
+Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions); builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
+- Deviates from DESIGN.md: no
+- Summary: A base of the approval policy may name a preferred Review 2 model with its agent program beside `review2_model`.
+  The hub alone decides which model Review 2 must name now: the preferred model once the release's acceptance names its program accepted, else `review2_model`.
+  The device's gates take that decision from the device state, and a review subagent of the accepted program for a task of the first program runs with its own combination.
+  For `develop` the preferred model is `gpt-6.3-astra` of the program `codex-app-server`, and `review2_model` stays `claude-fable-5-2`.
+
+## Context
+
+Review 2 of feature pull requests into `develop` is to run with `gpt-6.3-astra` instead of `claude-fable-5-2`, without a change to Review 1, task defaults, other review scopes or release branches.
+While the second program's acceptance is pending, Review 2 keeps running with `claude-fable-5-2` for both lanes, automatically and without a step of an operator; once the program is accepted, Review 2 runs with `gpt-6.3-astra`, again automatically.
+
+What stood in the way:
+
+- The approval policy named one model per base (`review2_model`), checked on every pass lane by the merge, auto-merge, the Ready rule and the merge obligations (ADR-1153, ADR-1298).
+- The family `openai` listed only `gpt-5.2-codex` (`agent_hub.agents.programs.FAMILY_MODELS`).
+- A review record named only a model the packaged catalog labels and a provider `a38_models.PROVIDERS` knows ([KONZEPT E-80](../KONZEPT.md#e-80)).
+- The second program's attack-suite gate record (`images/atk-gate.json`) does not pass for its pinned binary, so no device announces `agent.codex-app-server`.
+- ADR-1027 section 6 refuses every subagent of another program than its task's, so a main session of the first program cannot start a reviewer on the second program.
+
+## Decision
+
+1. **One model at a time.**
+   A base may name `review2_model_preferred: {"model": <model number>, "program": <agent program>}`, only beside `review2_model` and with another model; the program is one that runs review subagents (`codex-app-server`).
+   Review 2 must name exactly one model on every pass lane: the preferred model while its program is accepted, else `review2_model`.
+   A Review 2 of the other model, an `n_a` Review 2 and a Review 2 whose pass lanes name different models are refused with `review_rule=review2_model`, whose sentence names the model.
+   A repository's override may repeat the preferred model or leave it out, never change it.
+2. **The hub decides from the release's acceptance** ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)).
+   The release records the attack-suite result of each pinned further program in `images/atk-gate.json`; a device announces a program only from it.
+   `scripts/acceptance_record.py` generates the hub's artifact `src/agent_hub/agents/acceptance.json` from that record with the device's own check (`golden.gate_passed`): the programs accepted for exactly their pins.
+   `tests/platform/hub/agents/test_acceptance_record.py` fails while the artifact differs from what the script writes, so nobody edits it and the record has one source.
+   The hub reads the artifact once per process and decides the model of every base (`agent_hub.automerge.rules.policy.decide`); an artifact that does not read accepts nothing.
+   No setting, feature switch or environment decides it, and nobody has to act when a program becomes accepted.
+3. **The device takes the decision.**
+   The device state names it per base with a preferred model (`review2_models`); the device's gates - the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request - take it from there (`agent_runner.github.review2_decision`) and decide nothing of their own.
+   While the device state names no decision for the base - before the first device state, from a hub before this decision, which sends no field, or without an entry for the base - they refuse visibly (`review_unreadable` with `decision_missing review2_models`, [ADR-820](820-a-device-decides-nothing.md) sections 4 and 5) and never take a model of their own, also not the base's `review2_model`.
+   A base without a preferred model needs no device state.
+4. **The reviewer of an accepted program.**
+   A `subagent.request` of a session of a task of the first program that asks with the rights profile `review` for the preferred model of an accepted program gets a child that runs that program with its own combination (`hub.session_combination`, migration `20261221084416_session_combination`); the task and every other session of it keep the task's pin.
+   The child's access is the task owner's own record of the program's family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.
+   The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic) or the owner holds no own record of the family.
+   The child goes only to a device that announces the program's runtime; access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is refused while such a reviewer runs.
+   Any other profile, model or program takes the ordinary path, which refuses a model outside the task's pin: there is no general way across providers.
+5. **Selection before the review runs.**
+   Only where the central policy governs Review 2 of the base (a base of a repository it serves that names a `review2_model`):
+   - the coordinator's Review 2 job names the model and the rights profile `review` (`agent_hub.coordinator.texts.review2_model`), and outside the coordinator the answer of `github.get_pull_request` names the model (`review2_model`), which the harness tells the session to start the reviewer with under that profile;
+   - the profile writes nothing on GitHub, so the reviewer answers with the A38 record and the session posts it unchanged, and the platform checks its lanes against the reviewer's recorded model;
+   - `review2_model` is null while the device does not know the hub's decision yet, and the session waits instead of choosing a model.
+
+   Where no such rule applies the answer carries no `review2_model` and Review 2, Review 1 and every other review run exactly as before; the refusal `review_rule=review2_model` names the model as well.
+6. **Truthful records.**
+   A record names the model its review session ran with ([KONZEPT E-80](../KONZEPT.md#e-80)); `a38_models` checks every pass lane against the models the hub recorded for the task's subagent sessions, unchanged.
+   It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (`PROGRAM_LABELS`, kept a subset of the hub's family table by a test).
+7. **The family's list.**
+   `gpt-6.3-astra` joins the family `openai` with its provider's documented context window of 1,050,000 tokens; the family's default stays `gpt-5.2-codex`, and listing grants no access.
+8. **When the decision flips.**
+   A Review 2 counts only for the model the judging release decided.
+   A head whose Review 2 ran with `claude-fable-5-2` before a release accepted the program needs a Review 2 of the preferred model before its merge; the refusal names it, the one-review-per-head rule lets a Review 2 of another model through (ADR-1145), and no record is relabelled.
+9. **No downgrade for anything else.**
+   Only a program that is not accepted keeps the base's model.
+   Once it is accepted, a review defect, a failed session, a missing record, a task that read production logs or no device with the program's runtime never selects the other model: the request is refused or waits with its reason, and the merge waits for a Review 2 of the preferred model.
+
+## What remains before the preferred model applies
+
+- The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
+- The release with that record reaches the hub and the devices, whose goldens then announce the program.
+- The task owner holds an own record of the family that serves `gpt-6.3-astra`.
+
+## Consequences
+
+- While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
+- The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
+- A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.

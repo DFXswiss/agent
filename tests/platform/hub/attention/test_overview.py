@@ -149,6 +149,7 @@ def _of(inputs: Inputs) -> str | None:
                 main_id=MAIN,
                 main_state="suspended",
                 main_reason="model_quota_exhausted",
+                main_wait_until=datetime(2026, 11, 26, 12, tzinfo=UTC),
                 main_dfx_choice=True,
             ),
             "waiting",

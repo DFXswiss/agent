@@ -138,7 +138,7 @@ describe('enrollment from zero', () => {
   });
 
   it('counts the same key once, and never more than the two a release needs', () => {
-    const key = { credentialId: 'a', createdAt: T0, fingerprint: 'SHA256:x', line: 'l' };
+    const key = { credentialId: 'a', createdAt: T0, fingerprint: 'SHA256:x', line: 'l', point: new Uint8Array(65) };
     expect(releaseKeyCount([key, { ...key, credentialId: 'b' }])).toBe(1);
     const other = { ...key, credentialId: 'c', fingerprint: 'SHA256:y' };
     const third = { ...key, credentialId: 'd', fingerprint: 'SHA256:z' };

@@ -34,7 +34,7 @@ jobs:
     if: github.repository == 'DFXswiss/agent'
     runs-on: ubuntu-latest
     # the job takes seconds; the wait for a runner and for the run before it in the group is not counted here
-    timeout-minutes: 2
+    timeout-minutes: 1
     env:
       # head:base, in the order of the release path
       PAIRS: 'develop:staging staging:main'

@@ -85,7 +85,8 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and
   assigned until the account is valid again and the device opens the link, and nothing merges meanwhile.
 - **Executed by the hub** (ADR-1660 section 3, `merging.policy.hands_over`): while the hub runs its executor with
-  DFX Agent's one App, an attempt ordered for a pull request of the executor's mandate (`merging.MERGE_REPOS`) goes
+  DFX Agent's one App, an attempt ordered for a pull request of a repository in its organization's authorized scope
+  (`hubfacts.Kept.in_scope`, the scope `merging.requests` admits) goes
   into the executor's queue (`merging.requests.enqueue_automatic`, origin `auto_merge`, or `merge_order` under a
   person's order, keyed `auto-<attempt>`) instead of to the device: the answer names no attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
@@ -98,20 +99,21 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   wait for nothing), as does every ordered link beyond the report's first `HAND_OVERS_PER_REPORT` hand-overs, order
   nothing that round and count nothing: the link is decided again at its next report. Any
   other refusal of the hub's own queue (facts that moved) is counted as unclear; nothing is ever handed to the device
-  instead, and a repository outside the mandate keeps the device's way. So does a link whose workgroup's own merge
-  constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none kept for the newest
-  settings event, disputed ones, passed verdicts or separate duties asked for), decided per link and read once per
-  report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would refuse every request of
-  it, so such a link is never handed over and the device carries it out. A link handed over before its workgroup
-  stopped being judged (a new settings event not yet published, a dispute, passed verdicts or separate duties) is
-  stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the head, and the device
-  gets the order again. The same holds for a link whose organization the hub's merge writer cannot write for now
-  (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from
-  memory once per report): the executor would never claim its request, so it is not handed over, and a handed one is
-  stopped. Such a stop gives the device the order at once only for a request never written (`_STOP_QUEUED`: `queued`,
-  not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until
-  the executor lets it go or GitHub reports the merge from its queue - for an organization the writer cannot write
-  for, only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
+  instead, and a repository outside the organization's authorized scope keeps the device's way. So does a link whose
+  workgroup's own merge constraints the executor cannot pass (ADR-1316 D-7, `mergepolicy.constraints.judged`: none
+  kept for the newest settings event, disputed ones, passed verdicts or separate duties asked for), decided per link
+  and read once per report for every workgroup of its links (`_judged`, `Prefetched.judged`): the executor would
+  refuse every request of it, so such a link is never handed over and the device carries it out. A link handed over
+  before its workgroup stopped being judged (a new settings event not yet published, a dispute, passed verdicts or
+  separate duties) is stopped like one whose hand-over ended (`_stopped`): `outdated`, nothing counted against the
+  head, and the device gets the order again. The same holds for a link whose organization the hub's merge writer
+  cannot write for now (`_writable`, `merging.policy.hand_over_orgs`: the shared provider's organization while it is
+  ready, read from memory once per report): the executor would never claim its request, so it is not handed over,
+  and a handed one is stopped. Such a stop gives the device the order at once only for a request never written
+  (`_STOP_QUEUED`: `queued`, not in a merge queue, no attempt); a written one is only marked (`_STOP_LIVE`), and its
+  link stays `merging` until the executor lets it go or GitHub reports the merge from its queue - for an organization
+  the writer cannot write for, only once the provider is ready for it again, since the executor claims nothing of it
+  meanwhile.
 - **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
   no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
   answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
@@ -190,7 +192,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
-from agent_hub.merging import MERGE_REPOS
 from agent_hub.merging import freeze as merge_freeze
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
@@ -1290,7 +1291,7 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
     live = memo.held.get(link.org_id)
     if live is None:
         reported = (*memo.kept.values(), found)
-        pulls = sorted({(kept.repo.lower(), kept.number) for kept in reported if kept.repo.lower() in MERGE_REPOS})
+        pulls = sorted({(kept.repo.lower(), kept.number) for kept in reported if kept.in_scope})
         rows = connection.execute(
             _HELD, (link.org_id, [repo for repo, _number in pulls], [number for _repo, number in pulls])
         ).fetchall()
@@ -1347,12 +1348,12 @@ def _hand_over(
 ) -> None:
     """Give the attempt ordered now to the hub's merge executor instead of the device (module docstring, "Executed by
     the hub"): a request of the hub's path (`auto_merge`, or `merge_order` under a person's order) pinned to the head,
-    keyed by the attempt. A repository outside the executor's mandate keeps the device's way. A freeze, any other live
-    request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any other
-    refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
+    keyed by the attempt. A repository outside its organization's authorized scope keeps the device's way. A freeze,
+    any other live request on the pull request or a busy pull request orders nothing this round (`_not_ordered`); any
+    other refusal of the hub's own queue (facts that moved) is counted as unclear. Nothing is ever handed to the device
     instead. `memo`: what the report keeps across its links (`Prefetched`)."""
     ordered = cast(State, decision.ordered)
-    if found.repo.lower() not in MERGE_REPOS:  # the repository and base come with the kept facts (`hubfacts.Kept`)
+    if not found.in_scope:  # the organization's authorized scope comes with the kept facts (`hubfacts.Kept`)
         return
     if not (_writable(link, memo) and _judged(connection, link, memo)):
         # the executor would never claim a request of the organization (its writer cannot write for it now, decided
@@ -1491,7 +1492,7 @@ def _decided(
     if (
         found is not None
         and merging_policy.hands_over()
-        and found.repo.lower() in MERGE_REPOS
+        and found.in_scope
         and _taken_back(decision.state)
         and cast(State, decision.state).head_key == hubfacts.head_key(found.repo_id, found.number, found.head_sha)
         and _frozen(connection, link.org_id, memo.frozen)

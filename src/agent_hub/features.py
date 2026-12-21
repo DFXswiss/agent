@@ -169,6 +169,14 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
+WORK_VM_ONE_CORE = "work_vm_one_core"
+"""Ordinary work VMs have exactly one core (ADR-1836, `agent_hub.sessions.work_cap`): the device state names
+`work_max_cpus` 1, and the runner starts, resumes for work and admits every ordinary work VM - the task and session VMs
+of `workvm.request`, `workvm_exec` and `workvm_browse` and the platform browser - only with that many cores; a larger
+size, direct or declared, is refused with `vm_size_invalid`, and a larger ordinary VM that exists takes no new job. The
+test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts, login VMs and dedicated Macs are not
+touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
+behind it."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -202,6 +210,12 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+WARM_VM_POOL = "warm_vm_pool"
+"""The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
+addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
+`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
+back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+without the field (an older hub) counts as off. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -231,12 +245,14 @@ FEATURES = (
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
+    WORK_VM_ONE_CORE,
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    WARM_VM_POOL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

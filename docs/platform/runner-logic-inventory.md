@@ -77,10 +77,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 195 | 23 | 13 | 231 |
-| low | 92 | 23 | 82 | 197 |
-| total | 429 | 56 | 99 | 584 |
+| low | 92 | 23 | 84 | 199 |
+| total | 429 | 56 | 101 | 586 |
 
-584 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
+586 items in 951 modules; 461 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -491,7 +491,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: elect, local-state, choose
-  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
+  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/hub_binding.py` `bind` (41, the rule's use by EB-08); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
   - Decides: that this device runs the gate when its operator set `APPROVAL_GATE=on` on a platform device (refused on an organization's device); that the environment is `dev` or `stg` by a `dev-` or `stg-` prefix of the hub host's first label and `prd` otherwise, an IP or `localhost` hub never running it; and that the policy's switch for that environment turns the gate on or off.
   - Package: WP-29
 - ID: EB-06
@@ -776,6 +776,7 @@ covers that.
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
     Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
+    Since #1855 (2026-12-19) there is no disk quota of the work VMs: `WORKVM_DISK_QUOTA_GIB` is retired and ignored, and the hub alone allocates the measured disk.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -1180,8 +1181,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, rank, fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134)
-  - Decides: the order preferred VM, running VM with room (smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`).
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_passed_over`, `_beyond_running`, `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134); `hub_vm_order`
+  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`).
+    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first, its `withheld` passed over), else smallest ID first; the runner judges nothing of that order.
   - Package: WP-01
 - ID: VM-10
   - Risk: high
@@ -1295,14 +1297,14 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide, threshold
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the disk quota, a free slot.
+  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
   - Package: WP-LOAD
 - ID: WV-12
   - Risk: high
   - Verdict: moves
   - Kind: rank, choose, measure-decide
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._free_a_slot` (1399), `WorkVms._make_room` (1686), `WorkVms._drop_one_stopped` (1705), `WorkVms._drop_one_pooled` (2012), `WorkVms._drop_pooled_in` (2668), `WorkVms.give_way` (2461), `WorkVms.idle` (2485), `WorkVms._unused` (2502)
-  - Decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the disk quota is short) so the current request fits.
+  - Decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the measured disk room is short) so the current request fits.
   - Package: WP-03
 - ID: WV-15
   - Risk: high
@@ -2638,8 +2640,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809)
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_beyond_running`, `_outdated_last`, `_withheld_last`
   - Decides: that after `capacity_exhausted` a VM of an older size, an older golden or a cordoned VM is taken after all.
+    `_withheld_last` and the eviction hold of `_beyond_running` carry out the meaning of the hub's `withheld` list (contract `device-state.response.json`, ADR-1872 decision 6).
+    A withheld VM is taken, through the room check, only when steps 3 and 4 gave no VM - a physical fact, not a judgement of the runner.
+    Steps 3 and 4 run once more with eviction when none of them has room, so the hub's order never refuses or evicts what the order by ID would have placed.
   - Package: WP-01
 - ID: VM-13
   - Risk: medium
@@ -3842,6 +3847,14 @@ covers that.
   - Where: `src/agent_runner/loki/window.py` `FUTURE_SECONDS` (25), `MAX_SPAN_SECONDS` (26), `MAX_AGE_DAYS` (28), `_bad` (49), `check` (75); `src/agent_runner/operations/checks.py` `window.check` (730)
   - Decides: `params_invalid` unless exactly one form is given (`since_minutes`, or `start` with `end`), `end` is at most 60 s ahead of now, `start` at most 30 days back, and the span at most 24 h.
   - Package: WP-08
+- ID: EB-08
+  - Risk: low
+  - Verdict: stays
+  - Kind: admit, local-state
+  - Where: `src/agent_runner/hub_binding.py` `HubMismatch` (28), `bind` (41), `check` (53), `_BOUND` (24); `src/agent_runner/cli.py` `hub_binding.bind` (106); `src/agent_runner/github/client.py` the request hook (228); `src/agent_runner/central/external.py` the source check (635)
+  - Decides: that the device sends nothing to GitHub - the requests of every `GitHubClient` and the `git ls-remote` and `git fetch` of an external build (`source_not_allowed`) - while the hub its identity is enrolled to and the hub its configuration names are of different environments by the rule of EB-02 (`hub_mismatch`, ADR-1778, merged in 18ef23f before this item).
+    It stays as a last-line interlock that refuses a misconfiguration of the device itself loudly (ADR-820 §3; ADR-1778 decision 4, "misconfiguration fails closed"): the hub it would ask may be the wrong one.
+  - Package: -
 - ID: GB-03
   - Risk: low
   - Verdict: removed
@@ -4213,6 +4226,17 @@ covers that.
   - Decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row, 2026-12-11); at most three times an hour.
     A device-process necessity of ADR-820 section 3.1: only the process sees its own limits and hangs.
   - Package: -
+- ID: MI-43
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold, policy-check, local-state
+  - Where: `src/agent_runner/config.py` `check_platform`, `_container_image`, `CONTAINER_HOST_REFUSED`, `Config.container_host` (setting `LOGIN_CONTAINER_IMAGE`); `src/agent_runner/login/container.py` `ready`, `Proxy`, `DOCKER_TIMEOUT_S`, `READY_TIMEOUT_S`, `READY_POLL_S`, `PROBE_TIMEOUT_S`, `DIAL_FRESH_S`, `HEAD_TIMEOUT_S`, `CONNECT_TIMEOUT_S`, `MAX_TUNNELS`, `MAX_DIALED`, `MAX_BRIDGE_WAITING`
+  - Decides: only the central executor's own Linux aarch64 host runs the runner outside macOS, and only with `LOGIN_SANDBOX=container`; there it runs no VM, reports no VM capacity and refuses the VM and operator secret settings, and each login's browser runs in a container of its own.
+    A physical necessity of ADR-820 section 3: only the host knows its own system and engine, and a nested login VM cannot run inside a VM.
+    The container's proxy takes HTTPS only to the fixed sign-in hosts `SIGNIN_HOSTS` and to public addresses only, and Docker is only the service account's own rootless engine (`check_account`, `trusted_socket`); fixed boundaries, nothing is chosen.
+    The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
+    No runner device runs it.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -4483,7 +4507,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96)
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
   - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
   - Package: -
 - ID: WV-47
@@ -4503,6 +4527,21 @@ covers that.
   - Where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
   - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
     The callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm, the browser `timeout`, or a lost VM once that alarm is raised); a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
+  - Package: -
+- ID: WV-49
+  - Risk: low
+  - Verdict: stays
+  - Kind: schedule, bound
+  - Where: `src/agent_runner/workvm/service.py` `SlotAllocations`, `ALLOCATED_TTL_S`; `src/agent_runner/workvm/shell.py` `SlotCommand.allocated`, `ALLOCATED_TIMEOUT`
+  - Decides: how old a slot wrapper's answer of what its VM disks hold may be before the daemon task `workvm_disk` asks again (30 s), and how long one such call may take (10 s); the figures read under the device's admission lock never start a process and count an unknown answer in full (#1855).
+    A measurement's freshness and a process bound of the device's own (ADR-820 section 3 item 2); the hub decides by the figures, never by these times.
+  - Package: -
+- ID: WV-50
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/workvm/unquota.py` `COPY_TIMEOUT`
+  - Decides: that the copy of the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
   - Package: -
 
 ## Areas
@@ -5404,6 +5443,8 @@ covers that.
   - Items: GB-17, GB-36
 - Module: `src/agent_runner/github/requests.py`
   - Items: none - handler registry only
+- Module: `src/agent_runner/github/review2_decision.py`
+  - Items: none - keeps the hub's decision of the Review 2 model of each base from the device state (`review2_models`, ADR-1882) and hands it to the review rule; it decides nothing and refuses while the decision is unknown
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/review_rule.py`
@@ -5452,6 +5493,8 @@ covers that.
   - Items: none - carries out `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`TYPES`): relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound)
 - Module: `src/agent_runner/httpshare.py`
   - Items: none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
+- Module: `src/agent_runner/hub_binding.py`
+  - Items: EB-02, EB-08
 - Module: `src/agent_runner/identity.py`
   - Items: CR-54
 - Module: `src/agent_runner/inbox/__init__.py`
@@ -5504,6 +5547,8 @@ covers that.
   - Items: CR-20
 - Module: `src/agent_runner/login/capture.py`
   - Items: none - helper script only
+- Module: `src/agent_runner/login/container.py`
+  - Items: MI-43
 - Module: `src/agent_runner/login/full_login.py`
   - Items: CR-22
 - Module: `src/agent_runner/login/mailcode.py`
@@ -6327,6 +6372,9 @@ covers that.
   - Items: VM-31
 - Module: `src/agent_runner/vm/device_class.py`
   - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
+- Module: `src/agent_runner/vm/diskfit.py`
+  - Items: none - measures and reports only: the free bytes per volume and what each disk may still take (its
+    nominal size less what it provably wrote on its own); the hub computes the room and decides (rule E-76, #1855)
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6418,11 +6466,13 @@ covers that.
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`
-  - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
+  - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
+- Module: `src/agent_runner/workvm/session_request.py`
+  - Items: none - names the hub's cap of an ordinary work VM in the harness context (`work_max_cpus` of the device state, ADR-1836) and decides nothing
 - Module: `src/agent_runner/workvm/session_state.py`
   - Items: WV-24
 - Module: `src/agent_runner/workvm/shell.py`
-  - Items: WV-22, WV-48
+  - Items: WV-22, WV-48, WV-49
 - Module: `src/agent_runner/workvm/shutdown.py`
   - Items: none - ends own processes
 - Module: `src/agent_runner/workvm/sshagent.py`
@@ -6435,5 +6485,9 @@ covers that.
   - Items: none - applies the hub's rule of the tests that run in a test VM (`test_rule` of the device state, ADR-1594) and has no rule of its own
 - Module: `src/agent_runner/workvm/testrun.py`
   - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
+- Module: `src/agent_runner/workvm/unquota.py`
+  - Items: WV-50
 - Module: `src/agent_runner/workvm/volume.py`
   - Items: WV-22
+- Module: `src/agent_runner/workvm/work_cap.py`
+  - Items: none - reads the hub's cap and the scopes it holds for (`work_max_cpus`, `work_cap_scopes` of the device state, ADR-1836) and has neither of its own

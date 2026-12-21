@@ -654,6 +654,18 @@
           "description": "GitHub's word (clean, dirty, draft, unknown, blocked, behind, unstable, has_hooks, ...); display only",
           "pattern": "^[a-z_]{1,32}$"
         },
+        "review2_model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1882, only where the central approval policy governs Review 2 of the base: the model Review 2 of this pull request must run with now - the base's review2_model, for a base with a preferred model the hub's decision of the device state; start the Review 2 subagent with exactly this model_id and the profile review; null while the rule applies but the decision is not known on the device yet (wait); absent where no such rule applies (Review 2 runs as before) and in results of older runners"
+        },
         "title": {
           "type": "string",
           "maxLength": 1024
@@ -1283,7 +1295,7 @@
     },
     "params_workvm_request": {
       "type": "object",
-      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check",
+      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check; while the hub caps ordinary work VMs (work_max_cpus of the device state, ADR-1836) a larger cpus or declaration is vm_size_invalid as well, and a larger VM of the scope from before the cap is limit_exceeded",
       "properties": {
         "cpus": {
           "$ref": "#/$defs/vm_cpus"
@@ -1295,7 +1307,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390)"
+          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390); while the hub caps ordinary work VMs (ADR-1836) a declaration above the cap is refused"
         },
         "cwd": {
           "type": "string",
@@ -1805,7 +1817,8 @@
             "credit_exhausted",
             "restart",
             "failed",
-            "vm_lost"
+            "vm_lost",
+            "resized"
           ]
         },
         {
