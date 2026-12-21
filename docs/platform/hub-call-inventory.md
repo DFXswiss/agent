@@ -2243,6 +2243,19 @@ A read of another table that no index fits, found by #1382 (2026-12-16); its cos
 - Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
 - In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
 
+A statement whose plan passed the JIT thresholds at volume, found by #1907 and repaired by #1930 (2026-12-21).
+
+### A11
+
+- `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
+- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records of five organizations with 200 each, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted.
+- It asks for 5, 100, 1,000 and 5,000 organizations at once (the five and others; the device state and the occasions ask with lists no bound limits), 20 calls on a fresh connection, each in a transaction of its own; one-core work VM, four runs.
+- The statement walks the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, with a probe of the membership table for each: its estimate is 846,803, past the JIT thresholds, while its work takes a few milliseconds.
+- Before #1930 it ran with the server's JIT, and every call compiled with inlining and optimization: the first call took 115 to 146, 117 to 122, 119 to 130 and 132 to 165 ms for 5, 100, 1,000 and 5,000 organizations, the fastest of 20 82 to 97, 84, 88 and 101 to 102 ms (three runs).
+- Since #1930 `released_in` runs it with `SET LOCAL jit = off`, the statement unchanged: the first call takes 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 25.3 ms, the slowest of 20 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 26.9 ms.
+- In the same runs `store.shared_for` took 8.4 to 9.7 ms and `usable_by` 4.7 to 5.6 ms for five organizations, each the slowest of 20 calls.
+- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
+
 ## Candidates the owner must decide
 
 Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
