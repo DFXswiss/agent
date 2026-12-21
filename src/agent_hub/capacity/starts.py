@@ -291,8 +291,9 @@ def _admit_run(
     it offers the size in its own class and holds no other open grant (`_offering`), is not strained, holds the disk of
     the size in its class now (`disk.judge` with the hub's reservations of #1855, read again after the placement lock;
     a placed run reserves its disk on its target, `diskroom.RESERVED_SQL`), and its reported RAM covers the size and
-    everything booked on it (`room.has_room` with `room.booked_many`: the bookings of every ranked device read at once, so the last ranked
-    device is weighed exactly like the first - no device is skipped for the cost of reading it, ADR-1191). Only the
+    everything booked on it (`room.has_room` with `room.booked_many`: the bookings of every ranked device read at
+    once, so the last ranked device is weighed exactly like the first - no device is skipped for the cost of reading
+    it, ADR-1191). Only the
     targets' classes count: the caller's class and the sizes it offers decide nothing. The first device that passes
     gets the attempt (`runplace.place`), also when it is the caller's own device: the run then takes the same placed
     path - order, stream, start and result through the hub - as on any other device (rule E-92). A `test.run` never
