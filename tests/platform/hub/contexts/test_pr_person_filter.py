@@ -88,7 +88,8 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
     """The first page of the open list of one person holds exactly that person's rows of the whole list in its order,
     every figure counts exactly them by the same rules as the whole list (`figures` of its rows), and `stale_people`
     is that person's entry alone; a person without a link gets an empty list and zeros. Read one row a page, the
-    person's list is the same rows; a task's list and the list of every link take the person as well."""
+    person's list is the same rows; the list of open obligations takes the person, a task's list and the list of
+    every link refuse it."""
     plain, opener, other = scene_of_links(checkpoints)
     status, whole = read(checkpoints, state="open", limit="200")
     assert status == 200
