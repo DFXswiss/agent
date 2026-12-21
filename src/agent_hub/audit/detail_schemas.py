@@ -567,6 +567,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "records": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "owner_kind": [{"type": "string", "enum": ["org"]}],
         },
         "required": ["epoch", "records"],
     },
@@ -2971,6 +2972,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },
+    "pr.outcome": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
+        },
+        "required": ["epoch", "outcome"],
+    },
     "pr.release_approval": {
         "properties": {
             "event": [{"type": "string", "enum": ["approved", "ordered", "void"]}],
@@ -2980,13 +2988,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
         },
         "required": ["event", "pull", "state", "reason", "count"],
-    },
-    "pr.outcome": {
-        "properties": {
-            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
-        },
-        "required": ["epoch", "outcome"],
     },
     "pr.unattended": {
         "properties": {
@@ -3141,6 +3142,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.sprint.health": {"properties": {}, "required": []},
     "read.org.sprint": {"properties": {}, "required": []},
+    "read.org.subscription_transfer": {"properties": {}, "required": []},
+    "read.org.subscription_transfers": {"properties": {}, "required": []},
+    "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
@@ -3421,11 +3425,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.merge_grants": {"properties": {}, "required": []},
     "read.workgroup.merge_orders": {"properties": {}, "required": []},
     "read.workgroup.merge_requests": {"properties": {}, "required": []},
-    "read.workgroup.release_approvals": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
+    "read.workgroup.release_approvals": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {
@@ -4082,6 +4086,35 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["board_id"],
+    },
+    "subscription.transfer_item": {
+        "properties": {
+            "transfer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "subscription_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "from_owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "to_owner": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "failed": [{"type": "string", "pattern": "^[a-z0-9_]{1,64}$"}],
+        },
+        "required": ["transfer_id", "subscription_id"],
+    },
+    "subscription.transfer_start": {
+        "properties": {
+            "transfer_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "direction": [{"type": "string", "enum": ["to_org", "to_user"]}],
+            "items": [{"type": "integer", "minimum": 1, "maximum": 200}],
+        },
+        "required": ["transfer_id", "direction", "items"],
     },
     "support.name": {"properties": {}, "required": []},
     "support.people": {

@@ -210,6 +210,13 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+ORG_SUBSCRIPTIONS = "org_subscriptions"
+"""Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope
+(the hub stores wraps of it for admins and their agents, `agent_hub.wraps.rules.store_wraps`), writes, logs in again,
+changes and removes the organization's subscriptions, sees their cases waiting for a login or check, and moves its own
+subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
+an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
+routes do not exist; records stored while it was on stay stored."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -246,6 +253,7 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    ORG_SUBSCRIPTIONS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

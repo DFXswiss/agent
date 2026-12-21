@@ -124,14 +124,27 @@ def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) ->
     every active platform device sharing an organization with the user once the user's `CK` is sealed for the platform
     key (ADR-470), so they get the change notices of the user's records like the eligible devices."""
     if is_org(connection, owner_id):
-        return org_device_ids(connection, owner_id, root_key)
+        return org_device_ids(connection, owner_id, root_key) | platform_holders(connection, owner_id, org=True)
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
 def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
     (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
-    the user's `CK` sealed for the platform key. Writes keep the eligibility rule (`is_eligible`)."""
+    the user's `CK` sealed for the platform key - for an organization's records (ADR-1892) an active platform device
+    that is a member of the organization, once the organization's key is sealed for the platform key. Writes keep the
+    eligibility rule (`is_eligible`, `writes_for`)."""
     if is_org(connection, owner_id):
-        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
+        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key) or readable_for_platform(
+            connection, device_id, owner_id, org=True
+        )
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
+
+
+def writes_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+    """The device may write a record of the owner: eligible for a user's `CK` (`is_eligible`), or, for an
+    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`) - the
+    platform device that renews it opens and seals it with the key sealed for the platform key."""
+    if is_org(connection, owner_id):
+        return holds(connection, device_id, owner_id, root_key)
+    return is_eligible(connection, device_id, owner_id)
