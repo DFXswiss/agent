@@ -20,7 +20,14 @@ import { formatNumber } from '../../core/i18n';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { sendErrorCode } from '../../core/tasks/send';
 import { orgScope } from '../../core/work/names';
-import { classifySearch, findByNumber, heldByNumber, overviewSearchPath, SEARCH_MAX } from '../../core/work/search';
+import {
+  classifySearch,
+  findByNumber,
+  heldByNumber,
+  optionsForm,
+  overviewSearchPath,
+  SEARCH_MAX,
+} from '../../core/work/search';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -154,14 +161,10 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
                 ? t('worknav.search.no-number', { number: kind.number })
                 : foundRow !== null && kind.kind === 'key' && lookup.status === 'found' && lookup.former
                   ? t('worknav.search.former', { key: lookup.key })
-                  : options.length === 0
-                    ? // nothing to choose: no count and no word about the arrow keys
-                      t('worknav.search.options.none')
-                    : // the count in the plural form of the language ("1 result", "2 results")
-                      t(
-                        `worknav.search.options.${new Intl.PluralRules(locale).select(options.length) === 'one' ? 'one' : 'other'}`,
-                        { count: formatNumber(options.length, locale) },
-                      );
+                  : // no option in words of its own, else the count in the plural form of the language
+                    t(`worknav.search.options.${optionsForm(options.length, locale)}`, {
+                      count: formatNumber(options.length, locale),
+                    });
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (searching) return;

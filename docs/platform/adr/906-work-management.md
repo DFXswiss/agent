@@ -3035,7 +3035,7 @@ three; a package that adds another names it in its pull request.
   - For: every new page and the full list of topics
 - Reused: the shared link text "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`), as `PullsScreen` and `ReposScreen` use them
   - For: the landing page of the topics with more than ten (C3)
-- Reused: the plural form of the language, `Intl.PluralRules` beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
+- Reused: the plural form of the language, `Intl.PluralRules` (in `optionsForm` of `web/src/core/work/search.ts`) beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
   - For: the status of the header search ("1 result", "2 results"; no options have words of their own, without a count)
 - Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
   - For: the dialogs, the lazy parts and the announcements

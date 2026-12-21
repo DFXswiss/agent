@@ -44,6 +44,13 @@ export function overviewSearchPath(org: string, text: string): string {
   return `/o/${encodeURIComponent(org)}/tasks#${new URLSearchParams({ q: text.trim().slice(0, SEARCH_MAX) })}`;
 }
 
+/** The form of the search status for `count` options (`worknav.search.options.*`): `none` for no option - no count and
+ *  no word about the arrow keys -, else the plural form of the language (`Intl.PluralRules`: "1 result", "2 results"). */
+export function optionsForm(count: number, locale: string): 'none' | 'one' | 'other' {
+  if (count === 0) return 'none';
+  return new Intl.PluralRules(locale).select(count) === 'one' ? 'one' : 'other';
+}
+
 /** The hub part of a query that selects the task with the number `number`. */
 export const numberQuery = (number: number): string =>
   JSON.stringify({ where: { field: 'number', op: '=', value: number } });

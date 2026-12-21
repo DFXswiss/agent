@@ -20,6 +20,7 @@ import {
   findByNumber,
   heldByNumber,
   numberQuery,
+  optionsForm,
   overviewSearchPath,
   SEARCH_MAX,
 } from '../../../src/core/work/search';
@@ -50,6 +51,15 @@ describe('the header search', () => {
     expect(overviewSearchPath('org 1', ' login & co ')).toBe('/o/org%201/tasks#q=login+%26+co');
     expect(overviewSearchPath('o', 'y'.repeat(SEARCH_MAX + 1))).toBe(`/o/o/tasks#q=${'y'.repeat(SEARCH_MAX)}`);
     expect(JSON.parse(numberQuery(7))).toEqual({ where: { field: 'number', op: '=', value: 7 } });
+  });
+
+  it('says no option in words of its own and counts the others in the plural form of the language', () => {
+    for (const locale of ['en', 'de']) {
+      expect(optionsForm(0, locale)).toBe('none');
+      expect(optionsForm(1, locale)).toBe('one');
+      expect(optionsForm(2, locale)).toBe('other');
+      expect(optionsForm(1000, locale)).toBe('other');
+    }
   });
 
   it('finds a number among the held rows of the organization only', async () => {
