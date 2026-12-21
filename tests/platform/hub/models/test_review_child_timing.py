@@ -27,13 +27,16 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
-from agent_hub.scheduler import settings
+from agent_hub.operations import placement
+from agent_hub.scheduler import jobs, settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
@@ -195,3 +198,74 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     for item in sorted(owned, key=lambda found: -found.largest)[:6]:
         print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+@pytest.mark.usefixtures("estate")
+def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production_volume(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1882 (ADR-1191 section 6): the device's report that it refused a child for lack of capacity
+    (`capacity_exhausted`, `agent_hub.sessions.child_retry.planned` with the child's own combination and the task's
+    production-log read, the attempt with its combination, `device_for`) for an ordinary child and for a review child,
+    each single report timed, and the reschedule sweep of the attempts that wait for a device that runs the program
+    (`child_retry.candidates`)."""
+    from agent_hub.agents import acceptance  # noqa: PLC0415 - a module of the change of #1882 (module docstring)
+
+    desk = _desk(keys)
+    _pooled(keys)
+    _obeying(keys, "agent.codex-app-server")
+    task, session = desk.started()
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    features = [MODEL_ACCESS_ORDER, SUBAGENT_RETRY]
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [*features, "agent.codex-app-server"], keys.device.id
+    )
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, keys.issuer.id)
+    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+    desk.online(keys.issuer, room)
+    desk.set_capacity(keys.issuer, room)
+    ops = keys.bill.meter.ops
+    figures: dict[str, list[float]] = {}
+    for kind, extra in (
+        ("ordinary", {"child_model": "claude-fable-5-2"}),
+        ("review", {"child_model": "gpt-6.3-astra", "child_profile": "review"}),
+    ):
+        children = []
+        for _ in range(TRIES):
+            response = ops.register({**ops.request(session, "subagent.request"), **extra})
+            assert response.status_code == 200, response.text
+            [(child,)] = keys.rows(
+                "SELECT id::text FROM hub.session WHERE parent_session_id = %s AND device_id = %s"
+                " AND state = 'requested' ORDER BY created_at DESC, id DESC LIMIT 1",
+                session,
+                keys.device.id,
+            )
+            keys.bill.scene.sessions[child] = (task, desk.wg)
+            desk.walk(child, "vm_assigning")
+            children.append(child)
+        found = []
+        for child in children:
+            with contracts_after():
+                started = time.perf_counter()
+                desk.transition(child, "failed", "capacity_exhausted")
+                found.append(time.perf_counter() - started)
+        figures[f"refusal capacity_exhausted ({kind} child)"] = found
+    waiting = keys.rows(
+        "SELECT count(*) FROM hub.session WHERE retry_of IS NOT NULL AND device_id IS NULL AND state = 'requested'"
+    )[0][0]
+    sweeps = []
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        jobs.sweep(keys.hub.app.state.hub)
+        sweeps.append(time.perf_counter() - started)
+    figures[f"reschedule sweep ({waiting} waiting attempts, whole sweep)"] = sweeps
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    # every statement of these calls stays within the budget: `statement_budget` fails the test otherwise (ADR-1191)
+    assert all(max(found) < BOUND for name, found in figures.items() if name.startswith("refusal")), figures
