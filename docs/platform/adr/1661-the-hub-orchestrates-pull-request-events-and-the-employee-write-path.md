@@ -128,6 +128,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - Every intent has a key of the pull request, the head, the kind and the attempt, so a repeated plan records nothing twice.
 - GitHub writes beyond the pass's budget are deferred, cancellations and holds first; a rate-limited pass never half-applies a transition.
 - The merge queue stays: the executor enqueues where a ruleset requires the queue, `platform-pr-check` keeps running on `merge_group`, and no intent waives an actual test.
+  Since the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction) no merge queue of `develop` is applied, so no such run starts there.
 
 ### 6. Rollout behind safe defaults
 
