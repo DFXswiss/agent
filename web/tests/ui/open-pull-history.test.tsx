@@ -116,7 +116,13 @@ describe('the chart of the open pull requests over time', () => {
 
   it('says honestly that there is no snapshot yet, only one, or no complete one, and draws no line then', async () => {
     for (const [body, said, text] of [
-      [answer([]), 'open-pulls.history.empty', /^No snapshot yet/],
+      // no promise of when the first snapshot comes: none comes while the setting names no repository, and a first
+      // slot without a complete count is written late in its slot
+      [
+        answer([]),
+        'open-pulls.history.empty',
+        /^No snapshot yet: the hub takes one every 30 minutes once the setting names a repository; a slot without a complete count is a gap\.$/,
+      ],
       [answer([[0, 3, 'complete']]), 'open-pulls.history.one', /^One snapshot so far: 3 open at/],
       [
         answer([
