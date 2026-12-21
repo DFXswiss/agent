@@ -4282,6 +4282,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
             ],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
+            "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "read_remaining": [{"type": "integer", "minimum": 0}],
+            "read_reset_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
         },
         "required": ["mode", "step"],
     },

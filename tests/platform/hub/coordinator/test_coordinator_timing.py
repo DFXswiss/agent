@@ -4,20 +4,24 @@ PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the vol
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
 whole ASGI stack. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again
-outside the timer."""
+outside the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test)."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.coordinator import store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep
+from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep, _tied
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -104,3 +108,58 @@ def test_the_coordinator_jobs_stay_below_100_ms(
         "POST /v1/device/notices/{id} coordinator delivered (repeated)": (post("delivered", "delivered"), lambda: None),
     }
     _measure(ops, monkeypatch, routes)
+
+
+LINKS = 50_000
+"""Task links of other tasks in the repository of the measured task's link (`test_the_start_reason_stays_below_100_ms`)."""
+CALLS = 200
+BOUND_S = 0.1
+
+
+@pytest.mark.timing
+def test_the_start_reason_stays_below_100_ms(ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The reason of `start` (ADR-1417 section 2, E-88): its one statement (`store.start_reason_of`, `_WHY`) and the
+    whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below 100 ms
+    in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection), with
+    the measured task's link beside `LINKS` links of other tasks and a throttled reader with a failed read. The state is
+    cleared outside the timer before each measured decision, so each one writes."""
+    task, session = _on(ops)
+    _session(ops, session, "working")
+    repo = _tied(ops, task)
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now(),"
+        " read_failure = 'rate_limited', read_failure_status = 403, read_failure_at = now(),"
+        " read_failure_remaining = 0 WHERE id = %s",
+        repo,
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode")))
+    pool, task_id, now = ops.hub.pool, UUID(task), _now(ops)
+
+    def reason() -> None:
+        with transaction(pool) as connection:
+            assert store.start_reason_of(connection, task_id)[:2] == ("read_throttled", "rate_limited")
+
+    def decision() -> None:
+        with transaction(pool) as connection:
+            stepped = store.step(connection, task_id, now, None)
+        assert stepped is not None and stepped.step == "start"
+
+    def cleared() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
+
+    for name, call, reset in (("start_reason_of", reason, lambda: None), ("step (start, written)", decision, cleared)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            reset()
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"

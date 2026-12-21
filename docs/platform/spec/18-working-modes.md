@@ -87,8 +87,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   Plaintext classification: 04-crypto.md §7 ("Working modes").
 - Audit: `task.mode_on {mode, version, way, chosen_by, operation_id, origin_task}`, `task.mode_off {mode, reason,
   chosen_by, operation_id}`, `task.mode_driver {mode, step}` (a new driver step), `read.modes`.
-  The hub's driver of `coordinator` writes `task.mode_driver` with `reason` and `read_code` once per new reason while
-  it stays in `start` (ADR-1417 section 2).
+  The hub's driver of `coordinator` writes `task.mode_driver` with `reason` once per new reason or code while it stays
+  in `start`, with `read_failed` and `read_throttled` also the failed read (`read_code`, `read_status`, `read_at`,
+  `read_remaining`, `read_reset_at`, as `pr.auto_merge`; ADR-1417 section 2).
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
   `agent-platform task show` show them; the web shows chips with "Ausschalten" and a notice line in the task header.
 

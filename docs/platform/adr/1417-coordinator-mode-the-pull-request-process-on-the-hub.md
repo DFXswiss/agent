@@ -55,7 +55,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
   The hub deletes nothing (E-66): the history of the row keeps every earlier state.
 - A new step is audited `task.mode_driver {mode, step}` by the hub.
-  In `start` the state also names why the hub keeps no pull request of the task (`start_reason`, `start_code`), and each new reason is audited once as `task.mode_driver {mode, step, reason, read_code?}` (second live test of the mode, 2026-12-21).
+  In `start` the state also names why the hub keeps no pull request of the task (`start_reason`, `start_code`, `start_read`), and each new reason or code is audited once as `task.mode_driver {mode, step, reason, read_code?, read_status?, read_at?, read_remaining?, read_reset_at?}` (second live test of the mode, 2026-12-21).
+  With `read_failed` and `read_throttled` the failed read is GitHub's error and the account's quota from the hub's own records, with the names of auto-merge's audit and never GitHub's message; a changed time or count of the same failed read is kept on the state and writes no audit row.
 - The state stays at the hub: a mode without a device driver (`drivers: []`, `agent_hub.modes.catalog.driven`) gets no driver state in the device state (`driver` null) and takes no driver report of a device (`404`), so no device reads or overwrites what the hub decided.
 - A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
