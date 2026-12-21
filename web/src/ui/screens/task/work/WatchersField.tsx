@@ -1,7 +1,8 @@
 // The watchers of a task in the detail column (ADR-906 sections 9 and 10; work package WM-17).
 //
-// - **Watch / Stop watching**: a toggle button whose pressed state is the hub's `watching` of the per-reader object,
-//   never the click. While the hub has not answered the button keeps its state with the pending mark; then the reader is
+// - **Watch / Stop watching**: a button whose label names what it does by the hub's `watching` of the per-reader object,
+//   never the click; a label that changes carries no `aria-pressed`, as the base's "Pin" / "Unpin" does (a pressed
+//   state beside it would say the opposite of the label). While the hub has not answered the button keeps its state with the pending mark; then the reader is
 //   read again and shows the hub's answer; a refusal is said in words and the button keeps the focus. Only a member who
 //   reads the task's workgroup watches (a support person reads without being a member: no button, invariant 16).
 // - **Who watches**: the hub's count (`total`) and the first `WATCHERS_SHOWN` people of its list, each named by the
@@ -128,7 +129,6 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
             <button
               ref={button}
               type="button"
-              aria-pressed={watching}
               aria-disabled={busy || undefined}
               className="inline-flex min-h-11 items-center rounded-lg border border-theme-border px-4 text-sm font-medium text-theme-text hover:bg-theme-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-8"
               onClick={() => void toggle()}

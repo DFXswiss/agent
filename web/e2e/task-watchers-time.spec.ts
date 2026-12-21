@@ -64,8 +64,9 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   const { seed } = await setUp(page, baseURL!);
   await openTask(page, seed, seed.bug);
   const toggle = page.getByTestId('task.watchers.toggle');
-  // the creator watches from the start (WM-16a)
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // the creator watches from the start (WM-16a); the label names what the button does, with no pressed state beside it
+  await expect(toggle).toHaveAccessibleName('Stop watching');
+  await expect(toggle).not.toHaveAttribute('aria-pressed');
   await expect(page.getByTestId('task.watchers.count')).toHaveText('Watchers: 1');
   await picture(page, info, '01-watchers', page.getByTestId('task.watchers'));
 
@@ -79,10 +80,10 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   await toggle.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('task.watchers.pending')).toBeVisible();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAccessibleName('Stop watching');
   await picture(page, info, '02-watch-pending', page.getByTestId('task.watchers'));
   release();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveAccessibleName('Watch');
   await expect(page.getByTestId('task.watchers.count')).toHaveText('Nobody watches this task.');
   await expect(page.getByTestId('task.watchers.live')).toHaveText(/You no longer watch PAY-5 Login fails on Safari\./);
   expect(await focused(page)).toBe('task.watchers.toggle');
@@ -95,10 +96,10 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   expect(await focused(page)).toBe('task.watchers.toggle');
   // watch again, stop again: the same sentence is said again (a new round of the live region)
   await page.keyboard.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAccessibleName('Stop watching');
   await settled();
   await page.keyboard.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveAccessibleName('Watch');
   await settled();
   await expect(page.getByTestId('task.watchers.live').locator('span')).toHaveText(
     'You no longer watch PAY-5 Login fails on Safari.',
@@ -110,7 +111,7 @@ test('watch and stop watching through the hub by keyboard, said every time', asy
   );
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('task.watchers.refused')).toBeVisible();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveAccessibleName('Watch');
   expect(await focused(page)).toBe('task.watchers.toggle');
   await picture(page, info, '03-watch-refused', page.getByTestId('task.watchers'));
   await page.unroute(`**/v1/tasks/${seed.bug}/watch`);

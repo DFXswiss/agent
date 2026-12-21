@@ -72,15 +72,17 @@ describe('the watchers of the task', () => {
     mountWork(t, <WatchersSection row={row} writer directory={EMPTY_DIRECTORY} />);
     const toggle = await screen.findByTestId('task.watchers.toggle');
     await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Watchers: 1'));
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    // the label names what the button does; a label that changes carries no pressed state beside it
+    expect(toggle).toHaveAccessibleName('Stop watching');
+    expect(toggle).not.toHaveAttribute('aria-pressed');
     const said = heard(screen.getByTestId('task.watchers.live'));
     toggle.focus();
     fireEvent.click(toggle);
     // pending: the hub's state stays, the mark says it waits
     expect(screen.getByTestId('task.watchers.pending')).toBeInTheDocument();
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAccessibleName('Stop watching');
     await act(async () => answer.resolve(null));
-    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'false'));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAccessibleName('Watch'));
     await waitFor(() => expect(screen.getByTestId('task.watchers.count')).toHaveTextContent('Nobody watches'));
     // the reader is stale and read again (through the client's throttle): meanwhile the button keeps its place, the
     // hub's answer and the focus, marked pending; the reader's answer ends the mark
@@ -92,10 +94,10 @@ describe('the watchers of the task', () => {
     expect(screen.queryByTestId('task.watchers.pending')).toBeNull();
     // watch again and stop again: the same sentence is said a second time
     fireEvent.click(screen.getByTestId('task.watchers.toggle'));
-    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAccessibleName('Stop watching'));
     answerReader();
     fireEvent.click(screen.getByTestId('task.watchers.toggle'));
-    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAttribute('aria-pressed', 'false'));
+    await waitFor(() => expect(screen.getByTestId('task.watchers.toggle')).toHaveAccessibleName('Watch'));
     answerReader();
     expect(screen.getByTestId('task.watchers.toggle')).toHaveFocus();
     said.stop();
@@ -132,7 +134,7 @@ describe('the watchers of the task', () => {
     const toggle = await screen.findByTestId('task.watchers.toggle');
     fireEvent.click(toggle);
     await screen.findByTestId('task.watchers.refused');
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAccessibleName('Watch');
     expect(toggle).toHaveFocus();
     fireEvent.click(screen.getByTestId('task.watchers.refused.dismiss'));
     expect(toggle).toHaveFocus();

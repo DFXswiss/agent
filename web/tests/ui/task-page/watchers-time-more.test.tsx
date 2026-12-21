@@ -73,14 +73,14 @@ describe('the watch button through a change of anybody', () => {
     act(() => frames.task!(t.store, { task_id: TASK }));
     expect(screen.getByTestId('task.watchers.toggle')).toBe(toggle);
     expect(document.activeElement).toBe(toggle);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAccessibleName('Stop watching');
     expect(toggle).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('task.watchers.pending')).toBeInTheDocument();
     // a click while it waits changes nothing
     fireEvent.click(toggle);
     expect(t.client.of(`DELETE /v1/tasks/${TASK}/watch`)).toHaveLength(0);
     act(() => putReaders(t.store, [{ task_id: TASK, watching: false }]));
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAccessibleName('Watch');
     expect(screen.queryByTestId('task.watchers.pending')).toBeNull();
   });
 });
