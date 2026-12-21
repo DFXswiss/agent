@@ -304,6 +304,8 @@ Together with #1284, which needs its hub with or before its runners: #1284 first
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
 `images`, `cleanup` or `all`.
+The central executor on the hub host is updated with the same script and the same phases, with the runner devices: on Linux it reads the executor's systemd unit instead of a LaunchDaemon, and builds no image there ([central-executor.md §12](central-executor.md#12-update-with-every-release), which also names the steps by hand until the release command lists the hub host).
+Its setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` (`--set`, any other form is `conf_invalid`) names the login container image of a release that changes the login extra's Playwright version; only the hub host reads it, a Mac ignores it.
 Every `agent-runner` command (among them `doctor`, `status` and the drain) and every
 program from the daemon's `PATH` (`pg_ctl`, `claude`) that a step runs as the runner account runs with the daemon's
 environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's

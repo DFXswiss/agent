@@ -1267,7 +1267,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
 **Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
@@ -1284,7 +1285,13 @@ Pass those steps on to your user; never set a grant or appoint a manager yoursel
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
+The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
+`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
+
 ```
+agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
@@ -2901,8 +2908,8 @@ Ask your user only where the answer does not follow
 from their instructions and the options differ materially (money, a release to production, an irreversible or
 outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
-own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
-destructive action with your user first.
+own merge rules (for example: only the owner merges into `main`; an agent asks the hub's executor for a merge and
+never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
 Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.

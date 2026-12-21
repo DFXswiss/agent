@@ -28,7 +28,7 @@ All values historised (§4, §5).
   - VM (Lima): physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total`
   - Session (sandbox unit): cgroup `memory.current`, `memory.max`, `memory.events oom_kill`
 - Metric (logical): Disk
-  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`
+  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`, used as its total less its available space
   - VM (Lima): allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
 - Metric (logical): Network
@@ -177,6 +177,9 @@ Only values of the physical host belong to device monitoring, each with its sour
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
 - Free storage: the volume that holds `$LIMA_HOME` (`df -k`, `disk_used_bytes` against `disk_limit_bytes` of the device sample); reported.
+  `disk_used_bytes` of a device is the volume's total less its available space, never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.parsers.parse_df`).
+  Stored samples and their rollups keep df's column `Used`, so the disk chart of a device steps up at the update of its runner.
+  A runner not yet updated still reports the old formula, which overstates the free space of its device until it is updated (contracts/changes/FLEET-HARDWARE.md); there is no runner version raise for it.
 - Host VM capacity: the RAM really free for VMs, the RAM promised to VMs and the VMs waiting in the device's queue, with the hub's verdicts `capacity_low`, `capacity_reasons`, `memory_use` and the load score `load` (`03-api.md` §4.6.2, ADR-819); reported, judged by the hub.
 - The device's own state: presence, reachability, runner version, certification, pause and a stopped synchronisation; reported.
 

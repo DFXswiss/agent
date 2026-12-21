@@ -1317,6 +1317,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1832 (head b89c35a): cold 69.0 ms, warm 56.3 to 61.6 ms, 8 clients at once 71.2 to 95.6 ms; 0 of 61 requests over 100 ms; the slowest statement 14.1 ms, 21 statements per request.
 - With #1832 (code of head 6e304aa, three runs): cold 69.4, 67.6 and 65.4 ms; warm at most 62.4, 57.6 and 57.9 ms; 8 clients at once at most 101.1, 84.9 and 73.3 ms; 1 of 183 requests over 100 ms (101.1 ms, 8 clients at once in the first run); the slowest statement 14.4 ms.
 - So `GET /v1/platform/fleet` stays a violation at this volume, 20 times the platform's devices: under 8 clients at once its answer of 2.7 MB, encoded and received in the test's own process, can still reach the bound.
+- #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
+- Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
+- So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
+- Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk of the online devices with a fresh sample in one pass with at most five dictionary reads and three additions per device.
+- The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
+- V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
@@ -2203,6 +2209,19 @@ A read of another table that no index fits, found by #1382 (2026-12-16); its cos
 - No index covers `read_at` or `org_id` (the recipient's index is `notification_recipient (recipient_id, created_at DESC, id DESC)`), so it reads every notification of the user, read ones too; nothing caps a user's notifications or removes them except the cleanup of an orphaned user (`agent_hub.auth.jobs.USER_ROWS`).
 - Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
 - In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
+
+A statement whose plan passed the JIT thresholds at volume, found by #1907 and repaired by #1930 (2026-12-21).
+
+### A11
+
+- `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
+- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records of five organizations with 200 each, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted.
+- It asks for 5, 100, 1,000 and 5,000 organizations at once (the five and others; the device state and the occasions ask with lists no bound limits), 20 calls on a fresh connection, each in a transaction of its own; one-core work VM, four runs.
+- The statement walks the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, with a probe of the membership table for each: its estimate is 846,803, past the JIT thresholds, while its work takes a few milliseconds.
+- Before #1930 it ran with the server's JIT, and every call compiled with inlining and optimization: the first call took 115 to 146, 117 to 122, 119 to 130 and 132 to 165 ms for 5, 100, 1,000 and 5,000 organizations, the fastest of 20 82 to 97, 84, 88 and 101 to 102 ms (three runs).
+- Since #1930 `released_in` runs it with `SET LOCAL jit = off`, the statement unchanged: the first call takes 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 25.3 ms, the slowest of 20 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 26.9 ms.
+- In the same runs `store.shared_for` took 8.4 to 9.7 ms and `usable_by` 4.7 to 5.6 ms for five organizations, each the slowest of 20 calls.
+- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
 
 A `COMMIT` over 100 ms in a request that decides a session's model access, found by #1942 (2026-12-21); its cause is not known.
 
