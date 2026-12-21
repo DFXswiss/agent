@@ -926,6 +926,7 @@ The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBU
   Without the entry (the shipped policy) a 403 fails closed.
   This pull request does not set it: it is the decision of a person with access.
 - Evidence: `agent a38 attribution-parity --org DFXswiss` (`agent_cli.a38_attribution_parity`), run by an organization admin with the admin's own token, reads the organization's variable and the variables of the repositories of `a38.inline`, parses each with the guard's parser and counts per key the entries the trusted set does not cover as the guard matches them (`attribution.uncovered`).
+  A token counts as covered only where a trusted token inside it is bounded by the entry's start or end or by an ASCII character that is no word character, so coverage that is not proved fails closed.
   It prints only counts, the state of each source and the trusted digest, never an entry or part of a variable, and exits 0 only on full coverage.
   The owner step is now: an organization admin runs it and, on a pass, records the entry with the printed digest in a reviewed pull request of `approval-policy.json` and the hub's copy.
 - No stale verdict: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).

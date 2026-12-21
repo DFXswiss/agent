@@ -269,7 +269,8 @@ The gate reads the repository's variable `A38_ATTRIBUTION_PATTERNS`, else the or
 
 The entry is recorded by a person with access, in a reviewed pull request, with the evidence of `agent a38 attribution-parity --org <org>`.
 That command reads the organization's variable and the variables of the repositories the policy names in `a38.inline` (or `--repo owner/name`) with the caller's own token (`GH_TOKEN` or `GITHUB_TOKEN`, read only).
-It parses each with the guard's parser and checks that the derived lists cover every entry as the guard matches it: a token that contains a derived token at word boundaries, a header equal to a derived header, an address equal to a derived address.
+It parses each with the guard's parser and checks that the derived lists cover every entry as the guard matches it: a token that contains a derived token bounded on each side by its start or end or by an ASCII character that is no word character, a header equal to a derived header, an address equal to a derived address.
+A non-ASCII neighbour of a token never counts as a boundary (the combining character U+0345, for example, which the guard's case-insensitive matching also reads as a letter), so such an entry is uncovered.
 It prints only the state of each source (read, absent, invalid, unreadable with its HTTP status), the number of entries and of uncovered entries per key, the digest of the derived lists and `result: pass` or `result: fail`; it never prints an entry or any part of a variable, also not on an error.
 It exits 0 only when every source was read or is absent, each parses and nothing is uncovered; the digest it prints on a pass is the `verified_digest` of the entry.
 

@@ -83,6 +83,9 @@ def test_a_variable_the_trusted_set_covers_passes_with_counts_and_the_digest() -
     ("key", "entry"),
     [
         ("tool_tokens", f"{MARKER}tool"),
+        # the combining character U+0345 next to a trusted token: no boundary the guard keeps (it also reads it as a
+        # letter), so the entry is uncovered
+        ("tool_tokens", f"claude\u0345{MARKER}"),
         ("session_headers", f"{MARKER}-Session"),
         ("noreply_emails", f"bot@{MARKER}.example"),
         ("noreply_emails", "@anthropic.com"),  # a domain alone: the guard compares whole addresses

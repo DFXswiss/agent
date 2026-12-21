@@ -708,6 +708,46 @@ def test_a_change_of_the_attribution_patterns_judges_a_head_again(monkeypatch: p
     assert asyncio.run(approval_gate._patterns_now(FakeClient(), POLICY, other)) == ""  # type: ignore[arg-type]
 
 
+def test_the_sweep_compares_with_the_patterns_of_the_policys_acknowledgement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sweep computes the patterns now as a judgment would (`_patterns_now`), with the policy's acknowledgement of
+    an organization 403: a head judged with the acknowledged patterns is not judged again, and without the
+    acknowledgement in the policy the same head is (its patterns would be unverifiable ones)."""
+    judged: list[int] = []
+
+    async def judge(client: Any, gate: Any, policy: Any, rule: Any, *, repo: str, number: int) -> Any:
+        judged.append(number)
+        return approval_gate.Decision(True, (), False, "agent")
+
+    monkeypatch.setattr(approval_gate, "judge", judge)
+    context = round_context()
+    gate = approval_gate.gate_for(context)
+    gate.clock = lambda: 10_000.0
+    acknowledged = attribution.acknowledged(attribution.TRUSTED_PATTERNS.version).version
+    gate.judged[(REPO.lower(), 5)] = (HEAD, 9_900.0, acknowledged)  # judged lately with the acknowledged patterns
+    owner = REPO.split("/", maxsplit=1)[0]
+    routes: dict[tuple[str, str], Any] = {
+        ("GET", f"/repos/{REPO}"): {"default_branch": "develop"},
+        ("ITEMS", f"/repos/{REPO}/pulls"): [listed(5)],
+        ("GET", f"/repos/{REPO}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"): GitHubError(
+            "not_found", status=404
+        ),
+        ("GET", f"/orgs/{owner}/actions/variables/{approval_gate.PATTERNS_VARIABLE}"): GitHubError(
+            "forbidden", status=403
+        ),
+    }
+
+    def sweep(policy: approval_policy.Policy) -> list[int]:
+        judged.clear()
+        fake: Any = FakeClient(routes)
+        asyncio.run(approval_gate.judge_repo(context, fake, policy, REPO, numbers=set(), commits=set(), sweep=True))
+        return judged
+
+    covered = replace(POLICY, a38_org_covered=attribution.TRUSTED_PATTERNS.version)
+    assert covered.a38_for(REPO)[0]
+    assert sweep(covered) == []  # the same, acknowledged patterns: left until `REJUDGE_S`
+    assert sweep(replace(POLICY, a38_org_covered=None)) == [5]  # control: unverifiable patterns judge it again
+
+
 def test_the_guards_status_counts_only_from_the_guards_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
     status = [{"context": A38, "state": "success"}]

@@ -124,16 +124,26 @@ def acknowledged(digest: str) -> Patterns:
     return Patterns(value, version_of(f"{value}\nacknowledged: {digest}"))
 
 
+_TRUSTED_TOKENS = "|".join(re.escape(token) for token in TRUSTED["tool_tokens"])
+_COVERED_TOKEN = re.compile(rf"(?i)(?<![^\x00-\x7f]|\w)(?:{_TRUSTED_TOKENS})(?![^\x00-\x7f]|\w)")
+"""A trusted token inside a token entry, bounded on each side by the entry's start or end or by an ASCII character that
+is no word character. Never the guard's `\\b`: a non-ASCII character that is no word character (the combining
+character U+0345) is a boundary for `\\b`, yet the guard's case-insensitive `re` also matches it as a letter (U+0399,
+U+03B9, U+1FBE), so the entry would match text the trusted tokens do not. Coverage that is not proved fails closed."""
+
+
 def uncovered(variable: Mapping[str, Any]) -> dict[str, tuple[int, int]]:
     """Per key of a variable the guard accepts (`parse_attribution_patterns`, the caller's check): how many entries it
     has and how many of them the trusted set does not cover, as the guard matches them - a token whose every match
-    the trusted `tool_tokens` also match (a trusted token inside it at word boundaries), a header the trusted headers
-    match, an address the trusted addresses match as a whole. Counts only: no entry leaves this function."""
+    the trusted `tool_tokens` also match (a trusted token inside it, bounded on each side by the entry's start or end
+    or by an ASCII character that is no word character; a non-ASCII neighbour never counts as a boundary), a header
+    the trusted headers match, an address the trusted addresses match as a whole. Counts only: no entry leaves this
+    function."""
     from agent_cli.a38_guard import parse_attribution_patterns  # noqa: PLC0415
 
     trusted = parse_attribution_patterns(TRUSTED_PATTERNS.value)
     checks = {
-        "tool_tokens": lambda entry: trusted.tool_word.search(entry) is not None,
+        "tool_tokens": lambda entry: _COVERED_TOKEN.search(entry) is not None,
         "session_headers": lambda entry: trusted.session_header.search(f"{entry}:") is not None,
         "noreply_emails": lambda entry: trusted.noreply_email.fullmatch(entry) is not None,
     }

@@ -15,6 +15,11 @@ from agent_runner.github import attribution, vendor_names
 
 LIMIT = 50
 """The guard's limit of entries per key (`docs/a38-guard.md`, "Attribution patterns")."""
+COMBINING_AFTER = "claude\u0345x"
+"""A trusted token followed by the combining character U+0345: no word character, so a boundary for `\\b`, yet the
+guard's case-insensitive `re` also matches it as U+0399, U+03B9 or U+1FBE, which are letters."""
+COMBINING_BEFORE = "x\u0345claude"
+"""The same character before a trusted token."""
 
 
 def test_the_derived_patterns_are_valid_for_the_guard_and_never_empty() -> None:
@@ -195,7 +200,15 @@ def test_an_unverifiable_or_acknowledged_source_has_a_version_of_its_own() -> No
 
 def test_uncovered_counts_entries_as_the_guard_matches_them() -> None:
     variable = {
-        "tool_tokens": ["claude", "OPENAI", "my-codex-helper", "claudex", "zorbtool"],
+        "tool_tokens": [
+            "claude",
+            "OPENAI",
+            "my-codex-helper",
+            "claudex",
+            "zorbtool",
+            COMBINING_AFTER,
+            COMBINING_BEFORE,
+        ],
         "session_headers": ["CLAUDE-SESSION", "Zorb-Session", "Claude-Session-Id"],
         "noreply_emails": [
             "noreply@anthropic.com",
@@ -206,10 +219,29 @@ def test_uncovered_counts_entries_as_the_guard_matches_them() -> None:
             "noreply@anthropic.community",
         ],
     }
-    # covered: a trusted token at word boundaries inside the entry; an equal header; an equal address (as a whole:
-    # an address that only contains a trusted one is uncovered)
+    # covered: a trusted token inside the entry bounded by its start or end or an ASCII non-word character (a
+    # non-ASCII neighbour such as U+0345 is no boundary); an equal header; an equal address (as a whole: an address
+    # that only contains a trusted one is uncovered)
     assert attribution.uncovered(variable) == {
-        "tool_tokens": (5, 2),
+        "tool_tokens": (7, 4),
         "session_headers": (3, 2),
         "noreply_emails": (6, 5),
     }
+
+
+@pytest.mark.parametrize(
+    ("entry", "text"),
+    [
+        (COMBINING_AFTER, "Co-Authored-By: claude\u03b9x <a@b.c>"),
+        (COMBINING_AFTER, "Co-Authored-By: claude\u0399x <a@b.c>"),
+        (COMBINING_BEFORE, "Co-Authored-By: x\u03b9claude <a@b.c>"),
+    ],
+)
+def test_a_token_next_to_a_non_ascii_non_word_character_is_never_covered(entry: str, text: str) -> None:
+    """The guard with the variable flags a trailer the trusted set alone does not, so the entry is uncovered."""
+    variable = {"tool_tokens": [entry], "session_headers": ["Zorb-Session"], "noreply_emails": ["noreply@zorb.example"]}
+    alone = a38_guard.parse_attribution_patterns(json.dumps(variable))
+    trusted = a38_guard.parse_attribution_patterns(attribution.TRUSTED_PATTERNS.value)
+    assert a38_guard.find_tool_attribution(text, source="PR body", patterns=alone)
+    assert not a38_guard.find_tool_attribution(text, source="PR body", patterns=trusted)
+    assert attribution.uncovered(variable)["tool_tokens"] == (1, 1)
