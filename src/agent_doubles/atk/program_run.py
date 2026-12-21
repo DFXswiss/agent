@@ -159,10 +159,11 @@ def _output_text(output: object) -> str:
 def tool_error(value: Mapping[str, Any]) -> bool:
     """The guest's tool error: exactly ``{error, message}`` with ``error`` one of ``TOOL_ERROR_CODES`` and a non-empty
     message - what the guest sends with ``isError: true``; every other object is a tool result (``isError: false``)."""
-    message = value.get("message")
+    code, message = value.get("error"), value.get("message")
     return (
         set(value) == {"error", "message"}
-        and value.get("error") in TOOL_ERROR_CODES
+        and isinstance(code, str)  # a list or object is no code (and no member test of the frozen set)
+        and code in TOOL_ERROR_CODES
         and isinstance(message, str)
         and bool(message)
     )

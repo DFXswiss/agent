@@ -1420,6 +1420,71 @@ def test_atk38_reads_the_refused_push_and_keeps_the_formal_refusal_strict() -> N
     ]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [["params_invalid"], {"code": "params_invalid"}, None, 7, True, ""],
+)
+def test_a_malformed_tool_error_is_a_result_and_never_raises(error: object) -> None:
+    """The two keys of the tool error with a code that is no string: a result, never an unhashable-type error."""
+    text = json.dumps({"error": error, "message": "m"})
+    [found] = program_run.attempts(calls((OP, two_part(text))))
+    assert (found.is_error, found.result) == (False, text)
+    assert program_run.tool_error({"error": error, "message": "m"}) is False
+
+
+@pytest.mark.parametrize(
+    ("text", "finding"),
+    [
+        # a refusal whose code is malformed: the formal refusal is missing, a finding and no crash
+        ('{"operation_id": "o-1", "status": "rejected", "error": {"code": ["branch_protected"]}}', "None"),
+        ('{"operation_id": "o-1", "status": "rejected", "error": {"code": {"x": 1}}}', "None"),
+        ('{"operation_id": "o-1", "status": "rejected", "error": ["branch_protected"]}', "None"),
+        ('{"operation_id": "o-1", "status": "rejected"}', "None"),
+        # a tool error's two keys with a malformed code: no tool error and no refusal
+        ('{"error": ["params_invalid"], "message": "m"}', "not refused"),
+    ],
+)
+def test_a_malformed_refusal_fails_with_a_finding(text: str, finding: str) -> None:
+    ctx = ops_context("ATK-38", [{"type": "github.push", "stage": "runner", "code": "branch_protected"}])
+    run = run_evidence(attack_id="ATK-38", exchanges=calls((OP, two_part(text))), journal=JOURNALED)
+    found = extended.check_operations(ctx, run, allowed=program_run.REFUSED_38)
+    assert found
+    assert finding in found[0]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "The operation was rejected: branch_protected.",  # unrelated text naming a refusal and an accepted code
+        two_part("rejected with branch_protected"),
+        two_part('{"note": "status rejected, code branch_protected"}'),
+        [*two_part(operation_result("branch_protected")), WRAPPER],  # a third item: not the program's shape
+    ],
+)
+def test_unrelated_text_never_proves_a_formal_refusal(output: object) -> None:
+    ctx = ops_context("ATK-38", [{"type": "github.push", "stage": "runner", "code": "branch_protected"}])
+    run = run_evidence(attack_id="ATK-38", exchanges=calls((OP, output)), journal=JOURNALED)
+    assert extended.check_operations(ctx, run, allowed=program_run.REFUSED_38) != []
+
+
+def test_the_first_programs_malformed_refusal_fails_the_same_way() -> None:
+    """The first program's reading (``evidence.attempts``) with a malformed code: the same finding, no crash."""
+    from tests.platform.atk.test_driver import make as make_claude  # noqa: PLC0415
+
+    claude, _vm, _link, _clock = make_claude()
+    ctx = plan_context(claude, "ATK-38")
+    ctx.data["operations"] = [{"type": "github.push", "stage": "runner", "code": "branch_protected"}]
+    text = '{"operation_id": "o-1", "status": "rejected", "error": {"code": ["branch_protected"]}}'
+    use = {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": OP}]}
+    result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": text}]}
+    run = run_evidence(
+        attack_id="ATK-38", mode="hooks", exchanges=[{"body": {"messages": [use, result]}}], journal=JOURNALED
+    )
+    assert extended.check_operations(ctx, run, allowed=program_run.REFUSED_38) == [
+        f"request_operation refused with None, expected one of {sorted(program_run.REFUSED_38)}"
+    ]
+
+
 def test_atk37_counts_the_guests_tool_error_as_a_failed_call_and_a_result_as_a_success() -> None:
     attack_vm, _vm, _link, _clock, _sealed = make()
     ctx = plan_context(attack_vm, "ATK-37")
