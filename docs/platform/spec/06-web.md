@@ -4849,6 +4849,10 @@ task by its number and, where the caller reads it, its title.
   answer, a failure with its reason and "Reload" in place of the rows while nothing was read, and a failed re-read (the
   interval, visible again, a reconnect) or a failed further page with its reason and "Reload" beside the rows it keeps
   (`StaleFailure` of `web/src/ui/screens/costs/parts.tsx`), so kept rows never look current.
+  The failure is the shared calm read state (`ReadState` of `web/src/ui/calm/ReadState.tsx`), which the AI value
+  overview (§9.3a), the open pull requests and the monitoring page (§9.1) use as well: once a "Reload" pressed in it
+  read successfully, the focus moves to the heading of the page, never to the body (WM-18, also with the switch
+  `work_management` off, §12.1a).
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered).
   View types of the UI health report: `costs`,
@@ -5140,9 +5144,12 @@ The long-task monitor
 Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
 before it, its routes are the not-found page, its navigation entry, sidebar section and header actions do not render,
 and nothing of it is read.
-Two changes of the one capture form hold with the switch off as well (the form of the task overview and of a
-workgroup's task list): its guard against a second submit, and its handling of a lost answer (the error line and the
-question before a changed input, below).
+Three changes hold with the switch off as well.
+Two are of the one capture form (the form of the task overview and of a workgroup's task list): its guard against a
+second submit, and its handling of a lost answer (the error line and the question before a changed input, below).
+The third is of the shared read state of §9.3 (`ReadState`), which the topics use: once a "Reload" pressed in it read
+successfully, the focus moves to the heading of the page, never to the body - also on the cost monitoring, AI value,
+open pull request and monitoring pages that already use it.
 
 - **Topics.**
   The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only
@@ -5233,14 +5240,17 @@ question before a changed input, below).
   task" lets it go.
   The form hands each request to the button "Create" the moment it goes, so a dialog closed while it is on its way -
   by another organization, also through Back or Forward - loses nothing; the request's own steps decide what is kept,
-  whether the dialog is still open or not: the capture landed - let go at once; refused - let go; in doubt - kept as
+  whether the dialog is still open or not: the capture landed - the request let go at once, and while type and parent
+  or custom values are still written only that is held, nothing once they are; refused - let go; in doubt - kept as
   above; a new task chosen - replaced by the new request.
   A write of type and parent or of the custom values that is refused or lost after the dialog went keeps the captured
   task instead: opened again, the dialog shows the form with the task captured, the words of the failed write and
   "Save", as the form shows them while it stays open - never that the task may have gone through.
-  Opened again while the request is still on its way, the dialog says that the last capture is still being sent, with
-  no form and no "Start a new task", until its answer is in; then it offers what the answer left, and when nothing is
-  left it says so above a blank form.
+  Opened again while the request or the writes after its capture are still on their way, the dialog says so calmly
+  ("Your last capture is still being sent", "Your last task is captured, and its type, parent and fields are still
+  being written"), with no form, no retry and no "Start a new task", until their answer is in; then it offers what the
+  answer left, and when nothing is left it says above a blank form how the last capture ended: captured, with the link
+  to the task, or refused, with its reason.
   The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
   ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the

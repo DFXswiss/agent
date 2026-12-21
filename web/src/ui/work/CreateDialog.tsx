@@ -15,9 +15,10 @@
 // organization, also through Back or Forward - loses nothing: its answer, arriving later, clears it (captured, refused)
 // or leaves it kept (lost); a type, parent or custom value whose write fails after the capture is kept as a captured
 // task, and the dialog opened again shows the form with the captured task, what was not set and "Save" (the state
-// machine of `CaptureDraft`). Opened while the request is still on its way, the dialog says that it is still being sent
-// - no form, no "Start a new task" - until its answer is in; then it offers what that answer left: the lost request,
-// the captured task whose writes wait, or nothing (a blank form, said: the last capture has its answer).
+// machine of `CaptureDraft`). Opened while the request or the writes after its capture are still on their way
+// (`sending`, `writing`), the dialog says so calmly - no form, no retry, no "Start a new task" - until their answer is
+// in; then it offers what that answer left: the lost request, the captured task whose writes wait, or nothing - a blank
+// form below what happened (captured, with the link to the task; refused, with its reason).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { workgroupRows } from '../../core/org/workgroups';
@@ -25,25 +26,31 @@ import { writableWorkgroups } from '../../core/tasks/send';
 import { capturePreset, presetFirst } from '../../core/work/capture';
 import { useI18n } from '../i18n';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../responsive/Sheet';
-import { type CaptureDraft, CaptureForm } from '../screens/tasks/CaptureForm';
+import { type CaptureDraft, CaptureForm, type CaptureSettled } from '../screens/tasks/CaptureForm';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/worknav';
+
+/** Whether the owner's capture still waits for an answer: its request or the writes after its capture. */
+const waiting = (draft: CaptureDraft | null) => draft?.state === 'sending' || draft?.state === 'writing';
 
 export default function CreateDialog({
   org,
   onClose,
   draft,
+  settled,
   onKeep,
 }: {
   readonly org: string;
   readonly onClose: () => void;
-  /** The capture whose answer was lost, kept by the owner (module comment). */
+  /** The capture the owner keeps (module comment). */
   readonly draft: CaptureDraft | null;
-  readonly onKeep: (draft: CaptureDraft | null) => void;
+  /** How the owner's last capture ended when its own step let it go (read when a waiting capture settles). */
+  readonly settled: CaptureSettled | null;
+  readonly onKeep: (draft: CaptureDraft | null, settled?: CaptureSettled) => void;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const location = useLocation();
   // the place the dialog was opened from: read once, so the preset stays while the person fills the form
   const [preset] = useState(() => capturePreset(app.store.getState(), org, location.pathname, location.search));
@@ -59,13 +66,15 @@ export default function CreateDialog({
   const [resume, setResume] = useState(draft);
   // a new form after "Create another" (its state starts empty)
   const [round, setRound] = useState(0);
-  // a capture still on its way when the dialog opened: once its answer is in, the dialog takes what it left (a new form
-  // for it), and says so when nothing is left
-  const [settled, setSettled] = useState(false);
-  if (resume?.state === 'sending' && draft !== resume) {
+  // a capture still on its way when the dialog opened: the dialog follows its steps, and once its answer is in it takes
+  // what it left (a new form for it) and says how it ended when nothing is left
+  const [note, setNote] = useState<CaptureSettled | null>(null);
+  if (waiting(resume) && draft !== resume) {
     setResume(draft);
-    setSettled(draft === null);
-    setRound((value) => value + 1);
+    if (!waiting(draft)) {
+      setNote(draft === null ? settled : null);
+      setRound((value) => value + 1);
+    }
   }
   // the form holds work a close would lose (a request on its way, a request kept for its retry, a captured task whose
   // fields wait): Escape is ignored then, the form's own buttons close the dialog
@@ -114,10 +123,10 @@ export default function CreateDialog({
               </Link>
             </DialogActions>
           </>
-        ) : resume?.state === 'sending' ? (
+        ) : waiting(resume) ? (
           <>
-            <p role="status" data-testid="work.create.sending">
-              {t('worknav.create.sending')}
+            <p role="status" data-testid="work.create.sending" data-state={resume!.state}>
+              {resume!.state === 'writing' ? t('worknav.create.writing') : t('worknav.create.sending')}
             </p>
             <DialogActions>
               <button type="button" className={DIALOG_BUTTON} onClick={onClose} data-testid="work.create.close">
@@ -140,9 +149,23 @@ export default function CreateDialog({
           </>
         ) : (
           <>
-            {settled && (
-              <p className="text-sm" role="status" data-testid="work.create.settled">
-                {t('worknav.create.settled')}
+            {note !== null && (
+              <p className="text-sm" role="status" data-testid="work.create.settled" data-outcome={note.outcome}>
+                {note.outcome === 'captured' ? (
+                  <>
+                    {t('worknav.create.settled-captured')}{' '}
+                    <Link
+                      className="underline"
+                      to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(note.task)}`}
+                      onClick={onClose}
+                      data-testid="work.create.settled.show"
+                    >
+                      {t('worknav.create.show')}
+                    </Link>
+                  </>
+                ) : (
+                  t('worknav.create.settled-refused', { reason: error(note.code).title })
+                )}
               </p>
             )}
             {resume?.state === 'lost' && (
@@ -181,7 +204,7 @@ export default function CreateDialog({
                 // form unmounts in this render before its own effect could tell it
                 onKeep(null);
                 setResume(null);
-                setSettled(false);
+                setNote(null);
                 setDone(task);
               }}
               onHolding={setHolding}

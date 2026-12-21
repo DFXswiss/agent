@@ -14,7 +14,7 @@
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { CaptureDraft } from '../screens/tasks/CaptureForm';
+import type { CaptureDraft, CaptureSettled } from '../screens/tasks/CaptureForm';
 import { useNavigate } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { TaskRow } from '../../core/store/slices/tasks';
@@ -302,6 +302,8 @@ function CreateButton({ org }: { readonly org: string }) {
   // here; its outcome reaches this place later (`onKeep` of `CaptureForm.tsx`). A sign-out ends the header and with it
   // every kept capture: an outcome that arrives after that changes nothing.
   const [drafts, setDrafts] = useState<Readonly<Record<string, CaptureDraft>>>({});
+  // how the last capture of an organization ended when its own step let it go: an open dialog that waited for it says so
+  const [outcomes, setOutcomes] = useState<Readonly<Record<string, CaptureSettled | null>>>({});
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -310,7 +312,7 @@ function CreateButton({ org }: { readonly org: string }) {
     };
   }, []);
   const keep = useCallback(
-    (draft: CaptureDraft | null) => {
+    (draft: CaptureDraft | null, settled?: CaptureSettled) => {
       if (!alive.current) return;
       setDrafts((all) => {
         const next = { ...all };
@@ -318,6 +320,7 @@ function CreateButton({ org }: { readonly org: string }) {
         else next[org] = draft;
         return next;
       });
+      setOutcomes((all) => ({ ...all, [org]: settled ?? null }));
     },
     [org],
   );
@@ -334,7 +337,15 @@ function CreateButton({ org }: { readonly org: string }) {
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>
       </button>
-      {open && <CreateDialog org={org} onClose={() => setOpen(false)} draft={drafts[org] ?? null} onKeep={keep} />}
+      {open && (
+        <CreateDialog
+          org={org}
+          onClose={() => setOpen(false)}
+          draft={drafts[org] ?? null}
+          settled={outcomes[org] ?? null}
+          onKeep={keep}
+        />
+      )}
     </>
   );
 }

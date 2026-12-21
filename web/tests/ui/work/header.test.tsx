@@ -1551,39 +1551,44 @@ describe('"Create"', () => {
     await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
   });
 
-  // The state machine of the draft (`CaptureDraft` of CaptureForm.tsx): every outcome of a capture of a story - the
-  // capture and the write of its type - with the dialog going (another organization) at each await point of the submit,
-  // and with the dialog staying until every answer is in ("after the fields write").
+  // The state machine of the draft (`CaptureDraft` of CaptureForm.tsx), every transition in one table: each outcome of
+  // a capture of a story - the capture and the write of its type - at each await point of the submit (before the POST
+  // answers, between the POST and the fields write, after the fields write), with the dialog staying open there
+  // (mounted), going there and coming back after every answer (unmounted), and going there and opened again before the
+  // answers (unmounted, then a new dialog mounted while the request is still on its way).
   type Outcome = 'captured' | 'refused' | 'lost' | 'type refused' | 'type lost';
   type Point = 'before the POST answers' | 'between the POST and the fields write' | 'after the fields write';
-  type Offered = 'nothing' | 'the lost request' | 'the captured task';
-  const OFFERED: Record<Outcome, Offered> = {
-    captured: 'nothing',
-    refused: 'nothing',
-    lost: 'the lost request',
-    'type refused': 'the captured task',
-    'type lost': 'the captured task',
-  };
+  type Mode = 'stays open' | 'goes' | 'goes and is opened again';
+  const OUTCOMES: readonly Outcome[] = ['captured', 'refused', 'lost', 'type refused', 'type lost'];
   const POINTS: readonly Point[] = [
     'before the POST answers',
     'between the POST and the fields write',
     'after the fields write',
   ];
   const CASES = POINTS.flatMap((point) =>
-    (Object.keys(OFFERED) as Outcome[])
-      // between the two requests only a capture that landed has a fields write
-      .filter((outcome) => point !== 'between the POST and the fields write' || !['refused', 'lost'].includes(outcome))
-      .map((outcome) => [point, outcome] as const),
+    // after the fields write every answer is in: the dialog stays until then and goes afterwards
+    (point === 'after the fields write'
+      ? (['stays open'] as const)
+      : (['stays open', 'goes', 'goes and is opened again'] as const)
+    ).flatMap((mode: Mode) =>
+      OUTCOMES
+        // between the two requests only a capture that landed has a fields write
+        .filter(
+          (outcome) => point !== 'between the POST and the fields write' || !['refused', 'lost'].includes(outcome),
+        )
+        .map((outcome) => [point, mode, outcome] as const),
+    ),
   );
 
-  it.each(CASES)('offers what is left when the dialog goes %s and the capture is %s', async (point, outcome) => {
+  it.each(CASES)('%s, the dialog %s, the capture %s: Create offers what is left', async (point, mode, outcome) => {
     const { t } = await world();
     const other = await secondOrg(t);
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({ topic: { listed: false, types: [] } }));
     const post = held<unknown>();
     const put = held<unknown>();
+    const landed = outcome !== 'refused' && outcome !== 'lost';
     // only an outcome after a capture holds the first fields write
-    const first = { post: true, put: outcome !== 'refused' && outcome !== 'lost' };
+    const first = { post: true, put: landed };
     t.client.on('POST /v1/tasks', (body) => {
       const id = (body as { task_id: string }).task_id;
       t.client.on(`PUT /v1/tasks/${id}/fields`, () => {
@@ -1609,7 +1614,32 @@ describe('"Create"', () => {
       act(() => setActiveOrg(t.store, other));
       await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
     };
-    if (point === 'before the POST answers') await away();
+    /** The await point `here`, the owner's draft `state` there. */
+    const at = async (here: Point, state: 'sending' | 'writing') => {
+      if (here !== point) return;
+      if (mode === 'stays open') {
+        // the open form waits for the answer: nothing goes twice, and Escape does not close the dialog
+        expect(screen.getByTestId('tickets.capture.submit')).toBeDisabled();
+        fireEvent.keyDown(screen.getByTestId('tickets.capture.title'), { key: 'Escape' });
+        expect(screen.getByTestId('work.create.dialog')).toBeInTheDocument();
+        expect(screen.queryByTestId('work.create.resume')).toBeNull();
+        return;
+      }
+      await away();
+      if (mode === 'goes') return;
+      // opened again while the request is on its way: said calmly - no form, no retry, no "Start a new task", nothing
+      // said as lost
+      act(() => setActiveOrg(t.store, t.org));
+      fireEvent.click(await screen.findByTestId('work.create'));
+      expect(await screen.findByTestId('work.create.sending')).toHaveAttribute('data-state', state);
+      expect(screen.getByTestId('work.create.sending')).toHaveTextContent(
+        state === 'sending' ? 'Your last capture is still being sent' : 'Your last task is captured',
+      );
+      expect(screen.queryByTestId('tickets.capture')).toBeNull();
+      expect(screen.queryByTestId('work.create.fresh')).toBeNull();
+      expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    };
+    await at('before the POST answers', 'sending');
     await act(async () =>
       outcome === 'refused'
         ? post.reject(new HubError('request_invalid', 400))
@@ -1617,10 +1647,10 @@ describe('"Create"', () => {
           ? post.reject(new HubError('unavailable', 503))
           : post.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] }),
     );
-    if (outcome !== 'refused' && outcome !== 'lost') {
+    if (landed) {
       // the type follows the capture also when the dialog went
       await waitFor(() => expect(fieldsWrites()).toBe(1));
-      if (point === 'between the POST and the fields write') await away();
+      await at('between the POST and the fields write', 'writing');
       await act(async () =>
         outcome === 'type refused'
           ? put.reject(new HubError('conflict', 409))
@@ -1629,22 +1659,40 @@ describe('"Create"', () => {
             : put.resolve({ task: taskRow(t, { task_id: id, issue_type: 'story' }) }),
       );
     }
-    if (point === 'after the fields write') {
+    if (mode === 'stays open') {
       // every answer came while the dialog was open: it says the outcome itself, then the dialog goes
       if (outcome === 'captured') expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
-      else expect(await screen.findByTestId('tickets.capture')).toBeInTheDocument();
+      else if (!landed)
+        expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute(
+          'data-lost',
+          String(outcome === 'lost'),
+        );
+      else expect(await screen.findByTestId('tickets.capture.work-error')).toBeInTheDocument();
       await away();
     }
-    act(() => setActiveOrg(t.store, t.org));
-    await open();
-    const offered = OFFERED[outcome];
-    if (offered === 'nothing') {
+    if (mode === 'goes and is opened again') {
+      // the dialog opened while it was on its way follows the answer
+      await waitFor(() => expect(screen.queryByTestId('work.create.sending')).toBeNull());
+      await screen.findByTestId('tickets.capture');
+    } else {
+      act(() => setActiveOrg(t.store, t.org));
+      await open();
+    }
+    if (outcome === 'captured' || outcome === 'refused') {
+      // nothing is kept: a blank form; a dialog that waited for the answer says how it ended
       expect(screen.queryByTestId('work.create.resume')).toBeNull();
       expect(screen.queryByTestId('tickets.capture.captured')).toBeNull();
       expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+      if (mode === 'goes and is opened again') {
+        expect(screen.getByTestId('work.create.settled')).toHaveAttribute('data-outcome', outcome);
+        if (outcome === 'captured')
+          expect(screen.getByTestId('work.create.settled.show')).toHaveAttribute('href', `/o/${t.org}/t/${id}`);
+        else expect(screen.getByTestId('work.create.settled')).toHaveTextContent('Your last capture was refused');
+      } else expect(screen.queryByTestId('work.create.settled')).toBeNull();
+      expect(ids(t)).toEqual([id]);
       return;
     }
-    if (offered === 'the lost request') {
+    if (outcome === 'lost') {
       // may have gone through: finished as the same task, never a second one
       expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
       expect(screen.getByTestId('tickets.capture.title')).toHaveValue('Table');
@@ -1656,6 +1704,7 @@ describe('"Create"', () => {
     }
     // the task is captured: nothing "may have gone through", but its type was not set - said, and "Save" sets it
     expect(screen.queryByTestId('work.create.resume')).toBeNull();
+    expect(screen.queryByTestId('work.create.settled')).toBeNull();
     expect(screen.getByTestId('tickets.capture.captured')).toBeInTheDocument();
     // the words of the failed write, as the open form says them: a parent that does not fit, else not set
     expect(screen.getByTestId('tickets.capture.work-error')).toHaveTextContent(
@@ -1676,6 +1725,83 @@ describe('"Create"', () => {
     expect(fieldsWrites()).toBe(2);
     expect(ids(t)).toEqual([id]);
   });
+
+  // A new task chosen after a lost answer ("Capture as a new task"): the new request replaces the kept one in the
+  // draft the moment it goes, with the dialog staying, going, or going and opened again before its answer.
+  it.each(['stays open', 'goes', 'goes and is opened again'] as const)(
+    'replaces a lost request by the new task chosen when the dialog %s',
+    async (mode) => {
+      for (const outcome of ['captured', 'lost'] as const) {
+        const { t } = await world();
+        const other = await secondOrg(t);
+        const second = held<unknown>();
+        let calls = 0;
+        t.client.on('POST /v1/tasks', (body) => {
+          calls += 1;
+          if (calls === 1) throw new HubError('unavailable', 503);
+          if (calls === 2) return second.promise;
+          const id = (body as { task_id: string }).task_id;
+          return { task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] };
+        });
+        mount(t, `/o/${t.org}/x`);
+        await open();
+        fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Old' } });
+        await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+        fireEvent.submit(screen.getByTestId('tickets.capture'));
+        expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+        // a changed input asks first; "Capture as a new task" sends a new request
+        fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'New' } });
+        fireEvent.submit(screen.getByTestId('tickets.capture'));
+        expect(await screen.findByTestId('tickets.capture.lost')).toHaveAttribute('data-kind', 'changed');
+        fireEvent.click(screen.getByTestId('tickets.capture.lost.close'));
+        await waitFor(() => expect(ids(t)).toHaveLength(2));
+        expect(ids(t)[1]).not.toBe(ids(t)[0]);
+        const away = async () => {
+          act(() => setActiveOrg(t.store, other));
+          await waitFor(() => expect(screen.queryByTestId('work.create.dialog')).toBeNull());
+        };
+        if (mode !== 'stays open') await away();
+        if (mode === 'goes and is opened again') {
+          act(() => setActiveOrg(t.store, t.org));
+          fireEvent.click(await screen.findByTestId('work.create'));
+          // the new request is on its way: the old one is no longer offered
+          expect(await screen.findByTestId('work.create.sending')).toHaveAttribute('data-state', 'sending');
+          expect(screen.queryByTestId('work.create.resume')).toBeNull();
+        }
+        const id = ids(t)[1]!;
+        await act(async () =>
+          outcome === 'lost'
+            ? second.reject(new HubError('unavailable', 503))
+            : second.resolve({ task: taskRow(t, { task_id: id, wg_id: t.wg }), session: null, events: [] }),
+        );
+        if (mode === 'stays open') {
+          if (outcome === 'captured') expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+          else expect(await screen.findByTestId('tickets.capture.error')).toHaveAttribute('data-lost', 'true');
+          await away();
+        }
+        if (mode === 'goes and is opened again') await screen.findByTestId('tickets.capture');
+        else {
+          act(() => setActiveOrg(t.store, t.org));
+          await open();
+        }
+        if (outcome === 'captured') {
+          // the new task is captured: neither request is offered any more
+          expect(screen.queryByTestId('work.create.resume')).toBeNull();
+          expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
+          expect(ids(t)).toHaveLength(2);
+        } else {
+          // the new request is the one kept: finished as its own task, the old one never sent again
+          expect(screen.getByTestId('work.create.resume')).toBeInTheDocument();
+          expect(screen.getByTestId('tickets.capture.title')).toHaveValue('New');
+          await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).not.toBeDisabled());
+          fireEvent.submit(screen.getByTestId('tickets.capture'));
+          expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+          expect(ids(t)[2]).toBe(id);
+        }
+        cleanup();
+      }
+    },
+  );
 
   it('keeps a lost request whose retry is refused after the dialog went: the first try may have captured it', async () => {
     const { t } = await world();
@@ -1737,7 +1863,7 @@ describe('"Create"', () => {
         expect(screen.getByTestId('tickets.capture.title')).toHaveValue('In flight');
       } else {
         // captured: nothing is left, said so, and the form starts blank
-        expect(await screen.findByTestId('work.create.settled')).toHaveTextContent('Your last capture has its answer');
+        expect(await screen.findByTestId('work.create.settled')).toHaveTextContent('Your last capture went through');
         expect(screen.queryByTestId('work.create.resume')).toBeNull();
         expect(screen.getByTestId('tickets.capture.title')).toHaveValue('');
         // the next capture is no longer said as settled

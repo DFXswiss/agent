@@ -2552,6 +2552,11 @@ of work management").
   again with the old input" / "Capture as a new task", or "Back to the form", which sends nothing).
   The guard changes no request the form sends; the handling of a lost answer holds back the new request of a changed
   input until the person answers the question, and sends the kept request as it was when the person chooses it.
+  A third change holds with the switch off as well, outside the capture form: the shared calm read state
+  (`web/src/ui/calm/ReadState.tsx`), which the topics use, moves the focus to the heading of the page once a "Reload"
+  pressed in it read successfully, never to the body - live also on the pages that already use it, the cost
+  monitoring, the AI value overview, the open pull requests and the monitoring page (06-web.md §9.3); it changes no
+  request and no text.
 - *The extension point of the views of a topic.*
   A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
   `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
@@ -2625,14 +2630,17 @@ of work management").
      truthfully); going to another organization closes the dialog, which coming back does not open again.
      What "Create" keeps is one state machine (`CaptureDraft` of `web/src/ui/screens/tasks/CaptureForm.tsx`), driven
      by the request's own steps, whether the dialog is still open or went meanwhile (another organization, Back or
-     Forward): posted - the request is handed to "Create" the moment it goes (sending); captured - let go at once;
-     refused - let go; in doubt - kept (lost); a new task chosen - replaced by the new request; a write of type and
-     parent or of the custom values refused or lost after the capture - kept as the captured task, so the dialog
-     opened again shows the form with the task captured, the words of the failed write and "Save", as the open form
-     does, never that the task may have gone through.
-     Opened while its request is still on its way, the dialog says that the last capture is still being sent - no form,
-     no "Start a new task" - until its answer is in, then offers what the answer left, and says so when nothing is
-     left.
+     Forward): posted - the request is handed to "Create" the moment it goes (sending); captured - the request let go
+     at once, and while type and parent or custom values are still written only that is held (writing), nothing once
+     they are; refused - let go; in doubt - kept (lost); a new task chosen - replaced by the new request; a write of
+     type and parent or of the custom values refused or lost after the capture - kept as the captured task, so the
+     dialog opened again shows the form with the task captured, the words of the failed write and "Save", as the open
+     form does, never that the task may have gone through.
+     Opened while the request or the writes after its capture are still on their way, the dialog says so calmly - no
+     form, no retry, no "Start a new task" - until their answer is in, then offers what the answer left, and when
+     nothing is left says how the last capture ended (captured, with the link to the task, or refused, with its reason).
+     The table test of `web/tests/ui/work/header.test.tsx` checks every one of these steps with the dialog open, gone
+     and opened again at each await point of the submit.
      "Try again with the old input" shows and writes the old title, handling, type and parent; "Capture as a new task"
      is always a new request, also for an input put back to the old one; a check of the form before the send (a unique
      value) is said in its own words, never as a lost answer.
@@ -2655,8 +2663,10 @@ of work management").
      hanging read is said as failed, so none is invented here.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
-  header item do not render, nothing of this package is read, and the capture form shows and writes no type and parent;
-  only its guard against a second submit and its handling of a lost answer also hold with the switch off (above).
+  header item do not render, nothing of this package is read, and the capture form shows and writes no type and parent.
+  Three changes also hold with the switch off (above): the capture form's guard against a second submit, its handling
+  of a lost answer, and the focus of the shared read state (`ReadState`), which moves to the page's heading after a
+  successful "Reload" on the cost monitoring, AI value, open pull request and monitoring pages.
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
   check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.5
