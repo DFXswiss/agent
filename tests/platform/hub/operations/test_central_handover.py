@@ -57,7 +57,7 @@ def lost(ops: Ops, operation: str) -> None:
 
 def test_the_hub_takes_the_hand_over_from_limits_api_6() -> None:
     """A runner sends `handover` only to a hub with `limits.api` 6 or more (03-api.md section 8.3)."""
-    assert API == 6
+    assert API >= 6  # 7: the model of a Review 2 in `review_once` (ADR-1145 as amended 2026-12-19)
 
 
 def test_a_handed_over_registration_goes_to_the_executor_of_its_route(

@@ -3858,7 +3858,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       (c) 2 GiB RAM je Kern für 1 bis 8 Kerne: das sind die heutigen Formen 4/8 und 8/16, und die Geräte halten so viele VMs wie heute (gemessen etwa 152 und 248 vCPU auf 36 Kernen).
       (d) 16 Kerne bekommen 48 GiB: das Gegenstück zu „die grösste Grösse bekommt den RAM, den das Gerät übrig hat“; die Speicherlast der Klasse M5 liegt bei etwa 41 %, und schwere Tests hängen am RAM (etwa 6 GiB je Jest-Worker, etwa 44 GiB für 8 Worker).
       Würden 48 GiB verringern, wie viele solche VMs gleichzeitig passen, bleiben es 32 GiB; das wird geprüft.
-      (e) Festplatte 25, 25, 50, 100 und 200 GiB für 1, 2, 4, 8 und 16 Kerne: die heutigen 50, 100 und 200 GiB; 25 GiB ist die kleinste Festplatte, mit der eine VM arbeitet, das wird geprüft.
+      (e) Festplatte 15, 30, 60, 120 und 240 GiB für 1, 2, 4, 8 und 16 Kerne: 15 GiB je Kern wie auf M6, Entscheid des Owners vom 2026-12-19 (ADR-1085, Nachtrag dieses Tages; vorher 25, 25, 50, 100 und 200 GiB).
       (f) Session-VMs auf M5 haben 4 Kerne und 8 GiB: derselbe RAM wie heute; Sessions brauchen etwa 245 der 49'932 reservierten Kernstunden.
       (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 soll verkauft werden, ohne mehr Kerne zu vergeben, als ein Gerät hat (entschieden, für die Kerne noch nicht gebaut, Punkt 6).
       (h) Der schwere Backend-Test behält seinen Platz ohne Änderung: 16 Kerne auf M5, auf M6 12 Kerne mit 28 GiB.
@@ -3939,7 +3939,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /v1/public/vm-offers` mit den angebotenen Grössen, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
   Die Klasse eines Geräts folgt seinem Chip (oder der Wahl eines Plattform-Operators); ein Gerät mit einem Chip, den keine Klasse nennt, bekommt keine neue VM.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB der Klasse M5 (Punkt 11 d; die Platte folgt seit dem Nachtrag 2026-12-19 zu ADR-1085 15 GiB je Kern),
   die 12-Kern-VM der Klasse M6 bekommt noch nicht allen RAM des Geräts und belegt es noch nicht allein (der Runner gibt ihr 24 GiB; Punkt 12, ADR-1085 „What stays open“),
   ein Gerät der Klasse M6 vergibt noch nicht höchstens so viele Kerne, wie es hat (die Zulassung zählt RAM und Festplatte; Punkt 6 und 11 g, ADR-1085 „What stays open“),
   das Entfernen der Zuweisungen anderer Organisationen an die Geräte der Klasse M5, die der Scheduler dort nicht mehr bedient (eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
@@ -4518,7 +4518,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
   - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
     Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jeden Pfad einer Option (`PATH_OPTIONS`; die Datei selbst trägt der MCP-Aufruf, Lücke G2), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
-    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
+    Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
+    Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
@@ -4751,7 +4752,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit dem Entscheid D-538-2 vom 2026-12-16 läuft der zentrale Ausführer auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9); in der Produktion ist noch keiner installiert.
     Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführers – den zentralen Plattform-Schlüssel, jeden `CK` und die Schlüssel jeder Organisation mit Plattform-Zugang – und jede Zugangsdaten-Aufzeichnung, die sie öffnen: dieselbe Reichweite wie ein kompromittierter zentraler Ausführer ([ADR-538](adr/538-a-runner-is-only-hardware.md) §8, „Compromised hub host“).
     Getrennt bleiben die Hub-Anwendung und der Ausführer als Prozesse unter eigenen Konten ohne gemeinsamen Schlüssel; die Grenze des Hosts trennt sie nicht mehr.
-    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (der in [ADR-538](adr/538-a-runner-is-only-hardware.md) §2 vorgeschlagene Container pro Login: nicht gebaut, offen zur Bestätigung des Auftraggebers; er teilte den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (der in [ADR-538](adr/538-a-runner-is-only-hardware.md) §2 vorgeschlagene Container pro Login: als Opt-in-Einstellung gebaut, ungenutzt bis zur Bestätigung des Auftraggebers; er teilt den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
     Das Null-Wissen gegenüber dem Hub ([§5](#k-5)) gilt damit für die Hub-Anwendung, nicht gegen den, der den Hub-Host beherrscht.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat den Ausführer am 2026-12-16 trotz dieser Reichweite dorthin gelegt; ändern kann das nur ein neuer Entscheid des Auftraggebers zu D-538-2.
     Bis dahin mindern die Härtung des Hub-Hosts und die Entzertifizierung des Ausführers mit den Rotationen von ADR-538 §8 den Schaden
@@ -4826,7 +4827,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12); die öffentliche Route `GET /v1/public/vm-offers` nennt für 12 Kerne deshalb 24 GiB, den RAM des ganzen Geräts erst mit dem Nachfolgepaket.
     Ein Gerät der Klasse M6 kann mehr Kerne vergeben, als es hat (E-84 Punkt 6 und Punkt 11 g): Die Zulassung zählt RAM und Festplatte, nicht die Kerne.
     Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; der Scheduler bedient dort nur noch die Workgroups der Organisation, der sie gehören, sobald der Hub-Schalter `vm_classes` an ist (E-84 Punkt 11, [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12).
-    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
+    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 werden noch geprüft (die Platte: 15 GiB je Kern, Nachtrag 2026-12-19 zu ADR-1085)
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers;
     12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); keine Kerne über die des Geräts in der Klasse M6: Paket noch nicht vergeben (Zählung der Kerne in der Zulassung); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
 - Regel / Stelle: Ideen 27–47, §16

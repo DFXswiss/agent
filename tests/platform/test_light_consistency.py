@@ -2,7 +2,7 @@
 
 A test file that checks repository files - alone, together with the code they describe or through a double on the
 loopback interface - needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process runs in
-the job `check` of `platform-pr-check.yml`, the required check of every pull request: every test of
+the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
@@ -73,6 +73,9 @@ LISTED = {
         "tests/platform/images/test_no_auto_updates.py",
         "tests/platform/images/test_provisioning.py",
         "tests/platform/images/test_workvm_attribution.py",
+        "tests/platform/images/test_workvm_node.py",
+        "tests/platform/images/test_workvm_postgresql.py",
+        "tests/platform/images/test_workvm_toolchains.py",
         "tests/platform/migrations/test_export_rules.py",
         "tests/platform/migrations/test_positions.py",
         "tests/platform/migrations/test_released.py",
@@ -94,6 +97,7 @@ LISTED = {
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_ci_budget.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
         "tests/platform/test_ci_workflows.py",
@@ -267,29 +271,35 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Both suites run in the required job `check`, after its fail-closed first step and without a condition of their
-    own, before the checks of a release build; the platform tests run before `npm ci`, whose node_modules the hygiene
-    scan would walk."""
+    """Every feature gets both suites in check. On push, static takes the web and UI commands."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
-    web = step_index(steps, run=RUN["web"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
     install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
-    npm = step_index(steps, run="npm ci --prefix web")
+    web = step_index(steps, name="The static checks of the web client and the E2E harness")
     build = step_index(steps, name=BUILD_CHECK)
-    assert 0 < python < install < platform < node < npm < web < build
+    assert 0 < python < install < platform < node < web < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, npm, web):
+    for index in (python, install, platform, node, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
+    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"][-1]
+    for step in (steps[web], static):
+        assert set(step) == {"name", "run"}
+        lines = [line.strip() for line in step["run"].splitlines()]
+        start = lines.index("npm ci --prefix web")
+        assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
 
 
 def test_the_light_job_stays_light() -> None:
     """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
     heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
     job = check_job()
-    assert job["timeout-minutes"] <= 8
+    assert job["timeout-minutes"] == (
+        "${{ github.event_name == 'workflow_dispatch' && inputs.extended && 8 || github.event_name == 'push' && "
+        "github.ref == 'refs/heads/staging' && 4 || github.event_name == 'push' && 5 || 7 }}"
+    )
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
 
@@ -299,7 +309,13 @@ def test_the_script_runs_exactly_the_listed_tests() -> None:
     platform = TOOL.command("platform", listed["platform"])
     assert platform[1:3] == ["-m", "pytest"]
     assert platform[platform.index("-c") + 1] == "tests/platform/pytest.ini"
-    assert platform[-len(listed["platform"]) :] == listed["platform"]
+    assert "--dist=loadfile" in platform
+    assert "--no-loadscope-reorder" in platform
+    ordered = platform[platform.index("--durations=10") + 1 :]
+    assert sorted(ordered) == listed["platform"]
+    seconds = json.loads((ROOT / "tests/platform/shard_seconds.json").read_text("utf-8"))["files"]
+    durations = [seconds[TOOL.file_of(test).removeprefix("tests/platform/")] for test in ordered]
+    assert durations == sorted(durations, reverse=True)
     web = TOOL.command("web", listed["web"])
     assert web[: web.index("--project") + 2] == ["npx", "--no-install", "vitest", "run", "--project", "node"]
     assert web[-len(listed["web"]) :] == listed["web"]
@@ -348,6 +364,69 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     expected = TOOL.command(suite, LISTED[suite])
     assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
+        "web/src/ui/screens/open-pulls/OpenPullsScreen.tsx",
+        "web/src/ui/screens/pull-overview/PullOverview.tsx",
+        "web/src/core/repos/openCounts.ts",
+        "web/tests/ui/harness.tsx",
+        "web/tests/ui/open-pulls.test.tsx",
+        "web/src/ui/release/ApprovalKeys.tsx",
+        "web/package-lock.json",
+    ],
+)
+def test_ui_selection_on_a_feature(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: None)
+
+    def diff(args: list[str], **kw: Any) -> bytes:
+        assert args[-4:] == ["FETCH_HEAD", "HEAD", "--", "web/"]
+        return path.encode()
+
+    monkeypatch.setattr(subprocess, "check_output", diff)
+    assert TOOL.ui_tests() == (list(TOOL.UI_TESTS) if path else [])
+
+
+def test_ui_diff_failure_and_combined_heads_run_both_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired("git", 15)
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    expected = ["tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx"]
+    assert TOOL.ui_tests() == expected
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kw: pytest.fail("unexpected fetch"))
+    for branch in ("develop", "staging", "main"):
+        monkeypatch.setenv("GITHUB_REF", f"refs/heads/{branch}")
+        for event in ("push", "workflow_dispatch"):
+            monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+            assert TOOL.ui_tests() == expected
+
+
+def test_ui_command_propagates_failures(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    calls: list[list[str]] = []
+
+    def run(args: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        assert cwd == ROOT / "web"
+        assert not check
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 1)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert TOOL.main(["ui"]) == 1
+    assert calls == [["npx", "--no-install", "vitest", "run", "--project", "ui", *TOOL.UI_TESTS]]
+    monkeypatch.setattr(TOOL, "WEB", tmp_path)
+    assert TOOL.main(["ui"]) == 2
+    monkeypatch.setattr(TOOL, "ui_tests", lambda: [])
+    assert TOOL.main(["ui"]) == 0
+    assert len(calls) == 1
 
 
 def _checkout(root: Path, packages: tuple[str, ...] = ("agent_x",), scripts: tuple[str, ...] = ("agent-x",)) -> Path:
@@ -487,3 +566,14 @@ def test_a_malformed_list_is_refused(
     monkeypatch.setattr(TOOL, "ROOT", tmp_path)
     with pytest.raises(ValueError, match=message):
         TOOL.listed()
+
+
+def test_worker_order_keeps_node_ids_and_ties(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TOOL, "LIST", tmp_path / "light-consistency.json")
+    seconds = {"a.py": 0, "b.py": 50, "c.py": 50, "d.py": 60}
+    (tmp_path / "shard_seconds.json").write_text(json.dumps({"files": seconds}), encoding="utf-8")
+    paths = ["tests/platform/" + path for path in ("a.py", "b.py::test_a", "b.py::test_b", "c.py", "d.py")]
+    original = paths.copy()
+    args = TOOL.command("platform", paths)
+    assert args[-5:] == [original[4], *original[1:4], original[0]]
+    assert paths == original

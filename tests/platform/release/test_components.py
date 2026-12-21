@@ -257,6 +257,22 @@ def with_pyproject(old: str, new: str) -> dict[str, str | None]:
             expect("golden", "workvm", "own_device"),
         ),
         ({"images/versions.json": '{"node": "22.2.0"}\n'}, expect("runner", "golden", "workvm", "own_device")),
+        # every pin of the work image's source tag counts for the runner, also one the golden does not read
+        *(
+            (
+                {"images/versions.json": f'{{"node": "22.1.0", "claude_code": "2.1.0", "{pin}": "changed"}}\n'},
+                expect("runner", "golden", "workvm", "own_device"),
+            )
+            for pin in (
+                "node24",
+                "node24_tarball_url",
+                "node24_tarball_sha256",
+                "postgresql",
+                "rust",
+                "rustup_init_url",
+                "rustup_init_sha256",
+            )
+        ),
         ({"images/versions.json": "[]\n"}, expect("runner", "golden", "workvm", "own_device")),
         ({"images/no-auto-updates-check.sh": "exit 0\n"}, expect("runner", "golden", "workvm", "own_device")),
         # the work image's builder makes the image as much as images/ does
@@ -502,6 +518,7 @@ def test_the_installation_and_the_orchestrator_tool_rules_follow_their_code() ->
     # build, status, ...; `doctor.cli` only for `work_vms_enabled` of the image list
     others = {"agent_runner.vm.cli", "agent_runner.workvm.image", "agent_runner.workvm.service"}
     others.add("agent_runner.doctor.cli")
+    others.add("agent_runner.workvm.unquota")  # `workvm unquota` only (#1855), never `workvm install`
     assert set(comp.WORKVM_HOST_MODULES) == imported - others
     assert "agent_platform" in (ROOT / "images/orchestrator/agent-platform").read_text(encoding="utf-8")
     assert comp.GOLDEN_PROGRAMS == ("agent_platform", "agent_guest")
@@ -534,8 +551,9 @@ def test_every_file_the_web_build_reads_outside_web_is_part_of_the_hub() -> None
 
 def test_the_tree_files_the_daemon_reads_count_for_the_runner() -> None:
     """A file of its own tree the daemon reads at runtime (`Path(__file__).resolve().parents[3] / ...`) is part of the
-    runner: a release that changes it must restart the daemon; nothing else of the tree is (the pins are read only by
-    the doctor and image commands, through `golden.load_source`)."""
+    runner: a release that changes it must restart the daemon. Of the pins, the daemon reads only the work image's own
+    (`workvm/image.py` `SOURCE_PINS`, through `source_tag`); the others only the doctor and image commands read,
+    through `golden.load_source`."""
     reads = re.compile(r"""parents\[3\]((?:\s*/\s*"[^"]+")+)""")
     found = {
         "/".join(re.findall(r'"([^"]+)"', match))

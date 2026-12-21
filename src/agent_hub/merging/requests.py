@@ -5,7 +5,9 @@ to the organization and workgroup of the route, the repository, number, base and
 covering grant (`grant_id`) and the trusted policy version the hub held then (`policy_version`). It is accepted only
 when the hub's own records (ADR-1137, no GitHub read) show:
 
-- the repository is one of `MERGE_REPOS` and belongs to the workgroup's organization; the pull request is linked to a
+- the repository is in the organization's scope - the hub keeps it for the organization, listed and coordinated
+  (`PULL`; no list of repositories in the merge path decides, the reader of ADR-1137 keeps the set); the pull request
+  is linked to a
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
@@ -19,6 +21,11 @@ decides, also between two concurrent requests). A session never requests a merge
 person's hosted orchestrator does for its person (ADR-1528).
 
 The hub's automatic paths enter the same queue through `enqueue_automatic` (`actor_kind` `hub`), pinned the same way.
+
+A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5): the one insert of every path
+(`_insert`) refuses it `403 forbidden` with the reason `release_approval_required` for every origin but `release`, and
+`create` refuses it before it looks for a grant; only the second of two release approvals orders it (`insert_release`,
+`agent_hub.release.approvals`).
 """
 
 from __future__ import annotations
@@ -37,8 +44,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.merge_request"
@@ -269,6 +277,7 @@ def _insert(
     key: str,
     now: datetime,
 ) -> tuple[Any, ...]:
+    release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
     row = connection.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
         " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at)"
@@ -307,6 +316,45 @@ def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
     )
 
 
+lock_pull = _lock
+"""The same lock for the release approvals of ADR-1821 (`agent_hub.release.approvals`), whose second approval inserts
+the merge request of the pull request."""
+
+
+def insert_release(
+    connection: Connection,
+    *,
+    org: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    base: str,
+    head: str,
+    actor: UUID,
+    grant: UUID,
+    key: str,
+    now: datetime,
+) -> tuple[Any, ...]:
+    """The one merge request the second release approval orders (ADR-1821 section 5, origin `release`): the approving
+    person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
+    pull request, the release's facts and the freeze. A live request of the pull request refuses (`duplicate`)."""
+    return _insert(
+        connection,
+        org=org,
+        wg=wg,
+        repo=repo,
+        number=number,
+        base=base,
+        head=head,
+        actor=actor,
+        origin=release_text.ORIGIN,
+        grant=grant,
+        order=None,
+        key=key,
+        now=now,
+    )
+
+
 def create(
     connection: Connection,
     user: UUID,
@@ -325,9 +373,8 @@ def create(
     if session:
         raise HubError("mode_needs_instruction")
     org = cast(UUID, rights.wg_org(connection, wg))
-    name = repo.lower()
-    if name not in MERGE_REPOS:
-        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
+    release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
     _lock(connection, org, name, number)
     again = connection.execute(
         f"SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'user' AND actor_id = %s"
@@ -383,7 +430,7 @@ def enqueue_automatic(
     if origin not in AUTOMATIC:
         raise ValueError("origin")
     name = repo.lower()
-    if name not in MERGE_REPOS:
+    if not REPO_NAME.fullmatch(name):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     if is_release(base):
         raise HubError("request_invalid", detail={"pointers": ["/base"]})

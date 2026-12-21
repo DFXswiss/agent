@@ -1,3 +1,5 @@
+# Release pushes share the two light runners. This job runs Python lint and types with two mypy workers,
+# web consistency and UI tests, and the web and E2E static checks (platform-static-web).
 # Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
 # pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
@@ -12,7 +14,8 @@
 # dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
 # the gate dispatches it only when the change touches the platform paths its script lists); a dispatch whose head is no
 # longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs it
-# (no paths filter, so a newer commit of the branch starts a newer run in the same group, which cancels the older one).
+# (no paths filter). On develop a new push replaces the pending check and lets the running check finish.
+# On staging and main the new push cancels the older check.
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
 # pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
@@ -25,7 +28,7 @@
 # dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that tip
 # keeps it. Changes to workflow files need a person's review.
 name: platform-static
-
+run-name: ${{ format('platform-static for {0}', inputs.head || github.sha) }}
 on:
   workflow_dispatch:
     inputs:
@@ -33,6 +36,11 @@ on:
         description: Pull request number (empty for a branch)
         required: false
         type: string
+      extended:
+        description: Allow extra time for a manually started light check on this exact head
+        required: false
+        type: boolean
+        default: false
       head:
         description: The head SHA to check; the job fails in its first step when it is no longer the tip of the chosen branch
         required: true
@@ -45,10 +53,10 @@ permissions:
   contents: read
 
 concurrency:
-  # One group per branch (a dispatched run and the canceller of a push share it): a newer commit cancels the run of the
-  # older one at once.
+  # Develop only: finish the current sample and keep one replaceable pending run per workflow.
+  # Feature pushes still cancel old checks immediately. No merge waits for this group.
   group: platform-static-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
   static:
@@ -62,7 +70,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 3 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
@@ -110,4 +118,20 @@ jobs:
           cache-dependency-path: pyproject.toml
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
-      - run: make PYTHON=python3 platform-lint platform-types
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+      # Run the web and E2E static checks alongside Python on a release head, including a manual retry.
+      # On a feature PR the mandatory job check runs them, even if the gate did not select static.
+      - name: Static checks for this branch
+        run: |
+          targets=(platform-types platform-lint)
+          case "$GITHUB_REF" in
+            refs/heads/develop|refs/heads/staging|refs/heads/main)
+              npm ci --prefix web
+              python3 -I scripts/light_consistency.py web
+              python3 -I scripts/light_consistency.py ui
+              targets+=(platform-static-web)
+              ;;
+          esac
+          make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "${targets[@]}"

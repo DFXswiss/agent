@@ -37,13 +37,15 @@ describe('the answer of the used device capacity per hour', () => {
     expect(found.people.map((line) => line.key)).toEqual([USER_A, USER_B]);
     expect(found.kinds.map((line) => [line.key, line.total, line.values])).toEqual([
       ['session', 1800, [900, 900]],
-      ['workvm', 5400, [3600, 1800]],
+      ['workvm', 4500, [2700, 1800]],
       ['ci', 1800, [900, 900]],
+      ['test_run', 900, [900, 0]],
     ]);
     expect(found.peopleRest).toBeNull();
     expect(found.peopleCount).toBe(2);
     expect(found.until).toBe(Date.parse('2026-12-14T10:05:00.000Z'));
-    expect(KINDS).toEqual(['session', 'workvm', 'ci']);
+    // ADR-1836: the two kinds of test VM apart from the ordinary work VMs
+    expect(KINDS).toEqual(['session', 'workvm', 'ci', 'test_run']);
   });
 
   it('keeps an hour without a figure as null, never 0', () => {
@@ -103,7 +105,7 @@ describe('the bars of a split', () => {
       [USER_A, null],
       [USER_B, null],
     ]);
-    expect(runnerHoursParts(few, 'kind').map((part) => part.key)).toEqual(['session', 'workvm', 'ci']);
+    expect(runnerHoursParts(few, 'kind').map((part) => part.key)).toEqual(['session', 'workvm', 'ci', 'test_run']);
     const many = parseRunnerHours(MANY_PEOPLE);
     const parts = runnerHoursParts(many, 'person');
     expect(parts.map((part) => [part.key, part.count])).toEqual([

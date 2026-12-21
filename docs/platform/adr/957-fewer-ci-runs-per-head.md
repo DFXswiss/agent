@@ -192,7 +192,9 @@ A filter of branches alone starts no run for a tag push, as before.
 The push-only guard in each job's group is gone, since no push it guarded reaches the canceller any more: every job's group is `<target>-` plus the key of the close, which is the pushed ref for a push.
 Nothing else changes.
 The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
-The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, a newer manual run of the same suite still replaces the older one through the suite's own group, and the newer light push run of such a branch still replaces the older one in its own group.
+The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, and a newer manual run of the same suite still replaces the older one through the suite's own group.
+Under the default CI budget of `CONTRIBUTING.md`, a push to develop replaces a pending light run while the active run finishes.
+New pushes on staging and main still replace running light checks.
 No job name is a required check, and the merge queue keeps its run of `check`.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
 `tests/platform/test_ci_start_rule.py` pins the trigger, models GitHub's push filter (the last matching pattern decides, `*` stops at `/`, a filter of branches alone takes no tag) and checks which refs start a canceller run.
@@ -241,7 +243,9 @@ What else puts a canceller run on a commit (observed on GitHub in the runs named
 ### What a push without a changed file no longer does
 
 A push that changes no file - an empty commit pushed onto an existing branch, or a forced push to a commit with the same tree - starts no canceller run, so it no longer cancels the older runs of its branch at once.
-Such a push changes nothing a run tests; the older run goes on to its end, the next push with a change, the close of the pull request or a newer run of the same target in its own group still cancels it, and the guard reads only the checks of the current head.
+Such a push changes nothing a run tests.
+The older run continues until it ends or a cancellation event applies to its group.
+The guard reads only the checks of the current head.
 The signed empty initial commit of a new task branch is one of these pushes; nothing runs on a new branch yet, so nothing is lost there.
 
 ### What stays
