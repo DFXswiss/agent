@@ -2,7 +2,8 @@
 
 - `open_confirmations` (`GET /v1/me/step-confirmations`): the user's open confirmations - undecided and unexpired -
   newest first, at most `LIST_LIMIT` (`cut` says whether more exist): for the web client and for the user's agents
-  alike, each with the agent whose request it is, the step (method and route template), its concrete target and its
+  alike, each with the agent whose request it is, the step (method and route template), its concrete target, the
+  decisive fields of its body (`gate.decisive`: what the person decides, for example `allow` or `confirm`) and its
   times.
 - `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only: the route is an entry of
   `agents.scope.EXCEPTIONS`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as before a
@@ -36,7 +37,7 @@ from agent_hub.stepconfirm.gate import audit
 Connection = psycopg.Connection[Any]
 LIST_LIMIT = 50
 """The open confirmations one answer lists at most (there are rarely more than one or two)."""
-_COLUMNS = "id, agent_id, method, route, target, created_at, expires_at"
+_COLUMNS = "id, agent_id, method, route, target, created_at, expires_at, fields"
 _OPEN = (
     f"SELECT {_COLUMNS} FROM hub.step_confirmation WHERE user_id = %s AND outcome IS NULL AND expires_at > %s"
     " ORDER BY expires_at DESC, id DESC LIMIT %s"
@@ -45,7 +46,7 @@ _ROW = f"SELECT {_COLUMNS}, outcome FROM hub.step_confirmation WHERE id = %s AND
 
 
 def _view(row: tuple[Any, ...]) -> dict[str, Any]:
-    ident, agent, method, route, target, created, expires = row[:7]
+    ident, agent, method, route, target, created, expires, fields = row[:8]
     return {
         "confirmation_id": str(ident),
         "agent_id": str(agent),
@@ -54,6 +55,7 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
         "target": target,
         "created_at": format_time(created),
         "expires_at": format_time(expires),
+        "fields": dict(fields or {}),
     }
 
 
@@ -67,7 +69,7 @@ def _open_row(connection: Connection, user: UUID, ident: UUID, now: datetime) ->
     row = connection.execute(_ROW, (ident, user)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[7] is not None or row[6] <= now:
+    if row[8] is not None or row[6] <= now:
         raise HubError("conflict")
     return tuple(row)
 

@@ -1143,11 +1143,11 @@ board).
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `step_confirmation`
-  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
+  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
     partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
-    It holds no body, only its SHA-256; decided and used, never deleted (rule E-66), every update kept in `row_history`
+    It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret); decided and used, never deleted (rule E-66), every update kept in `row_history`
 - Table: `wg_merge_constraints`
   - Columns: `wg_id` PK, `org_id`, `scope_seq` bigint (0: no settings event), `event_id` uuid NULL (NULL exactly with `scope_seq` 0), `passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`, `separate_duties`, `protected_branches` text[] (at most 100), `published_kind` (`user`), `published_by`, `published_at`, `disputed_at` timestamptz NULL
   - Notes: the merge constraints of a workgroup in the clear, as the `settings.workgroup` event `scope_seq`/`event_id` holds them sealed (ADR-1316 D-7, ADR-1660 amendment of 2026-12-19, hub migration `20261219132049_wg_merge_constraints`, `agent_hub.mergepolicy.constraints`).

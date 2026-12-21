@@ -6,5 +6,6 @@
   "target": "/v1/vault/items/0193d5c4-8f00-7000-8000-000000000003/send",
   "created_at": "2026-12-19T17:00:00.000Z",
   "expires_at": "2026-12-19T17:05:00.000Z",
+  "fields": {"confirm": false},
   "outcome": "used"
 }

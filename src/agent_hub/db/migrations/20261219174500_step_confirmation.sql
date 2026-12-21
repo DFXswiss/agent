@@ -4,7 +4,7 @@
 -- While the feature `step_confirmation` is on, an active agent of an account with a passkey - a local agent and the
 -- hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` only with a confirmation the
 -- person gave with a fresh passkey assertion for exactly that request (`agent_hub.stepconfirm`): the agent's first
--- request stores a pending row (`outcome` null) and is refused `403 confirmation_required`; the person confirms or
+-- request stores a pending row (`outcome` null, `fields` the decisive fields of its body the person sees) and is refused `403 confirmation_required`; the person confirms or
 -- declines it (`decided_at`, `outcome`, `proven_by` the confirming passkey); the agent's repetition of the identical
 -- request (method, concrete path, SHA-256 of its exact body) within `expires_at` consumes the confirmed row
 -- (`used_at`, once). The hub never deletes a row (rule E-66); every update keeps the old values in `hub.row_history`.
@@ -18,6 +18,8 @@ CREATE TABLE hub.step_confirmation (
   route       text        NOT NULL CHECK (octet_length(route) BETWEEN 1 AND 256),
   target      text        NOT NULL CHECK (octet_length(target) BETWEEN 1 AND 1024),
   request_sha256 bytea       NOT NULL CHECK (octet_length(request_sha256) = 32),
+  -- the decisive fields of the body the person sees before confirming (`agent_hub.stepconfirm.gate.decisive`)
+  fields      jsonb       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(fields) = 'object'),
   created_at  timestamptz NOT NULL,
   expires_at  timestamptz NOT NULL,
   decided_at  timestamptz,

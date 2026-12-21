@@ -12,7 +12,9 @@ before the route runs (`agent_hub.http.pipeline`):
   two parallel repetitions never both pass) and the request is admitted;
 - a `declined`, unused, unexpired row of that request refuses it `403 forbidden` with the reason
   `confirmation_declined` until the row expires;
-- otherwise the newest open row of that request is named again, or a new one is stored (`TTL`), and the request is
+- otherwise the newest open row of that request is named again, or a new one is stored (`TTL`, with the decisive fields
+  of the body the person sees before deciding, `decisive`: whether a held message is allowed or a confirmation
+  switched off is in the body, not in the target), and the request is
   refused `403 confirmation_required` with `{confirmation_id, expires_at}`: the person confirms it in the web client
   (`POST /v1/me/step-confirmations/{id}/confirm`, a passkey assertion, `routes`) or declines it, and the agent repeats
   the identical request within the expiry.
@@ -32,12 +34,15 @@ from __future__ import annotations
 
 import enum
 import hashlib
-from dataclasses import dataclass
+import json
+import re
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.agents.store import has_passkey
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -60,6 +65,42 @@ DECLINED = {"reason": "confirmation_declined"}
 BODY_KEY = "agent_hub.request_body"
 """The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the one step
 whose handler decides it by the body's content (the trust entry of `POST /v1/orgs/{org}/log`)."""
+FIELDS_MAX = 16
+"""The decisive fields of one body the person is shown at most (`decisive`); the gated bodies carry three at most."""
+SAFE_INTEGER = 2**53 - 1
+"""The largest integer a decisive field keeps: the web client shows it exactly (a JavaScript number)."""
+FIELD_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _decisive_value(value: object) -> bool:
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return abs(value) <= SAFE_INTEGER
+    return isinstance(value, str) and UUID_TEXT.fullmatch(value) is not None
+
+
+def decisive(body: bytes) -> dict[str, Any]:
+    """The decisive fields of a request's body, which the person sees before confirming it (the steps whose body is the
+    decision: `allow` of a held message, `confirm` and `business` of a release, `task_id` and `minutes` of a VM
+    release): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, at
+    most `FIELDS_MAX`. Text and nested values are left out, so no secret reaches the list; the confirmation stays bound
+    to the SHA-256 of the exact body. A body that is no JSON object has none."""
+    try:
+        parsed = json.loads(body) if body else None
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    found: dict[str, Any] = {}
+    for name, value in parsed.items():
+        if len(found) == FIELDS_MAX:
+            break
+        if FIELD_NAME.fullmatch(name) and _decisive_value(value):
+            found[name] = value
+    return found
+
 
 _REQUEST = "user_id = %s AND agent_id = %s AND method = %s AND target = %s AND request_sha256 = %s AND used_at IS NULL"
 _CONSUME = (
@@ -72,8 +113,8 @@ _PENDING = (
     " AND outcome IS DISTINCT FROM 'confirmed' AND expires_at > %s ORDER BY created_at DESC, id DESC LIMIT 1"
 )
 _INSERT = (
-    "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256, created_at,"
-    " expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256, fields,"
+    " created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 
 
@@ -94,6 +135,8 @@ class Step:
     route: str
     target: str
     request_sha256: bytes
+    fields: dict[str, Any] = field(default_factory=dict)
+    """The decisive fields of the body the person sees (`decisive`)."""
 
     @classmethod
     def of(cls, method: str, route: str, raw_path: bytes, query: bytes, body: bytes) -> Step:
@@ -105,7 +148,8 @@ class Step:
         if len(raw) > TARGET_BYTES or not set(raw) <= PRINTABLE:
             raise HubError("request_invalid")
         target = raw.decode("ascii")
-        return cls(method=method, route=route, target=target, request_sha256=hashlib.sha256(body).digest())
+        digest = hashlib.sha256(body).digest()
+        return cls(method=method, route=route, target=target, request_sha256=digest, fields=decisive(body))
 
 
 def raw_path(scope: Any) -> bytes:
@@ -177,7 +221,17 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
             if found is None:
                 ident, expires = UUID(uuid7(int(now.timestamp() * 1000))), now + TTL
                 connection.execute(
-                    _INSERT, (ident, *request[:3], step.route, step.target, step.request_sha256, now, expires)
+                    _INSERT,
+                    (
+                        ident,
+                        *request[:3],
+                        step.route,
+                        step.target,
+                        step.request_sha256,
+                        Jsonb(step.fields),
+                        now,
+                        expires,
+                    ),
                 )
                 audit(
                     connection,

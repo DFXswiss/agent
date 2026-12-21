@@ -423,7 +423,16 @@ def _security(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 # --- step confirmations (ADR-1750 gap G1) ---
 
-CONFIRMATION_FIELDS = ("confirmation_id", "agent_id", "method", "route", "target", "created_at", "expires_at")
+CONFIRMATION_FIELDS = (
+    "confirmation_id",
+    "agent_id",
+    "method",
+    "route",
+    "target",
+    "created_at",
+    "expires_at",
+    "fields",
+)
 
 
 def confirmations_list(account: Account) -> dict[str, Any]:

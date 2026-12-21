@@ -11457,7 +11457,7 @@
     },
     "step_confirmation": {
       "type": "object",
-      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
       "properties": {
         "confirmation_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -11489,6 +11489,9 @@
         },
         "expires_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
         }
       },
       "required": [
@@ -11498,9 +11501,36 @@
         "route",
         "target",
         "created_at",
-        "expires_at"
+        "expires_at",
+        "fields"
       ],
       "additionalProperties": false
+    },
+    "step_confirmation_fields": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, the first 16 of the body; text and nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        ]
+      }
     },
     "step_confirmation_decided": {
       "type": "object",
@@ -11537,6 +11567,9 @@
         "expires_at": {
           "$ref": "../common.json#/$defs/time"
         },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
+        },
         "outcome": {
           "type": "string",
           "enum": [
@@ -11553,6 +11586,7 @@
         "target",
         "created_at",
         "expires_at",
+        "fields",
         "outcome"
       ],
       "additionalProperties": false

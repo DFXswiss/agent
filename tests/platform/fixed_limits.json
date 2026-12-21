@@ -22,6 +22,9 @@
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/stepconfirm/gate.py": {
+   "FIELDS_MAX": "answer"
+  },
   "src/agent_hub/stepconfirm/person.py": {
    "LIST_LIMIT": "page"
   },
@@ -3298,6 +3301,8 @@
    "/$defs/sprint_health/properties/tasks/properties/inProgress/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/todo/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
+   "/$defs/step_confirmation_fields/additionalProperties/anyOf/1/maximum": "integer",
+   "/$defs/step_confirmation_fields/maxProperties": "answer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/task_children/properties/completed/maximum": "open",
    "/$defs/task_children/properties/inProgress/maximum": "open",

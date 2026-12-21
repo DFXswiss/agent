@@ -12,16 +12,34 @@ import type { SignedRequest } from './recover';
 export const STEP_CONFIRMATION = 'step_confirmation';
 const PATH = '/v1/me/step-confirmations';
 
-/** One open confirmation: the agent whose request it is, the step (method and route template), its target. */
+/** A decisive field of the request's body (the hub keeps only booleans, integers, null and UUIDs). */
+export type StepField = boolean | number | string | null;
+
+/** One open confirmation: the agent whose request it is, the step (method and route template), its target and the
+ *  decisive fields of its body - what the person decides, for example `allow` or `confirm`. */
 export interface StepConfirmation {
   readonly id: string;
   readonly agentId: string;
   readonly method: string;
   readonly route: string;
   readonly target: string;
+  readonly fields: readonly (readonly [string, StepField])[];
   readonly createdAt: number;
   readonly expiresAt: number;
 }
+
+/** The fields with a name in words (`confirmations.field.<name>`); another field shows its own name. */
+export const FIELD_WORDS: ReadonlySet<string> = new Set(['allow', 'confirm', 'business', 'minutes', 'task_id']);
+
+const fieldsOf = (value: unknown): (readonly [string, StepField])[] => {
+  if (!isRecord(value)) return [];
+  return Object.entries(value)
+    .filter(
+      (entry): entry is [string, StepField] =>
+        entry[1] === null || ['boolean', 'number', 'string'].includes(typeof entry[1]),
+    )
+    .sort(([a], [b]) => a.localeCompare(b));
+};
 
 /** The catalog key (`confirmations.step.<key>`) of each step in words, by `METHOD route`; another step shows as is. */
 export const STEP_WORDS: Readonly<Record<string, string>> = {
@@ -69,7 +87,7 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
       expiresAt === null
     )
       continue;
-    found.push({ id, agentId, method, route, target, createdAt, expiresAt });
+    found.push({ id, agentId, method, route, target, fields: fieldsOf(row.fields), createdAt, expiresAt });
   }
   return found;
 }

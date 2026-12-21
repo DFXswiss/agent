@@ -47,10 +47,23 @@ describe('the open confirmations', () => {
         method: 'DELETE',
         route: ROW.route,
         target: ROW.target,
+        fields: [],
         createdAt: Date.parse(ROW.created_at),
         expiresAt: Date.parse(ROW.expires_at),
       },
     ]);
+  });
+
+  it('reads the decisive fields of the body by name and leaves out every value of another kind', () => {
+    const fields = { minutes: 60, allow: false, task_id: ROW.agent_id, confirm: null, nested: { a: 1 }, list: [1] };
+    const [row] = parseConfirmations({ confirmations: [{ ...ROW, fields }] });
+    expect(row?.fields).toEqual([
+      ['allow', false],
+      ['confirm', null],
+      ['minutes', 60],
+      ['task_id', ROW.agent_id],
+    ]);
+    expect(parseConfirmations({ confirmations: [{ ...ROW, fields: 'none' }] })[0]?.fields).toEqual([]);
   });
 
   it('leaves out every malformed row and reads nothing from an answer without a list', () => {

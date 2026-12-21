@@ -77,6 +77,30 @@ describe('the confirmations section', () => {
     expect(items[0]).toHaveTextContent(KNOWN.target);
     expect(items[0]).toHaveTextContent(EN.t('confirmations.agent', { agent: KNOWN.agent_id }));
     expect(items[1]).toHaveTextContent('DELETE /v1/me/other');
+    expect(screen.queryByTestId('confirmations.fields')).toBeNull();
+  });
+
+  it('shows the decisive fields of the body, so allowing and refusing a held message read differently', async () => {
+    const vault = {
+      ...KNOWN,
+      method: 'PUT',
+      route: '/v1/vault/items/{id}/confirmations/{operation}',
+      target: '/v1/vault/items/a/confirmations/b',
+    };
+    const answer = (fields: Record<string, unknown>) => ({ confirmations: [{ ...vault, fields }], cut: false });
+    mountSection({ 'GET /v1/me/step-confirmations': answer({ allow: true }) });
+    const allowed = await screen.findByTestId('confirmations.fields');
+    expect(allowed).toHaveTextContent(`${EN.t('confirmations.field.allow')}${EN.t('confirmations.value.yes')}`);
+    cleanup();
+    mountSection({ 'GET /v1/me/step-confirmations': answer({ allow: false }) });
+    const refused = await screen.findByTestId('confirmations.fields');
+    expect(refused).toHaveTextContent(`${EN.t('confirmations.field.allow')}${EN.t('confirmations.value.no')}`);
+    cleanup();
+    mountSection({ 'GET /v1/me/step-confirmations': answer({ task_id: null, minutes: 30, other: true }) });
+    const release = await screen.findByTestId('confirmations.fields');
+    expect(release).toHaveTextContent(`${EN.t('confirmations.field.minutes')}30`);
+    expect(release).toHaveTextContent(`${EN.t('confirmations.field.task_id')}${EN.t('confirmations.value.empty')}`);
+    expect(release).toHaveTextContent(`other${EN.t('confirmations.value.yes')}`);
   });
 
   it('confirms one request with a fresh passkey assertion and reads the list again', async () => {

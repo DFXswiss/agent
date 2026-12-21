@@ -121,6 +121,7 @@ ROW = {
     "target": "/v1/me/agents/0193d5c4-8f00-7000-8000-000000000003",
     "created_at": "2026-12-19T17:00:00.000Z",
     "expires_at": EXPIRES,
+    "fields": {"allow": True},
     "request_sha256": "never shown",
 }
 

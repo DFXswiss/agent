@@ -2042,12 +2042,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Calls: the person's step confirmation of ADR-1750 gap G1 (behind `step_confirmation`), measured around the hub app's whole ASGI stack, 100 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 600 over 100 ms (`tests/platform/hub/stepconfirm/test_step_confirmation_timing.py`).
 - Volume: 200,000 rows of `hub.step_confirmation` of other users and agents, used, declined and expired, and 2,000 rows of the measured user and agent on other targets.
-- The gate refusing a new request of an agent (a new row, its audit and the refusal): 4.5 / 4.5 / 3.1; naming the same open request again: 2.6 / 2.6 / 2.0; consuming a confirmed request and admitting it: 7.3 / 7.2 / 5.0.
-- `GET /v1/me/step-confirmations` with 50 open confirmations and the cut: 2.3 / 2.3 / 2.1.
-- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` with a fresh passkey assertion: 6.1 / 6.1 / 3.6.
-- `POST /v1/me/step-confirmations/{confirmation_id}/decline`: 3.3 / 3.3 / 2.8.
-- Statements on a new connection, first and warm execution in ms: the consumption 0.6 and 0.2, the lookup of the open or declined request 0.5 and 0.1, the insert 0.3 and 0.1, the person's open list 0.5 and 0.2.
-- Measured: 2026-12-21 on a work VM with 4 cores and PostgreSQL 16, head of #1840 after the merge of develop fe0570f.
+- The gate refusing a new request of an agent (a new row with the decisive fields of its body, its audit and the refusal): 4.6 / 4.6 / 2.7; naming the same open request again: 4.3 / 4.3 / 1.5; consuming a confirmed request and admitting it: 5.3 / 5.3 / 3.2.
+- `GET /v1/me/step-confirmations` with 50 open confirmations, each with its decisive fields, and the cut: 2.2 / 2.2 / 1.5.
+- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` with a fresh passkey assertion: 5.7 / 5.7 / 3.0.
+- `POST /v1/me/step-confirmations/{confirmation_id}/decline`: 3.2 / 3.2 / 2.2.
+- Statements on a new connection, first and warm execution in ms: the consumption 0.7 and 0.1, the lookup of the open or declined request 0.6 and 0.1, the insert 0.4 and 0.1, the person's open list 0.9 and 0.2.
+- Measured: 2026-12-21 on a work VM with 1 core and PostgreSQL 16, head of #1840 with the decisive fields of the body (after fa1dd32).
 
 ## Partly measured
 

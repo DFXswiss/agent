@@ -144,6 +144,40 @@ def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> Non
     assert agent.delete(path).status_code == 200  # the confirmed exact request still passes once
 
 
+def test_the_person_sees_the_decisive_fields_of_the_body(checkpoints: Checkpoints) -> None:
+    """What the body decides reaches the person's list before the passkey confirmation: a body that allows and one that
+    refuses are two confirmations with different fields, and text of the body never leaves the hub."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = hosted_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    allow = required(agent.request("DELETE", path, json={"allow": True, "note": "secret"}, extensions=NO_CONTRACT))
+    refuse = required(agent.request("DELETE", path, json={"allow": False}, extensions=NO_CONTRACT))
+    plain = required(agent.delete(path))
+    answer = owner.browser.get("/v1/me/step-confirmations").json()
+    listed = {item["confirmation_id"]: item["fields"] for item in answer["confirmations"]}
+    assert listed == {allow: {"allow": True}, refuse: {"allow": False}, plain: {}}
+    assert "secret" not in str(rows(hub, "SELECT fields FROM hub.step_confirmation WHERE id = %s", UUID(allow)))
+    decided = owner.confirm(allow).json()
+    assert decided["fields"] == {"allow": True}
+
+
+def test_the_decisive_fields_are_the_safe_scalars_of_a_json_object_body() -> None:
+    """Booleans, integers within the safe range, null and UUIDs of the top level, at most `FIELDS_MAX`; text, floats,
+    nested values, odd names and a body that is no JSON object give none."""
+    ident = "0193d5c4-8f00-7000-8000-000000000001"
+    body = (
+        b'{"allow": true, "minutes": 30, "task_id": null, "item": "' + ident.encode() + b'", "text": "x",'
+        b' "rate": 1.5, "nested": {"a": 1}, "Upper": true, "big": 9007199254740992}'
+    )
+    assert gate.decisive(body) == {"allow": True, "minutes": 30, "task_id": None, "item": ident}
+    many = "{" + ", ".join(f'"f{index}": true' for index in range(gate.FIELDS_MAX + 4)) + "}"
+    assert list(gate.decisive(many.encode())) == [f"f{index}" for index in range(gate.FIELDS_MAX)]
+    for other in (b"", b"[true]", b"not json", b"\xff", b"[" * 100_000):
+        assert gate.decisive(other) == {}
+    assert gate.Step.of("PUT", "/v1/x", b"/v1/x", b"", b'{"confirm": false}').fields == {"confirm": False}
+
+
 def test_an_expired_confirmation_admits_nothing(checkpoints: Checkpoints) -> None:
     owner = person(checkpoints)
     hub = owner.hub

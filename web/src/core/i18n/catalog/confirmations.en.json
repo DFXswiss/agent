@@ -24,5 +24,13 @@
   "step.mailbox-write": "Change the sending release of a mailbox",
   "step.session-orchestrator": "Make a session a main orchestrator",
   "step.orchestrator-handover": "Hand a session's orchestrator your identity",
-  "step.org-trust": "Confirm an organization"
+  "step.org-trust": "Confirm an organization",
+  "field.allow": "Allow the held message",
+  "field.confirm": "You confirm each one",
+  "field.business": "Business use",
+  "field.minutes": "Minutes",
+  "field.task_id": "Task",
+  "value.yes": "Yes",
+  "value.no": "No",
+  "value.empty": "None"
 }

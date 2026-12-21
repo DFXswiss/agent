@@ -24,5 +24,13 @@
   "step.mailbox-write": "Die Sende-Freigabe eines Postfachs ändern",
   "step.session-orchestrator": "Eine Session zum Hauptorchestrator machen",
   "step.orchestrator-handover": "Dem Orchestrator einer Session deine Identität übergeben",
-  "step.org-trust": "Eine Organisation bestätigen"
+  "step.org-trust": "Eine Organisation bestätigen",
+  "field.allow": "Die zurückgehaltene Nachricht erlauben",
+  "field.confirm": "Du bestätigst jede einzeln",
+  "field.business": "Geschäftliche Nutzung",
+  "field.minutes": "Minuten",
+  "field.task_id": "Aufgabe",
+  "value.yes": "Ja",
+  "value.no": "Nein",
+  "value.empty": "Keine"
 }

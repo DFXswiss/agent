@@ -27,6 +27,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
@@ -103,7 +104,16 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
         "pending": (gate._PENDING, (*request, now)),
         "insert": (
             gate._INSERT,
-            (uuid7(), *request[:3], "/v1/me/agents/{agent_id}", "/v1/me/agents/x", SHA, now, now + gate.TTL),
+            (
+                uuid7(),
+                *request[:3],
+                "/v1/me/agents/{agent_id}",
+                "/v1/me/agents/x",
+                SHA,
+                Jsonb({"allow": True}),
+                now,
+                now + gate.TTL,
+            ),
         ),
         "open list": (person._OPEN, (user, now, person.LIST_LIMIT + 1)),
     }
@@ -164,7 +174,8 @@ def test_the_step_confirmation_stays_below_100_ms(
         ident = uuid7()
         owner.execute(
             "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
-            " created_at, expires_at) VALUES (%s, %s, %s, 'PUT', '/v1/vault/items/{id}/send', %s, %s, %s, %s)",
+            " fields, created_at, expires_at) VALUES (%s, %s, %s, 'PUT', '/v1/vault/items/{id}/send', %s, %s,"
+            " '{\"confirm\": false}', %s, %s)",
             (
                 ident,
                 user,

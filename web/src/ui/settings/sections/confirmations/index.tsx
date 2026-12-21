@@ -1,14 +1,17 @@
 // Settings section "Confirmations" (ADR-1750 gap G1, feature `step_confirmation`): the open requests of the user's
 // agents - a local agent or the hosted orchestrator - on a step of the person, each with the agent, the step in words,
-// its target and when it expires; the person confirms one with the passkey (a fresh assertion, as before a further
+// its target, the decisive fields of its body (what is decided, for example whether a held message is allowed) and
+// when it expires; the person confirms one with the passkey (a fresh assertion, as before a further
 // passkey) or declines it. A calm card (06-web.md section 12.3c): there are rarely more than one or two, and none shows
 // one quiet line. It reads again while it is open, so a request an agent just made appears without a reload.
 import { useCallback, useEffect, useState } from 'react';
 import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {
+  FIELD_WORDS,
   STEP_CONFIRMATION,
   STEP_WORDS,
   type StepConfirmation,
+  type StepField,
   confirmStep,
   declineStep,
   loadConfirmations,
@@ -45,6 +48,12 @@ export function ConfirmationsSection() {
     const key = STEP_WORDS[`${row.method} ${row.route}`];
     return key === undefined ? `${row.method} ${row.route}` : t(`confirmations.step.${key}`);
   };
+  const fieldName = (name: string) => (FIELD_WORDS.has(name) ? t(`confirmations.field.${name}`) : name);
+  const fieldValue = (value: StepField) => {
+    if (value === true) return t('confirmations.value.yes');
+    if (value === false) return t('confirmations.value.no');
+    return value === null ? t('confirmations.value.empty') : String(value);
+  };
 
   const act = async (row: StepConfirmation, confirm: boolean) => {
     setBusy(row.id);
@@ -79,6 +88,16 @@ export function ConfirmationsSection() {
           <p className="break-all text-xs text-gray-700">
             {t('confirmations.agent', { agent: row.agentId })} · {row.target}
           </p>
+          {row.fields.length > 0 && (
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
+              {row.fields.map(([name, value]) => (
+                <div key={name} className="contents" data-field={name}>
+                  <dt className="text-gray-700">{fieldName(name)}</dt>
+                  <dd className="break-all font-medium text-gray-900">{fieldValue(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <p className="text-xs text-gray-500">
             {t('confirmations.expires', { time: exactTime(row.expiresAt, { locale, timeZone }) })}
           </p>
