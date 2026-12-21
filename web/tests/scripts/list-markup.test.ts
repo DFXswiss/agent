@@ -608,6 +608,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the people the mention picker shows: at most eight, a search narrows them',
   },
+  'src/ui/task-tabs/chat/ChatComposer.tsx': {
+    count: 1,
+    reason: 'the mention failures of earlier prompts above the last notice: at most three (`EARLIER` of Mentions.tsx)',
+  },
   'src/ui/task-tabs/chat/LinkedText.tsx': {
     count: 1,
     reason:
