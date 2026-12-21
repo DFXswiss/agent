@@ -26,8 +26,9 @@ selection.
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
 while the switch is off the section is the former one, and without the field (also from an older hub) they check as
-before. A device's rows need nothing else: such an organization is one the device is
-assigned in, so its rows name it already."""
+before. A device's rows need nothing else: the hub orders such an access only on a device assigned to a workgroup of
+that organization (`agent_hub.subscriptions.shared.ASSIGNED`), so its rows name it already; a device that is only a
+member there gets no such order."""
 
 from __future__ import annotations
 

@@ -251,6 +251,34 @@ def test_an_older_runner_gets_no_such_order_and_the_organizations_sessions_keep_
     assert _served(_decide(keys, ours, T0 + timedelta(seconds=1)), record)
 
 
+def test_a_device_enrolled_in_the_admins_organization_without_a_workgroup_there_gets_no_such_order(
+    keys: Keys, bound: None
+) -> None:
+    """The device state lists a device's shared rows only for the organizations it is assigned to a workgroup of, and
+    the runner admits a shared order only when its row names the organization: a device that is a member of the
+    admin's organization without a workgroup there would refuse the order (`not_released`). It gets none, and the
+    private organization's views promise none through it; assigned again, it serves."""
+    private, record, session = _scene(keys)
+    assert _served(_decide(keys, session, T0), record)
+    unassign = (
+        "UPDATE hub.wg_device SET unassigned_seq = {seq} WHERE device_id = %s"
+        " AND wg_id IN (SELECT id FROM hub.wg WHERE org_id = %s)"
+    )
+    keys.execute(unassign.format(seq="assigned_seq + 1"), keys.device.id, keys.org)
+    assert keys.rows(
+        "SELECT count(*) FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
+        keys.org,
+        keys.device.id,
+    ) == [(1,)]  # still a member of the organization
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    assert not _offered(keys, private)
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs_of(connection, [private], on=True) == []
+    keys.execute(unassign.format(seq="NULL"), keys.device.id, keys.org)
+    assert _served(_decide(keys, session, T0 + timedelta(seconds=2)), record)
+    assert _offered(keys, private)
+
+
 def test_an_older_central_executor_of_the_relay_gets_no_such_order_either(keys: Keys, bound: None) -> None:
     """The sessions of a platform device whose runner announced `model.relay` reach their model through a central
     executor of the relay, any of them (ADR-538 section 1). An executor whose runner did not announce

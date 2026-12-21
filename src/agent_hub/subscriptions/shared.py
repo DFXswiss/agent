@@ -203,12 +203,23 @@ older executor checks the sealed use against the session's own organization only
 `central.relay` and meets the minimum runner version (`agent_hub.central.store.serving`) lacks `model.admin_private`;
 an executor that is offline counts as well, since it takes sessions again once it is back. Every other device needs
 nothing of the relay."""
+ASSIGNED = (
+    " AND EXISTS (SELECT 1 FROM hub.wg_device w JOIN hub.wg g ON g.id = w.wg_id AND g.org_id = a.org_id"
+    " WHERE w.device_id = dv.id AND w.unassigned_seq IS NULL)"
+)
+"""Over a device `dv` and the organization `a.org_id`: the device is assigned to at least one workgroup of it
+(`hub.wg_device`, the effective assignments - explicit and through the whole organization - of the projection, by the
+index `wg_device_device`). The device state lists a device's shared rows only for those organizations
+(`agent_hub.subscriptions.device_state.provide`, `view.assigned()`), and the runner admits a shared order only when its
+row names the organization (`Pool.lists`), so a device that is a member of the organization without a workgroup there
+would refuse such an order (`not_released`)."""
 ON_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member d JOIN hub.device dv ON dv.id = d.principal_id"
     " AND %(feature)s = ANY(dv.features) WHERE d.org_id = a.org_id AND d.principal_id = %(device)s"
-    " AND d.removed_seq IS NULL" + RELAY_ADMITS + ")"
+    " AND d.removed_seq IS NULL" + ASSIGNED + RELAY_ADMITS + ")"
 )
-"""With a device (the decision of a session's access): only the organizations the device acts in, and only while its
+"""With a device (the decision of a session's access): only the organizations the device acts in with an assigned
+workgroup (`ASSIGNED`), and only while its
 runner announced that it admits such an order (`agent_hub.device.features.ADMIN_PRIVATE`), and for a device of the
 relay while every central executor of the relay did (`RELAY_ADMITS`) - the runner's check admits no other organization
 (`agent_runner.model.hosted.admin_orgs`: the organizations of its verified logs, ADR-788 section 2 h), and an older
@@ -217,11 +228,11 @@ ON_ORG_DEVICE = (
     " AND EXISTS (SELECT 1 FROM hub.org_member pd JOIN hub.org_member xd ON xd.principal_id = pd.principal_id"
     " AND xd.org_id = a.org_id AND xd.kind = 'device' AND xd.removed_seq IS NULL"
     " JOIN hub.device dv ON dv.id = pd.principal_id AND %(feature)s = ANY(dv.features)"
-    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL" + RELAY_ADMITS + ")"
+    " WHERE pd.org_id = o.id AND pd.kind = 'device' AND pd.removed_seq IS NULL" + ASSIGNED + RELAY_ADMITS + ")"
 )
 """Without a device (the views of the private organization, its figure and the occasions): only the organizations at
-least one device of the private organization acts in while its runner (and the relay, `RELAY_ADMITS`) admits such an
-order - `ON_DEVICE` for some
+least one device of the private organization acts in with an assigned workgroup while its runner (and the relay,
+`RELAY_ADMITS`) admits such an order - `ON_DEVICE` for some
 device of it, so no view counts an organization no decision of a session of it could place it on (ADR-1907 section
 2)."""
 FEATURE_NAMES = {"feature": ADMIN_PRIVATE, "relay_runner": RELAY_RUNNER, "relay": RELAY_EXECUTOR}

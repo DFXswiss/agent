@@ -41,10 +41,9 @@ def _admits(meter: Meter, admits: bool = True) -> None:
         meter.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device)
 
 
-def _private(meter: Meter, owner: Actor, *, device: bool = True) -> str:
+def _private(meter: Meter, owner: Actor) -> str:
     """A private organization of `owner`, its only user member, in which the scene's device acts with a runner that
-    admits the orders of an admin's private organization (without `device`: no device acts in it, so the device
-    state's verified logs stay those of the scene)."""
+    admits the orders of an admin's private organization."""
     org, wg = new_id(), new_id()
     meter.execute(
         "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
@@ -56,9 +55,8 @@ def _private(meter: Meter, owner: Actor, *, device: bool = True) -> str:
     )
     meter.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", wg, org)
     meter.execute(MEMBER, org, owner.id, "user", "admin")
-    if device:
-        meter.execute(MEMBER, org, meter.desk.scene.device.id, "device", "device")
-        _admits(meter)
+    meter.execute(MEMBER, org, meter.desk.scene.device.id, "device", "device")
+    _admits(meter)
     return org
 
 
@@ -175,7 +173,8 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
 @pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
 def test_with_the_switch_off_the_use_is_dropped_as_before(meter: Meter) -> None:
     admin, reader, org = meter.scene.admin, meter.scene.reader, meter.desk.org
-    private = _private(meter, admin, device=False)
+    # the private organization with its admitting device, as in the switched-on test: only the switch differs
+    private = _private(meter, admin)
     record = _record(meter, reader, primary=False)
     _use(meter, record, reader, orgs=[org])
     _task, session = _session_in(meter, private, admin)
@@ -183,4 +182,5 @@ def test_with_the_switch_off_the_use_is_dropped_as_before(meter: Meter) -> None:
     assert _kept(meter) == []
     [(access,)] = meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session)
     assert access != "shared"  # by the runner's or the session's access, as before
-    assert "admin_private" not in meter.state(meter.low)["subscriptions"]  # the former section, unchanged
+    # the rule itself would serve the session: only the switch of the configuration keeps the use out
+    assert _rule(meter, lambda c: shared.admin_orgs(c, private, admin.id, on=True)) == [org]
