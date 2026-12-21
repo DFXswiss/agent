@@ -374,6 +374,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_capacity",
+      "group": "read"
+    },
+    {
+      "action": "github.quota_wait",
+      "group": "platform"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },

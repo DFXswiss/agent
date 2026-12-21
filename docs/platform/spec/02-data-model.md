@@ -1177,6 +1177,12 @@ board).
 - Table: `github_budget_count`
   - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`); index (`minute`)
   - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the lowest remaining win (class `additive`); the rates and holds of the hub's view and textfile; not exported
+- Table: `github_budget_hour`
+  - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`); index (`hour`)
+  - Notes: the executors' reports added up per hour as `github_budget_count` per minute, the higher limit wins (class `additive`; ADR-1914, hub migration `20261221141500_github_capacity`, filled once from the minute rows); the capacity view `GET /v1/platform/github-capacity`; not exported
+- Table: `github_quota_wait`
+  - Columns: (`identity` (`any` for a session's operations), `resource`, `lane` CHECK in (`write`,`read`,`background`,`operation`)) PK, `waits` bigint, `longest_s`, `first_at`, `last_at`
+  - Notes: every wait for a GitHub quota counted, each a defect (class `additive`; ADR-1914, same migration): the held requests of a budget report per lane, and each new end of a session's GitHub quota wait (`operation`); the counter `agent_hub_github_quota_waits_total` of the hub's textfile; not exported
 - Table: `github_budget_window`
   - Columns: (`identity`, `resource`, `reset_at`) PK, `sessions` uuid[]
   - Notes: the sessions of every executor that spent a request of their own in a window of a budget, for the fair share (class `additive`); not exported
@@ -1923,7 +1929,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
     `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
-    the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
+    the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221141500_github_capacity`, ADR-1914)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;

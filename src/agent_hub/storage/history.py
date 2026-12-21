@@ -975,6 +975,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212160512_github_budgets)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_budget_hour": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold, the lower remaining or the higher limit"
+            " (20261221141500_github_capacity)",
+        ),
+        "github_quota_wait": (
+            "additive",
+            "an update only adds waits and takes the longer wait (20261221141500_github_capacity)",
+        ),
         "github_app_word": (
             "cursor",
             "each executor's newest word on a GitHub App's webhook events, replaced by its next report"

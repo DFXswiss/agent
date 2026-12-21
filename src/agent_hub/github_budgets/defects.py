@@ -1,0 +1,171 @@
+"""Every wait for a GitHub quota is a defect (ADR-1914; the owner's rule of 2026-12-21).
+
+The owner's words: "es darf nicht sein dass uns das github kontigent ausbremst, wenn das passiert ist es ein bug".
+The hub records each wait it learns of as a defect, in two places, and the operator's monitoring alarms on it:
+
+- **The audit row** `github.quota_wait` (content-free): who waited, for which credential and how long.
+  - A budget report (`POST /v1/device/github-budgets`, `store.record`) that names requests held in a lane a person
+    waits for (`write`, `read`, `view.PERSON_LANES`): one row per budget and lane of the report, actor the reporting
+    device, target `github_budget`/`<identity>.<resource>`, detail `source: budget`, the lane, the requests held and
+    the longest hold in seconds.
+  - The runner's report that operations of a session wait for GitHub's quota (outbox item `session_wait` with
+    `cause: github_quota`, HOT-52, `agent_hub.models.outbox.session_wait`) whenever it names a new end: one row with
+    the session, its task, workgroup and organization, target `session`/`<id>`, detail `source: session`, lane
+    `operation` and the seconds from the report to that end. That report names neither the operation nor the
+    credential (ADR-1914 section 4, gap G1): identity and resource are null.
+- **The counter** `hub.github_quota_wait` per identity, resource and lane, written in the same transaction; the
+  textfile carries it as `agent_hub_github_quota_waits_total` (`agent_hub.storage.textfile`), and the critical alert
+  rule `agent-hub-github-quota-wait` fires on any increase of a person lane or of `operation`. The lane `background`
+  is counted but alarms nobody: background work yields to the steps a person waits for by design (ADR-1051 section 3),
+  and the capacity view shows its held requests as unmet demand.
+
+ADR-1191 records its violations the same way - a counter in the textfile and an alert rule per violation, no record
+of its own - so this signal follows that mechanism and adds the audit row the owner's rule asks for.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.audit.chain import AuditRow, append_audits
+from agent_hub.github_budgets import view
+
+ACTION = "github.quota_wait"
+ANY = "any"
+"""Identity and resource of a wait whose report names no credential (the session's operations)."""
+OPERATION = "operation"
+"""The lane of the waits of a session's operations."""
+SECONDS_MAX = 2_147_483_647
+
+COUNT = (
+    "INSERT INTO hub.github_quota_wait AS w (identity, resource, lane, waits, longest_s, first_at, last_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (identity, resource, lane) DO UPDATE SET waits = w.waits + EXCLUDED.waits,"
+    " longest_s = GREATEST(w.longest_s, EXCLUDED.longest_s), last_at = GREATEST(w.last_at, EXCLUDED.last_at)"
+)
+TOTALS = "SELECT identity, resource, lane, waits FROM hub.github_quota_wait ORDER BY identity, resource, lane"
+
+
+@dataclass(frozen=True)
+class Held:
+    """The requests one report names as held in one lane of one budget, and the longest hold in seconds."""
+
+    identity: str
+    resource: str
+    lane: str
+    held: int
+    longest: int
+
+
+def held_of(identity: str, resource: str, held: Mapping[str, int], longest: Mapping[str, int]) -> list[Held]:
+    """The lanes of a report's budget with a hold, in the order of `view.LANES`."""
+    return [
+        Held(identity, resource, lane, int(held.get(lane, 0)), int(longest.get(lane, 0)))
+        for lane in view.LANES
+        if held.get(lane, 0) > 0
+    ]
+
+
+def _seconds(value: float) -> int:
+    return min(max(int(value), 0), SECONDS_MAX)
+
+
+def count(connection: Any, identity: str, resource: str, lane: str, waits: int, longest: int, now: datetime) -> None:
+    """Add `waits` to the counter of the lane (module docstring)."""
+    connection.execute(COUNT, (identity, resource, lane, waits, _seconds(longest), now, now))
+
+
+def budget_holds(connection: Any, device: UUID, found: Sequence[Held], now: datetime) -> None:
+    """The defects of a budget report (module docstring): every lane with a hold is counted, every person lane gets
+    its audit row; nothing for a report without a hold."""
+    rows: list[AuditRow] = []
+    for item in found:
+        count(connection, item.identity, item.resource, item.lane, item.held, item.longest, now)
+        if item.lane not in view.PERSON_LANES:
+            continue
+        rows.append(
+            AuditRow(
+                at=now,
+                actor_kind="device",
+                actor_id=device,
+                action=ACTION,
+                result="ok",
+                device_id=device,
+                target_kind="github_budget",
+                target_id=f"{item.identity}.{item.resource}",
+                detail={
+                    "source": "budget",
+                    "lane": item.lane,
+                    "identity": item.identity,
+                    "resource": item.resource,
+                    "held": item.held,
+                    "seconds": _seconds(item.longest),
+                },
+            )
+        )
+    if rows:
+        append_audits(connection, rows)
+
+
+@dataclass(frozen=True)
+class SessionWait:
+    """A runner's report that operations of a session wait for GitHub's quota until `until` (module docstring)."""
+
+    org: UUID
+    wg: UUID
+    task: UUID
+    session: UUID
+    device: UUID
+    at: datetime
+    until: datetime
+
+
+def session_wait(connection: Any, found: SessionWait, now: datetime) -> None:
+    """The defect of a session's quota wait (module docstring): its audit row and the counter of the lane
+    `operation`."""
+    seconds = _seconds((found.until - found.at).total_seconds())
+    count(connection, ANY, ANY, OPERATION, 1, seconds, now)
+    append_audits(
+        connection,
+        [
+            AuditRow(
+                at=now,
+                actor_kind="device",
+                actor_id=found.device,
+                action=ACTION,
+                result="ok",
+                org_id=found.org,
+                wg_id=found.wg,
+                task_id=found.task,
+                session_id=found.session,
+                device_id=found.device,
+                target_kind="session",
+                target_id=str(found.session),
+                detail={
+                    "source": "session",
+                    "lane": OPERATION,
+                    "identity": None,
+                    "resource": None,
+                    "held": 1,
+                    "seconds": seconds,
+                },
+            )
+        ],
+    )
+
+
+def totals(connection: Any, budgets: Sequence[tuple[str, str]]) -> list[tuple[str, str, str, int]]:
+    """`(identity, resource, lane, waits)` for the textfile: every counted lane, and a zero line for every lane of each
+    budget in `budgets` and for the lane `operation`, so the first wait raises a counter that exists (an alert on
+    `increase` never sees the first sample of a new series)."""
+    found: dict[tuple[str, str, str], int] = {(ANY, ANY, OPERATION): 0}
+    for identity, resource in budgets:
+        for lane in view.LANES:
+            found[(identity, resource, lane)] = 0
+    for identity, resource, lane, waits in connection.execute(TOTALS).fetchall():
+        found[(str(identity), str(resource), str(lane))] = int(waits)
+    return [(identity, resource, lane, waits) for (identity, resource, lane), waits in sorted(found.items())]

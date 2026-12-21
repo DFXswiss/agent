@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity.request.json",
+  "title": "GET /v1/platform/github-capacity request",
+  "description": "query parameters; `hours`: the number of hours back, the current hour (hub clock) included, 1-168, default 168",
+  "type": "object",
+  "properties": {
+    "hours": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])$"
+    }
+  },
+  "additionalProperties": false
+}

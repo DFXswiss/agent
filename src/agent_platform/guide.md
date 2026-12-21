@@ -1686,6 +1686,7 @@ agent-platform task github-identity --task <task_id> --identity <identity_id>   
 agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
 agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
+agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 ```
 
 **GitHub with an existing token.**

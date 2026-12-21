@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity.response.json",
+  "title": "GET /v1/platform/github-capacity response",
+  "description": "The consumption of every GitHub credential per hour against the limit GitHub names, and its margin (03-api.md section 4.17, ADR-1914): every identity and resource a central executor reported in the last `hours` hours, the current one included, with its summary and its hours, oldest first. `used` is the highest consumption GitHub named in a window that touched the hour (limit minus the lowest remaining), `margin` the lowest remaining; `counted` and `held` are the requests the executors sent and held per lane, `longest` the longest hold in seconds. A share is a fraction of the limit, rounded to four places.",
+  "type": "object",
+  "properties": {
+    "hours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 168
+    },
+    "target_share": {
+      "description": "The target of ADR-1914 section 3: the peak hour of a credential stays below this share of its limit.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "budgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+          },
+          "resource": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "hours": {
+                "description": "The hours with a report.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "peak_hour": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "peak_used": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "peak_share": {
+                "$ref": "#/$defs/share"
+              },
+              "p95_used": {
+                "description": "The 95th percentile of `used` over the hours (nearest rank).",
+                "type": "integer",
+                "minimum": 0
+              },
+              "p95_share": {
+                "$ref": "#/$defs/share"
+              },
+              "margin_at_peak": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "margin_at_peak_share": {
+                "$ref": "#/$defs/share"
+              },
+              "person_held_hours": {
+                "description": "Hours in which a lane a person waits for (write, read) was held: each a defect.",
+                "type": "integer",
+                "minimum": 0
+              },
+              "held": {
+                "$ref": "#/$defs/lanes"
+              },
+              "over_target": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "hours",
+              "peak_hour",
+              "peak_used",
+              "peak_share",
+              "p95_used",
+              "p95_share",
+              "margin_at_peak",
+              "margin_at_peak_share",
+              "person_held_hours",
+              "held",
+              "over_target"
+            ],
+            "additionalProperties": false
+          },
+          "hours": {
+            "type": "array",
+            "maxItems": 168,
+            "items": {
+              "type": "object",
+              "properties": {
+                "hour": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "used": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "share": {
+                  "$ref": "#/$defs/share"
+                },
+                "margin": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "margin_share": {
+                  "$ref": "#/$defs/share"
+                },
+                "counted": {
+                  "$ref": "#/$defs/lanes"
+                },
+                "held": {
+                  "$ref": "#/$defs/lanes"
+                },
+                "longest": {
+                  "$ref": "#/$defs/lanes"
+                }
+              },
+              "required": [
+                "hour",
+                "limit",
+                "used",
+                "share",
+                "margin",
+                "margin_share",
+                "counted",
+                "held",
+                "longest"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "identity",
+          "resource",
+          "limit",
+          "summary",
+          "hours"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "hours",
+    "target_share",
+    "budgets"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "share": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "lanes": {
+      "type": "object",
+      "properties": {
+        "write": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "background": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "write",
+        "read",
+        "background"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -24,6 +24,14 @@
         "platform:admin"
       ],
       "section": "4.17"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-capacity",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.17"
     }
   ]
 }

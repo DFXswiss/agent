@@ -5071,6 +5071,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/github-capacity",
+      "name": "platform-github-capacity",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-capacity.request.json",
+      "response": "api/platform-github-capacity.response.json",
+      "read_resource": "platform.github_capacity",
+      "streaming": false,
+      "owner": "ADR-1914"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",
       "section": "4.8",

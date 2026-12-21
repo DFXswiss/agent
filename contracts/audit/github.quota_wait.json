@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/github.quota_wait.json",
+  "title": "audit detail github.quota_wait",
+  "description": "detail of audit rows with action github.quota_wait: something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914, agent_hub.github_budgets.defects). source budget: a central executor's budget report named requests held in a lane a person waits for (lane write or read; target github_budget/<identity>.<resource>, held the requests, seconds the longest hold). source session: a runner reported a new end of the GitHub quota wait of a session's operations (outbox session_wait with cause github_quota; lane operation, target session/<id>, held 1, seconds from the report to that end; identity and resource null, that report names no credential). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "enum": [
+        "budget",
+        "session"
+      ]
+    },
+    "lane": {
+      "type": "string",
+      "enum": [
+        "write",
+        "read",
+        "operation"
+      ]
+    },
+    "identity": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resource": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "held": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "source",
+    "lane",
+    "identity",
+    "resource",
+    "held",
+    "seconds"
+  ],
+  "additionalProperties": false
+}

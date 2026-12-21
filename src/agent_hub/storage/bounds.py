@@ -709,6 +709,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the executors' GitHub requests: one row per identity, resource and minute a report arrived - 60 rows an"
             " hour per reported budget, 1 440 a day, kept (ADR-1051, E-66)",
         ),
+        "github_budget_hour": (
+            "record",
+            "the executors' GitHub requests per hour: one row per identity, resource and hour a report arrived - 24 rows"
+            " a day per reported budget, kept (ADR-1914, E-66)",
+        ),
+        "github_quota_wait": (
+            "latest",
+            "one row per GitHub identity, resource and lane that ever waited for a quota (ADR-1914)",
+        ),
         "github_budget_window": (
             "record",
             "the sessions of each window of a GitHub budget: one row per identity, resource and hour (ADR-1051, E-66)",

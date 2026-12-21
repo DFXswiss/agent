@@ -1527,6 +1527,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
+    # the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221141500_github_capacity)
+    "github_budget_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("rate_limit", INT),
+        ("remaining_min", INT),
+        ("counted_write", BI),
+        ("counted_read", BI),
+        ("counted_background", BI),
+        ("held_write", BI),
+        ("held_read", BI),
+        ("held_background", BI),
+        ("longest_write", INT),
+        ("longest_read", INT),
+        ("longest_background", INT),
+    ],
+    "github_quota_wait": [
+        ("identity", T),
+        ("resource", T),
+        ("lane", T),
+        ("waits", BI),
+        ("longest_s", INT),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
     "github_app_word": [("device_id", U), ("slug", T), ("events", A), ("received_at", TS)],
     "github_owner_word": [("device_id", U), ("owner", T), ("open_changes", INT), ("received_at", TS)],
     # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
@@ -3315,6 +3341,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_budget_word": ("identity", "resource", "device_id"),
     "github_budget_count": ("identity", "resource", "minute"),
     "github_budget_window": ("identity", "resource", "reset_at"),
+    "github_budget_hour": ("identity", "resource", "hour"),  # ADR-1914
+    "github_quota_wait": ("identity", "resource", "lane"),  # ADR-1914
     "github_app_word": ("slug", "device_id"),
     "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
@@ -4356,6 +4384,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
+            "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
+            "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221141500_github_capacity)
             "github_app_word",
             "github_owner_word",
             "direct_message",

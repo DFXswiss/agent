@@ -289,6 +289,38 @@ def test_a_github_quota_wait_whose_time_passed_holds_nothing(keys: Keys) -> None
     assert _attention(keys, task)[:2] == ("working", "working")
 
 
+def test_every_github_quota_wait_is_a_recorded_defect(keys: Keys) -> None:
+    """ADR-1914, the owner's rule of 2026-12-21: every wait for a GitHub quota is a defect. Each report of a new end
+    of a session's GitHub quota wait writes the audit row `github.quota_wait` for the session and its task and adds to
+    the counter of the lane `operation`; a repeat, an older report and a cleared wait record nothing. Red on the old
+    state: the wait only showed as `working/github_wait`, nothing recorded it."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    until = keys.bill.meter.time(1200)
+    assert _github_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
+    assert _github_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)  # the same again
+    assert _github_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)  # older
+    later = keys.bill.meter.time(1800)
+    assert _github_wait(keys, session, later, keys.bill.meter.time()) == ("ok", None)  # a new end
+    assert _github_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)  # cleared
+    rows = keys.rows(
+        "SELECT actor_kind, task_id::text, session_id::text, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action = 'github.quota_wait' ORDER BY seq"
+    )
+    assert [row[:5] for row in rows] == [("device", task, session, "session", session)] * 2
+    details = [row[5] for row in rows]
+    assert [(d["source"], d["lane"], d["identity"], d["resource"], d["held"]) for d in details] == [
+        ("session", "operation", None, None, 1)
+    ] * 2
+    assert 1195 <= details[0]["seconds"] <= 1205 and 1795 <= details[1]["seconds"] <= 1805
+    assert keys.rows("SELECT identity, resource, lane, waits FROM hub.github_quota_wait") == [
+        ("any", "any", "operation", 2)
+    ]
+    # the model-quota wait and a model retry are no GitHub quota wait
+    assert _wait(keys, session, keys.bill.meter.time(600), False, keys.bill.meter.time()) == ("ok", None)
+    assert keys.rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(2,)]
+
+
 def _retry_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[str, Any]:
     body = {"session_id": session, "wait_until": until, "dfx_choice": False, "cause": "model_retry", "at": at}
     return keys.status("session_wait", body, keys.device)

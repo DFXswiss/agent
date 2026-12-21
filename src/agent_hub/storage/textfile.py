@@ -27,6 +27,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_rate` | gauge | `identity`, `resource`, `lane` (counted requests per hour) |
 | `agent_hub_github_budget_held` | gauge | `identity`, `resource`, `lane` (holds of the last 15 minutes) |
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
+| `agent_hub_github_quota_waits_total` | counter | `identity`, `resource`, `lane` (every GitHub quota wait, ADR-1914) |
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
@@ -66,6 +67,11 @@ while the hand-off of a stored delivery to the pull reader failed within 15 minu
 log line `pulls.handoff event= seq= failed` names the delivery). Every handed-off event has its line from the start, so
 the first failure is an increase of the counter.
 
+The alert rule `agent-hub-github-quota-wait` (critical) fires on any increase of `agent_hub_github_quota_waits_total`
+of the lanes `write`, `read` or `operation` within 15 minutes: by the owner's rule of 2026-12-21 every wait for a
+GitHub quota is a defect (ADR-1914, `agent_hub.github_budgets.defects`). The file always carries the counter, with a
+zero line for every lane of each budget of the view and for `operation`, so the first wait is an increase.
+
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
 at it.
@@ -95,8 +101,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.github_budgets import defects, view
 from agent_hub.github_budgets import store as budget_store
-from agent_hub.github_budgets import view
 from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
@@ -250,6 +256,19 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
     return lines
 
 
+def _quota_waits(found: Sequence[tuple[str, str, str, int]]) -> list[str]:
+    """The counter of every wait for a GitHub quota (ADR-1914, `agent_hub.github_budgets.defects.totals`): always
+    written, with a zero line for each lane of every budget, so the first wait is an increase."""
+    return [
+        "# HELP agent_hub_github_quota_waits_total Waits for a GitHub quota so far, each a defect (ADR-1914).",
+        "# TYPE agent_hub_github_quota_waits_total counter",
+        *(
+            f'agent_hub_github_quota_waits_total{{identity="{identity}",resource="{resource}",lane="{lane}"}} {waits}'
+            for identity, resource, lane, waits in found
+        ),
+    ]
+
+
 def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tuple[str, int, int]]) -> list[str]:
     """The lines of the webhook alarms (ADR-1051 section 5): per App the wanted events it does not send, per owner with
     an active hook and open pull requests the seconds since its hooks' last delivery; none without either."""
@@ -311,6 +330,7 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     budgets: Sequence[view.View] = (),
+    quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
     pulls_reads: Sequence[str] = (),
@@ -340,6 +360,7 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
+        *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
@@ -374,6 +395,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
     the next one (`agent_hub.http.timing.Timings.written`)."""
     now = datetime.fromtimestamp(wall, UTC)
     taken = timing.TIMINGS.snapshot(interval=True)
+    budgets = budget_store.views(connection, now)
     target = write_atomic(
         directory,
         render(
@@ -383,7 +405,8 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             webhook_measure(connection, now),
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
-            budgets=budget_store.views(connection, now),
+            budgets=budgets,
+            quota_waits=defects.totals(connection, [(item.identity, item.resource) for item in budgets]),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],

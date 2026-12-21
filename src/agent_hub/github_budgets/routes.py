@@ -4,6 +4,7 @@
 |---|---|
 | `POST /v1/device/github-budgets` | `device`: platform devices only (the central executors, ADR-538) |
 | `GET /v1/platform/github-budgets` | `platform:admin`: the view of every budget with its rates, holds and alarms |
+| `GET /v1/platform/github-capacity` | `platform:admin`: each budget's consumption per hour against its limit (ADR-1914) |
 
 **A report** (`POST /v1/device/github-budgets`, `contracts/api/device-github-budgets.request.json`): a central
 executor's budgets - per identity and resource GitHub's last word to it and what it counted and held per lane since
@@ -21,6 +22,11 @@ alarms").
 `view.FRESH_S` - limit, remaining, reset, sessions, devices, the rates and floors of the lanes, the holds of the last
 `view.HELD_S` and the two alarms (`low`, `person_held`). The same figures go to the operator's monitoring
 (`agent_hub.storage.textfile`, rules `agent-hub-github-budget-low` and `agent-hub-github-budget-person-held`).
+
+**The capacity** (`GET /v1/platform/github-capacity?hours=<1-168>`, default 168; ADR-1914): per identity and resource
+reported in the last `hours` hours, the summary (peak hour, 95th percentile hour, margin at the peak, hours with a hold
+of a person lane, `over_target`) and every hour with its limit, use, margin and the counted and held requests and
+longest hold per lane (`capacity` module docstring). The agent tool's `github capacity` prints it.
 """
 
 from __future__ import annotations
@@ -31,13 +37,14 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.github_budgets import store, view
+from agent_hub.github_budgets import capacity, store, view
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models.dfx import platform_device
@@ -204,6 +211,75 @@ async def get_budgets(context: Context, principal: CurrentPrincipal) -> dict[str
                 {"owner": owner, "open": count, "silent_s": seconds, "silent": view.silent(wall - seconds, wall)}
                 for owner, count, seconds in store.owners(connection, now)
             ],
+        }
+
+    return await _in_transaction(context, work)
+
+
+HOURS_PATTERN = r"^([1-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8])$"
+"""`hours` of `GET /v1/platform/github-capacity`: 1 to `capacity.MAX_HOURS` (168), without sign or leading zero."""
+
+
+def _lanes(values: dict[str, int]) -> dict[str, int]:
+    return {lane: int(values.get(lane, 0)) for lane in view.LANES}
+
+
+def hour_shown(found: capacity.Hour) -> dict[str, Any]:
+    """One hour of a budget (`contracts/api/platform-github-capacity.response.json`)."""
+    return {
+        "hour": format_time(found.at),
+        "limit": found.limit,
+        "used": found.used,
+        "share": found.share,
+        "margin": found.margin,
+        "margin_share": capacity.share(found.margin, found.limit),
+        "counted": _lanes(found.counted),
+        "held": _lanes(found.held),
+        "longest": _lanes(found.longest),
+    }
+
+
+def capacity_shown(found: capacity.Budget) -> dict[str, Any]:
+    """One budget of the capacity view with its summary and its hours."""
+    summary = found.summary
+    return {
+        "identity": found.identity,
+        "resource": found.resource,
+        "limit": found.limit,
+        "summary": {
+            "hours": summary.hours,
+            "peak_hour": format_time(summary.peak_hour),
+            "peak_used": summary.peak_used,
+            "peak_share": summary.peak_share,
+            "p95_used": summary.p95_used,
+            "p95_share": summary.p95_share,
+            "margin_at_peak": summary.margin_at_peak,
+            "margin_at_peak_share": summary.margin_at_peak_share,
+            "person_held_hours": summary.person_held_hours,
+            "held": _lanes(summary.held),
+            "over_target": summary.over_target,
+        },
+        "hours": [hour_shown(item) for item in found.hours],
+    }
+
+
+@router.get(
+    "/v1/platform/github-capacity", auth="browser", right="platform:admin", read_resource="platform.github_capacity"
+)
+async def get_capacity(
+    context: Context, principal: CurrentPrincipal, hours: Annotated[str | None, Query(pattern=HOURS_PATTERN)] = None
+) -> dict[str, Any]:
+    """The consumption of every GitHub credential per hour against its limit, and its margin (ADR-1914,
+    `capacity` module docstring)."""
+    user, now = cast(UUID, principal.principal_id), context.clock()
+    count = capacity.DEFAULT_HOURS if hours is None else int(hours)
+
+    def work(connection: Any) -> dict[str, Any]:
+        require_admin(connection, user)
+        return {
+            "hours": count,
+            "target_share": capacity.TARGET_SHARE,
+            "budgets": [capacity_shown(found) for found in capacity.budgets(connection, now, count)],
         }
 
     return await _in_transaction(context, work)
