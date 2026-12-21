@@ -23,12 +23,15 @@
 # develop (any other base: a notice and nothing), that its head is no long-lived branch (`develop`, `staging`, `main`,
 # compared without case: a back-merge pull request gets a notice and nothing, since its dispatch would run on that
 # branch's ref, join its push group and outlive the pull request's close), and that a draft carries the label `ci`
-# (compared without case). Then it dispatches every light workflow on the head branch with the pull request and the head
+# (compared without case). Then it dispatches each missing light workflow on the head branch with the pull request and the head
 # (`gh workflow run <file> --ref <branch> -f pr=<n> -f head=<sha>`); a light job whose head is no longer the branch's
-# tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race). The failed run of
-# that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch starts one guard job
-# for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's run), which reads the pull
-# request and builds or tests nothing; that job is part of the accepted cost of the race. Before each dispatch it reads
+# tip fails in its first step, without checkout (fail closed; seconds of a runner, only in that race).
+# Only in repositories that still install the example guard (this repository removed it in ADR-871 phase 3):
+# The failed run of that race is no cancelled run: it completes as `failure`, so the guard's `workflow_run` branch
+# starts one guard job for it (a standard runner, at most 4 minutes, the guard's timeout for a pull request's
+# run), which reads the pull request and builds or tests nothing; that job is part of the accepted cost of the race.
+# A coordinator can already have dispatched the same checks on push (ADR-1478). Keep each existing run of the
+# workflow on the same branch and commit, even if it failed. A retry needs a manual start. Before each dispatch it reads
 # the light workflow's file at the head SHA and dispatches only a file that declares the input `head` (so its first step
 # checks the head and its run is in the group a newer commit's canceller joins): a branch created before ADR-902 carries
 # the old light workflows, whose workflow_dispatch declares no inputs, and such a copy - like a file without
@@ -72,8 +75,8 @@ permissions:
   issues: read
   pull-requests: read
 
-# No concurrency group: a skipped run of an ordinary comment must never replace a waiting gate run, and two gate runs
-# for the same head only dispatch the light runs twice, whose own group keeps the newer run.
+# No concurrency group: a skipped run of an ordinary comment must never replace a waiting gate run, and the platform
+# refuses duplicate Review 1 comments for the same head. Check existing workflow runs before dispatch below.
 
 jobs:
   dispatch:
@@ -87,7 +90,7 @@ jobs:
       contains(github.event.comment.body, '"defects":0') &&
       ((github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.comment.author_association)) || (github.event.comment.user.type == 'Bot' && contains(fromJSON('["dfx-agent[bot]"]'), github.event.comment.user.login))))
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 1
     steps:
       - name: Check the Review 1 comment of the head and dispatch the light checks
         shell: python3 -I {0}
@@ -265,6 +268,23 @@ jobs:
               print(f"::notice title=ci after review 1::{text}")
 
 
+          def already_dispatched(repo, workflow, branch, head):
+              """Count only a dispatch of this workflow in this repository on the exact branch and SHA.
+              An API failure must stop the gate, never spend the budget again. This does not judge the run."""
+              url = f"repos/{repo}/actions/workflows/{workflow}/runs?event=workflow_dispatch&head_sha={head}&per_page=100"
+              runs = api(url)
+              if runs["total_count"] > len(runs["workflow_runs"]):
+                  raise RuntimeError("incomplete dispatch history for this head")
+              return any(
+                  run["head_sha"] == head and run["head_branch"] == branch
+                  # GitHub records the new tip if the branch moved before dispatch. Its requested SHA
+                  # is still the old one, so that run must not suppress the new tip's own light check.
+                  and run["display_title"] == f"{workflow.removesuffix('.yml')} for {head}"
+                  and run["event"] == "workflow_dispatch" and (run.get("head_repository") or {}).get("full_name") == repo
+                  for run in runs["workflow_runs"]
+              )
+
+
           def dispatch(repo, workflow, branch, number, head, inputs):
               """`gh workflow run` with `head` and, where the head's copy declares it, `pr` - only for a copy that
               declares `head`, so its first step checks the head. There is no dispatch without inputs and no second
@@ -337,6 +357,9 @@ jobs:
                   inputs = declared(repo, workflow, head)
                   if inputs is None or "head" not in inputs:
                       notice(f"{workflow} at {head} declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: {REMEDY}")
+                      continue
+                  if already_dispatched(repo, workflow, branch, head):
+                      print(f"ci after review 1: {workflow} already dispatched for {branch} at {head}")
                       continue
                   dispatch(repo, workflow, branch, number, head, inputs)
                   print(f"ci after review 1: {workflow} dispatched for pull request {number} at {head}")

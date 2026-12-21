@@ -54,6 +54,7 @@
     "tests/platform/test_agent_ci_check.py",
     "tests/platform/test_agent_parity.py",
     "tests/platform/test_agent_person_parity.py",
+    "tests/platform/test_ci_budget.py",
     "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
     "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
     "tests/platform/test_ci_workflows.py",

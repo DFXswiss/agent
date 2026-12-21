@@ -890,6 +890,8 @@ class MetricSample(Strict):
     cpu_probe: Literal["ok", "unavailable"] | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
+    purpose: Literal["work", "test_run", "ci"] | None = None
+    """Work VM samples only (ADR-1836): what the work VM is for, by the scope the runner's own executors set."""
 
     @field_validator(*REAL_SAMPLE_FIELDS)
     @classmethod
@@ -934,6 +936,8 @@ class MetricSample(Strict):
             raise ValueError("the parts of the memory inside a VM come only with its light")
         if self.vm_queue is not None and self.entity_kind != "device":
             raise ValueError("only a device sample carries the VM start queue")
+        if self.purpose is not None and self.entity_kind != "workvm":
+            raise ValueError("only a work VM sample names its purpose")
         return self
 
 

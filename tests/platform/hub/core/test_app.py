@@ -338,7 +338,7 @@ def test_the_start_with_the_secrets_socket_then_the_background_job_makes_the_wri
                 context = app.state.hub
                 tokens = context.github_tokens
                 assert isinstance(tokens, HubTokens)
-                writer = AppWriter(tokens)
+                writer = AppWriter(tokens, access=lambda _org, _repo: True)  # the scope of ADR-1778 is not asked here
                 assert (writer.available(), writer.organizations()) == (False, frozenset())
                 assert not github.calls  # the start read no socket and called no GitHub
                 assert jobs.verify(context) == 1  # the background job: key from the socket, binding, verification

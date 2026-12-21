@@ -53,6 +53,12 @@ install -m 0644 "$FILES/etc/systemd/system/lima-guestagent.service.d/workvm-cont
 systemctl daemon-reload
 systemctl enable --now sshd-vsock.socket
 
+# 15 GiB per vCPU: the journal grows beside the task volume, in the crypt helper's reserve (RESERVE_BYTES)
+log "journal capped"
+install -d -m 0755 /etc/systemd/journald.conf.d
+install -m 0644 "$FILES/etc/systemd/journald.conf.d/workvm.conf" /etc/systemd/journald.conf.d/workvm.conf
+systemctl restart systemd-journald
+
 # HOT-61: no flush requests to the virtual disks (write through; 13-work-vm.md section 4). Before the packages, so
 # the build itself runs without them; `image.SMOKE_SCRIPT` checks the mode on the built VM.
 log "virtual disks in write-through mode"

@@ -216,6 +216,7 @@ from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
@@ -2533,7 +2534,9 @@ def adopt(connection: Connection, device: UUID, now: datetime, effects: Effects 
 
 # --- the order on the wire ---
 
-ORDERS = "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s)"
+ORDERS = (
+    "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s::uuid[])"
+)
 
 
 def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, dict[str, Any]]:
@@ -2544,7 +2547,7 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     then names the reason."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
-    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (wanted,)).fetchall():
+    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():
         order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": cause}
         if source is not None:
             order["source"] = source
