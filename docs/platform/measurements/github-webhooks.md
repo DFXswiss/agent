@@ -143,6 +143,32 @@ An example payload is far below the bound of 1 MiB; a larger body comes from wha
 - Receive: from uvicorn's hand-over of the request to the application holding the whole body, with the hub's uvicorn settings, over a local TCP socket.
   That is the lower bound: GitHub's request crosses the internet, and ADR-1191's measure counts the receipt of the body, so a body arrives no faster than the bandwidth between GitHub and the hub carries it (at 1 Gbit/s 8.4 ms per MiB, 25 MB in 200 ms; the hub's bandwidth to GitHub is not measured here).
 
+### The route after W1, at volume
+
+`measure.py run --runs 20` on the same VM (the hub started as `agent-hub serve` starts it, its jobs running, so the relay `webhooks.relay` hands every delivery on beside the requests), on a database prepared with `--deliveries 200000 --audit 200000` (the disk of the VM holds no more; neither table is read by the route any more, and the audit's index has the same height, level 2), the rest as in [Setup](#setup), own heads.
+The cases are those of [Setup](#setup) with 20 requests each and `workflow_job`, an event no reader of today routes, added.
+
+| Case | n | Max ms | Median ms | > 100 ms |
+|---|---|---|---|---|
+| warm: push 4 KiB after the start | 20 | 14.06 | 7.70 | 0 |
+| push, pull_request, check_run, issue_comment, workflow_job 4 KiB | 100 | 20.07 | 6.62 | 0 |
+| the same 32 KiB | 100 | 13.86 | 5.91 | 0 |
+| the same 256 KiB | 100 | 10.53 | 5.44 | 0 |
+| the same 1 MiB | 100 | 32.16 | 13.71 | 0 |
+| refused signature 4 KiB (401) | 20 | 6.90 | 2.24 | 0 |
+| refused signature 1 MiB (401) | 20 | 12.37 | 9.48 | 0 |
+| refused replay 1 MiB (409) | 20 | 17.64 | 12.14 | 0 |
+| refused size 1 MiB + 1 B and 4 MiB (413) | 8 | 0.66 | 0.59 | 0 |
+| burst 16 × check_run 4 KiB | 160 | 54.81 | 21.80 | 0 |
+| burst 4 × check_run 1 MiB | 40 | 65.08 | 50.89 | 0 |
+| all | 688 | 65.08 | | 0 |
+
+- Every request answered as expected; the longest wait between uvicorn's hand-over and the start of the application was 4.5 ms.
+- A stored delivery takes 10 statements in its request (the hub's request log), against 18 to 23 before W1: the hand-off left the request, and with it the lock that made the bursts wait for each other's hand-off ([What bears on the margin](#what-bears-on-the-margin)); the bursts' slowest fell from 96.7 and 79.4 ms (#1844) to 54.8 and 65.1 ms.
+- After the run the relay's position was the newest stored delivery (620 of 620 handed on), no hand-off failed, the 80 `workflow_job` deliveries were stored and are in no feed row.
+- No statement of the route or of the relay took 100 ms (the hub logs every such statement); the one statement over it in the run was the job `supervision.sweep`'s right after the start (101.5 ms), outside this change, as in #1844.
+- The 177 MB of bodies took 14 MB with pglz: `measure.py` pads a body with repeated characters, which compresses far better than GitHub's payloads; the size the column takes per delivery in production is W4's.
+
 ### What follows for the bound of section 4.6
 
 - At 1 MiB the route's own work is about 21 ms (6.5 HMAC, 1.2 parse, 0.3 digest, 13.1 insert, 0.3 receive on loopback), within the 58 ms to 76 ms the route took in production before W1 removed the hand-off from it.
