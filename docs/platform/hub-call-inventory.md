@@ -1838,16 +1838,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M65
 
-- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), `POST /v1/device/github-budgets` at the contract's maximum and every pass of the job `github_budgets.hub_meter`.
+- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), `POST /v1/device/github-budgets` at the contract's maximum, every pass of the job `github_budgets.fold` and every pass of the job `github_budgets.hub_meter`.
 - The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
+- Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` writes the hours, the changes of the limit, the breakdown and the defects, run in the test after each report until no report is left (ADR-1914 section 2b).
 - Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
-- Median / p99 / slowest in ms on #1914's head 2ea9666 (the head after it adds only this entry): capacity 24.21 / 28.77 / 28.99, breakdown 44.21 / 55.30 / 59.89, report (200 requests) 51.80 / 61.60 / 72.88, job pass 2.17 / 2.66 / 3.44; none over 100 ms and no statement over 100 ms.
-- The report's slowest of four runs on 2ea9666 were 151.31, 72.88, 64.86 and 59.48 ms: the first run had one report of 200 over the bound, with no statement over 100 ms and no full collection longer than 1 ms inside the test's call.
-- Autovacuum of `hub.github_budget_count`, `hub.github_budget_hour`, `hub.github_budget_word` and `hub.github_quota_wait` ran during the timed loops on the same core, and no statement of the timed phase took 40 ms; the cause of that one request is not proven.
-- Earlier heads: 3d0c950 (before the hour took its limit and remaining from one word) 53.01 / 62.34 / 74.75 ms for the report, with the same statements.
-- The report writes the minutes, hours, windows, changes of the limit and wait counters of all its budgets in one statement each: with one statement per budget (head fac9a7e) a rerun of the same test took 69.30 / 83.98 / 107.89 ms, over the bound.
-- Pipeline mode for the report's statements was measured and left out: single reports stalled to 106 to 139 ms in three runs, without it the slowest of four runs were 64.8 to 97.0 ms.
-- On this 1-core work VM single requests of every route rise by up to 45 ms over their median now and then (the test client, the hub and PostgreSQL share the core), so the report's slowest varies between runs; its median and p99 stay near 50 and 65 ms.
+- Four runs on #1914's head fffb43a (the heads after it change only documents), median / p99 / slowest in ms; no request, pass or statement over 100 ms in any run:
+  - report (200 requests a run): 22.02 / 33.88 / 49.45, 23.10 / 30.34 / 49.10, 22.10 / 27.24 / 33.57, 22.37 / 28.97 / 33.67;
+  - pass of `github_budgets.fold` (200 a run, one report at the contract's maximum each): 30.79 / 40.33 / 60.40, 31.18 / 40.16 / 62.26, 30.15 / 38.07 / 56.96, 30.59 / 36.70 / 41.11;
+  - capacity: 23.29 / 26.21 / 26.28, 24.28 / 31.17 / 32.17, 23.35 / 32.67 / 35.31, 23.71 / 26.33 / 26.47;
+  - breakdown: 43.26 / 62.98 / 68.83, 44.92 / 61.06 / 61.78, 43.13 / 50.23 / 62.03, 43.84 / 48.46 / 72.17;
+  - pass of `github_budgets.hub_meter`: 1.72 / 2.14 / 2.32, 2.45 / 3.01 / 3.20, 1.72 / 2.18 / 2.36, 1.77 / 2.20 / 2.35.
+- Before the fold, the report wrote the hours, the changes of the limit, the breakdown and the defects in its request: on 2ea9666 its slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (median about 52 ms), one request of 800 over the bound, so that work left the request.
+- The report writes the minutes and windows of all its budgets in one statement each: with one statement per budget for everything (head fac9a7e) a rerun of the same test took 69.30 / 83.98 / 107.89 ms, over the bound.
+- Pipeline mode for the report's statements was measured and left out: single reports stalled to 106 to 139 ms in three runs.
 - A report's breakdown of 3,200 labels in one statement took 126 ms, and as one statement per budget the report took 220 to 500 ms, so a report carries at most 400 labels and 200 session counts in all its budgets.
 - An earlier breakdown over 168 hours took 271.2 ms in its first, cold statement (the outcomes over 50,400 rows), so the breakdown covers at most 24 hours.
 - Measured: 2026-12-21 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/monitoring/test_github_capacity_timing.py` on a work VM with 1 core and PostgreSQL 16; the test asserts every request and the suite's guard every statement within 100 ms.

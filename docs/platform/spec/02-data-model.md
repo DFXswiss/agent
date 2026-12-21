@@ -1189,6 +1189,10 @@ board).
 - Table: `github_task_hour`
   - Columns: (`identity`, `resource`, `hour`, `task_id`) PK, `calls` bigint; index (`hour`)
   - Notes: the counted requests per hour and task, each reported session mapped to its task by the hub (class `additive`; same migration); not exported
+- Table: `github_budget_report`
+  - Columns: `id` bigint identity PK, `device_id` uuid FK `device`, `received_at`, `budgets` jsonb (a list, one entry per budget), `folded_at` NULL; partial index (`id`) where `folded_at` is null
+  - Notes: each central executor's report of `POST /v1/device/github-budgets` as its request received it, kept for the job `github_budgets.fold` (class `kept`; ADR-1914 section 2b, hub migration `20261221151506_github_capacity`); never deleted (E-66); not exported.
+    The job folds it into `github_budget_hour`, `github_limit_change`, `github_call_hour`, `github_task_hour` and the defect signal and sets `folded_at` once.
 - Table: `github_limit_change`
   - Columns: (`identity`, `resource`, `at`) PK, `rate_limit`; index (`at`)
   - Notes: every change of the limit GitHub names for an identity and resource (`x-ratelimit-limit`): a live word (its window has not ended) whose limit differs from the newest row appends one (class `kept`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the `limits` of the capacity view, the newest 50 per budget; not exported

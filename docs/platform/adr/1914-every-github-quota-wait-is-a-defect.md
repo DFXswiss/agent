@@ -50,7 +50,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   Only a word of a window that has not ended counts (for the hub's meter only a reading, never a hold alone), so several reporters, one of them idle with an old word, never write rows that alternate every ten seconds.
 - The agent tool's `github capacity [--hours N]` prints the same answer, so a local agent and the hosted orchestrator have the same action (E-91).
 - The route reads at most one row per budget and hour through the index on `hour`, so a request and its statement stay within 100 ms (ADR-1191).
-- A report (`POST /v1/device/github-budgets`) writes the minutes, the hours, the windows' sessions, the changes of the limit and the wait counters of all its budgets in one statement each (`store.record`), so a report at the contract's maximum of 64 budgets stays within 100 ms (ADR-1191); one statement per budget took up to 107.9 ms there.
+- The hours, the changes of the limit, the breakdown and the defects of a report's holds are written out of its request (section 2b).
 
 ### 2a. The hub's own clients
 
@@ -68,6 +68,16 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - So the hub's installations appear in `GET /v1/platform/github-capacity` beside the executors' identities, and an installation that both use is one hour row with both their counts.
 - No runner changes; the clients run in the hub's jobs, never in an Agent API request, and the job's statements are the report's own statements by key (ADR-1191).
 
+### 2b. The fold out of the request
+
+- The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and the report itself in one row of `hub.github_budget_report` (its budgets' words, figures and breakdown in a compact list).
+- The job `github_budgets.fold` runs every second (`jobs.FOLD_SECONDS`) and folds the oldest reports not folded yet, each as of its receipt, then sets their `folded_at` (`store.fold`).
+  It writes the hours, the changes of the limit, the breakdown (`hub.github_call_hour`, `hub.github_task_hour`) and the defect signal of section 4 (the counter and an audit row per budget and lane, actor the reporting device).
+- A pass takes at most 32 reports and at most the work of one report at the contract's maximum (`store.FOLD_WEIGHT`, counted in budgets, held lanes, labels and session counts) in one transaction, so each pass and each statement stays within 100 ms (ADR-1191); it always folds one report at least.
+- A report is never deleted (E-66): `folded_at` marks it folded, a folded report is never folded again, and a failed pass folds nothing, so the next one takes the same reports.
+- The capacity view, the breakdown and the counter lag a report by the seconds until its fold.
+- Measured as one report at the contract's maximum that wrote everything itself, single requests took up to 151 ms on a work VM of one core, so the request keeps only the work it did before (hub-call-inventory.md M65).
+
 ### 3. The target
 
 The peak hour of each credential stays below 60 % of its limit (`capacity.TARGET_SHARE`).
@@ -76,7 +86,7 @@ A credential whose summary shows `over_target` needs an action of the operator b
 
 ### 4. The signal
 
-- A budget report that names requests held in a lane is counted in `hub.github_quota_wait` per identity, resource and lane.
+- A budget report that names requests held in a lane is counted in `hub.github_quota_wait` per identity, resource and lane, by the fold of the report (section 2b).
 - Every such hold, in every lane, also writes one audit row `github.quota_wait` per budget and lane of the report, actor the reporting executor, target `github_budget`/`<identity>.<resource>`, with the requests held and the longest hold in seconds (`source: budget`).
 - A hold of the hub's own clients (section 2a) is counted and audited the same way, actor `hub` (`source: hub`).
 - A runner's `session_wait` with `cause: github_quota` that names a new end writes one audit row for the session and its task (lane `operation`, the seconds from the report to that end) and counts in the lane `operation`.
@@ -107,7 +117,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - The client counts every request on the budget of its identity and resource (`quota.Budget.tally`), besides the daemon's meter: by type of work (`quota.CALLER`: an operation type, `keeper`, `outcomes`, `auto_merge`, `auto_merge_attempt`, `ci`, `other`), endpoint (`quota.endpoint_of`, a fixed set without names) and outcome (`quota.OUTCOMES`), and the counted ones per session.
 - The report (`POST /v1/device/github-budgets`) carries them per budget as `calls` and `session_calls`, once the hub's answer named `breakdown: true`: at most 400 labels and 200 session counts in all budgets of the report together, the largest of the report; the hub refuses a report with more.
-  The hub writes them in one statement each, and at that number a report at the contract's maximum stays within 100 ms (a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so nothing is dropped there.
+  The job `github_budgets.fold` writes them in one statement each per report (section 2b), and at that number its pass stays within 100 ms (a statement of 3,200 labels took 126 ms on a work VM); production reports about a dozen budgets with a few dozen labels each, so nothing is dropped there.
 - A hub that does not name it gets reports without them, because its contract refuses unknown fields; until then every collect drops them, so the first report that carries them names only its own interval.
 - The runner carries out something an older one does not, so `RUNNER_VERSION` rises to 8 with a reason of the kind `rule` (`agent_hub.device.runner_version.RAISES`, CONTRIBUTING.md); `MINIMUM` stays, because the hub needs nothing from it: an older runner simply sends no breakdown, and the order of a release is unchanged.
 - The CI controller sends its own the same way, all of the type `ci`.
@@ -139,5 +149,6 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.
 - The operator sees per credential how close its peak hour comes to the limit and acts before a wait.
-- A report costs one statement per kind for all its budgets together - the hours, the changes of the limit and the wait counters, besides the minutes and windows it wrote before -, and one append of the audit rows of its holds (section 2, `store.record`, M65).
+- A report's request costs what it cost before (the words, the minutes and the windows) and one insert of the kept report; the job `github_budgets.fold` writes the rest within a second, one statement per kind and report and one append of the audit rows of its holds (section 2b, M65).
+- `hub.github_budget_report` grows by one row per report, every 10 seconds per executor, and is never deleted (E-66).
 - The hub's job writes its own clients' figures every 10 seconds with the same statements, one transaction per pass.
