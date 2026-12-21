@@ -12,8 +12,8 @@
 - `central_operations` (order 76): a central executor answers the pre-checks, posts and re-delivers the results of the
   operation protocol and ends the operations the hub routed to it (`central.operations`, `central.execution`, ADR-538
   section 4b, step P4 part 6). It acts only while a valid central certificate names this installation (`role.acting`);
-  no executor is certified in production until the container mode of the logins exists (ADR-538 section 7), so there
-  it makes no call and writes nothing.
+  no executor is certified in production until a person has approved the activation of the container mode of the
+  logins on the hub host (ADR-538 section 7 step 5), so there it makes no call and writes nothing.
 
 Without a desired state (pending device, hub not reached) nothing happens.
 """
