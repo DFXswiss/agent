@@ -973,6 +973,34 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               })}
             />
           )}
+          {/* FLEET-ASSIGNMENT: the starts queued at the hub, those waiting on a device for a VM, and what the work
+              and test VMs do now - the hub's counts over the listed rows; an older hub sends none */}
+          {fleet.work_state !== null && (
+            <>
+              <Tile
+                id="queued"
+                label={t('platform-fleet.figure.queued')}
+                value={fleet.work_state.queued}
+                hint={t('platform-fleet.summary.waiting-for-vm', {
+                  work: units.number(fleet.work_state.waiting_for_vm.work),
+                  ci: units.number(fleet.work_state.waiting_for_vm.ci),
+                  session: units.number(fleet.work_state.waiting_for_vm.session),
+                })}
+              />
+              <Tile
+                id="executing"
+                label={t('platform-fleet.figure.executing')}
+                value={fleet.work_state.vms.work.executing}
+                hint={t('platform-fleet.summary.executing-tests', {
+                  ci: units.number(fleet.work_state.vms.ci.executing),
+                  test_run: units.number(fleet.work_state.vms.test_run.executing),
+                })}
+              />
+            </>
+          )}
+          {fleet.hardware_total?.pool_ready != null && (
+            <Tile id="pool-ready" label={t('platform-fleet.figure.pool-ready')} value={fleet.hardware_total.pool_ready} />
+          )}
         </div>
       </Card>
       <Card testId="platform-fleet.filters">
@@ -1536,6 +1564,7 @@ function VmRow({ item }: RowProps<VmItem>) {
       />
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
+      <Assignment vm={vm} />
       {vm.broken && (
         <span className="text-sm text-red-800" data-testid="platform-fleet.vm.broken">
           {t('platform-fleet.broken.note')}
@@ -1591,9 +1620,57 @@ function VmRow({ item }: RowProps<VmItem>) {
             </Metric>
           )}
           <Network item={vm} testId="platform-fleet.vm.network" />
+          {vm.assignment !== null && (
+            <>
+              <Metric label={t('platform-fleet.vm.role')} testId="platform-fleet.vm.role">
+                {vm.assignment.role === null
+                  ? t('platform-fleet.vm.unknown')
+                  : t(`platform-fleet.vm.role.${vm.assignment.role}`)}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.image')} testId="platform-fleet.vm.image">
+                {vm.assignment.image ?? t('platform-fleet.vm.unknown')}
+              </Metric>
+              <Metric label={t('platform-fleet.vm.cpus-max')} testId="platform-fleet.vm.cpus-max">
+                {orNone(vm.assignment.cpus_max, units.number)}
+              </Metric>
+            </>
+          )}
+          {vm.task_id !== null && (
+            <Metric label={t('platform-fleet.vm.task')} testId="platform-fleet.vm.task">
+              <NameWithId name={t('platform-fleet.vm.task.one')} id={vm.task_id} testId="platform-fleet.vm.task.id" />
+            </Metric>
+          )}
         </dl>
       </Disclosure>
     </div>
+  );
+}
+
+const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle: 'good', starting: 'warn' };
+
+/** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
+ *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
+function Assignment({ vm }: { readonly vm: FleetVm }) {
+  const { t } = useI18n();
+  const given = vm.assignment;
+  if (given === null) return null;
+  const check = given.ci;
+  return (
+    <>
+      <StateLabel
+        label={t(`platform-fleet.vm.activity.${given.activity}`)}
+        tone={ACTIVITY_TONE[given.activity] ?? 'neutral'}
+        code={given.activity}
+        testId="platform-fleet.vm.activity"
+      />
+      {check !== null && (
+        <span className="text-sm" data-testid="platform-fleet.vm.check">
+          {check.repo !== null && check.number !== null
+            ? t('platform-fleet.vm.check.pull', { repo: check.repo, number: check.number, check: check.check })
+            : t('platform-fleet.vm.check.only', { check: check.check })}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -1873,6 +1950,21 @@ function DeviceDetail({
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />
+            </Metric>
+            {/* FLEET-ASSIGNMENT: the starts that wait on the device for a VM and why; not known while it reported no
+                fresh queue (never shown as zero) */}
+            <Metric label={t('platform-fleet.device.waiting-for-vm')} testId="platform-fleet.device.vm-queue">
+              {device.vm_queue === null
+                ? t('platform-fleet.vm.unknown')
+                : t('platform-fleet.device.waiting-for-vm.value', {
+                    work: units.number(device.vm_queue.waiting.work),
+                    ci: units.number(device.vm_queue.waiting.ci),
+                    session: units.number(device.vm_queue.waiting.session),
+                    reasons:
+                      Object.entries(device.vm_queue.reasons)
+                        .map(([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)} ${units.number(found)}`)
+                        .join(', ') || t('platform-fleet.vm.none'),
+                  })}
             </Metric>
             {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
             {shown.source === 'label' && device.name_hint !== undefined && (

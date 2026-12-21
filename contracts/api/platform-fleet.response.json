@@ -249,6 +249,75 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "vm_queue": {
+            "description": "FLEET-ASSIGNMENT: the starts that wait on this device for a VM (its own VM start queue, VM-QUEUE) as it reported them within the last 60 s: per kind, how many wait for each reason (cpu, memory, disk: the resource that is short; macos; turn; none), since when the oldest waits; null when the device reported no fresh queue (not known, never zero); absent from an older hub",
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "waiting": {
+                    "type": "object",
+                    "properties": {
+                      "session": {
+                        "$ref": "../common.json#/$defs/count"
+                      },
+                      "work": {
+                        "$ref": "../common.json#/$defs/count"
+                      },
+                      "ci": {
+                        "$ref": "../common.json#/$defs/count"
+                      }
+                    },
+                    "required": [
+                      "session",
+                      "work",
+                      "ci"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "reasons": {
+                    "type": "object",
+                    "propertyNames": {
+                      "enum": [
+                        "cpu",
+                        "memory",
+                        "disk",
+                        "macos",
+                        "turn",
+                        "none"
+                      ]
+                    },
+                    "additionalProperties": {
+                      "$ref": "../common.json#/$defs/count"
+                    }
+                  },
+                  "oldest_since": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reported_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "waiting",
+                  "reasons",
+                  "oldest_since",
+                  "reported_at"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "required": [
@@ -428,6 +497,28 @@
               "broken"
             ],
             "description": "broken (set aside after a failed restart), stopped (stopping, stopped or deleting), else the kind"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEET-ASSIGNMENT: a work, CI or test VM: the task of its session (an ID only); null for an agent or pool VM; absent from an older hub"
+          },
+          "assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/vm_assignment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FLEET-ASSIGNMENT: a work, CI or test VM: what it is assigned to and does now; null for an agent or pool VM; absent from an older hub"
           }
         },
         "required": [
@@ -612,6 +703,10 @@
         },
         "memory_devices": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "pool_ready": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "FLEET-ASSIGNMENT: the ready warm pool VMs the listed devices report (capacity.pool_ready); absent from an older hub"
         }
       },
       "required": [
@@ -620,6 +715,128 @@
         "cpus_devices",
         "memory_total_mib",
         "memory_devices"
+      ],
+      "additionalProperties": false
+    },
+    "work_state": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT, over the listed devices and VMs (after any cap): queued, the central work starts waiting at the hub for a device; waiting_for_vm, the starts waiting on a device for a VM per kind; queues_unknown, the listed devices without a fresh queue; vms, per kind of VM (work, ci, test_run) what the listed ones that are neither stopped nor broken do now - a test VM always under its own kind, never as work. Absent from an older hub",
+      "properties": {
+        "queued": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "waiting_for_vm": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "work": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "ci": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "session",
+            "work",
+            "ci"
+          ],
+          "additionalProperties": false
+        },
+        "queues_unknown": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "vms": {
+          "type": "object",
+          "properties": {
+            "work": {
+              "type": "object",
+              "properties": {
+                "starting": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "executing": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "idle": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "unknown": {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              },
+              "required": [
+                "starting",
+                "executing",
+                "idle",
+                "unknown"
+              ],
+              "additionalProperties": false
+            },
+            "ci": {
+              "type": "object",
+              "properties": {
+                "starting": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "executing": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "idle": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "unknown": {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              },
+              "required": [
+                "starting",
+                "executing",
+                "idle",
+                "unknown"
+              ],
+              "additionalProperties": false
+            },
+            "test_run": {
+              "type": "object",
+              "properties": {
+                "starting": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "executing": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "idle": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "unknown": {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              },
+              "required": [
+                "starting",
+                "executing",
+                "idle",
+                "unknown"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "work",
+            "ci",
+            "test_run"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "queued",
+        "waiting_for_vm",
+        "queues_unknown",
+        "vms"
       ],
       "additionalProperties": false
     }
@@ -646,6 +863,147 @@
       "required": [
         "ci",
         "test_run"
+      ],
+      "additionalProperties": false
+    },
+    "vm_assignment": {
+      "type": "object",
+      "description": "FLEET-ASSIGNMENT: what a work, CI or test VM is assigned to and does now, from the hub's database alone (hub.workvm_assignment as its runner reported it; the pull request from hub.core_pull of the session's organization)",
+      "properties": {
+        "role": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "task",
+                "session",
+                "run",
+                "ci",
+                "browser",
+                "login"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the scope its runner named; null while it reported none (an older runner)"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "its work image (operating system image) as its runner named it; null when not known"
+        },
+        "activity": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "executing",
+            "idle",
+            "unknown"
+          ],
+          "description": "starting: the VM is being made ready (the work waits for its VM); executing: a job runs in it; idle: it runs without a job; unknown: no fresh report (an older runner, a report older than 60 s, a restart) or a VM that is not running"
+        },
+        "reported_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the time of the sample that reported the assignment; null while none did"
+        },
+        "ci": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the check a CI VM carries: its name, the runner's check ID and the head commit; repo and number from the hub's own record of the open pull request with that head in the organization of the VM's session, null while the hub keeps none",
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+                },
+                "check_id": {
+                  "type": "string",
+                  "pattern": "^ck-[0-9a-f]{12}$"
+                },
+                "sha": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "repo": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "number": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "check",
+                "check_id",
+                "sha",
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpus_max": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the hub's cap of the cores of an ordinary work VM (work_vm_one_core) where it holds for the VM's role (task, session, browser); null otherwise"
+        }
+      },
+      "required": [
+        "role",
+        "image",
+        "activity",
+        "reported_at",
+        "ci",
+        "cpus_max"
       ],
       "additionalProperties": false
     }
