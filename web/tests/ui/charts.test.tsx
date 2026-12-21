@@ -86,6 +86,20 @@ describe('sparkline', () => {
         { metric: 'openai', values: [100, null] },
       ],
     };
+    // with isolated, a point between two gaps is a dot, also the one point of a series of one value
+    const alone = { x: [1, 2, 3], series: [{ metric: 'open', values: [null, 4, null] }] };
+    const dotted = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" isolated />));
+    const dot = dotted.container.querySelector('[data-part="isolated"]')!;
+    expect([dot.getAttribute('cx'), dot.getAttribute('cy')]).toEqual(['60.0', '0.0']);
+    dotted.unmount();
+    const single = { x: [1], series: [{ metric: 'open', values: [2] }] };
+    const one = render(wrap(<Sparkline {...props} data={single} labels={['Open']} emptyLabel="none" isolated />));
+    expect(one.container.querySelector('[data-part="isolated"]')!.getAttribute('cx')).toBe('0.0');
+    one.unmount();
+    // without isolated, no dot
+    const plain = render(wrap(<Sparkline {...props} data={alone} labels={['Open']} emptyLabel="none" />));
+    expect(plain.container.querySelector('[data-part="isolated"]')).toBeNull();
+    plain.unmount();
     const none = { x: [1], series: [{ metric: 'claude', values: [null] }] };
     const empty = render(wrap(<Sparkline {...props} data={none} labels={['Claude']} emptyLabel="none" />));
     expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: none');

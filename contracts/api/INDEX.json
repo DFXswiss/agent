@@ -7186,6 +7186,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-history",
+      "name": "pulls-open-history",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-open-history.request.json",
+      "response": "api/pulls-open-history.response.json",
+      "read_resource": "org.pull_open_history",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pull-overview",
       "name": "org-pull-overview",
       "section": "4.20",

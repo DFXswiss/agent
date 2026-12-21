@@ -38,6 +38,13 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
   return path.trim();
 }
 
+/** The indices of the points that stand between two gaps (or a gap and an end): a value whose neighbours are null or
+ *  missing. A line draws nothing for such a point, so a chart with `isolated` gives it a dot. */
+export function isolatedIndices(values: readonly (number | null | undefined)[]): number[] {
+  const alone = (at: number) => at < 0 || at >= values.length || values[at] == null;
+  return values.flatMap((value, at) => (value != null && alone(at - 1) && alone(at + 1) ? [at] : []));
+}
+
 /**
  * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis – the preview's `span`,
  * else from the first to the last point: per series the measured part up to now (a null value starts a new segment)
@@ -129,15 +136,28 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
         {ahead === null
-          ? series.map((item, index) => (
+          ? series.flatMap((item, index) => [
               <path
                 key={item.metric}
                 d={sparkPath(item.values, max)}
                 fill="none"
                 stroke={seriesColor(colors, index)}
                 strokeWidth="2"
-              />
-            ))
+              />,
+              // with `isolated`, a point between two gaps is a dot: a path of one point draws nothing
+              ...(props.isolated === true
+                ? isolatedIndices(item.values).map((at) => (
+                    <circle
+                      key={`${item.metric}:${at}`}
+                      cx={(item.values.length > 1 ? (at * WIDTH) / (item.values.length - 1) : 0).toFixed(1)}
+                      cy={(HEIGHT - (item.values[at]! / max) * HEIGHT).toFixed(1)}
+                      r={2}
+                      fill={seriesColor(colors, index)}
+                      data-part="isolated"
+                    />
+                  ))
+                : []),
+            ])
           : [
               <rect
                 key="ahead"

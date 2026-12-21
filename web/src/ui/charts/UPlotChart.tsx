@@ -25,6 +25,7 @@ import 'uplot/dist/uPlot.min.css';
 import { barAt, barIndex, barKey, barRange, shownBars, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
 import { type ChartColors, lineColor, useChartColors } from './colors';
+import { isolatedIndices } from './Sparkline';
 import type { ChartAxis, ChartProps } from './types';
 
 export const HEIGHT = 200;
@@ -396,7 +397,22 @@ export default function UPlotChart(props: ChartProps) {
         {},
         ...names.flatMap((label, index) => [
           bars === undefined
-            ? { label, stroke: stroke(index), width: 2, spanGaps: false, points: { show: false } }
+            ? {
+                label,
+                stroke: stroke(index),
+                width: 2,
+                spanGaps: false,
+                // with `isolated`, only the points between two gaps get a dot (`isolatedIndices`); else none
+                points:
+                  latest.current.isolated === true
+                    ? {
+                        show: true,
+                        size: 5,
+                        filter: (plot: uPlot, seriesIndex: number) =>
+                          isolatedIndices(plot.data[seriesIndex] as (number | null | undefined)[]),
+                      }
+                    : { show: false },
+              }
             : barSeries(label, stroke(index)),
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
           ...(!ahead
