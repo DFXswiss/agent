@@ -12,6 +12,7 @@ addresses of the doubles and the hub.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -94,6 +95,22 @@ class RunConfig:
         return f"http://localhost:{self.port('public')}"
 
 
+VM_CATALOGUE = Path("contracts") / "vm" / "packages.json"
+"""The VM classes of the checkout (`agent_hub.vm_size`, ADR-1085): the sizes of the class sold."""
+MIB_PER_CPU = 2048
+"""The RAM per core of the class sold (`agent_hub.vm_size.MIB_PER_CPU`)."""
+
+
+def sold_sizes(core_src: Path) -> tuple[int, ...]:
+    """The sizes in cores of the class sold, from the checkout's catalogue (`ConfigError` without one)."""
+    try:
+        catalogue = json.loads((core_src / VM_CATALOGUE).read_text(encoding="utf-8"))
+        sold = [entry for entry in catalogue["classes"].values() if entry["sold"]]
+        return tuple(sorted(int(size["cpus"]) for size in sold[0]["sizes"]))
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        raise ConfigError(f"{VM_CATALOGUE} names no class sold in {core_src}") from None
+
+
 def home_relative(path: Path, home: Path) -> str:
     """`~/<rel>` for a path below `home` (the same layout on the runner device), else the path itself."""
     try:
@@ -154,6 +171,13 @@ def build_config(  # noqa: PLR0912 - one validation per option
     if numbers["E2E_POOL_SIZE"] > 1:
         # The runner's warm pool is fixed at 1 (ADR-009 addendum); 0 holds it empty (the hub's pool.session, ADR-820).
         raise ConfigError("E2E_POOL_SIZE must be 0 (pool held empty) or 1 (the runner's fixed pool)")
+    sizes = sold_sizes(core_src)
+    memory = numbers["E2E_VM_MEMORY_MIB"]
+    if memory % MIB_PER_CPU or memory // MIB_PER_CPU not in sizes:
+        # the run sets the hub's `vm_size.cpus` from it (ADR-820): cores the class does not offer give no `vm_size`,
+        # and the runner's pool would wait without a word
+        offered = ", ".join(str(cpus * MIB_PER_CPU) for cpus in sizes)
+        raise ConfigError(f"E2E_VM_MEMORY_MIB must be the memory of a size the class sold offers ({offered})")
     budget_text = environ.get("E2E_VM_MEMORY_BUDGET_MIB")
     if budget_text is not None and not budget_text.isdigit():
         raise ConfigError("E2E_VM_MEMORY_BUDGET_MIB must be a number of MiB")

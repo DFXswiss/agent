@@ -82,7 +82,10 @@ def test_the_write_is_the_hubs_own_decisions_write() -> None:
     assert "from agent_hub.device import decisions" in decisions.WRITE
     assert "decisions.write(conn, field, value" in decisions.WRITE
     assert decisions.WRITE.startswith(decisions.MARK)
-    assert [decisions.cpus_of(mib) for mib in (1024, 2048, 8192, 9000, 65536)] == [1, 1, 4, 4, 16]
+    assert [decisions.cpus_of(mib) for mib in (2048, 8192, 24576)] == [1, 4, 12]
+    for mib in (1024, 6143, 9000, 65536):
+        with pytest.raises(ValueError, match="no size"):
+            decisions.cpus_of(mib)
 
 
 def test_platform_defaults_are_written_with_the_hubs_environment(ctx: Context) -> None:

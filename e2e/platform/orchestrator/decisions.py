@@ -46,8 +46,11 @@ TIMEOUT_S = 60.0
 
 
 def cpus_of(memory_mib: int) -> int:
-    """The cores of the run's session VMs for `E2E_VM_MEMORY_MIB` (2 GiB per core, 1-16)."""
-    return min(max(memory_mib // MIB_PER_CPU, 1), MAX_CPUS)
+    """The cores of the run's session VMs for `E2E_VM_MEMORY_MIB` (2 GiB per core); `build_config` admits only the
+    memory of a size the class sold offers, so the hub always names `vm_size` (`ValueError` for anything else)."""
+    if memory_mib % MIB_PER_CPU or not 1 <= memory_mib // MIB_PER_CPU <= MAX_CPUS:
+        raise ValueError(f"{memory_mib} MiB is no size of 2 GiB per core")
+    return memory_mib // MIB_PER_CPU
 
 
 def _write(ctx: Context, values: dict[str, Any], device: str | None) -> None:

@@ -5,7 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from orchestrator.config import DEAD_PROXY, ConfigError, RunConfig, build_config, clean_env, home_relative, port
+from orchestrator.config import (
+    DEAD_PROXY,
+    ConfigError,
+    RunConfig,
+    build_config,
+    clean_env,
+    home_relative,
+    port,
+    sold_sizes,
+)
 from support import CORE, World
 
 
@@ -87,6 +96,18 @@ def test_valid_configuration(world: World) -> None:
     assert default.memory_budget_mib is None
     assert default.artifacts == CORE / "e2e" / "platform" / "artifacts"
     assert default.remote_agent_src == str(world.agent)
+
+
+def test_the_vm_memory_is_a_size_the_class_sold_offers(world: World, tmp_path: Path) -> None:
+    """The run sets the hub's `vm_size.cpus` from `E2E_VM_MEMORY_MIB` (ADR-820): memory that is no size of the class
+    sold (6144: 3 cores) would leave `vm_size` out and the runner's pool waiting silently, so it is refused."""
+    assert sold_sizes(CORE) == (1, 2, 4, 8, 12)
+    assert build(world, E2E_VM_MEMORY_MIB="24576").vm_memory_mib == 24576
+    for memory in ("6144", "1024", "9000", "32768"):
+        with pytest.raises(ConfigError, match="E2E_VM_MEMORY_MIB must be the memory of a size the class sold offers"):
+            build(world, E2E_VM_MEMORY_MIB=memory)
+    with pytest.raises(ConfigError, match="names no class sold"):
+        sold_sizes(tmp_path)
 
 
 def test_home_relative_and_ports(tmp_path: Path) -> None:
