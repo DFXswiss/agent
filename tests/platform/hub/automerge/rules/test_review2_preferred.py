@@ -142,6 +142,7 @@ def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_g
     assert not hub.gates_take_decision()
     assert not hub.in_effect(CODEX)
     assert hub.decide(hub_base()) == (FABLE, hub.GATES)
+    assert hub.decide(hub_base(), lambda program: program == CODEX) == (FABLE, hub.GATES)  # an acceptance handed in
     assert hub.load().review2_model(REPO, "develop") == FABLE
     assert hub.load().decisions() == {"develop": FABLE}
     assert state_review2.models() == {"develop": FABLE}
@@ -165,6 +166,8 @@ def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_g
     assert hub.gates_take_decision()
     assert hub.in_effect(CODEX)
     assert hub.decide(hub_base()) == (ASTRA, None)
+    assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
+    assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
     assert state_review2.models() == {"develop": ASTRA}
 
 
