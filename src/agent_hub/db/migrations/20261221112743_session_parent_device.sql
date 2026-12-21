@@ -1,0 +1,46 @@
+-- 20261221112743_session_parent_device: the device of a child's parent on the child's row, kept by triggers, for the remote children of the device state (ADR-1191)
+--
+-- `remote_children` of `GET /v1/device/state` (`agent_hub.operations.remote.LISTING_SQL`) lists the children of a
+-- device's sessions that run on another device and have not ended or ended within the last hour. The parent's device
+-- is on the parent's row, so no index of the child could start at the device: the read joined every session the device
+-- ever ran (35.7 ms at 300,000 ended ones), or read every running and recent child of the hub (about 26 ms at 4,000;
+-- V1 of docs/platform/hub-call-inventory.md). A child can outlive its parent by more than an hour, so the parent's
+-- liveness is no filter. `parent_device_id` holds the parent's `device_id` on the child's row, so the partial index
+-- of `20261221112748_session_remote_child` starts at the device.
+--
+-- The hub's code never writes the column; two triggers keep it equal to the parent's `device_id`:
+-- `session_parent_device` (BEFORE INSERT or UPDATE OF `parent_session_id`, `parent_device_id`) reads it from the
+-- parent's row, whatever the statement gave, and `session_children_device` (AFTER UPDATE OF `device_id`, when it
+-- changed) writes the new device into the parent's children, through `session_parent` (a parent placed after its
+-- children were written, or one that moved). Neither column is one the history trigger `session_history` keeps, so
+-- the copy writes no history row. Existing children are filled below, with the trigger in place.
+
+ALTER TABLE hub.session ADD COLUMN parent_device_id uuid NULL;
+
+CREATE FUNCTION hub.session_parent_device() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.parent_session_id IS NULL THEN
+    NEW.parent_device_id := NULL;
+  ELSE
+    NEW.parent_device_id := (SELECT p.device_id FROM hub.session p WHERE p.id = NEW.parent_session_id);
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.session_parent_device() FROM PUBLIC;
+CREATE TRIGGER session_parent_device BEFORE INSERT OR UPDATE OF parent_session_id, parent_device_id ON hub.session
+  FOR EACH ROW EXECUTE FUNCTION hub.session_parent_device();
+
+CREATE FUNCTION hub.session_children_device() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE hub.session SET parent_device_id = NEW.device_id
+  WHERE parent_session_id = NEW.id AND parent_device_id IS DISTINCT FROM NEW.device_id;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.session_children_device() FROM PUBLIC;
+CREATE TRIGGER session_children_device AFTER UPDATE OF device_id ON hub.session
+  FOR EACH ROW WHEN (OLD.device_id IS DISTINCT FROM NEW.device_id) EXECUTE FUNCTION hub.session_children_device();
+
+UPDATE hub.session c SET parent_device_id = p.device_id FROM hub.session p
+WHERE p.id = c.parent_session_id AND p.device_id IS NOT NULL;

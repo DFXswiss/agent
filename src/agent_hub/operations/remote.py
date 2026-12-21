@@ -150,6 +150,9 @@ _CHILD_COLUMNS = (
     "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
     " created_at"
 )
+_REMOTE_CHILD = "parent_device_id = %(device)s AND parent_device_id IS DISTINCT FROM device_id"
+"""SQL over a session: a child whose parent runs on the device and that itself runs elsewhere, by its own columns -
+the literal predicate of the partial index `session_remote_child`, so every plan, the generic one too, matches it."""
 LISTING_SQL = (
     "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
@@ -158,27 +161,31 @@ LISTING_SQL = (
     " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
     f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
     " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
-    f" FROM ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE parent_session_id IS NOT NULL AND ended_at IS NULL)"
-    f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE parent_session_id IS NOT NULL"
+    f" FROM ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD} AND ended_at IS NULL)"
+    f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE {_REMOTE_CHILD}"
     " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
     " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
     f" WHERE p.device_id = %(device)s AND {ELSEWHERE}"
     " ORDER BY c.created_at, c.id"
 )
-"""`remote_children` of a device (`listing`): the children of the hub that have not ended or ended within `RECENT`,
-each with its parent by primary key, kept when the parent runs on the device and the child elsewhere (ADR-1191, V1 of
-`docs/platform/hub-call-inventory.md`). The children come from two ranges of the partial index `session_child_ended`
-(`ended_at` of every session with a parent, migration `20261221101500_session_child_ended`): those without an end and
-those that ended within the window. Its cost follows the children running or ended within the hour on the whole hub,
-never the sessions the device ran before: joining the device's sessions (`p.device_id`) read every one of them, two
-parallel sequential scans of `hub.session` and a hash join, 35.7 ms at 300,000 ended sessions of the device.
+"""`remote_children` of a device (`listing`): the children whose parent runs on the device and that run elsewhere
+and have not ended or ended within `RECENT` (ADR-1191, V1 of `docs/platform/hub-call-inventory.md`). They come from
+two ranges of the partial index `session_remote_child` (`parent_device_id`, `ended_at`) WHERE the child runs on
+another device than its parent (hub migrations `20261221112743_session_parent_device` and
+`20261221112748_session_remote_child`): the device's children without an end and those that ended within the window.
+`parent_device_id` is the parent's `device_id`, kept by the triggers of the first migration; each child's parent is
+still read by its primary key and held to the device and `ELSEWHERE`, so the answer never rests on the copy alone.
+The cost follows the device's own remote children of the hour, never the sessions the device ran before (the join over
+`p.device_id` read every one of them: two parallel sequential scans of `hub.session` and a hash join, 35.7 ms at
+300,000 ended sessions of the device) and never the other devices' children (the index of 3be63086 over every child's
+end read all of the hub's running and recent children, about 26 ms at 4,000).
 
 Both on purpose for the generic plan a prepared statement keeps after its first runs: the window is a range with two
 parameters, the upper one `infinity` (`UNTIL`), which excludes nothing - with a lower bound alone a generic plan takes a
-third of the index for it and may read the table whole (`agent_hub.central.device_state.ROUTED`); and the parent is a
-lateral subquery with `LIMIT 1`, one probe of `session_pkey` per child, which the planner can neither pull up nor turn
-into a join that starts from the device's sessions (`session_device`) when it guesses the device small. The rows,
-their order and their fields are those of the join before."""
+third of the index for it (`agent_hub.central.device_state.ROUTED`); and the parent is a lateral subquery with
+`LIMIT 1`, one probe of `session_pkey` per child, which the planner can neither pull up nor turn into a join that
+starts from the device's sessions (`session_device`). The rows, their order and their fields are those of the join
+before."""
 UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
 
