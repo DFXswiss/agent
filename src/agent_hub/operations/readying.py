@@ -21,7 +21,8 @@ change - is decided as before, never refused for it. For a runner that announced
 - the tag is no link of the session's own task in its workgroup under that epoch (`hub.pr_link`): `not_own`;
 - the repository is no listed, coordinated repository of the task's organization whose pull requests the hub's reader
   keeps (`hub.core_repo`, `hub.core_pull`): `not_coordinated` - the hub has no facts of it, so it never marks it ready;
-- the hub's own record does not link the pull request to the session's task (`hub.core_pull_task`): `not_own`;
+- the hub's own tie of exactly that tag (`hub.pr_involvement` joined to `hub.core_pull_task`, `TIE`) is missing or
+  names another repository, number or organization than the runner's plaintext: `not_own`;
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
@@ -55,6 +56,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import B64u32, Strict
+from agent_hub.automerge import hubfacts
 from agent_hub.device.features import READY_HUB
 from agent_hub.merging import policy
 from agent_hub.prflow import plan
@@ -81,6 +83,7 @@ REASONS = (
     "guard_unreadable",
     "guard_owns_ready",
     "draft_hold",
+    "review_unreadable",
     "review1_missing",
     "review2_defects",
     "review2_missing",
@@ -91,18 +94,33 @@ REASONS = (
 REPLAYED = "replayed"
 PROBE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s AND task_id = %s"
 """The tag is a link of the task (one probe of `pr_link_pkey`: `wg_id`, `epoch`, `tag`)."""
-OWN_PULL = "SELECT 1 FROM hub.core_pull_task WHERE repo_id = %s AND number = %s AND task_id = %s LIMIT 1"
-"""The hub's own link of the pull request to the task (`hub.core_pull_task`, index `core_pull_task_pull` on `repo_id`,
-`number`): the plaintext repository and number belong to the session's task by the hub's own record, not only by the
-tag the runner paired with them."""
+TIE = (
+    "SELECT ct.repo_id, ct.number FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+    " WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s ORDER BY i.at DESC, i.id DESC LIMIT 1"
+)
+"""The pull request the hub itself ties to exactly the tag (`hub.pr_involvement` joined to `hub.core_pull_task`, as
+auto-merge reads a link's pull request, `hubfacts._KEPT_MANY`; index `pr_involvement_pull` on `wg_id`, `epoch`, `tag`,
+`at`, `id`): the repository and number are the hub's own, never the runner's plaintext pairing."""
+MARK = "UPDATE hub.auto_merge_state SET readied = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
+"""The link's auto-merge state names the head readied (its primary key), as auto-merge's own Ready marks it."""
+COUNT = (
+    "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND kind = 'ready' AND mode = 'hub'"
+)
+"""The hub Ready intents of a head so far (`core_pull_intent_pull`): the attempt of auto-merge's next one."""
+NEWEST = (
+    "SELECT i.recorded_at,"
+    " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
+    "   AND r.outcome <> 'claimed' LIMIT 1),"
+    " EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
+    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+)
+"""The newest hub Ready of a head with its outcome and whether it ran at all (`failed`)."""
+EXPIRED = "expired"
 RECORDED, NO_WRITER, NOT_NOW = "recorded", "no_writer", "not_now"
 """The outcomes of `ordered`: the intent recorded; nothing recorded because the hub cannot write for the organization
 now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now."""
-REPO = (
-    "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %s AND lower(r.full_name) = lower(%s)"
-    " AND r.unlisted_at IS NULL AND r.coordinated"
-)
-"""The listed, coordinated repository of the organization (`core_repo_org`: the organization's few repositories)."""
 
 
 class ReadyPull(Strict):
@@ -136,13 +154,17 @@ class Decision:
     reason: str | None = None
     pull: pull_store.Pull | None = None
     head_sha: str | None = None
+    link: tuple[UUID, int, str] | None = None
+    """The link of the tag (workgroup, epoch, tag): `record` marks its auto-merge state `readied` for the head, so a
+    Ready that ends without the write is told and wanted again like auto-merge's own (`failed`)."""
 
 
 def refusal_of(assessment: plan.Assessment) -> str | None:  # noqa: PLR0911 - one rule, its codes in their order
     """The reason the hub's facts of exactly the head refuse Ready (module docstring), None when they allow it: only
     the rule of ADR-1298 as develop's device rule had it - the trusted guard file does not give Ready to the A38 guard
     (`guard_owns_ready`; a kept fact that does not name it `guard_unreadable`, fail closed), no person's hold (exactly
-    `none`: `held` is `draft_hold`, an unread `pending` or `unavailable` hold `facts_unavailable`), Review 1 and a clean
+    `none`: `held` is `draft_hold`, an unread `pending` or `unavailable` hold `facts_unavailable`), a Review 2 model the
+    hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition."""
     if assessment.guard_owns_ready is None:
         return "guard_unreadable"
@@ -152,6 +174,8 @@ def refusal_of(assessment: plan.Assessment) -> str | None:  # noqa: PLR0911 - on
         return "draft_hold"
     if assessment.draft_hold != "none":
         return "facts_unavailable"
+    if assessment.review2_model_read is not True:
+        return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
     if assessment.review2 == "defects":
@@ -167,11 +191,6 @@ def writes_for(org: UUID) -> bool:
         return False
     found = policy.hand_over_orgs()
     return found is None or str(org).lower() in found
-
-
-def _pull(connection: Connection, org: UUID, repo: str, number: int) -> pull_store.Pull | None:
-    row = connection.execute(REPO, (org, repo)).fetchone()
-    return None if row is None else pull_store.read_pull(connection, row[0], number)
 
 
 def decide(
@@ -195,21 +214,28 @@ def decide(
     repo, number, head_sha, tag = cast(tuple[str, int, str, ReadyPull], target)  # `complete` checked them
     if connection.execute(PROBE, (wg_id, tag.epoch, tag.tag, task_id)).fetchone() is None:
         return Decision(code=CODE, reason="not_own")
-    pull = _pull(connection, org, repo, number)
-    reason = _reason(connection, pull, head_sha, task_id)
+    tie = connection.execute(TIE, (wg_id, tag.epoch, tag.tag)).fetchone()
+    pull = None if tie is None else pull_store.read_pull(connection, tie[0], int(tie[1]))
+    reason = "not_own" if tie is None else _reason(connection, pull, head_sha)
+    if reason is None and pull is not None and not _same(pull, org, repo, number):
+        reason = "not_own"  # the tag ties another pull request, or one of another organization, than the plaintext
     if reason is not None or pull is None:
         return Decision(code=CODE, reason=reason or "not_coordinated")
-    return Decision(pull=pull, head_sha=head_sha)
+    return Decision(pull=pull, head_sha=head_sha, link=(wg_id, tag.epoch, tag.tag))
 
 
-def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str, task_id: UUID) -> str | None:
+def _same(pull: pull_store.Pull, org: UUID, repo: str, number: int) -> bool:
+    """The pull request the hub ties to the tag is exactly the plaintext one of the runner, in the task's
+    organization."""
+    return pull.org_id == org and pull.full_name.lower() == repo.lower() and pull.view.number == number
+
+
+def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str) -> str | None:
     """The reason of a refusal of the pull request at `head_sha` (module docstring), None when Ready passes. The
     runner read a draft: a reader's row that names no draft disagrees with it, so nothing is decided on it
     (`facts_unavailable`) - an accepted answer always comes with a recorded intent."""
     if pull is None:
         return "not_coordinated"
-    if connection.execute(OWN_PULL, (pull.repo_id, pull.view.number, task_id)).fetchone() is None:
-        return "not_own"
     moved = "not_open" if pull.view.state != "open" else "stale_head" if pull.view.head_sha != head_sha else None
     if moved is not None or not pull.view.draft:
         return moved or "facts_unavailable"
@@ -233,7 +259,12 @@ def record(connection: Connection, decision: Decision | None, operation: UUID, n
     pull = decision.pull
     key = plan.intent_key(pull.full_name, pull.view.number, decision.head_sha, KIND, f"operation:{operation}")
     intent = plan.Intent(KIND, key, decision.head_sha, {"origin": "session"})
-    return bool(pull_store.record_new(connection, pull, [intent], now, mode=MODE))
+    if not pull_store.record_new(connection, pull, [intent], now, mode=MODE):
+        return False
+    if decision.link is not None:
+        head = hubfacts.head_key(pull.repo_id, pull.view.number, decision.head_sha)
+        connection.execute(MARK, (head, *decision.link))
+    return True
 
 
 def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, head_key: str, now: datetime) -> str:
@@ -252,10 +283,28 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha or refusal_of(assessment) is not None:
         return NOT_NOW
-    key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}")
+    # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`)
+    counted = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone()
+    attempt = 0 if counted is None else int(counted[0])
+    key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{attempt}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)
     return RECORDED
+
+
+def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, now: datetime) -> str | None:
+    """Why the newest hub Ready of exactly this head ended without the write (Review 2 of #1939): its run's outcome -
+    `stale` (the pull request or the facts no longer allowed it), `failed` or `refused:<code>` -, or `expired` when it
+    never ran within `store.LIVE_WINDOW`; None when it was written (`done`), still waits, or was claimed without an
+    outcome (it counts as carried out and is never written twice). Auto-merge tells the task and wants the Ready again
+    (`agent_hub.automerge.store._ready_failed`). One statement on `core_pull_intent_pull`."""
+    row = connection.execute(NEWEST, (repo_id, number, head_sha)).fetchone()
+    if row is None:
+        return None
+    recorded_at, outcome, claimed = row
+    if outcome is None:
+        return EXPIRED if not claimed and recorded_at <= now - pull_store.LIVE_WINDOW else None
+    return None if outcome == "done" else str(outcome)
 
 
 def answer(operation_type: str, facts: ReadyFacts | None) -> dict[str, Any]:

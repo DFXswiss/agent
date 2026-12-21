@@ -10,3 +10,7 @@
 
 ALTER TABLE hub.core_pull_intent DROP CONSTRAINT core_pull_intent_mode_check;
 ALTER TABLE hub.core_pull_intent ADD CONSTRAINT core_pull_intent_mode_check CHECK (mode IN ('shadow', 'live', 'hub'));
+
+-- The job `prflow.ready` reads the pending `hub` Ready intents in pages with a cursor of `recorded_at` and `id`
+-- (ADR-1191 section 6: one index-backed statement, at most `LIMIT` rows past the cursor).
+CREATE INDEX core_pull_intent_hub_ready ON hub.core_pull_intent (recorded_at, id) WHERE mode = 'hub' AND kind = 'ready';

@@ -574,6 +574,13 @@ reads them as unread (`guard_unreadable`). It decides nothing of auto-merge and 
 (`facts_of`)."""
 
 
+REVIEW2_MODEL_READ = "review2_model_read"
+"""The kept fact of the Ready rule (WP-29b of ADR-1939): the approval policy loaded in the build, so the model Review 2
+must name on the base was decided (`rules.guard._model`); False when it did not load and the guard's reader counted a
+Review 2 of any model. Kept facts built before it lack the key, read as not decided. No part of auto-merge's facts key
+or decision (`facts_of`)."""
+
+
 def guard_owns_ready(config: Mapping[str, Any]) -> bool:
     """`GUARD_OWNS_READY` of the trusted file (the device's `ready_rule.guard_owns` before WP-29b)."""
     lifecycle = config.get("lifecycle")
@@ -651,8 +658,9 @@ async def build(
     try:
         policy = rules["policy"].load()
         rule_bases: frozenset[str] | None = policy.release_rule_bases()
+        model_read = True
     except ValueError:
-        rule_bases = None
+        rule_bases, model_read = None, False
     head_repo = _obj(pull.get("head")).get("repo")
     head_name = _obj(head_repo).get("full_name") if head_repo is not None else None
     facts: dict[str, Any] = {
@@ -671,6 +679,9 @@ async def build(
     # ADR-1298 point 1, decided by the hub since WP-29b (ADR-1939): the trusted file gives Ready to the A38 guard; a
     # file that does not read built no facts above (`config_invalid`), so the Ready rule refuses on it (fail closed)
     facts[GUARD_OWNS_READY] = guard_owns_ready(config)
+    # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
+    # Ready rule then refuses `review_unreadable`, as develop's device rule did (WP-29b, Review 2 of #1939)
+    facts[REVIEW2_MODEL_READ] = model_read
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
@@ -1049,7 +1060,8 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
     `criteria` true - the device's attempt checks it under the merge lock (ADR-1316 decision A) -, the hub's head key
     and facts key."""
     facts = dict(found.facts)
-    facts.pop(GUARD_OWNS_READY, None)  # the Ready rule's alone: never part of auto-merge's key or decision
+    for name in (GUARD_OWNS_READY, REVIEW2_MODEL_READ):
+        facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

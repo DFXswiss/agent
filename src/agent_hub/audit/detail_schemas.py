@@ -2744,7 +2744,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "event": [
                 {
                     "type": "string",
-                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched", "readied"],
+                    "enum": [
+                        "ordered",
+                        "merged",
+                        "refused",
+                        "outdated",
+                        "stopped",
+                        "waiting",
+                        "dispatched",
+                        "readied",
+                        "not_ready",
+                    ],
                 }
             ],
             "attempt": [

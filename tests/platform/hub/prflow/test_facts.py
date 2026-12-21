@@ -318,3 +318,6 @@ def test_the_assessment_carries_the_hold_and_the_guard_s_ownership_of_ready() ->
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: True}).guard_owns_ready is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: False}).guard_owns_ready is False
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.GUARD_OWNS_READY: "yes"}).guard_owns_ready is None
+    assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
+    assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False

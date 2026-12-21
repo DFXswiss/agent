@@ -1168,11 +1168,12 @@ def _answer_work(
 
 
 def _ready_decision(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, device: UUID
+    connection: Connection, request: RegistrationRequest, task: TaskRow, features: frozenset[str]
 ) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
     answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
-    device announced `ready.hub` is read only for a registration without `ready_target` (one probe of the device)."""
+    device announced `ready.hub` comes from the one read of the device's features of the registration (`features`,
+    `features_of`, ADR-1191 section 6), no statement of its own."""
     if request.local_check != "passed":
         return None
     return readying.decide(
@@ -1182,7 +1183,7 @@ def _ready_decision(
         org=task.org_id,
         wg_id=task.wg_id,
         task_id=task.id,
-        announced=lambda: announced(connection, device, readying.FEATURE),
+        announced=lambda: readying.FEATURE in features,
     )
 
 
@@ -1262,7 +1263,8 @@ def register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
-    readied = _ready_decision(connection, request, task, device)
+    announced_now = features_of(connection, device)  # one statement for every feature flag (H3e and the answer)
+    readied = _ready_decision(connection, request, task, announced_now)
     state, error_code, held = _decide(
         connection,
         request,
@@ -1351,7 +1353,6 @@ def register(
         if device_of_child is not None and state == "accepted"
         else None
     )
-    announced_now = features_of(connection, device)  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     outcome.body = _answer(
         connection,

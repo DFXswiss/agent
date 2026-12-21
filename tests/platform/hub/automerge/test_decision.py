@@ -1611,6 +1611,7 @@ def test_the_metric_counts_each_event() -> None:
         "waiting",
         "dispatched",
         "readied",
+        "not_ready",  # a hub Ready that ended without the write (WP-29b)
     }
 
 
@@ -2384,3 +2385,43 @@ def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoint
     assert decided(checkpoints, merge_item(older)) == [{"state": "waiting", "reason": "release_base", "attempt": None}]
     only = {**older, "head_release": False, "head_key": NEW_HEAD}
     assert decided(checkpoints, merge_item(only)) == [{"state": "waiting", "reason": "review1", "attempt": None}]
+
+
+@pytest.mark.parametrize(("outcome", "code"), [("stale", "merge_outdated"), ("expired", "upstream_error")])
+def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, code: str
+) -> None:
+    """Review 2 of #1939: an accepted Ready is never lost silently. When the hub's own Ready of the head ended without
+    the write (`readying.failed`), the task is told `not_ready` with its code (audited), the head is no longer marked
+    readied, and the next report records a new attempt."""
+    by_default(checkpoints)
+    asked: list[str] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        asked.append(head_key)
+        return readying.RECORDED
+
+    ended: list[str | None] = [None]
+    monkeypatch.setattr(readying, "ordered", ordered)
+    monkeypatch.setattr(readying, "failed", lambda *_args: ended[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["tell"]["event"] == "readied"
+    [waits] = full(checkpoints, merge_item(draft))  # written or still waiting: nothing more
+    assert (waits["tell"], len(asked)) == (None, 1)
+    ended[0] = outcome
+    [told] = full(checkpoints, merge_item(draft))
+    assert told["ready"] is None
+    assert told["tell"] == {"event": "not_ready", "reason": None, "code": code, "head_key": HEAD}
+    assert ("not_ready", None, code) in [(row[0], row[1], row[2]) for row in events_with_codes(checkpoints)]
+    ended[0] = None
+    [again] = full(checkpoints, merge_item(draft))
+    assert again["tell"]["event"] == "readied"
+    assert len(asked) == 2  # a new attempt of the same head
+
+
+def events_with_codes(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
+    return [(row[3]["event"], row[3]["reason"], row[3].get("code")) for row in rows]

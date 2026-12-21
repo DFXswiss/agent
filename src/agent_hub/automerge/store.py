@@ -708,7 +708,11 @@ READIED = "readied"
 """The event of an order to mark a finished draft ready for review (module docstring, "Ready")."""
 UNCLEAR = "upstream_error"
 """The code of an `outdated` outcome after a merge call without a clear answer (`_outcome`): counted like a refusal."""
-TELL_ORDER = (MERGED, STOPPED, "refused", READIED, WAITING_EVENT)
+NOT_READY = "not_ready"
+"""The event of a hub Ready of the head that ended without the write (WP-29b, Review 2 of #1939,
+`readying.failed`): the task is told (the device's text `automerge.TELL_TEXTS["not_ready"]`, which runners before
+WP-29b know as their own notice) and the Ready is wanted again (`_ready_failed`)."""
+TELL_ORDER = (MERGED, STOPPED, "refused", READIED, NOT_READY, WAITING_EVENT)
 """The events the task is told of, the first of a decision in this order (`_tell`)."""
 
 
@@ -949,7 +953,7 @@ def _tell(decision: Decision, attempted: tuple[str | None, str | None]) -> dict[
     # an outcome is taken only from a state row that holds or ordered its attempt, and the schema keeps both keys with
     # every attempt (`auto_merge_state_attempt`), so the head of an outcome is always known (`_merged`)
     state = cast(State, decision.state)
-    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED) else attempted
+    head, sha = (state.head_key, state.head_sha) if name in (WAITING_EVENT, READIED, NOT_READY) else attempted
     # the head in the clear, which the device writes into the notice (ADR-1316 P5: it reads no head of its own)
     told: dict[str, Any] = {"event": name, "reason": reason, "code": code, "head_key": head, "head_sha": sha}
     if name == WAITING_EVENT and reason in READ_REASONS:
@@ -1566,6 +1570,7 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
+            _ready_failed(connection, decision, prefetched.kept.get(key), now)
             _readied(connection, decision, before, prefetched.kept.get(key), now, device=scope.device)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
@@ -1607,6 +1612,31 @@ def decide(
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+READY_CODES = {"stale": "merge_outdated"}
+"""The code a `not_ready` tell names by the outcome of the hub's Ready (`readying.failed`): `merge_outdated` when the
+pull request or the hub's facts no longer allowed it, `upstream_error` for every other (`refused:<code>`, `failed`,
+`expired`), as the contract's codes of a tell go."""
+
+
+def _ready_failed(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
+    """A hub Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
+    `readying.record`) ended without the write (WP-29b, Review 2 of #1939): the task is told (`NOT_READY`, audited) and
+    the mark is dropped, so the decision wants the Ready again and the hub records a new attempt (`readying.ordered`).
+    One statement on `core_pull_intent_pull`, only while the state marks the head readied."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    state = decision.state
+    if state is None or kept is None or state.readied is None or state.readied != state.head_key:
+        return
+    if state.head_sha is None or decision.ready is not None:
+        return
+    found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now)
+    if found is None:
+        return
+    decision.state = replace(state, readied=None)
+    decision.events.append((NOT_READY, None, None, READY_CODES.get(found, "upstream_error")))
 
 
 def _readied(

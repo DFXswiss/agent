@@ -16,6 +16,11 @@ at most `PAGES` pages, so intents deferred for want of facts never starve newer 
 as
 `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `live.CLAIMED`):
 
+0. Outside every transaction the writer resolves what the write needs before anything is claimed
+   (`AppWriter.ready_node`, Review 2 of #1939): the organization's scope, a token of the write and the pull request's
+   node ID. While one of them is missing for now (`scope_unknown`, a token not given, a read that failed) nothing is
+   claimed or recorded and the next pass asks again; one that will never come (outside a known scope, a pull request
+   GitHub does not know) is recorded `refused:<code>` under the lock below.
 1. In a first transaction, under the advisory lock of the key taken without waiting, the intent is revalidated against
    the reader's newest row (`store.read_pull`): another organization than the intent's is `refused:foreign_org`; a pull
    request that is no longer open at exactly the intent's head, or no draft any more, is `stale`; the hub's facts of
@@ -24,9 +29,13 @@ as
    a hold that did not read yet leave it for the next pass. The
    organization must have the hub's writer now (`readying.writes_for`), else it waits as well. Then it is claimed.
 2. Outside every transaction the merge executor's writer (`merging.policy.writer`, the one App of DFX Agent through
-   the shared provider, ADR-1660 section 7) writes it (`AppWriter.ready`): no call holds a row or a lock a request waits
-   for (ADR-1191 section 3).
+   the shared provider, ADR-1660 section 7) writes it (`AppWriter.mark_ready`, the node ID of step 0): no call holds a
+   row or a lock a request waits for (ADR-1191 section 3).
 3. A second transaction records the outcome: `done`, `refused:<code>` or `failed`.
+
+A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
+is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
+`agent_hub.automerge.store._ready_failed`), never lost silently.
 
 A writer that is not wired (`merge_executor` off, no provider) is not available: the pass reads nothing, and the
 registration refuses Ready with `hub_writer_unavailable` before (`readying.writes_for`), so no session waits for an
@@ -89,48 +98,87 @@ def _refusal_of(connection: Any, pull: store.Pull) -> str | None:
     return None if readying.writes_for(pull.org_id) else live.DEFERRED
 
 
-def _claim(connection: Any, row: Sequence[Any], now: datetime) -> tuple[str | None, policy.Pinned | None]:
-    """Step 1: (`stale` or `FOREIGN`, None) recorded at once, (`DEFERRED`, None) left for the next pass, (`claimed`, the
-    write) claimed, (None, None) when another process holds or claimed it."""
-    org, repo_id, number, head_sha, key = cast(UUID, row[0]), cast(UUID, row[1]), int(row[2]), str(row[3]), str(row[5])
+def _pinned(pull: store.Pull, row: Sequence[Any]) -> policy.Pinned:
+    """The write of a pending row for the writer (its key as the request's ID)."""
+    return policy.Pinned(
+        id=str(row[5]),
+        repo=pull.full_name,
+        number=int(row[2]),
+        base=pull.view.base,
+        head_sha=str(row[3]),
+        policy_version=None,
+        attempts=0,
+        origin="ready",
+        person=False,
+        org=str(row[0]),
+    )
+
+
+def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
+    """The reader's row still allows the write: the intent's organization, open at exactly its head, a draft."""
+    return (
+        pull is not None
+        and pull.org_id == row[0]
+        and pull.view.state == "open"
+        and pull.view.head_sha == str(row[3])
+        and pull.view.draft
+    )
+
+
+def _prepared(pool: Any, row: Sequence[Any], writer: Any) -> str | policy.Written | None:
+    """Step 0, before any claim (Review 2 of #1939): the scope, the token and the node ID of the pull request
+    (`AppWriter.ready_node`), asked outside every transaction. The node ID; a `Written` refusal that will not change;
+    `DEFERRED` while one of them is missing for now (nothing is claimed or recorded: the next pass asks again); None
+    when the reader's row no longer allows the write (the claim records why)."""
+    with transaction(pool) as connection:
+        pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
+    if pull is None or not _allowed_now(pull, row):
+        return None
+    try:
+        found = writer.ready_node(_pinned(pull, row))
+    except WriterError as error:
+        LOG.info("prflow.ready key=%s deferred=%s", row[5], error.code)
+        return live.DEFERRED
+    return cast(str | policy.Written, found)
+
+
+def _claim(
+    connection: Any, row: Sequence[Any], now: datetime, prepared: str | policy.Written | None
+) -> tuple[str | None, policy.Pinned | None]:
+    """Step 1: (`stale`, `FOREIGN` or `refused:<code>`, None) recorded at once, (`DEFERRED`, None) left for the next
+    pass, (`claimed`, the write) claimed, (None, None) when another process holds or claimed it. A write is claimed only
+    with the node ID step 0 resolved (`prepared`), so nothing that could still fail before the call is ever claimed."""
+    org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (live.LOCK, key)).fetchone()
     if not locked or not locked[0] or connection.execute(live._RAN, (org, key)).fetchone() is not None:
         return None, None
-    pull = store.read_pull(connection, repo_id, number)
+    pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
     found: str | None
     if pull is None:
         found = "stale"
     elif pull.org_id != org:
         found = live.FOREIGN
-    elif pull.view.state != "open" or pull.view.head_sha != head_sha or not pull.view.draft:
+    elif not _allowed_now(pull, row):
         found = "stale"
     else:
         found = _refusal_of(connection, pull)
+    if found is None and isinstance(prepared, policy.Written):
+        found = _refused(prepared.code or prepared.outcome)  # the scope or the pull request will not change
+    elif found is None and not isinstance(prepared, str):
+        found = live.DEFERRED  # the row allows it now, step 0 did not resolve it: the next pass resolves it
     if found == live.DEFERRED:
         return found, None
     if found is not None or pull is None:
         connection.execute(live._RUN, (uuid7(), org, key, found or "stale", now))
         return found, None
     connection.execute(live._RUN, (uuid7(), org, key, live.CLAIMED, now))
-    write = policy.Pinned(
-        id=key,
-        repo=pull.full_name,
-        number=number,
-        base=pull.view.base,
-        head_sha=head_sha,
-        policy_version=None,
-        attempts=0,
-        origin="ready",
-        person=False,
-        org=str(org),
-    )
-    return live.CLAIMED, write
+    return live.CLAIMED, _pinned(pull, row)
 
 
-def _written(writer: Any, write: policy.Pinned) -> str:
-    """Step 2, outside every transaction: the outcome of the write."""
+def _written(writer: Any, write: policy.Pinned, node: str) -> str:
+    """Step 2, outside every transaction: the outcome of the one write (`AppWriter.mark_ready`)."""
     try:
-        written = writer.ready(write)
+        written = writer.mark_ready(write, node)
     except WriterError as error:
         return _refused(error.code)
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
@@ -149,10 +197,13 @@ def _refused(code: str) -> str:
 def _one(pool: Any, row: Sequence[Any], now: datetime, writer: Any) -> str:
     """Steps 1 to 3 for one pending intent; the name it is counted by."""
     try:
+        prepared = _prepared(pool, row, writer)
+        if prepared == live.DEFERRED:
+            return live.DEFERRED
         with transaction(pool) as connection:
-            outcome, write = _claim(connection, row, now)
-        if write is not None:
-            outcome = _written(writer, write)
+            outcome, write = _claim(connection, row, now, prepared)
+        if write is not None and isinstance(prepared, str):
+            outcome = _written(writer, write, prepared)
             with transaction(pool) as connection:
                 connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
@@ -164,7 +215,10 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, writer: Any) -> str:
 def run_pass(pool: Any, now: datetime, writer: Any) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. Nothing while the writer is not available or cannot
     write Ready."""
-    if not callable(getattr(writer, "ready", None)) or not writer.available():
+    if (
+        not all(callable(getattr(writer, name, None)) for name in ("ready_node", "mark_ready"))
+        or not writer.available()
+    ):
         return {}
     start = now - store.LIVE_WINDOW
     after: tuple[Any, Any] = (start, UUID(int=0))

@@ -8,13 +8,14 @@ for an intent of another mode."""
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.merging import policy
+from agent_hub.merging.github_writer import WriterError
 from agent_hub.prflow import ready
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock
@@ -34,15 +35,27 @@ class Fixed:
 
 
 class Writer:
-    def __init__(self, outcome: str = "ready", code: str | None = None) -> None:
+    """A fake of `AppWriter`'s Ready: `node` is what `ready_node` answers (a node ID, a `Written` refusal or a
+    `WriterError` raised), `outcome`/`code` what `mark_ready` answers."""
+
+    def __init__(self, outcome: str = "ready", code: str | None = None, node: Any = "PR_node") -> None:
         self.written: list[policy.Pinned] = []
+        self.prepared: list[policy.Pinned] = []
         self.outcome = outcome
         self.code = code
+        self.node = node
 
     def available(self) -> bool:
         return True
 
-    def ready(self, request: policy.Pinned) -> policy.Written:
+    def ready_node(self, request: policy.Pinned) -> str | policy.Written:
+        self.prepared.append(request)
+        if isinstance(self.node, BaseException):
+            raise self.node
+        return cast(str | policy.Written, self.node)
+
+    def mark_ready(self, request: policy.Pinned, node: str) -> policy.Written:
+        assert node == self.node
         self.written.append(request)
         return policy.Written(self.outcome, code=self.code)
 
@@ -80,6 +93,7 @@ def test_a_hub_ready_is_written_once_for_exactly_its_head(
         {"found": dataclasses.replace(CLEAN, holds=("draft_hold:held",))},
         {"found": dataclasses.replace(CLEAN, guard_owns_ready=True)},
         {"found": dataclasses.replace(CLEAN, guard_owns_ready=None)},
+        {"found": dataclasses.replace(CLEAN, review2_model_read=False)},
         {"head": NEXT},
         {"draft": False},
     ],
@@ -152,3 +166,42 @@ def test_deferred_intents_never_starve_a_newer_one(
     assert ready.run_pass(hub_pool, clock(), writer) == {"deferred": ready.LIMIT + 5, "done": 1}
     assert _runs(owner) == {newer: "done"}
     assert [written.repo for written in writer.written] == ["invented-org/invented-other"]
+
+
+@pytest.mark.parametrize("missing", ["scope_unknown", "token_throttled", "http_502", "timeout"])
+def test_what_the_write_needs_is_resolved_before_the_claim(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, missing: str
+) -> None:
+    """Review 2 of #1939: the scope, the token and the node ID are resolved before anything is claimed; while one is
+    missing for now the intent stays unclaimed for the next pass - never a final refusal of a Ready nothing was sent
+    for."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    waiting = Writer(node=WriterError(missing))
+    assert ready.run_pass(hub_pool, clock(), waiting) == {"deferred": 1}
+    assert (_runs(owner), _claims(owner), waiting.written) == ({}, set(), [])
+    writer = Writer()
+    assert ready.run_pass(hub_pool, clock(), writer) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+
+
+def test_a_pull_request_that_will_never_be_written_is_refused_without_a_claim(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Outside the organization's known scope, or a pull request GitHub does not know: refused at once, nothing
+    claimed or sent; auto-merge then tells the task and wants the Ready again (`readying.failed`)."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    writer = Writer(node=policy.Written("refused", code="not_found"))
+    assert ready.run_pass(hub_pool, clock(), writer) == {"refused:not_found": 1}
+    assert (_runs(owner), _claims(owner), writer.written) == ({key: "refused:not_found"}, set(), [])
+
+
+def test_a_write_whose_answer_did_not_come_is_recorded_after_its_claim(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    writer = Writer("unclear", "timeout")
+    assert ready.run_pass(hub_pool, clock(), writer) == {"refused:timeout": 1}
+    assert (_runs(owner), _claims(owner)) == ({key: "refused:timeout"}, {key})

@@ -164,6 +164,9 @@ DISPATCH_TYPE = "github.ci_dispatch"
 """The scope of the client that starts the CI gate (`app.WANTED`: `actions: write`, `dispatch`)."""
 NO_WORKFLOW = "no_workflow"
 """The device's own notice of a `dispatch` GitHub answered `404`: the repository has no such workflow (`dispatch`)."""
+NOT_READY = "not_ready"
+"""The hub's `tell` of its own Ready of the head that ended without the write (WP-29b, Review 2 of #1939): the pull
+request is still a draft and the hub asks for it again; runners before WP-29b knew the event as their own notice."""
 NOT_DISPATCHED = "dispatch_failed"
 """The device's own notice of a `dispatch` whose call failed otherwise, with the failure's code (`dispatch`)."""
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
@@ -1077,6 +1080,11 @@ TELL_TEXTS: Mapping[str, str] = {
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
         " this head. Ask an admin of the organization to grant the merge account `Actions: write`, or push a new head"
         " or start the checks by hand."
+    ),
+    NOT_READY: (
+        "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
+        " review did not happen ({code}), so it is still a draft. The hub asks for it again while the head stays"
+        " finished; if it stays a draft, ask a person to mark it ready."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""

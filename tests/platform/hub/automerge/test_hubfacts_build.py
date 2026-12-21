@@ -230,6 +230,7 @@ EXPECTED = {
     "light_missing": False,
     "red_checks": False,
     "guard_owns_ready": False,
+    "review2_model_read": True,
 }
 
 
@@ -284,6 +285,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "wording": False,
         "merge_methods": [],
         "red_checks": True,
+        "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
 
@@ -672,3 +674,11 @@ def test_the_kept_fact_of_the_guard_s_ownership_of_ready(rules: Rules, lifecycle
         config["lifecycle"] = {**CONFIG["lifecycle"], **lifecycle}
     rules.config = config
     assert build(world()).facts[hubfacts.GUARD_OWNS_READY] is owned
+
+
+def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:
+    """Review 2 of #1939: the guard's reader counts a Review 2 of any model while the approval policy does not load
+    (`rules.guard._model`); the build keeps that, so the Ready rule refuses `review_unreadable`."""
+    assert build(world()).facts[hubfacts.REVIEW2_MODEL_READ] is True
+    rules.policy_loads = False
+    assert build(world()).facts[hubfacts.REVIEW2_MODEL_READ] is False

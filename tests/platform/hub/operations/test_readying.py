@@ -201,6 +201,9 @@ def test_the_guard_owns_ready_and_an_unread_hold_never_passes() -> None:
     for unread in ("pending", "unavailable", "anything"):
         assert readying.refusal_of(assessment(draft_hold=unread)) == "facts_unavailable"
     assert readying.refusal_of(assessment(draft_hold="none", guard_owns_ready=False)) is None
+    # Review 2 of #1939: no Review 2 model decided (the approval policy did not load) refuses, as develop's rule
+    assert readying.refusal_of(assessment(review2_model_read=False)) == "review_unreadable"
+    assert readying.refusal_of(assessment(review2_model_read=None)) == "review_unreadable"
 
 
 def test_the_kept_fact_of_the_guard_is_the_device_rule_of_develop() -> None:

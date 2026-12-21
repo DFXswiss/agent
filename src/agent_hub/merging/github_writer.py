@@ -280,27 +280,38 @@ class AppWriter:
 
     # --- the write -------------------------------------------------------------------------------------------------
 
-    def ready(self, request: Pinned) -> Written:
-        """Take the pull request out of draft (WP-29b of ADR-1932, `agent_hub.prflow.ready`): GraphQL
-        `markPullRequestReadyForReview` with its node ID, with `WRITE`, only inside the organization's scope. `ready`
-        when GitHub answered without an error, `refused` (`not_found`, `ready_pull_unknown`, `graphql_error`) when it
-        refused, `unclear` when its answer did not come (the hub never writes it twice: its intent was claimed). The
-        hub decided it before from its own facts and checked the head once more; GitHub takes no expected head here,
-        so the caller reads the head right before (`agent_hub.prflow.ready`)."""
+    def ready_node(self, request: Pinned) -> str | Written:
+        """What a Ready needs before anything is claimed or sent (WP-29b, Review 2 of #1939): the organization's scope,
+        a token of the write for exactly the repository and the pull request's node ID. The node ID when all hold;
+        `Written("refused")` when they never will (`not_found` outside a known scope, `ready_pull_unknown` for a pull
+        request GitHub does not know); `WriterError` while one is missing for now (`scope_unknown`, a token not given,
+        a read that failed): the caller leaves the intent for its next pass and sends nothing."""
         if not self._permitted(request):
             if not self._known():
                 raise WriterError(SCOPE_UNKNOWN)
             return Written("refused", code=SCOPE_REFUSED)
+        self._token(request, WRITE)  # a token not given raises before anything is claimed (module docstring)
         pull = self._pull(request)
-        if pull is None:
-            return Written("refused", code="ready_pull_unknown")
+        return Written("refused", code="ready_pull_unknown") if pull is None else pull[0]
+
+    def mark_ready(self, request: Pinned, node: str) -> Written:
+        """Take the pull request of `node` out of draft (WP-29b of ADR-1932, `agent_hub.prflow.ready`): GraphQL
+        `markPullRequestReadyForReview` with `WRITE`. `ready` when GitHub answered without an error, `refused`
+        (`graphql_error`) when it refused, `unclear` when its answer did not come (the hub never writes it twice: its
+        intent was claimed). The hub decided it from its own facts and checked the head once more right before; GitHub
+        takes no expected head here."""
         try:
-            done = self._graphql(_READY, {"id": pull[0]}, request, WRITE)
+            done = self._graphql(_READY, {"id": node}, request, WRITE)
         except WriterError as error:
             return Written("unclear", code=error.code)
         if done.get("errors"):
             return Written("refused", code="graphql_error")
         return Written("ready")
+
+    def ready(self, request: Pinned) -> Written:
+        """`ready_node` and `mark_ready` in one call (the tests' and a caller's without a claim between)."""
+        found = self.ready_node(request)
+        return found if isinstance(found, Written) else self.mark_ready(request, found)
 
     def merge(self, request: Pinned, method: str) -> Written:
         if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)

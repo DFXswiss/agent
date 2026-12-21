@@ -2372,8 +2372,12 @@ def test_the_code_of_a_failed_call_names_no_message() -> None:
 def test_the_device_carries_out_no_ready() -> None:
     """The hub marks a finished draft ready itself (`agent_hub.prflow.ready`); the device has no Ready step, no scope
     for it in the module and no notice of a Ready it could not write."""
-    for name in ("ready", "READY_TYPE", "NOT_READY", "READY_REFUSED"):
+    for name in ("ready", "READY_TYPE", "READY_REFUSED"):
         assert not hasattr(automerge, name), name
+    # the hub's own Ready that ended without the write is the hub's tell (Review 2 of #1939), worded by the device
+    text = automerge.tell_text({"event": "not_ready", "code": "upstream_error", "head_sha": "a" * 40}, "o/r", 5)
+    assert text is not None
+    assert "still a draft" in text
 
 
 # --- the notice to the task ------------------------------------------------------------------------------------------
@@ -2474,4 +2478,5 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "waiting",
         automerge.NO_WORKFLOW,
         automerge.NOT_DISPATCHED,
+        automerge.NOT_READY,
     }

@@ -96,6 +96,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " platform never marks its pull requests ready for review; the guard or a person does."
     ),
     "draft_hold": "A person set this pull request back to draft after its last Ready; it stays a draft.",
+    "review_unreadable": (
+        "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"
+        " the pull request stays a draft until the hub reads it again."
+    ),
     "review1_missing": ready_rule.CODES["review1_missing"],
     "review2_defects": ready_rule.CODES["review2_defects"],
     "review2_missing": (
