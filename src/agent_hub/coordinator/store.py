@@ -23,7 +23,8 @@
   Every new job is audited with its kind and head (`job`, `head`), also when it keeps the step (a new head that
   restarts `review_1`), and a job that stays unconfirmed for `machine.DELIVERY_WAIT` gets one row `undelivered` and is
   told to the device again (second live test of the mode, 2026-12-21).
-- `wake`: a job no session can take - not delivered, while the task's newest main session ended or it has none - starts
+- `wake`: a job no session can take - not delivered, while the task's newest main session ended at least ADR-1517's
+  `GUARD_AFTER` ago or it has none - starts
   one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
   this closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
@@ -262,8 +263,6 @@ def in_ms(now: datetime) -> datetime:
     return now.replace(microsecond=now.microsecond // 1000 * 1000)
 
 
-ENDED = ("stopped", "failed")
-"""The states of the task's newest main session that ended it (`wake`); `stopping` is not yet ended."""
 UNDELIVERED, SESSION_ENDED = "undelivered", "session_ended"
 """The reasons of a job's own audit row (`step`): it stayed unconfirmed for `machine.DELIVERY_WAIT`, or the hub started
 a main session for it (`wake`)."""
@@ -289,7 +288,9 @@ def wake(
     effects: Effects,
 ) -> machine.State:
     """Start a main session for a job no session can take (module docstring, `wake`): the job is not delivered, the hub
-    started none for it yet, and the task's newest main session ended (`ENDED`) or it has none. The start is ADR-1517's
+    started none for it yet, and the task's newest main session ended (`openpulls.store.ENDED`) at least
+    `openpulls.store.GUARD_AFTER` ago - so HOT-51 and the conflict watch start their own attempts first, and a person
+    who just stopped the session can still act - or it has none. The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
     the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else unchanged."""
@@ -299,13 +300,16 @@ def wake(
     order = state.order
     if order is None or order.delivered_at is not None or order.woken is not None:
         return state
-    newest = connection.execute(_SESSION, (task.id,)).fetchone()
-    if newest is not None and newest[0] not in ENDED:
+    # (id, state, device, time of its newest transition), as ADR-1517's guard reads it
+    newest = connection.execute(openpulls._NEWEST, (task.id,)).fetchone()
+    if newest is not None and newest[1] not in openpulls.ENDED:
         return state
+    if newest is not None and newest[3] is not None and newest[3] > now - openpulls.GUARD_AFTER:
+        return state  # ended less than `GUARD_AFTER` ago: the platform's own restarts and the person come first
     if not openpulls.prompt_lock(connection, task.id) or not watch._task_free(connection, task.id, write=True):
         return state
-    locked = lock_task(connection, task.id)
-    if locked is None or locked.state == "closed":
+    locked = cast(TaskRow, lock_task(connection, task.id))  # the hub deletes no task (E-66), and the row is free
+    if locked.state == "closed":
         return state
     session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     return replace(state, order=replace(order, woken=session))
