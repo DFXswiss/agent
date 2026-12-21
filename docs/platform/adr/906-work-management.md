@@ -2603,9 +2603,11 @@ of work management").
      hub (bounds 100 and 400 ms, 50 ms).
      The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
      A visit to another topic is a visit of its own and reads them again.
-     A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew; a read of a
-     visit that fails while topics of an earlier read are shown says so above them (`StaleFailure`), and the topics stay
-     - never presented as the current state; the page is not marked read until a read is back.
+     A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew - the failure
+     goes at once and the page loads, and once a read is back the focus of "Reload" moves to the heading of the page
+     that replaced it; a read of a visit that fails while topics of an earlier read are shown says so above them
+     (`StaleFailure`), and the topics stay - never presented as the current state; the page is not marked read until a
+     read is back.
   8. A reader whose verified log gives no right on the organization's scope - a support person of a released
      workgroup - reads no topic (invariant 16): the list and its full list show the empty state, the shell says that
      the organization has no such topic, never "loading", and the navigation entry and the sidebar section are hidden
@@ -2613,14 +2615,24 @@ of work management").
   9. Once the chosen topic's list of types is read, a chosen type it does not offer is dropped - for the Task where it
      offers one, else its first type - with a parent that no longer fits, and the form says so; the form captures only
      a type of the read list, never while it is read or after a failed read (which offers "Try again").
-     The dialog of "Create" ignores Escape while a capture is on its way or a prepared request is kept, and "Create
+     The dialog of "Create" ignores Escape while a capture is on its way, a request whose answer was lost is kept or a
+     captured task waits for "Save" - after a refusal nothing was captured and Escape closes it -, and "Create
      another" gives the focus to the first field of the new form.
      A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
      same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
      per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
      finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
-     truthfully); once the task is captured nothing is kept, and going to another organization closes the dialog,
-     which coming back does not open again.
+     truthfully); going to another organization closes the dialog, which coming back does not open again.
+     What "Create" keeps is one state machine (`CaptureDraft` of `web/src/ui/screens/tasks/CaptureForm.tsx`), driven
+     by the request's own steps, whether the dialog is still open or went meanwhile (another organization, Back or
+     Forward): posted - the request is handed to "Create" the moment it goes (sending); captured - let go at once;
+     refused - let go; in doubt - kept (lost); a new task chosen - replaced by the new request; a write of type and
+     parent or of the custom values refused or lost after the capture - kept as the captured task, so the dialog
+     opened again shows the form with the task captured, the words of the failed write and "Save", as the open form
+     does, never that the task may have gone through.
+     Opened while its request is still on its way, the dialog says that the last capture is still being sent - no form,
+     no "Start a new task" - until its answer is in, then offers what the answer left, and says so when nothing is
+     left.
      "Try again with the old input" shows and writes the old title, handling, type and parent; "Capture as a new task"
      is always a new request, also for an input put back to the old one; a check of the form before the send (a unique
      value) is said in its own words, never as a lost answer.
@@ -3021,7 +3033,7 @@ three; a package that adds another names it in its pull request.
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:76`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:113`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
@@ -3064,9 +3076,9 @@ three; a package that adds another names it in its pull request.
   - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
 - Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
   - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
-- Changed: the one capture form keeps a request whose answer was lost with its owner: `CaptureDraft` (`web/src/ui/screens/tasks/CaptureForm.tsx:67`), handed over the moment the request goes, its outcome reaching the owner also after the form went (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:76`, its `onKeep`)
+- Changed: the one capture form keeps a request whose answer was lost with its owner: `CaptureDraft` (`web/src/ui/screens/tasks/CaptureForm.tsx:89`), handed over the moment the request goes, its outcome reaching the owner also after the form went (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:113`, its `onKeep`)
   - For: the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:290`) offers it again when its dialog opens, in the organization it was made in
-- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:342`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:29`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:342`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:33`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
 - Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
 - Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
 - New beside an existing element: the header search

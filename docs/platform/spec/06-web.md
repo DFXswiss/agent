@@ -5149,8 +5149,9 @@ question before a changed input, below).
   if the owner decides for a project).
   `/o/:org/topics` is a page of the category "Tasks" (navigation entry `topics`, current on every page below it): the
   first ten topics of the organization by name (code-point order, as the agent tool), each its name with its key prefix
-  as a link to its shell, and with more than ten "Show all {n}" (C3) to `/o/:org/topics/all`, the full list in the
-  sub-page shell (list id `topics`) with a search over key prefix and name.
+  as a link to its shell, and with more than ten "Show all {n}" (C3, the calm overview's link) to `/o/:org/topics/all`,
+  the full list in the sub-page shell (list id `topics`) with a search over key prefix and name and an order by name
+  (the default, which leaves the address as it is) or by key prefix, a topic without one last (C4).
   A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
   are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
   side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
@@ -5160,8 +5161,12 @@ question before a changed input, below).
   has no topic and reads none (invariant 16): the list and its full list show the empty state, the shell says that the
   organization has no such topic - never "loading" -, and the navigation entry and the sidebar section are hidden for
   that reader; a log not verified yet is still loading.
-  A read of a visit that fails while topics of an earlier read are shown is said above them with "Try again"; they stay
-  and are never presented as the current state, and the page is not marked read until a read is back.
+  A failed read is said by the shared read state of §9 (`ReadState`): its reason and "Reload", which reads the topics
+  anew - the failure goes at once, the page loads, and once a read is back the focus of "Reload" moves to the heading
+  of the page that replaced it.
+  A read of a visit that fails while topics of an earlier read are shown is said above them the same way
+  (`StaleFailure`); they stay and are never presented as the current state, and the page is not marked read until a
+  read is back.
   A new topic is created in the capture form ("New topic"), as before.
 - **The shell of a topic.**
   `/o/:org/topics/:topic` with the views of the topic as its child routes.
@@ -5174,9 +5179,10 @@ question before a changed input, below).
   A path taken twice or out of form stops the app at its start.
   This package registers the summary: the topic's name, its key prefix (or that its tasks are named by their number),
   and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
-  A topic the organization does not hold is said in words with the way to the list; a failed pull with "Try again",
-  which keeps the focus while the topics are pulled again; once a read is back the focus of "Try again" moves to the
-  heading of the page that replaced it, after that page rendered (to its content while the heading is not there yet).
+  A topic the organization does not hold is said in words with the way to the list; a failed pull by the shared read
+  state with its reason and "Reload": the failure goes at once and the shell loads while the topics are pulled again,
+  and the focus of "Reload" moves to the heading of the page that replaced it, after that page rendered (to its content
+  while the heading is not there yet).
   Going from one topic to another is a visit of its own and reads the topics again.
 - **Sidebar and page bar.**
   From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
@@ -5218,19 +5224,30 @@ question before a changed input, below).
   (nothing more for a Task without a parent).
   A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
   without a second capture.
-  The dialog ignores Escape while the capture is on its way or a prepared request is kept.
+  The dialog ignores Escape while the capture is on its way, a request whose answer was lost is kept or a captured task
+  waits for "Save"; after a refusal nothing was captured, and Escape closes it.
   After a lost answer the task may be captured already: "Cancel" first says so ("Try again" sends the same request,
   "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one per organization
   (never offered in another, kept across a visit there); opened again, the dialog says that the last capture may have
   gone through and the form finishes it with the same task ID and the handling it was sealed with, or "Start a new
   task" lets it go.
+  The form hands each request to the button "Create" the moment it goes, so a dialog closed while it is on its way -
+  by another organization, also through Back or Forward - loses nothing; the request's own steps decide what is kept,
+  whether the dialog is still open or not: the capture landed - let go at once; refused - let go; in doubt - kept as
+  above; a new task chosen - replaced by the new request.
+  A write of type and parent or of the custom values that is refused or lost after the dialog went keeps the captured
+  task instead: opened again, the dialog shows the form with the task captured, the words of the failed write and
+  "Save", as the form shows them while it stays open - never that the task may have gone through.
+  Opened again while the request is still on its way, the dialog says that the last capture is still being sent, with
+  no form and no "Start a new task", until its answer is in; then it offers what the answer left, and when nothing is
+  left it says so above a blank form.
   The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
   After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
   ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
   switch off.
   The old input brings back the old title, handling, type and parent; "Capture as a new task" is always a new request;
-  a check of the form before the send is said in its own words; a captured task leaves nothing kept, and the dialog
-  closed by going to another organization does not open again on coming back.
+  a check of the form before the send is said in its own words; a captured task leaves no request kept and is never
+  offered again, and the dialog closed by going to another organization does not open again on coming back.
   "Back to the form" (and Escape in the question) leaves it without a send, the focus on the field edited last (else
   the title), and the request stays in doubt.
   A refusal (`400`-`499`, `429` and `401 time_skew` too) created nothing and is said as before - signed by the hub or
