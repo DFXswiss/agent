@@ -82,6 +82,12 @@ RAISES: dict[int, Raise] = {
     5: Raise("ADR-1490", RULE, "a runner of version 4 drops the notices of the kind supervision"),
     6: Raise("ADR-1836", VM, "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap"),
     7: Raise("ADR-1882", RULE, "a runner of version 6 ignores review2_models; its GitHub gates take the base's model"),
+    8: Raise(
+        "ADR-1907",
+        RULE,
+        "a runner of version 7 ignores subscriptions.admin_private and refuses an order of an admin's private"
+        " organization on a subscription of an organization its owner is an admin of",
+    ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
