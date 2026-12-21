@@ -32,11 +32,12 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
 from agent_hub.tasks.fields import Connection, TaskField, check_code, optional_id
 from agent_hub.workitems import store
 from agent_hub.workitems.codes import COLORS, CUSTOM, DEFAULT, EPIC, SUBTASK, TYPES, above
@@ -46,7 +47,6 @@ CHILDREN_MAX = 500
 """The most children a parent holds (the scope `task` of `detail.quota`, as the links of a task)."""
 PARENT_MOVED = "parent_moved"
 """`cause` of the audit row of a sub-task that followed its parent to another topic."""
-_ROW = "id, org_id, wg_id, owner_id, state, state_reason"
 STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER = "status", "status_id", "resolution_id", "key_number"
 SPRINT_ID = "sprint_id"
 """The sprint a task leaves with a move to another topic (the trigger `task_tree_sprint`, ADR-906 section 4, WM-07)."""
@@ -56,11 +56,21 @@ _BEFORE: ContextVar[dict[UUID, tuple[Any, ...]]] = ContextVar("workitems_before"
 sub-tasks): the values of `_FOLLOWED`, compared afterwards by `audit_detail` and `after_update`, so the audit rows
 name every value the triggers changed (invariant 5: the workflow of the new topic sets a status and a resolution,
 `task_key_assign` ends and gives keys). One request runs in one thread from `settle` to `after_update`."""
-_STATE = (
-    "SELECT t.id, t.status, t.status_id, t.resolution_id,"
+_VALUES = (
+    "t.status, t.status_id, t.resolution_id,"
     " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL), t.sprint_id"
-    " FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
 )
+"""The values of `_FOLLOWED` of a task `t`, in their order."""
+_STATE = f"SELECT t.id, {_VALUES} FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
+_SUBTASK = "t.parent_id = %s AND hub.task_level(t.issue_type, t.type_id) = 'subtask'"
+_KEPT = f"SELECT t.id, {_VALUES} FROM hub.task t WHERE t.id = %s OR ({_SUBTASK})"
+"""The values of `_FOLLOWED` of a task and its sub-tasks before a move (`settle`), in one read."""
+_FOLLOWERS = (
+    f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, {_VALUES} FROM hub.task t"
+    f" WHERE {_SUBTASK} ORDER BY t.created_at, t.id"
+)
+"""The sub-tasks of a task with the values of `_FOLLOWED` they hold now, in the order of their creation: one read for
+all of them (ADR-1191, rule E-87: `after_update` read them per sub-task before, inventory V39)."""
 
 
 def _invalid(pointer: str) -> HubError:
@@ -119,8 +129,8 @@ def settle(
     states: the triggers change their status, resolution and key with the move."""
     result = _settled(connection, task, current, changes, on)
     moved = TOPIC in result and result[TOPIC] != current[TOPIC]
-    ids = [task.id, *(child.id for child in _subtasks(connection, task.id))] if moved else []
-    _BEFORE.set({row[0]: row[1:] for row in connection.execute(_STATE, (ids,)).fetchall()} if ids else {})
+    found = connection.execute(_KEPT, (task.id, task.id)).fetchall() if moved else []
+    _BEFORE.set({row[0]: row[1:] for row in found})
     return result
 
 
@@ -195,17 +205,6 @@ def _tree(
     return parent_topic
 
 
-def _subtasks(connection: Connection, task: UUID) -> list[TaskRow]:
-    return [
-        TaskRow(*row)
-        for row in connection.execute(
-            f"SELECT {_ROW} FROM hub.task WHERE parent_id = %s AND hub.task_level(issue_type, type_id) = 'subtask'"
-            " ORDER BY created_at, id",
-            (task,),
-        ).fetchall()
-    ]
-
-
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
     connection: Connection,
     task: TaskRow,
@@ -223,30 +222,50 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     sub-task whose
     epic changed - its parent's topic or parent changed; the epic is derived when a row is read, stored nowhere - gets
     its frame, so no client holds a row with a stale topic or epic. `previous` is not needed: the values of the
-    sub-tasks before the move are kept by `settle`."""
+    sub-tasks before the move are kept by `settle`.
+
+    The work does not grow in statements with the sub-tasks (ADR-1191, rule E-87; inventory V39): one read of the
+    sub-tasks with the values they hold now (`_FOLLOWERS`), one append of all their audit rows - the task's own row
+    the request keeps (`agent_hub.audit.chain.held`) first, then theirs in the order of their creation, as one append
+    per sub-task wrote them - and one read of their frames. The triggers of their rows ran in the request's update of
+    the task, per row, as before; the request takes no lock here beyond the audit lock its first audit row takes."""
     del previous
     before = _BEFORE.get({})
     _BEFORE.set({})
     if TOPIC not in changed and PARENT_ID not in changed:
         return
-    for child in _subtasks(connection, task.id):
-        if TOPIC in changed:
-            topic = changed[TOPIC]
-            detail = {TOPIC: None if topic is None else str(topic), "cause": PARENT_MOVED}
-            detail.update(_followed(connection, child.id, before.get(child.id)))
-            audit(connection, actor, "task.fields", child, now, detail=detail)
-        effects.org_frame(child.org_id, "task", rows.task_json(connection, child.id) or {})
+    children = [(TaskRow(*row[:6]), tuple(row[6:])) for row in connection.execute(_FOLLOWERS, (task.id,)).fetchall()]
+    if not children:
+        return
+    if TOPIC in changed:
+        topic = changed[TOPIC]
+        moved = {TOPIC: None if topic is None else str(topic), "cause": PARENT_MOVED}
+        append_audits(
+            connection,
+            [
+                audit_row(actor, "task.fields", child, now, detail={**moved, **_changed(before.get(child.id), after)})
+                for child, after in children
+            ],
+        )
+    framed = rows.tasks_json(connection, [child.id for child, _after in children])
+    for child, _after in children:
+        effects.org_frame(child.org_id, "task", framed.get(child.id) or {})
 
 
-def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None) -> dict[str, Any]:
-    """What the triggers changed on a task with its topic: each value of `_FOLLOWED` - the status code, `status_id`,
-    `resolution_id`, `key_number` - that differs from `before` (as the request found it), with its new value."""
-    after = cast(tuple[Any, ...], connection.execute(_STATE, ([task],)).fetchone())[1:]
+def _changed(before: tuple[Any, ...] | None, after: tuple[Any, ...]) -> dict[str, Any]:
+    """Each value of `_FOLLOWED` - the status code, `status_id`, `resolution_id`, `key_number` - that differs between
+    `before` (as the request found it) and `after`, with its new value."""
     return {
         name: value if name in (STATUS, KEY_NUMBER) or value is None else str(value)
         for name, old, value in zip(_FOLLOWED, before or (None,) * len(_FOLLOWED), after, strict=True)
         if old != value
     }
+
+
+def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None) -> dict[str, Any]:
+    """What the triggers changed on a task with its topic (`_changed`), read now."""
+    after = cast(tuple[Any, ...], connection.execute(_STATE, ([task],)).fetchone())[1:]
+    return _changed(before, after)
 
 
 def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, Any]) -> dict[str, Any]:
