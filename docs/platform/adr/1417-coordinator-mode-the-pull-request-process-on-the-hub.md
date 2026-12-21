@@ -195,6 +195,8 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
   - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
   - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
     The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
+- **Runner version.**
+  A runner of version 7 ignores the turn rules and reads a core pull request from GitHub, so this addendum raises `RUNNER_VERSION` to 8 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`); the hub's `MINIMUM` stays 6 (ADR-1932), and the release gives its runners first, then its hub (platform-release.md section 1.2).
 
 ## Later
 
