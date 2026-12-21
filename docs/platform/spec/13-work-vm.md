@@ -960,7 +960,7 @@ machine-id at first boot (cloud-init new instance-id).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
   `idle` (a stopped VM after `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, or the oldest stopped
-  VM when the disk quota needs its space for a waiting request), `session_ended`
+  VM when the measured disk room is short for a waiting request), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session

@@ -1551,7 +1551,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   start yet: …") and the VM stays stopped.
   A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
   A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
-  its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
+  its session or task (above), when the measured disk room is short for a waiting request (the oldest first, `idle`),
   and at a restart.
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
@@ -1750,7 +1750,7 @@ use it up to 100 %.
 - **The VM start queue for the hub** (VM-QUEUE, 08 §4.2): every ticket also names the task the VM is for (a work VM's
   task; for a session the task `ensure_vm` names through `admission.requesting`; none for a login VM), the size it asked
   for (RAM, vCPUs) and the reason of its last refusal - only a reason of `Admission.judge` above (`REASONS`, the one
-  list; `disk` also when the work VM disk quota holds it back, `turn` also while an earlier request goes first in the
+  list; `disk` also when the measured disk room holds it back, `turn` also while an earlier request goes first in the
   work VM queue).
   A request that waits only for a slot account names no reason: never "no slot" while RAM and CPU are
   free.

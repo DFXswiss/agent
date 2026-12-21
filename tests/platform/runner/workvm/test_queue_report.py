@@ -1,6 +1,6 @@
 """The work VM requests in the device's VM start queue (VM-QUEUE, `agent_runner.admission.Admission.report`): each
 waiting request names its task and size, and the reason it waits is one of the admission's reasons - `turn` behind an
-earlier request, `disk` for the disk quota - never "no slot": a request that waits only for a slot names no reason."""
+earlier request, `disk` for the disk room - never "no slot": a request that waits only for a slot names no reason."""
 
 from __future__ import annotations
 

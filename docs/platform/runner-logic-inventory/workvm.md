@@ -191,8 +191,8 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._free_a_slot` (1399), `WorkVms._make_room` (1686), `WorkVms._drop_one_stopped` (1705), `WorkVms._drop_one_pooled` (2012), `WorkVms._drop_pooled_in` (2668), `WorkVms.give_way` (2461), `WorkVms.idle` (2485), `WorkVms._unused` (2502)
 - names: `agent_runner.workvm.manager:WorkVms._free_a_slot`, `agent_runner.workvm.manager:WorkVms._make_room`, `agent_runner.workvm.manager:WorkVms._drop_one_stopped`, `agent_runner.workvm.manager:WorkVms._drop_one_pooled`, `agent_runner.workvm.manager:WorkVms.give_way`, `agent_runner.workvm.manager:WorkVms.idle`, `agent_runner.workvm.manager:WorkVms._unused`
 - kind: rank, choose, measure-decide
-- decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the disk quota is short) so the current request fits.
-- inputs: last use (partly in memory), local session states, job lists, the pool, RAM and the disk quota.
+- decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the measured disk room is short) so the current request fits.
+- inputs: last use (partly in memory), local session states, job lists, the pool, RAM and the measured disk room.
 - hub knows today: only aggregate `yielding` figures (WV-14) and the outcomes.
 - two devices differ: a task loses the installed state of its stopped VM because an unrelated request arrived on that device; another device or version would have kept it.
 - verdict: moves
@@ -671,7 +671,7 @@
 - **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-38 and WV-39 read `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both.
   These are the most likely cases of two devices deciding differently today.
 - **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09),
-   `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
+   `WORKVM_DISK_QUOTA_GIB` (WV-10, retired since #1855), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
   `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
 - **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap), WV-48 (shell calls refused by the linger bound).
 - **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6.

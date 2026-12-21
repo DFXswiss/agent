@@ -701,7 +701,7 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
 
 
 def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
-    """The disk quota is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
+    """The disk room is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
     it stays stopped, and the waiting request asks Lima again only at its next wake, not in a tight loop (Review 1 of
     #1401: 231 deletions in 2 s)."""
     world.settings = dataclasses.replace(world.settings, slots=3, queue_seconds=2)

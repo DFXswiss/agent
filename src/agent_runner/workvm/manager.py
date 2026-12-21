@@ -564,7 +564,7 @@ def _outcome(error: BaseException) -> str:
 
 def _held_back(*, fits: bool, disk: bool, admit: Ticket | None) -> str:
     """What held a request back at a look that found no room: the admission's reason (`cpu`, `memory`, `turn`), else
-    the disk quota, else no free slot account (the only one left)."""
+    the measured disk room, else no free slot account (the only one left)."""
     if not fits:
         return (admit.reason if admit is not None else None) or MEMORY
     return DISK if not disk else SLOT
@@ -2260,7 +2260,7 @@ class WorkVms:
         return released
 
     async def _drop_one_stopped(self) -> bool:
-        """Give the disk of the oldest stopped VM back to a waiting request (the disk quota is short; a stopped VM
+        """Give the disk of the oldest stopped VM back to a waiting request (the disk room is short; a stopped VM
         holds no slot). Visible as `workvm.state` `deleted` with reason `idle`. True when it left the stopped VMs: a
         stopped VM whose slot another VM holds and that Lima did not delete stays stopped (`_delete_parked`), so the
         request waits for the next wake instead of asking Lima again at once."""
@@ -2272,7 +2272,7 @@ class WorkVms:
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
         """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
-        device's admission, the disk quota) - a look, no reservation; the CI controller acquires a job only then."""
+        device's admission, the disk room) - a look, no reservation; the CI controller acquires a job only then."""
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         image = await self.available()
         if image is None:
@@ -2287,8 +2287,8 @@ class WorkVms:
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
         """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
         above `MEMORY_RESERVE_MIB` that every VM and every admitted workgroup VM in flight leave, less what waiting
-        requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk quota is
-        `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
+        requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk room
+        is `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
         room = await self.deps.free_memory_mib()
         # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start; a work
         # VM a request waits for (`own`) has no other device: a busy CPU holds it back only while another start boots

@@ -776,6 +776,7 @@ covers that.
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
     Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
+    Since #1855 (2026-12-19) there is no disk quota of the work VMs: `WORKVM_DISK_QUOTA_GIB` is retired and ignored, and the hub alone allocates the measured disk.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -1296,14 +1297,14 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide, threshold
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the disk quota, a free slot.
+  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
   - Package: WP-LOAD
 - ID: WV-12
   - Risk: high
   - Verdict: moves
   - Kind: rank, choose, measure-decide
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._free_a_slot` (1399), `WorkVms._make_room` (1686), `WorkVms._drop_one_stopped` (1705), `WorkVms._drop_one_pooled` (2012), `WorkVms._drop_pooled_in` (2668), `WorkVms.give_way` (2461), `WorkVms.idle` (2485), `WorkVms._unused` (2502)
-  - Decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the disk quota is short) so the current request fits.
+  - Decides: which other task's VM is stopped (least recently used idle one) and which stopped VM's disk is deleted (the oldest, when the measured disk room is short) so the current request fits.
   - Package: WP-03
 - ID: WV-15
   - Risk: high

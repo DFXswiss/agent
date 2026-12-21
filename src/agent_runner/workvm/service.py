@@ -7,7 +7,7 @@ VMs of 4 cores, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
 (`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
 reserve that every
-VM and every admitted workgroup VM in flight leave) and the disk quota. The boundary check (`boundary_ok`) renders the
+VM and every admitted workgroup VM in flight leave) and the disk room. The boundary check (`boundary_ok`) renders the
 pf anchor for the slot accounts and compares it with the live filter (`firewall.check`, read through `sudo -n` with the
 exact read commands sudoers allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether or not the device's
 Cloudflare client is up; without it the work VMs have no internet (`internet` false). Self mode needs no filter (refused
