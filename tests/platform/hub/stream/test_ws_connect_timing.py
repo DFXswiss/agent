@@ -24,7 +24,7 @@ BOUND = 0.1
 TRIES = 20
 DEVICES = 2_000
 HEARTBEATS = 200
-"""Heartbeats timed in one run of the heartbeat test (the figures of `docs/platform/hub-call-inventory.md` M61)."""
+"""Heartbeats timed in one run of the heartbeat test (the figures of `docs/platform/hub-call-inventory.md` M62)."""
 SEEDED = ("hub.device", "hub.principal")
 """The tables `_DEVICES` fills, quieted before the first timed opening (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
