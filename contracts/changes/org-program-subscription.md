@@ -11,6 +11,8 @@ An organization holds one primary `openai_subscription` record under its credent
 Roll-out: update the hub first, then the runners, then the agent tool.
 
 - An older hub answers no `program_records`; the tool reads the field only when it is there.
+- An older agent tool's `subscriptions org-rotate` does not read `program_records`: once the organization holds the record, the hub refuses its rotation with `409 version_conflict` (all or nothing), and the admin rotates with an updated tool.
+- `GET /v1/orgs/{org}/models` counts the organization's record of the subscription kind for the models of the second program (one indexed probe); its answer's form is unchanged.
 - An older hub refuses `program.login` with an `org_id` (`403 forbidden`): the admin's login waits for the update of the hub.
 - An older runner refuses an order `shared` for a session of the second program (`order_invalid`) and the session takes the hub's next order; the owner's own record still serves it there.
 - An older runner ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login goes to an updated device.

@@ -1,5 +1,5 @@
 -- 20261221215857_org_program_subscription: an organization may own one primary openai_subscription record (ADR-1882 amendment)
--- requires: 20261221135740_merge_operation
+-- requires: 20261221110000_subscription_transfer
 --
 -- ADR-1882 as amended on 2026-12-21: the subscription login of the second agent program is held by the organization
 -- like its Claude subscriptions (ADR-1892), sealed under the organization's credential key. An organization holds at
