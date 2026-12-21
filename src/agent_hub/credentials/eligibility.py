@@ -111,7 +111,8 @@ ORG_KEY_HOLDER = (
 """The rule of the devices that hold an organization's credential key now, over a device assignment `d` of a workgroup
 `w` (ADR-1892): an active device, member of the organization and assigned to one of its workgroups (the device
 readers of its `cred` scope, KM-35), that holds a wrap of the current epoch - the hub stores a wrap only for a reader
-(W3), so a reader the log excludes later keeps it only until the rotation that `orgowned.rotation_due` asks for. The
+(W3), so a reader the log excludes later keeps it only until the rotation that `orgowned.rotation_due` asks for; until
+then it stays a candidate while `holds` refuses it (the deviation of ADR-1892 section 6). The
 election of the measuring device (`agent_hub.usage.polling`) and the release of a subscription to a device
 (`eligible_owners`) both read this rule; no organization's key is sealed for the platform key."""
 _ORG_OWNERS = (
