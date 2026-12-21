@@ -646,11 +646,13 @@ test of a rule that only one component enforces, as `path::test name`.
   - Enforced by: runner
   - Evidence: test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit`
 - Rule: KM-35
-  - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member: the organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
+  - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
+    The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
     A member that is no admin and a removed or demoted admin are no readers.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
   - Enforced by: all
-  - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_self`; `log-wraps.json#cred_org_device_for_admin`; `log-wraps.json#cred_org_admin_for_other_admin`; `log-wraps.json#cred_org_member_is_no_recipient`; `log-wraps.json#cred_org_removed_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
+  - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_self`; `log-wraps.json#cred_org_device_for_admin`; `log-wraps.json#cred_org_admin_for_other_admin`;
+    `log-wraps.json#cred_org_member_is_no_recipient`; `log-wraps.json#cred_org_removed_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
 - Rule: KM-36
   - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
     The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.

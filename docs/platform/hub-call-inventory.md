@@ -2483,6 +2483,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/costs/value` | browser | plain | holds [M4](#m4) |
 | GET | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/costs/value/settings` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/credentials/rotate` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/devices` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/orgs/{org}/invites` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/invites` | browser | plain | not measured |
@@ -2544,6 +2545,11 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/sprints/{sprint}/health` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/start` | browser | plain | violation [V31](#v31) |
 | POST | `/v1/orgs/{org}/sprints/{sprint}/unarchive` | browser | plain | violation [V31](#v31) |
+| GET | `/v1/orgs/{org}/subscription-transfers` | browser | plain | not measured |
+| POST | `/v1/orgs/{org}/subscription-transfers` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/subscription-transfers/{id}` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/subscriptions` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |

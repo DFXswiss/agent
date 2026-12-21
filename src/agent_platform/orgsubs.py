@@ -1,0 +1,348 @@
+"""Subscriptions owned by an organization (ADR-1892): list them, move the own ones to the organization and back, and
+rotate the organization's credential key.
+
+Every active admin of an organization reads its credential key (KM-35 as amended) and so every one of its
+subscriptions, the own mailbox included; the other `subscriptions` commands (`login`, `check --org`, `logout`,
+`rename`, `note`, `use`, `mailbox`, `remove`) take an organization's subscription by its ID like an own one
+(`agent_platform.subscriptions.owner_keys`).
+
+- `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
+  with the organization's key, and `rotation_due`.
+- `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
+  address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
+  the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
+  the organization's newest epoch with the same ID and the next version (`PUT .../items/{id}`), one short request per
+  record; a record that does not open ends `failed` with its reason. `--job <id>` goes on with the pending items of an
+  earlier job (after an interruption). The hub shows the job to every admin.
+- `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
+  back under the caller's own `CK`, as a job of the direction `to_user`.
+- `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
+  of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
+  again under it; run it when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
+"""
+
+from __future__ import annotations
+
+import secrets
+from datetime import UTC, datetime
+from typing import Any
+
+from agent_platform import subscriptions
+from agent_platform.account import Account, unverified
+from agent_platform.batch import make_wrap
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
+from agent_platform.identities import fetch_identity, list_identities
+from agent_platform.reader import excluded
+from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+
+KIND = subscriptions.KIND
+ORG = "org"
+DOMAIN_MAX = 253
+
+
+def _base(org: str) -> str:
+    return f"/v1/orgs/{segment(org)}"
+
+
+def _now() -> str:
+    return format_time(datetime.now(UTC))
+
+
+def _sealed(
+    account: Account, record_id: str, owner: str, *, version: int, epoch: int, key: bytes, body: dict[str, Any]
+) -> dict[str, Any]:
+    fields = new_header(
+        id=record_id, owner=owner, kind=KIND, version=version, epoch=epoch, author=account.actor, ts=_now()
+    )
+    return seal_credential(key, fields, body_json(body), account.signer.sig)
+
+
+def _open(account: Account, record_id: str, org: str | None) -> tuple[int, dict[str, Any]]:
+    """The version and body of a subscription the caller manages (its own, or with `org` the organization's)."""
+    answer = subscriptions.fetch(account, record_id)
+    if answer is None:
+        raise subscriptions.Unverifiable("not_found")
+    keys = account.cred_keys() if org is None else account.org_cred_keys(org)
+    header, body = subscriptions.open_own(account, record_id, answer, keys, org=org)
+    return int(str(header["version"])), body
+
+
+def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`subscriptions org` (module docstring)."""
+    org = uuid_argument(args.org)
+    answer = account.call("GET", f"{_base(org)}/subscriptions")
+    rows = rows_of(answer, "subscriptions")
+    keys = account.org_cred_keys(org)
+    shown = []
+    for row in rows:
+        record_id = str(row.get("id"))
+        entry: dict[str, Any] = {
+            "id": record_id,
+            "version": row.get("version"),
+            "state": row.get("state"),
+            "need": row.get("need"),
+        }
+        found = subscriptions.fetch(account, record_id)
+        try:
+            if found is None:
+                raise subscriptions.Unverifiable("not_found")
+            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+            entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
+            entry["status"] = "logged_in" if "token" in body else "not_logged_in"
+            body.pop("mailbox", {}).clear()
+            body.clear()
+        except subscriptions.Unverifiable as error:
+            entry["unverifiable"] = error.code
+        shown.append(entry)
+    return {"org_id": org, "subscriptions": shown, "rotation_due": answer.get("rotation_due") is True}
+
+
+def _domain(value: str) -> str:
+    domain = value.strip().lower().removeprefix("@")
+    if not domain or len(domain) > DOMAIN_MAX or any(char.isspace() or char == "@" for char in domain):
+        raise PlatformError("invalid_argument", reason="domain")
+    return domain
+
+
+def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
+    """The caller's own further subscriptions whose address ends in `@domain`, opened with its `CK` (label and
+    address only are kept)."""
+    found = []
+    for meta in subscriptions.listed(account):
+        if meta["primary"]:
+            continue
+        try:
+            _version, body = _open(account, meta["id"], None)
+        except subscriptions.Unverifiable as error:
+            found.append({"id": meta["id"], "unverifiable": error.code})
+            continue
+        email = body.get("email")
+        name = body.get("name")
+        body.pop("mailbox", {}).clear()
+        body.clear()
+        if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
+            found.append({"id": meta["id"], "name": name, "email": email})
+    return found
+
+
+def _ensure_key(account: Account, org: str) -> tuple[int, bytes]:
+    """The organization's newest key the caller holds; the first epoch when the organization has none yet (an admin
+    creates it, `POST /v1/orgs/{org}/credentials/rotate` with no record)."""
+    if account.org_cred_keys(org):
+        return account.org_cred_key(org)
+    try:
+        return _rotate(account, org, 1, [])
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "version_conflict":
+            # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
+            raise PlatformError("no_key", reason="org_key_missing") from None
+        raise
+
+
+def _move(account: Account, org: str, job: str, record_id: str, target: str | None) -> dict[str, Any]:
+    """Seal one record for its new owner (`target` None: the organization) and store it as the job's item."""
+    url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
+    try:
+        version, body = _open(account, record_id, org if target is not None else None)
+    except subscriptions.Unverifiable as error:
+        account.call("PUT", url, {"failed": error.code})
+        return {"id": record_id, "state": "failed", "reason": error.code}
+    try:
+        if target is None:
+            epoch, key = account.org_cred_key(org)
+            record = _sealed(account, record_id, org, version=version + 1, epoch=epoch, key=key, body=body)
+        else:
+            epoch, key = account.cred_key()
+            record = _sealed(account, record_id, target, version=version + 1, epoch=epoch, key=key, body=body)
+    finally:
+        body.pop("mailbox", {}).clear()
+        body.clear()
+    answer = account.call("PUT", url, {"record": record, "expected_version": version})
+    return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+
+
+def _job(account: Account, org: str, job: str) -> dict[str, Any]:
+    answer = account.call("GET", f"{_base(org)}/subscription-transfers/{segment(job)}")
+    if not isinstance(answer.get("transfer"), dict) or not isinstance(answer.get("items"), list):
+        raise unverified("response_invalid")
+    return answer
+
+
+def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`subscriptions transfer` (module docstring)."""
+    org = uuid_argument(args.org)
+    if args.back:
+        if args.job is None or args.domain is not None or args.dry_run:
+            raise PlatformError("invalid_argument", reason="transfer")
+        return _back(account, org, uuid_argument(args.job))
+    if args.job is not None:
+        return _resume(account, org, uuid_argument(args.job))
+    if args.domain is None:
+        raise PlatformError("invalid_argument", reason="domain")
+    domain = _domain(args.domain)
+    matching = _matching(account, domain)
+    movable = [item for item in matching if "unverifiable" not in item]
+    if args.dry_run or not movable:
+        return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching}
+    _ensure_key(account, org)
+    job = uuid7()
+    body = {
+        "id": job,
+        "direction": "to_org",
+        "filter": f"domain={domain}",
+        "subscriptions": sorted(item["id"] for item in movable),
+    }
+    account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    return _resume(account, org, job)
+
+
+def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
+    """Move every pending item of the job, one request each; the job's status afterwards."""
+    view = _job(account, org, job)
+    direction = view["transfer"].get("direction")
+    target = None if direction == "to_org" else account.user_id
+    moved = [
+        _move(account, org, job, str(item["subscription_id"]), target)
+        for item in view["items"]
+        if isinstance(item, dict) and item.get("state") == "pending"
+    ]
+    final = _job(account, org, job)
+    return {"org_id": org, "transfer": final["transfer"], "moved": moved, "items": final["items"]}
+
+
+def _back(account: Account, org: str, job: str) -> dict[str, Any]:
+    """The rollback of a job of the caller (module docstring): a new job of the direction `to_user`."""
+    view = _job(account, org, job)
+    if view["transfer"].get("direction") != "to_org" or view["transfer"].get("started_by") != account.user_id:
+        raise PlatformError("invalid_argument", reason="transfer")
+    done = sorted(
+        str(item["subscription_id"])
+        for item in view["items"]
+        if isinstance(item, dict) and item.get("state") == "done" and item.get("from_owner") == account.user_id
+    )
+    if not done:
+        return {"org_id": org, "subscriptions": []}
+    back = uuid7()
+    body = {"id": back, "direction": "to_user", "filter": f"back={job}", "subscriptions": done}
+    account.call("POST", f"{_base(org)}/subscription-transfers", body)
+    return _resume(account, org, back)
+
+
+def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
+    """Every record of the organization opened with its key: its subscriptions and its company GitHub records, as
+    `(kind, version, body)` with the record ID in `body["__id"]`."""
+    found: list[tuple[str, int, dict[str, Any]]] = []
+    answer = account.call("GET", f"{_base(org)}/subscriptions")
+    for row in rows_of(answer, "subscriptions"):
+        record_id = str(row.get("id"))
+        version, body = _open(account, record_id, org)
+        found.append((KIND, version, {**body, "__id": record_id}))
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    identities, _defaults = list_identities(account)
+    for meta in identities:
+        if meta.owner_kind != ORG or meta.owner_id != org:
+            continue
+        item = fetch_identity(account, meta.id)
+        record = None if item is None else item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        author = header.get("author") if isinstance(header, dict) else None
+        member = log.state.principals.get(author) if isinstance(author, str) else None
+        if member is None or author not in readers:
+            raise subscriptions.Unverifiable("author_not_writer")
+        try:
+            checked = verify_credential(record, b64u_decode(member.sig, 32))
+            key = keys.get(int(str(checked["epoch"])))
+            if key is None:
+                raise subscriptions.Unverifiable("epoch_stale")
+            opened = parse_json(open_credential(key, record, b64u_decode(member.sig, 32)))
+        except CryptoError as error:
+            raise subscriptions.Unverifiable(error.code) from None
+        if not isinstance(opened, dict):
+            raise subscriptions.Unverifiable("params_invalid")
+        found.append(("github", int(str(checked["version"])), {**opened, "__id": meta.id}))
+    return found
+
+
+def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int, dict[str, Any]]]) -> tuple[int, bytes]:
+    log = account.org_log(org)
+    if not log.state.is_admin(account.user_id):
+        raise PlatformError("not_admin")
+    readers = sorted(cred_readers([log.state], org, excluded(account, log)))
+    key = secrets.token_bytes(32)
+    kems = {reader: b64u_decode(log.state.principals[reader].kem, 32) for reader in readers}
+    wraps = [make_wrap(account.signer, WrapSlot(CRED, org, epoch, reader), kems[reader], key) for reader in readers]
+    records = []
+    for kind, version, body in opened:
+        record_id = body.pop("__id")
+        fields = new_header(
+            id=record_id, owner=org, kind=kind, version=version + 1, epoch=epoch, author=account.actor, ts=_now()
+        )
+        records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
+    account.call("POST", f"{_base(org)}/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})
+    account.refresh_wraps()
+    return epoch, key
+
+
+def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`subscriptions org-rotate` (module docstring)."""
+    org = uuid_argument(args.org)
+    keys = account.org_cred_keys(org)
+    if not keys:
+        raise PlatformError("no_key", reason="org_key_missing")
+    try:
+        opened = _org_records(account, org, keys)
+    except subscriptions.Unverifiable as error:
+        raise unverified(error.code) from None
+    try:
+        epoch, _key = _rotate(account, org, max(keys) + 1, opened)
+    finally:
+        for _kind, _version, body in opened:
+            body.pop("mailbox", {}).clear()
+            body.clear()
+    return {"org_id": org, "epoch": epoch, "records": len(opened)}
+
+
+def register(tree: Tree, group: Any) -> None:
+    """The commands of this module in the group `subscriptions`."""
+    sub = tree.command(
+        group,
+        "org",
+        org_list,
+        "the subscriptions of an organization you are an admin of (every admin sees and manages them alike)",
+        example="agent-platform subscriptions org --org <org_id>",
+        words="organisation abos firma admin verwalten organization subscriptions company admin manage",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "transfer",
+        transfer,
+        "move your own subscriptions of an address domain to an organization without a new login (or --back)",
+        writes=True,
+        example="agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run",
+        words="übertragen umziehen organisation domain abos transfer move organization domain subscriptions",
+        then="agent-platform subscriptions org --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--domain", help="the address domain, e.g. example.com (addresses ending in @<domain>)")
+    sub.add_argument("--dry-run", action="store_true", help="only show which subscriptions would move")
+    sub.add_argument("--job", help="go on with the pending items of this job (with --back: undo it)")
+    sub.add_argument("--back", action="store_true", help="move the subscriptions of --job back to you")
+    sub = tree.command(
+        group,
+        "org-rotate",
+        org_rotate,
+        "a new key for an organization's credentials after an admin left (when `subscriptions org` says rotation_due)",
+        writes=True,
+        example="agent-platform subscriptions org-rotate --org <org_id>",
+        words="schlüssel rotieren organisation admin entfernt rotate key organization admin removed",
+    )
+    sub.add_argument("--org", required=True)

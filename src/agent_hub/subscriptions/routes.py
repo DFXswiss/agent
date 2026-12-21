@@ -519,7 +519,7 @@ async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, o
         orgowned.require_admin(connection, found, user)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, context.config.platform_root_key)
-        return {"subscriptions": [{**row, "owner_kind": records.ORG} for row in rows], "rotation_due": due}
+        return {"subscriptions": rows, "rotation_due": due}
 
     return await _encoded(await _in_transaction(context, work))
 

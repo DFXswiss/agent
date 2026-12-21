@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/claude.login.request.json",
   "title": "device request body claude.login",
-  "description": "first request {mode} (manual = setup-token relay, automatic = mailbox automation in a login sandbox, 05-runner.md section 11.3) with, for a subscription record of ADR-090, subscription_id (the record to fill; a new ID creates it), name and note (taken for a new record, for an existing one only when given) and, for automatic, email (the address to sign in with when it is not the mailbox's own) extended (KOR-73: the client understands the new responses) and account (KOR-73: the data of a new Claude account when the address has none yet - name, birth date and the consents the owner gave explicitly; never stored); follow-up requests (header follows set): {code} (05-runner.md section 11.2), {click} (the owner's click into the picture of a human check, x and y as fractions of its width and height, KOR-73) and {relay: true} (give the automation up and continue with link and code); vnc (ADR-106: the client takes the screen over by VNC when a check for humans waits)",
+  "description": "first request {mode} (manual = setup-token relay, automatic = mailbox automation in a login sandbox, 05-runner.md section 11.3) with, for a subscription record of ADR-090, subscription_id (the record to fill; a new ID creates it), name and note (taken for a new record, for an existing one only when given) and, for automatic, email (the address to sign in with when it is not the mailbox's own) extended (KOR-73: the client understands the new responses) and account (KOR-73: the data of a new Claude account when the address has none yet - name, birth date and the consents the owner gave explicitly; never stored); follow-up requests (header follows set): {code} (05-runner.md section 11.2), {click} (the owner's click into the picture of a human check, x and y as fractions of its width and height, KOR-73) and {relay: true} (give the automation up and continue with link and code); vnc (ADR-106: the client takes the screen over by VNC when a check for humans waits) owner (ADR-1892): the organization of an organization's subscription, in the first request and every follow-up.",
   "oneOf": [
     {
       "type": "object",
@@ -80,6 +80,10 @@
           "type": "boolean",
           "const": true,
           "description": "the client opens a VNC connection when a check for humans waits (ADR-106): the device then answers needs_human first"
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
         }
       },
       "required": [
@@ -96,6 +100,10 @@
           "pattern": "^[!-~]+$",
           "minLength": 1,
           "maxLength": 512
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
         }
       },
       "required": [
@@ -126,6 +134,10 @@
             "y"
           ],
           "additionalProperties": false
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
         }
       },
       "required": [
@@ -140,6 +152,10 @@
           "type": "boolean",
           "const": true,
           "description": "give the automation up: the device answers authorize with the link (relay)"
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
         }
       },
       "required": [

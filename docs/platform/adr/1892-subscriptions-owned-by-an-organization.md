@@ -16,7 +16,8 @@ Status: Proposed (2026-12-21); amends [ADR-078](078-github-identities.md) and ru
 The owner decided on 2026-12-21:
 
 - All subscriptions whose address ends in `@dfx.ag` belong to the organization DFX.
-- "Every other admin of the organization DFX must have full access exactly like the current owner, including the mailbox. There must be no difference."
+- "Every other admin of the organization DFX must have full access exactly like the current owner, including the mailbox."
+- "There must be no difference."
 - This holds for admins added later; an admin who is removed or demoted loses the access.
 
 ## Context: how a subscription is sealed today
