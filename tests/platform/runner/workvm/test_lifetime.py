@@ -21,12 +21,12 @@ from psycopg.rows import dict_row
 
 from agent_runner.ci.area import Area
 from agent_runner.github import snapshot
-from agent_runner.operations.extensions import OperationContext
+from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents.guest_features import RUN_LIFETIME
 from agent_runner.workvm import lifetime
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.lifetime import HARD_CAP_SECONDS, MIN_SECONDS, Lifetime, Malformed, bounded, lifetime_for
+from agent_runner.workvm.lifetime import Lifetime, Policy, PolicyMissing, bounded, lifetime_for
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -56,34 +56,58 @@ class Host:
         await asyncio.sleep(0)
 
 
-# -- the bound ---------------------------------------------------------------------------------------------------------
+# -- the policy --------------------------------------------------------------------------------------------------------
+
+HUB = Policy(limit=5400, finalize=60, teardown=60)
+"""The hub's policy of ADR-1849 (`agent_hub.sessions.run_lifetime.policy`)."""
+SHORT = Policy(limit=180, finalize=60, teardown=60)
+"""A short cap of a disposable fixture: one minute for setup and job."""
+
+
+def named(policy: Policy) -> dict[str, int]:
+    return {"limit_seconds": policy.limit, "finalize_seconds": policy.finalize, "teardown_seconds": policy.teardown}
 
 
 @pytest.mark.parametrize("desired", [None, {}, {lifetime.FIELD: None}])
-def test_no_bound_while_the_hub_names_none(desired: dict[str, Any] | None) -> None:
+def test_no_policy_while_the_hub_names_none(desired: dict[str, Any] | None) -> None:
     assert lifetime.of(desired) is None
 
 
-@pytest.mark.parametrize("value", [HARD_CAP_SECONDS, MIN_SECONDS, 3600])
-def test_a_bound_the_hub_names(value: int) -> None:
-    assert lifetime.of({lifetime.FIELD: value}) == value
+@pytest.mark.parametrize("policy", [HUB, SHORT, Policy(3600, 1, 1)])
+def test_the_policy_the_hub_names(policy: Policy) -> None:
+    assert lifetime.of({lifetime.FIELD: named(policy)}) == policy
 
 
-@pytest.mark.parametrize("value", [MIN_SECONDS - 1, HARD_CAP_SECONDS + 1, 86400, 0, -1, "5400", True, 5400.0, [5400]])
-def test_a_malformed_bound_is_refused(value: Any) -> None:
-    with pytest.raises(Malformed):
+@pytest.mark.parametrize(
+    "value",
+    [
+        5400,
+        "5400",
+        [5400],
+        {"limit_seconds": 5400},
+        {**named(HUB), "more": 1},
+        {**named(HUB), "limit_seconds": 0},
+        {**named(HUB), "finalize_seconds": -1},
+        {**named(HUB), "teardown_seconds": True},
+        {**named(HUB), "limit_seconds": 5400.0},
+        {"limit_seconds": 120, "finalize_seconds": 60, "teardown_seconds": 60},  # no time left for the job
+    ],
+)
+def test_a_malformed_policy_is_refused(value: Any) -> None:
+    """The runner has no value of its own (rule E-76): it neither clamps nor replaces a malformed policy."""
+    with pytest.raises(PolicyMissing):
         lifetime.of({lifetime.FIELD: value})
 
 
-def life(allocated: float = 1000.0, limit: int = HARD_CAP_SECONDS) -> Lifetime:
-    return Lifetime(limit=limit, allocated=allocated, allocated_at=START)
+def life(allocated: float = 1000.0, policy: Policy = HUB) -> Lifetime:
+    return Lifetime(policy=policy, allocated=allocated, allocated_at=START)
 
 
 def test_the_deadline_is_5400_seconds_after_the_allocation() -> None:
     found = life()
     assert found.deadline == 1000.0 + 5400
     assert found.deadline > 1000.0 + 5399  # at 5399 s the VM still lives
-    assert found.work_until == 1000.0 + 5400 - lifetime.RESERVE_SECONDS
+    assert found.work_until == 1000.0 + 5400 - 60 - 60
     assert found.body(reached=False, cleanup="deleted") == {
         "limit_seconds": 5400,
         "deadline_at": "2026-11-23T11:30:00.000Z",
@@ -105,19 +129,19 @@ def test_the_job_limit_is_the_shorter_of_the_requested_one_and_what_is_left() ->
 
 def test_finalization_never_reaches_into_the_teardown() -> None:
     found = life()
-    assert found.finalize_until(2000.0) == 2000.0 + lifetime.FINALIZE_SECONDS
-    assert found.finalize_until(found.work_until) == found.deadline - lifetime.TEARDOWN_SECONDS
-    assert found.finalize_until(found.deadline) == found.deadline - lifetime.TEARDOWN_SECONDS
+    assert found.finalize_until(2000.0) == 2000.0 + 60
+    assert found.finalize_until(found.work_until) == found.deadline - 60
+    assert found.finalize_until(found.deadline) == found.deadline - 60
 
 
 def test_the_life_starts_at_the_allocation_never_later() -> None:
     """The queue before the allocation is not counted; an allocation the runner does not know counts from now; a
     stale allocation time from the future (another clock) never lengthens the life."""
-    queued = lifetime_for(5400, 4000.0, now=4100.0, wall=START)
+    queued = lifetime_for(HUB, 4000.0, now=4100.0, wall=START)
     assert queued is not None
     assert (queued.allocated, queued.allocated_at) == (4000.0, START - timedelta(seconds=100))
-    assert lifetime_for(5400, None, now=4100.0, wall=START) == Lifetime(5400, 4100.0, START)
-    assert lifetime_for(5400, 9000.0, now=4100.0, wall=START) == Lifetime(5400, 4100.0, START)
+    assert lifetime_for(HUB, None, now=4100.0, wall=START) == Lifetime(HUB, 4100.0, START)
+    assert lifetime_for(HUB, 9000.0, now=4100.0, wall=START) == Lifetime(HUB, 4100.0, START)
     assert lifetime_for(None, 4000.0, now=4100.0, wall=START) is None
 
 
@@ -254,7 +278,7 @@ def test_a_guest_without_the_contract_change_gets_the_result_it_knows(
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await guest(vms, changes)
-        return await bound(vms, host, MIN_SECONDS).execute(ctx({"kind": "unit", "command": "forever"}, VM_ID))
+        return await bound(vms, host, SHORT).execute(ctx({"kind": "unit", "command": "forever"}, VM_ID))
 
     result = world.run(body)
     assert result["state"] == "timed_out"
@@ -274,7 +298,7 @@ async def quick(_seconds: float) -> None:
     await asyncio.sleep(0)
 
 
-def bound(vms: WorkVms, host: Host, limit: int | None) -> Runs:
+def bound(vms: WorkVms, host: Host, limit: Policy | None) -> Runs:
     """The runs of `vms` on the host clock `host`, with the bound `limit` the hub names."""
     vms.deps.monotonic = host
     vms.deps.sleep = host.sleep
@@ -306,7 +330,7 @@ def test_an_oversized_time_limit_ends_with_the_life_and_the_vm_goes_before_5400_
     deleted = deletions(world, host)
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, float]]:
-        result = await bound(vms, host, HARD_CAP_SECONDS).execute(
+        result = await bound(vms, host, HUB).execute(
             ctx({"kind": "unit", "command": "forever", "timeout_seconds": 86400})
         )
         return result, dict(vms.allocated)
@@ -325,7 +349,7 @@ def test_an_oversized_time_limit_ends_with_the_life_and_the_vm_goes_before_5400_
     (vm,) = vm_rows(world)
     assert (vm["scope"], vm["state"], vm["delete_reason"]) == ("run", "deleted", "run_ended")
     assert len(deleted) == 1
-    assert deleted[0] < HARD_CAP_SECONDS
+    assert deleted[0] < HUB.limit
     assert allocated == {}  # nothing of the VM stays in memory
     assert world.instances == {}
     final = [body for _i, kind, body in world.events if kind == "test.run"][-1]
@@ -347,14 +371,14 @@ def test_a_shorter_or_missing_time_limit_stays_within_the_life(
     host = Host(world)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await bound(vms, host, HARD_CAP_SECONDS).execute(ctx({"kind": "unit", "command": "forever", **params}))
+        return await bound(vms, host, HUB).execute(ctx({"kind": "unit", "command": "forever", **params}))
 
     result = world.run(body)
     assert world.started[0]["timeout"] == started
     assert (result["state"], result["reason"]) == (state, reason)
     assert result["lifetime"]["reached"] is False
     assert result["lifetime"]["cleanup"] == "deleted"
-    assert host.now < HARD_CAP_SECONDS
+    assert host.now < HUB.limit
 
 
 def test_a_run_without_a_bound_works_as_before(world: World) -> None:
@@ -380,7 +404,7 @@ def test_the_life_starts_after_the_queue_and_a_later_switch_never_moves_it(world
     hung = asyncio.Event()
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        runs = bound(vms, host, HARD_CAP_SECONDS)
+        runs = bound(vms, host, HUB)
         check_new, calls = vms.check_new, {"n": 0}
 
         async def queued(*args: Any, **kwargs: Any) -> Any:
@@ -405,7 +429,7 @@ def test_the_life_starts_after_the_queue_and_a_later_switch_never_moves_it(world
     assert result["lifetime"]["reached"] is True
     assert world.started == []  # no job started
     (at,) = deleted
-    assert 4000 + 5280 <= at < 4000 + HARD_CAP_SECONDS
+    assert 4000 + 5280 <= at < 4000 + HUB.limit
     assert any(line.startswith("runner.testrun lifetime_reached") for line in world.logs)
 
 
@@ -418,7 +442,7 @@ def test_a_short_cap_ends_a_silent_guest_on_the_host_clock(world: World) -> None
     deleted = deletions(world, host)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        runs = bound(vms, host, MIN_SECONDS)
+        runs = bound(vms, host, SHORT)
         original = vms.deps.shell_for
 
         def shell_for(vm: Any) -> Any:
@@ -436,15 +460,15 @@ def test_a_short_cap_ends_a_silent_guest_on_the_host_clock(world: World) -> None
 
     result = world.run(body)
     assert (result["state"], result["reason"]) == ("timed_out", "lifetime")
-    assert world.started[0]["timeout"] == str(MIN_SECONDS - lifetime.RESERVE_SECONDS)
+    assert world.started[0]["timeout"] == str(SHORT.limit - SHORT.finalize - SHORT.teardown)
     (at,) = deleted
-    assert at < MIN_SECONDS
-    assert result["lifetime"]["limit_seconds"] == MIN_SECONDS
+    assert at < SHORT.limit
+    assert result["lifetime"]["limit_seconds"] == SHORT.limit
 
 
 def test_a_log_that_cannot_be_delivered_never_holds_the_vm(world: World) -> None:
-    """The memory timeline's report hangs: finalization ends after `FINALIZE_SECONDS`, the tail comes from the host's
-    mirror, and the VM goes."""
+    """The memory timeline's report hangs: finalization ends after the hub's `finalize_seconds`, the tail comes from
+    the host's mirror, and the VM goes."""
     world.scripts["pytest -q"] = (b"collected 1 item\n1 passed\n", "exited", 0)
     world.timelines["*"] = {
         "interval_ms": 5000,
@@ -459,7 +483,7 @@ def test_a_log_that_cannot_be_delivered_never_holds_the_vm(world: World) -> None
     deleted = deletions(world, host)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        runs = bound(vms, host, HARD_CAP_SECONDS)
+        runs = bound(vms, host, HUB)
 
         async def hanging(_item: dict[str, Any]) -> None:
             while True:  # the report never ends while the host's time goes on
@@ -473,7 +497,7 @@ def test_a_log_that_cannot_be_delivered_never_holds_the_vm(world: World) -> None
     assert result["tail"].endswith("1 passed\n")
     assert result["lifetime"]["cleanup"] == "deleted"
     (at,) = deleted
-    assert at <= lifetime.FINALIZE_SECONDS + 10
+    assert at <= HUB.finalize + 10
     assert any(line.startswith("runner.testrun finalize_cut") for line in world.logs)
 
 
@@ -483,7 +507,7 @@ def test_a_failed_deletion_is_reported_pending_and_the_sweep_repeats_it(world: W
     host = Host(world)
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
-        result = await bound(vms, host, HARD_CAP_SECONDS).execute(ctx({"kind": "unit", "command": "pytest -q"}))
+        result = await bound(vms, host, HUB).execute(ctx({"kind": "unit", "command": "pytest -q"}))
         before = vm_rows(world)
         world.fail.discard("delete")
         await vms.sweep()
@@ -503,7 +527,7 @@ def test_a_cancelled_run_ends_at_once_and_its_vm_goes(world: World) -> None:
     host = Host(world)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        runs = bound(vms, host, HARD_CAP_SECONDS)
+        runs = bound(vms, host, HUB)
         task = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"})))
         while not world.started:
             await asyncio.sleep(0)
@@ -517,23 +541,28 @@ def test_a_cancelled_run_ends_at_once_and_its_vm_goes(world: World) -> None:
     assert host.now < 60
 
 
-def test_a_malformed_bound_applies_the_ceiling_and_is_logged(world: World) -> None:
-    world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
+def test_a_malformed_policy_refuses_the_run_before_any_vm(world: World) -> None:
+    """Rule E-76: a policy the runner cannot read refuses the run visibly (`workvm_unavailable`, `decision_missing`)
+    before any VM is used - never a bound of the device's own and never a run without one."""
     host = Host(world)
 
-    async def body(vms: WorkVms) -> dict[str, Any]:
+    async def body(vms: WorkVms) -> OperationFailed:
         runs = bound(vms, host, None)
 
-        def malformed() -> int | None:
-            raise Malformed("no integer")
+        def malformed() -> Policy | None:
+            raise PolicyMissing("a value is no positive integer")
 
         vms.deps.run_lifetime = malformed
-        return await runs.execute(ctx({"kind": "unit", "command": "pytest -q", "timeout_seconds": 86400}))
+        with pytest.raises(OperationFailed) as failed:
+            await runs.execute(ctx({"kind": "unit", "command": "pytest -q", "timeout_seconds": 86400}))
+        return failed.value
 
-    result = world.run(body)
-    assert result["lifetime"]["limit_seconds"] == HARD_CAP_SECONDS
-    assert world.started[0]["timeout"] == "5280"
-    assert any("decision_invalid field=run_vm_lifetime_seconds" in line for line in world.logs)
+    failed = world.run(body)
+    assert (failed.code, failed.cause, failed.retryable) == ("workvm_unavailable", "decision_missing", False)
+    assert failed.message == lifetime.MISSING
+    assert vm_rows(world) == []
+    assert world.started == []
+    assert any("decision_missing field=run_vm_lifetime" in line for line in world.logs)
 
 
 # -- CI checks -------------------------------------------------------------------------------------------------------
@@ -573,7 +602,7 @@ def test_a_ci_check_ends_with_its_vm_s_life(world: World, tmp_path: Path) -> Non
     async def main(vms: WorkVms) -> dict[str, Any]:
         vms.deps.monotonic = host
         vms.deps.sleep = host.sleep
-        vms.deps.run_lifetime = lambda: MIN_SECONDS
+        vms.deps.run_lifetime = lambda: SHORT
 
         def waited(found: World) -> None:  # every poll of the job takes one second of the host's time
             if found.shell_calls and found.shell_calls[-1][1] == "wait":
@@ -596,7 +625,42 @@ def test_a_ci_check_ends_with_its_vm_s_life(world: World, tmp_path: Path) -> Non
 
     answer = world.run(main)
     assert (answer["state"], answer["reason"]) == ("timed_out", "lifetime")
-    assert [job["timeout"] for job in world.started] == [str(MIN_SECONDS - lifetime.RESERVE_SECONDS)]
+    assert [job["timeout"] for job in world.started] == [str(SHORT.limit - SHORT.finalize - SHORT.teardown)]
     (at,) = deleted
-    assert at < MIN_SECONDS
+    assert at < SHORT.limit
     assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def test_a_malformed_policy_ends_a_ci_check_error_before_any_vm(world: World, tmp_path: Path) -> None:
+    """Rule E-76: a CI check under a policy the runner cannot read ends `error` (`decision_missing`) before any VM is
+    used, never with a bound of the device's own."""
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    (spool / CI_ARCHIVE).write_bytes(head_archive())
+    host = Host(world)
+
+    async def main(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.monotonic = host
+
+        def malformed() -> Policy | None:
+            raise PolicyMissing("no object of limit_seconds, finalize_seconds and teardown_seconds")
+
+        vms.deps.run_lifetime = malformed
+
+        async def enqueue(_item: Any) -> None:
+            return None
+
+        area = Area(vms, enqueue, world.logs.append, spool=spool, clock=host, tick=quick, poll_s=0.0)
+        try:
+            check_id = (await area.handle("check", request()))["check_id"]
+            found = area.checks[check_id]
+            assert found.task is not None
+            await asyncio.gather(found.task, return_exceptions=True)
+            return dict(await area.handle("result", {"check_id": check_id}))
+        finally:
+            await area.close()
+
+    answer = world.run(main)
+    assert (answer["state"], answer["reason"], answer["workvm_id"]) == ("error", "decision_missing", None)
+    assert vm_rows(world) == []
+    assert world.started == []

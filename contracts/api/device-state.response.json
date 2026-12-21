@@ -136,18 +136,42 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
-        "run_vm_lifetime_seconds": {
+        "run_vm_lifetime": {
           "anyOf": [
             {
-              "type": "integer",
-              "minimum": 180,
-              "maximum": 5400
+              "type": "object",
+              "properties": {
+                "limit_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5400,
+                  "description": "the bound from the VM's allocation; this hub names 5400"
+                },
+                "finalize_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the most time the output tail and the memory timeline of the ended job take"
+                },
+                "teardown_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the time kept before the deadline for the deletion of the VM"
+                }
+              },
+              "required": [
+                "limit_seconds",
+                "finalize_seconds",
+                "teardown_seconds"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"
             }
           ],
-          "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime in seconds of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not); this hub names 5400 while the switch is on; the runner ends setup and job by then minus 120 s on its own monotonic clock, bounds the collection of the output tail to 60 s and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read applies 5400 (decision_invalid), never a longer life"
+          "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
         },
         "work_max_cpus": {
           "anyOf": [

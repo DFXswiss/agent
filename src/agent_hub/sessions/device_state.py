@@ -1,4 +1,4 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `run_vm_lifetime_seconds`, `sessions`,
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `run_vm_lifetime`, `sessions`,
 `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
@@ -21,8 +21,8 @@
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
-- `run_vm_lifetime_seconds` (ADR-1849): the hard lifetime of a test or CI VM from its allocation
-  (`agent_hub.sessions.run_lifetime.seconds`, 5400); null while the switch `run_vm_lifetime` is off.
+- `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
+  and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -446,7 +446,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
-        "run_vm_lifetime_seconds": run_lifetime.seconds(request.config.features),
+        "run_vm_lifetime": run_lifetime.policy(request.config.features),
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -467,7 +467,7 @@ SECTION = Section(
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
-        "run_vm_lifetime_seconds",
+        "run_vm_lifetime",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

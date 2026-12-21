@@ -6433,7 +6433,7 @@ covers that.
 - Module: `src/agent_runner/workvm/journal.py`
   - Items: WV-40, WV-41
 - Module: `src/agent_runner/workvm/lifetime.py`
-  - Items: none - applies the hub's hard lifetime of a test or CI VM (`run_vm_lifetime_seconds` of the device state, ADR-1849) on the host's clock; a malformed value takes the owner's fixed ceiling of 5400 s, never a longer life
+  - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`

@@ -1401,22 +1401,26 @@ The same holds for a CI check (16-ci-runners.md §18.1 step 5):
 it runs on the device whose controller holds its head archive.
 
 ### 12.2b Hard lifetime of a test or CI VM (ADR-1849)
-- The hub names the bound in the device state (`run_vm_lifetime_seconds`, `agent_hub.sessions.run_lifetime`): 5400
-  while the switch `run_vm_lifetime` is on, else null; absent (an older hub) or null: nothing of this section applies.
-  The runner applies it (`workvm/lifetime.py`); a value in another form or outside 180..5400 applies 5400
-  (`runner.workvm decision_invalid field=run_vm_lifetime_seconds`), never a longer life.
+- The hub names the policy in the device state (`run_vm_lifetime`, `agent_hub.sessions.run_lifetime`) while the
+  switch `run_vm_lifetime` is on (`src/agent_hub/features.json`): the bound (`limit_seconds`, 5400) and the windows
+  before its end for the output (`finalize_seconds`, 60) and for the deletion (`teardown_seconds`, 60); else null.
+  Absent (an older hub) or null: nothing of this section applies.
+  The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
+  (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
+  field=run_vm_lifetime`).
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
   inserted with a slot, or a ready pool entry assigned): the wait in the queue before does not count; the start, the
   transfer of the workspace or head archive, vault items and every setup step do.
   The guest's clock, a retry, a joined duplicate, a lost contact, a cancellation or a slow log never move it.
-- Setup and job run as one task the host cancels at the deadline minus 120 s (`Lifetime.work_until`), also while the
+- Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
   guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
   until then when that is shorter, given to the guest's helper too.
   A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
   start its job.
-- The tail and the memory timeline take at most 60 s and never past the deadline minus 60 s; what is not read by then
+- The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
+  `teardown_seconds`; what is not read by then
   comes from the host's mirror of the output (§12.2) or is left out.
   The complete output stays kept nowhere (§12.3).
 - The VM is deleted at once (no idle delay); the deletion is confirmed from its row.

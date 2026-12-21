@@ -560,6 +560,10 @@
     "agent_guest.monitor": {
       "GRACE_SECONDS": "physics",
       "WAIT_STEP_SECONDS": "transport"
+    },
+    "agent_runner.workvm.lifetime": {
+      "CANCEL_GRACE_SECONDS": "transport",
+      "TICK_SECONDS": "transport"
     }
   },
   "settings": {}

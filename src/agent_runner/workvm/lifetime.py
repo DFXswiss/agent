@@ -1,11 +1,13 @@
 """The hard lifetime of a disposable test or CI VM (ADR-1849; 13-work-vm.md section 12.2b).
 
 The owner fixed one upper bound for the VM of one `test.run` (scope `run`) and the VM of one CI check or central build
-(scope `ci`): 90 minutes, `HARD_CAP_SECONDS`. The hub names it in the device state (`run_vm_lifetime_seconds`,
-`agent_hub.sessions.run_lifetime`) while its switch `run_vm_lifetime` is on; the runner applies it and has no bound of
-its own besides the ceiling: `of` answers None while the hub names none (null: the switch off; absent: an older hub),
-and then everything works as before. A value in another form, or one outside `MIN_SECONDS`..`HARD_CAP_SECONDS`, is
-`Malformed`: `WorkVms.run_lifetime` logs it and applies the ceiling - never a longer life, never no bound.
+(scope `ci`): 90 minutes. The hub decides it and names it in the device state while its switch `run_vm_lifetime` is on
+(`run_vm_lifetime`, `agent_hub.sessions.run_lifetime`): the bound (`limit_seconds`) and the two windows before its end,
+for the output tail and memory timeline (`finalize_seconds`) and for the deletion of the VM (`teardown_seconds`). The
+runner applies them and has none of its own (rule E-76): `of` answers None while the hub names none (null: the switch
+off; absent: an older hub), and then everything works as before. A value in another form is `PolicyMissing`: the run
+or check is refused visibly (`decision_missing run_vm_lifetime`), never run with a bound of the device's own or without
+one.
 
 **The clock** is the host's monotonic clock (`Deps.monotonic`), never the guest's: a VM root that sets its clock moves
 nothing. It starts when the VM is allocated to the run or check (`WorkVms.allocated_at`: its row was inserted with a
@@ -15,13 +17,13 @@ its VM is obtained: a later change of the switch never lengthens or shortens a V
 
 **The phases** of one VM within its `Lifetime`:
 
-1. setup and the job, until `work_until` = deadline minus `RESERVE_SECONDS`: the job's own time limit is the smaller of
-   the requested one (also the default 3600 s of `test.run`, and every shorter limit) and what is left until
-   `work_until` (`job_seconds`); the guest's helper gets that limit too, but the host ends it: `bounded` runs the whole
-   phase as one task and cancels it at `work_until`, also while the guest does not answer, the transfer hangs or the
-   runner's polls go unanswered. The run ends `timed_out` with the reason `lifetime`.
-2. finalization (the output tail and the memory timeline), at most `FINALIZE_SECONDS` and never later than deadline
-   minus `TEARDOWN_SECONDS` (`finalize_until`); what it could not read in time is taken from the host's mirror of the
+1. setup and the job, until `work_until` = deadline minus both windows: the job's own time limit is the smaller of the
+   requested one (also the default 3600 s of `test.run`, and every shorter limit) and what is left until `work_until`
+   (`job_seconds`); the guest's helper gets that limit too, but the host ends it: `bounded` runs the whole phase as one
+   task and cancels it at `work_until`, also while the guest does not answer, the transfer hangs or the runner's polls
+   go unanswered. The run ends `timed_out` with the reason `lifetime`.
+2. finalization (the output tail and the memory timeline), at most `finalize_seconds` and never later than deadline
+   minus `teardown_seconds` (`finalize_until`); what it could not read in time is taken from the host's mirror of the
    output, or left out - delivering a log never holds the VM.
 3. teardown: the VM is deleted at once (`WorkVms.delete`, no idle delay); the deletion is confirmed from the VM's row
    (`WorkVms.gone`), and a deletion that did not go through is reported (`cleanup` `pending`, log line
@@ -44,44 +46,55 @@ from typing import Any
 
 from agent_runner.crypto.encoding import format_time
 
-FIELD = "run_vm_lifetime_seconds"
-"""The field of the device state that names the bound (`agent_hub.sessions.run_lifetime`)."""
-HARD_CAP_SECONDS = 5400
-"""The owner's fixed upper bound of a test or CI VM: 90 minutes from its allocation (ADR-1849)."""
-FINALIZE_SECONDS = 60
-"""The most time the tail and the memory timeline of an ended job may take before the VM goes."""
-TEARDOWN_SECONDS = 60
-"""The time kept for the deletion of the VM before its deadline (deletions took 1.35 s median, 9.9 s at most in the
-24 hours to 2026-12-19 19:15 Zurich time, 213 of 213 test VMs)."""
-RESERVE_SECONDS = FINALIZE_SECONDS + TEARDOWN_SECONDS
-"""Before the deadline: the job ends at least this much earlier, so finalization and teardown fit within it."""
-MIN_SECONDS = RESERVE_SECONDS + 60
-"""The shortest bound the runner takes from the hub: one minute of setup and job at least."""
+FIELD = "run_vm_lifetime"
+"""The field of the device state that names the hub's policy (`agent_hub.sessions.run_lifetime`)."""
+KEYS = ("limit_seconds", "finalize_seconds", "teardown_seconds")
+"""The keys of that policy, each a positive whole number of seconds."""
 TICK_SECONDS = 5.0
-"""How often `bounded` looks at the host clock while the work runs."""
+"""How often `bounded` looks at the host clock while the work runs (a poll of the runner's own clock)."""
 CANCEL_GRACE_SECONDS = 10.0
-"""How long `bounded` waits for cancelled work to unwind before it goes on without it."""
+"""How long `bounded` waits for cancelled work to unwind before it goes on without it (a mechanic of one task)."""
 REASON = "lifetime"
 """The reason of a run or check that the lifetime ended (`timed_out`)."""
 SCOPES = frozenset({"run", "ci"})
 """The scopes of the VMs the bound applies to: one `test.run`, one CI check or central build."""
+MISSING = (
+    "decision_missing run_vm_lifetime: the platform's lifetime of test and CI VMs is unreadable on this device, so no"
+    " test or CI VM starts now. Try again in a minute; when it stays, tell the person."
+)
+"""The sentence of a run or check refused for a malformed policy (printable ASCII)."""
 
 
-class Malformed(Exception):
-    """The device state names the bound in a form the runner cannot apply: the ceiling applies (`of`)."""
+class PolicyMissing(Exception):
+    """The device state names the policy in a form the runner cannot apply (rule E-76, ADR-820 sections 4 and 5): the
+    run or check is refused visibly, never run with a bound of the device's own or without one."""
 
 
-def of(desired: Mapping[str, Any] | None) -> int | None:
-    """The bound the device state names: None while it names none (null: the switch off; absent: an older hub; no
-    device state yet). `Malformed` for anything but an integer within `MIN_SECONDS`..`HARD_CAP_SECONDS`."""
-    value = (desired or {}).get(FIELD)
-    if value is None:
+@dataclass(frozen=True)
+class Policy:
+    """The hub's lifetime of a test or CI VM (module docstring): the bound and the two windows before its end."""
+
+    limit: int
+    finalize: int
+    teardown: int
+
+
+def of(desired: Mapping[str, Any] | None) -> Policy | None:
+    """The policy the device state names: None while it names none (null: the switch off; absent: an older hub; no
+    device state yet). `PolicyMissing` for anything but an object of exactly `KEYS`, each a positive integer, whose
+    windows leave the job at least one second."""
+    found = (desired or {}).get(FIELD)
+    if found is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise Malformed("no integer")
-    if not MIN_SECONDS <= value <= HARD_CAP_SECONDS:
-        raise Malformed(f"{value} outside {MIN_SECONDS}..{HARD_CAP_SECONDS}")
-    return value
+    if not isinstance(found, Mapping) or set(found) != set(KEYS):
+        raise PolicyMissing("no object of limit_seconds, finalize_seconds and teardown_seconds")
+    values = [found[key] for key in KEYS]
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in values):
+        raise PolicyMissing("a value is no positive integer")
+    policy = Policy(*values)
+    if policy.finalize + policy.teardown >= policy.limit:
+        raise PolicyMissing("the windows leave no time for the job")
+    return policy
 
 
 @dataclass(frozen=True)
@@ -89,18 +102,22 @@ class Lifetime:
     """The life of one test or CI VM (module docstring): `allocated` on the host's monotonic clock, `allocated_at` the
     same moment on the wall clock (for the result only)."""
 
-    limit: int
+    policy: Policy
     allocated: float
     allocated_at: datetime
 
     @property
+    def limit(self) -> int:
+        return self.policy.limit
+
+    @property
     def deadline(self) -> float:
-        return self.allocated + self.limit
+        return self.allocated + self.policy.limit
 
     @property
     def work_until(self) -> float:
         """The end of setup and job: the deadline minus finalization and teardown."""
-        return self.deadline - RESERVE_SECONDS
+        return self.deadline - self.policy.finalize - self.policy.teardown
 
     def job_seconds(self, requested: int, now: float) -> int:
         """The job's time limit: the requested one, or what is left until `work_until` when that is shorter; 0 when no
@@ -108,28 +125,28 @@ class Lifetime:
         return max(0, min(requested, math.floor(self.work_until - now)))
 
     def finalize_until(self, now: float) -> float:
-        """The end of finalization: `FINALIZE_SECONDS` from `now`, never later than the deadline minus teardown."""
-        return min(now + FINALIZE_SECONDS, self.deadline - TEARDOWN_SECONDS)
+        """The end of finalization: `finalize_seconds` from `now`, never later than the deadline minus teardown."""
+        return min(now + self.policy.finalize, self.deadline - self.policy.teardown)
 
     def body(self, *, reached: bool, cleanup: str) -> dict[str, Any]:
         """The `lifetime` of a result: the bound, the deadline, whether the bound ended the run and whether its VM is
         confirmed deleted (`deleted`) or its deletion is still being repeated (`pending`)."""
         return {
-            "limit_seconds": self.limit,
-            "deadline_at": format_time(self.allocated_at + timedelta(seconds=self.limit)),
+            "limit_seconds": self.policy.limit,
+            "deadline_at": format_time(self.allocated_at + timedelta(seconds=self.policy.limit)),
             "reached": reached,
             "cleanup": cleanup,
         }
 
 
-def lifetime_for(limit: int | None, allocated: float | None, *, now: float, wall: datetime) -> Lifetime | None:
+def lifetime_for(policy: Policy | None, allocated: float | None, *, now: float, wall: datetime) -> Lifetime | None:
     """The `Lifetime` of a VM obtained just now (`now` on the monotonic clock, `wall` the same moment): from its
     allocation (`WorkVms.allocated_at`), else from `now` - a VM whose allocation is not known counts from when its
-    caller got it, never from a later moment. None without a bound."""
-    if limit is None:
+    caller got it, never from a later moment. None without a policy."""
+    if policy is None:
         return None
     start = now if allocated is None else min(allocated, now)
-    return Lifetime(limit=limit, allocated=start, allocated_at=wall - timedelta(seconds=now - start))
+    return Lifetime(policy=policy, allocated=start, allocated_at=wall - timedelta(seconds=now - start))
 
 
 async def bounded[T](

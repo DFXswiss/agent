@@ -1,11 +1,11 @@
 # ADR-1849: A test or CI VM lives at most 90 minutes from its allocation
 
-Status: Proposed (2026-12-19); behind the switch `run_vm_lifetime`, off in every environment; amends [ADR-080](080-test-runs-as-operations.md) and the CI VMs of 16-ci-runners.md.
+Status: Proposed (2026-12-19); behind the switch `run_vm_lifetime` (`src/agent_hub/features.json`); amends [ADR-080](080-test-runs-as-operations.md) and the CI VMs of 16-ci-runners.md.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no
-- Summary: While the switch `run_vm_lifetime` is on, the hub names one hard lifetime of 5400 s for the VM of one `test.run` and of one CI check or central build in the device state (`run_vm_lifetime_seconds`).
-  The runner counts it on the host's monotonic clock from the VM's allocation, ends setup and job 120 s before it, bounds the collection of the output to 60 s and deletes the VM at once, and confirms the deletion before it reports it.
+- Summary: While the switch `run_vm_lifetime` is on, the hub names the lifetime of the VM of one `test.run` and of one CI check or central build in the device state (`run_vm_lifetime`): a bound of 5400 s and its windows for the output (60 s) and the deletion (60 s).
+  The runner counts it on the host's monotonic clock from the VM's allocation, ends setup and job before both windows, bounds the collection of the output, deletes the VM at once and confirms the deletion before it reports it; it has no value of its own.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -18,8 +18,9 @@ The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its
 ## Decision
 
 1. **One hub policy.**
-   The switch `run_vm_lifetime` of `src/agent_hub/features.json` is the policy; on, the device state names 5400 (`agent_hub.sessions.run_lifetime`), off null.
-   It is a constant: the device state reads no table for it (ADR-1191).
+   The switch `run_vm_lifetime` of `src/agent_hub/features.json` is the policy; on, the device state names `run_vm_lifetime` (`agent_hub.sessions.run_lifetime`: `limit_seconds` 5400, `finalize_seconds` 60, `teardown_seconds` 60), off null.
+   The hub decides every value; the runner applies them and keeps none of its own (rule E-76).
+   They are constants: the device state reads no table for it (ADR-1191).
 2. **Which VMs.**
    The scopes `run` (`agent_runner.workvm.testrun`) and `ci` (`agent_runner.ci.area`: checks and central builds), set by the runner's own executors.
    Ordinary work VMs, browser and login VMs are not touched; their one-core rule is ADR-1836's.
@@ -28,17 +29,17 @@ The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its
    The wait in the device's queue before does not count; the start, the transfer and every setup step do.
    The value is read once per run before its VM is obtained; a retry is a new run with a new VM, a joined duplicate shares the run, and nothing moves a deadline once set.
 4. **The phases** (`agent_runner.workvm.lifetime`):
-   - setup and job until the deadline minus 120 s: one task the host cancels then (`bounded`), whatever the guest answers; the job's own limit is the requested one (the default 3600 s and every shorter limit stay) or what is left, whichever is shorter; the end is `timed_out` with the reason `lifetime`;
-   - finalization: the output tail and the memory timeline at most 60 s, else the tail from the host's mirror; the complete output stays kept nowhere and the hub stores no full log;
+   - setup and job until the deadline minus both windows: one task the host cancels then (`bounded`), whatever the guest answers; the job's own limit is the requested one (the default 3600 s and every shorter limit stay) or what is left, whichever is shorter; the end is `timed_out` with the reason `lifetime`;
+   - finalization: the output tail and the memory timeline at most `finalize_seconds`, else the tail from the host's mirror; the complete output stays kept nowhere and the hub stores no full log;
    - teardown: deletion at once, confirmed from the VM's row; a deletion that did not go through is `cleanup: pending` in the result and `runner.alert run_vm_cleanup_pending` in the log, and the sweep of `deleting` rows repeats it.
-5. **A value the runner cannot read** (no integer, or outside 180..5400) applies 5400 and is logged (`decision_invalid`): never a longer life, never none.
+5. **A value the runner cannot read** (no object of the three positive integers, or windows that leave the job no time) refuses the run (`workvm_unavailable`) or ends the check `error`, before any VM is used, and is logged (`decision_missing run_vm_lifetime`): never a bound of the device's own.
 6. **One command per VM** stays: no second command, no attach, no follow-up job, no fallback to a work VM.
 
 ## Activation, compatibility and rollback
 
 - Activation: once every device of the environment runs a runner of this release (the runner version does not rise, so a device with an older runner would ignore the field), one line of the switch for the environment in `src/agent_hub/features.json`, released like any change.
-  The switch ships off in DEV, STG, PRD and local.
-- Compatibility: an older hub names no field, so a new runner keeps its behaviour of before; the result's `lifetime` and the reason `lifetime` appear only while the bound applies, and only for a guest with the contract change `ADR-1849` (`src/agent_guest/contract_changes/ADR-1849.json`, `guest_features.RUN_LIFETIME`): an older guest gets the result without `lifetime` and the reason null.
+- Compatibility: CI checks keep their own `timeout_seconds` (16-ci-runners.md), cut to what is left of the VM's life while the bound applies.
+  An older hub names no field, so a new runner keeps its behaviour of before; the result's `lifetime` and the reason `lifetime` appear only while the bound applies, and only for a guest with the contract change `ADR-1849` (`src/agent_guest/contract_changes/ADR-1849.json`, `guest_features.RUN_LIFETIME`): an older guest gets the result without `lifetime` and the reason null.
   The web app (`chat/testrun.ts`, `ci/checks.ts`) and the CLI (`agent_platform.testruns`) read the new values.
 - Rollback: the switch off; the runs that started with a bound keep it, the next ones have none.
 

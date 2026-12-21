@@ -114,8 +114,8 @@
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
 - **hard lifetime** (ADR-1849, `lifetime`): a VM of scope `run` or `ci` remembers when it was allocated on the host's
   monotonic clock (`allocated_at`: its row inserted with a slot, or a pool entry assigned - after the queue), and
-  `run_lifetime` answers the bound the hub names (`Deps.run_lifetime`; the ceiling for a malformed value); its owner
-  (`testrun`, `ci.area`) ends it by then and confirms its deletion (`gone`).
+  `run_lifetime` answers the policy the hub names (`Deps.run_lifetime`; `lifetime.PolicyMissing` for a malformed
+  value); its owner (`testrun`, `ci.area`) ends it by then and confirms its deletion (`gone`).
 - **browser VMs** (scope `browser`): the VM of a session's platform browser (`agent_runner.workvm.browser`).
 - **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per check of a pull request head, admitted as kind
   `ci` (`can_start` looks whether one would start now); its row names the pull request's task and the session that
@@ -727,9 +727,9 @@ class Deps:
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
-    run_lifetime: Callable[[], int | None] = field(default_factory=lambda: _no_run_lifetime)
-    """The hard lifetime of a test or CI VM in seconds (`lifetime.of` of the desired state, ADR-1849); None: the hub
-    names none and nothing changes; `lifetime.Malformed` for a value in another form (`WorkVms.run_lifetime`)."""
+    run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
+    """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
+    and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
     monotonic: Callable[[], float] = time.monotonic
     """The host's monotonic clock of the allocation of a VM (`allocated_at`, ADR-1849)."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
@@ -746,7 +746,7 @@ def _no_test_rule() -> tests_rule.Rule | None:
     return None
 
 
-def _no_run_lifetime() -> int | None:
+def _no_run_lifetime() -> lifetime.Policy | None:
     return None
 
 
@@ -2990,15 +2990,15 @@ class WorkVms:
         """When the VM was allocated (`Deps.monotonic`); None when this process did not allocate it."""
         return self.allocated.get(workvm_id)
 
-    def run_lifetime(self) -> int | None:
-        """The hard lifetime of a test or CI VM the hub names (`Deps.run_lifetime`): None while it names none; a value
-        in another form is logged and the ceiling `lifetime.HARD_CAP_SECONDS` applies - never a longer life, never
-        none (ADR-1849)."""
+    def run_lifetime(self) -> lifetime.Policy | None:
+        """The hub's lifetime of a test or CI VM (`Deps.run_lifetime`): None while it names none; a value in another
+        form is logged and raised again as `lifetime.PolicyMissing`, so its run or check is refused visibly - never
+        a bound of the device's own (ADR-1849, rule E-76)."""
         try:
             return self.deps.run_lifetime()
-        except lifetime.Malformed as malformed:
-            self.deps.log(f"runner.workvm decision_invalid field={lifetime.FIELD} cause={json.dumps(str(malformed))}")
-            return lifetime.HARD_CAP_SECONDS
+        except lifetime.PolicyMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field={lifetime.FIELD} cause={json.dumps(str(missing))}")
+            raise
 
     async def gone(self, workvm_id: str) -> bool:
         """Whether the VM's deletion is confirmed: its row is `deleted` (or gone). A row still `deleting` waits for

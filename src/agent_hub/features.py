@@ -212,7 +212,8 @@ own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
 RUN_VM_LIFETIME = "run_vm_lifetime"
 """A test or CI VM lives at most 90 minutes from its allocation (ADR-1849, `agent_hub.sessions.run_lifetime`): the
-device state names `run_vm_lifetime_seconds` 5400, and the runner ends the setup and the job of a `test.run` or a CI
+device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
+and the runner ends the setup and the job of a `test.run` or a CI
 check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
 names it null and the runner works as before. No route is behind it."""
 FEATURES = (

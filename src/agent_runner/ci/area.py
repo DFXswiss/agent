@@ -93,12 +93,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      "nowhere"}`: the complete output goes with the VM - the hub stores no full log, ADR-080 addendum of 2026-12-12;
      the commit status never carries output) and the VM is deleted - in a `finally`, shielded from cancellation. The
      state is `passed` (exit code 0), `failed`, `timed_out`, `cancelled` or `error`.
-  5. **hard lifetime** (ADR-1849, `workvm.lifetime`): while the hub names `run_vm_lifetime_seconds`, it is read once
-     per check or build before its VM is obtained, and the VM lives at most that long from its allocation (after the
+  5. **hard lifetime** (ADR-1849, `workvm.lifetime`): while the hub names `run_vm_lifetime`, it is read once per
+     check or build before its VM is obtained (a value the runner cannot read ends the check `error`,
+     `decision_missing`, before any VM is used), and the VM lives at most that long from its allocation (after the
      queue): unpacking, the command and a build's image copy run as one task the host cancels at
      `Lifetime.work_until`; the command's limit is its own `timeout_seconds` or what is left of the life when that is
      shorter; a check the life ended is `timed_out` with the reason `lifetime` (never retried by the hub's schedule);
-     the summary and timeline take at most `lifetime.FINALIZE_SECONDS`; a deletion that is not confirmed is logged
+     the summary and timeline take at most the hub's `finalize_seconds`; a deletion that is not confirmed is logged
      `runner.alert run_vm_cleanup_pending` and repeated by the sweep. One command per VM as before.
 - **report** (ADR-691): one state of one check for the page of the head on agent.dfx.swiss - an event `ci.check` of
   the owner's workgroup, task and session with `ref` = `run` (the head as the controller follows it; `head` names its
@@ -853,9 +854,16 @@ class Area:
             self._closed(found)
 
     async def _run(self, found: Check) -> None:
-        limit = self.workvms.run_lifetime()  # read once per check: a later switch never moves its deadline (ADR-1849)
         begun = self.clock()
         try:
+            # read once per check: a later switch never moves its deadline; a value the runner cannot read ends the
+            # check `error` before any VM is used, never with a bound of the device's own (ADR-1849, rule E-76)
+            try:
+                policy = self.workvms.run_lifetime()
+            except lifetime.PolicyMissing:
+                raise OperationFailed(
+                    "workvm_unavailable", message=lifetime.MISSING, cause="decision_missing"
+                ) from None
             vm = await self.workvms.obtain(
                 bearer(found.owner, self.workvms.deps.now()),
                 scope=CI_SCOPE,
@@ -879,7 +887,7 @@ class Area:
         got = self.clock()
         found.started = format_time(self.workvms.deps.now())
         found.workvm_id, found.ready_ms, found.state = vm.id, int((got - begun) * 1000), "running"
-        life = lifetime.lifetime_for(limit, self.workvms.allocated_at(vm.id), now=got, wall=self.workvms.deps.now())
+        life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.workvms.deps.now())
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
 
         async def work() -> None:

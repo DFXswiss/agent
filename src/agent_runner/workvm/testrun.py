@@ -67,15 +67,16 @@ pattern is linear, so untrusted output cannot slow the runner. The tail reaches 
 answer: the `test.run` event carries no output and only the command's program name with its size, SHA-256 and line
 count (`operations.contentfree.run_command`; the hub keeps no file contents, owner decision of 2026-12-12).
 
-**Hard lifetime** (ADR-1849, `lifetime`): while the hub names `run_vm_lifetime_seconds` (the switch
-`run_vm_lifetime`), it is read once per run before its VM is obtained, and the VM lives at most that long from its
-allocation (`WorkVms.allocated_at`, after the queue): the export into the VM, the vault items, the job and its polls
-run as one task the host cancels at `Lifetime.work_until`; the job's limit is the requested one (default 3600 s) or
-what is left of the life when that is shorter, and a run the life ended is `timed_out` with the reason `lifetime`.
-The tail and the timeline take at most `lifetime.FINALIZE_SECONDS` (else the tail comes from the host's mirror), the
-VM is deleted at once, and the result names `lifetime` (`limit_seconds`, `deadline_at`, `reached`, `cleanup`
-`deleted` or `pending`); a deletion that did not go through is logged `runner.alert run_vm_cleanup_pending` and
-repeated by the sweep. Without the field nothing of this applies.
+**Hard lifetime** (ADR-1849, `lifetime`): while the hub names `run_vm_lifetime` (the switch `run_vm_lifetime`: the bound
+and its windows for finalization and teardown), it is read once per run before its VM is obtained - a value the runner
+cannot read fails the operation `workvm_unavailable` (`decision_missing`) before any VM is used - and the VM lives at
+most that long from its allocation (`WorkVms.allocated_at`, after the queue): the export into the VM, the vault items,
+the job and its polls run as one task the host cancels at `Lifetime.work_until`; the job's limit is the requested one
+(default 3600 s) or what is left of the life when that is shorter, and a run the life ended is `timed_out` with the
+reason `lifetime`. The tail and the timeline take at most the hub's `finalize_seconds` (else the tail comes from the
+host's mirror), the VM is deleted at once, and the result names `lifetime` (`limit_seconds`, `deadline_at`, `reached`,
+`cleanup` `deleted` or `pending`); a deletion that did not go through is logged `runner.alert run_vm_cleanup_pending`
+and repeated by the sweep. Without the field nothing of this applies.
 
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
@@ -429,12 +430,15 @@ class TestRuns:
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
-        limit = self.workvms.run_lifetime()  # read once per run: a later switch never moves its deadline (ADR-1849)
+        try:  # read once per run: a later switch never moves its deadline (ADR-1849)
+            policy = self.workvms.run_lifetime()
+        except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
+            raise OperationFailed("workvm_unavailable", message=lifetime.MISSING, cause="decision_missing") from None
         begun = self.clock()
         vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
         got = self.clock()
         ready_ms = int((got - begun) * 1000)
-        life = lifetime.lifetime_for(limit, self.workvms.allocated_at(vm.id), now=got, wall=self.store.now())
+        life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.store.now())
         self.store.log(
             f"runner.testrun sized run_id={active.run_id} cpus={cpus} reason={choice.reason}"
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"

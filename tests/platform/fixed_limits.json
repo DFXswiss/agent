@@ -1841,6 +1841,9 @@
   "src/agent_runner/workvm/full_suite.py": {
    "MESSAGE_LIMIT": "size"
   },
+  "src/agent_hub/sessions/run_lifetime.py": {
+   "LIMIT_SECONDS": "time"
+  },
   "src/agent_runner/workvm/lifetime.py": {
    "limit": "time"
   },
@@ -2845,7 +2848,9 @@
    "/properties/events/maxItems": "answer"
   },
   "contracts/api/device-state.response.json": {
-   "/oneOf/1/properties/run_vm_lifetime_seconds/anyOf/0/maximum": "time",
+   "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/finalize_seconds/maximum": "time",
+   "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/limit_seconds/maximum": "time",
+   "/oneOf/1/properties/run_vm_lifetime/anyOf/0/properties/teardown_seconds/maximum": "time",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/timeout_seconds/maximum": "setting",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/version/maximum": "integer",
