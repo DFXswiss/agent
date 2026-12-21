@@ -2724,8 +2724,13 @@ audit chain, and after `agent-hub reports-reset` until it stands there again), a
 row the job has not applied is younger than 60 seconds (false while it catches up: such figures are incomplete); both
 are the same for every reader and do not move with the activity of a workgroup, and a change shows once the job
 applied it, within seconds.
-A page holds at most 4,000 probes of a stored row, an instant (each day's end, and the first day's start or the state
-now) times a workgroup of the scope the caller reads: a caller of many such workgroups gets fewer days per page (92
+A page holds at most 4,000 probes of a row of the series (`report_topic`, `report_sprint_series`), an instant (each
+day's end, and the first day's start or the state now) times a workgroup of the scope the caller reads.
+Besides them a page reads, by key, one row of the scope (`report_scope_wg`) per workgroup the caller reads in the
+organization, one more probe for a workgroup the caller cannot read, and for a sprint one row of its figures
+(`report_sprint`) per workgroup the caller reads; these grow with the workgroups the caller reads, not with the days,
+the tasks or the history.
+A caller of many workgroups of the scope gets fewer days per page (92
 days up to 43 workgroups, 39 at 100, 9 at 400, 3 at 1,000, 1 at 2,000); `next_from` names the next page's first day in
 the topic routes as in the sprint routes, the velocity pages by `next_before`.
 A caller who reads more than 2,000 workgroups of the sprint or topic is answered `413 quota_exceeded` with
@@ -2756,7 +2761,7 @@ pointer.
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
   - Right: org:member
   - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved, net}, from, to, next_from, projected_at, current}`.
-    Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; the window as for the cumulative flow
+    Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; a task that is reopened and completed again counts in `resolved` each time it reaches `completed`, so `resolved` counts completions, not tasks; the window as for the cumulative flow
 
 ### 4.7 Operations (read-only for browsers)
 

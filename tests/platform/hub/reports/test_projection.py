@@ -242,8 +242,9 @@ def test_a_pass_ends_after_its_time(desk: Desk) -> None:
 
 
 def _tables(desk: Desk) -> dict[str, list[Any]]:
+    """Every row of the report tables, ordered by all their values, so two equal tables compare equal."""
     return {
-        table: desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2")
+        table: sorted(desk.rows(f"SELECT * FROM hub.{table}"), key=repr)
         for table in (
             "report_task",
             "report_topic",

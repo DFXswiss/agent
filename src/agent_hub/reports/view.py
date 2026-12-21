@@ -34,7 +34,10 @@ now) times a workgroup -, whatever the number of tasks and the length of the his
 (2,000) workgroups of the scope - where even a page of one day would probe more - is answered `413 quota_exceeded`
 (`quota.scope` `topic` or `sprint`, `used` the reader's workgroups of the scope). Page size and refusal depend on the
 workgroups of the scope the reader reads alone, so they tell nothing of one the reader cannot read; the workgroups
-are read by the reader's list, and whether the scope has rows of any other workgroup by one probe. The velocity
+are read by the reader's list, and whether the scope has rows of any other workgroup by one probe. `PROBES_MAX` bounds
+the probes of the series alone: beside them a page reads by key one row of `hub.report_scope_wg` per workgroup the
+reader reads in the organization, and a sprint's page one row of `hub.report_sprint` per such workgroup (`_committed`),
+so those reads grow with the reader's workgroups, never with the days, the tasks or the history. The velocity
 probes the figures of a sprint per workgroup the reader reads in the organization: a page holds `limit` sprints, but
 at most `PROBES_MAX` divided by those workgroups (one at least, `next_before` names the rest), and a reader of more
 than `PROBES_MAX` workgroups is answered `413 quota_exceeded` (`quota.scope` `board`).
