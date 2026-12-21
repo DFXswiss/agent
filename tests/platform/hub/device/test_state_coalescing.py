@@ -114,6 +114,27 @@ def test_a_failed_read_fails_its_batch_and_the_next_batch_reads_again(reads: Rea
     asyncio.run(scene())
 
 
+def test_a_cancelled_read_cancels_its_batch_and_the_next_batch_reads_again(reads: Reads) -> None:
+    async def scene() -> None:
+        first = asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE))  # type: ignore[arg-type]
+        await _settle()
+        second = asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE))  # type: ignore[arg-type]
+        await _settle()
+        flight = routes._FLIGHTS[(id(asyncio.get_running_loop()), DEVICE)]
+        running = flight.task
+        assert running is not None
+        running.cancel()  # the read itself is cancelled, as when the hub stops
+        await _settle()
+        assert first.cancelled()
+        assert running.cancelled()
+        assert reads.started == [0, 1]  # the waiting request gets a read of its own
+        reads.finish(1)
+        assert (await second)["read"] == 1
+        assert routes._FLIGHTS == {}
+
+    asyncio.run(scene())
+
+
 def test_a_cancelled_request_leaves_the_read_to_the_others(reads: Reads) -> None:
     async def scene() -> None:
         first = asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE))  # type: ignore[arg-type]

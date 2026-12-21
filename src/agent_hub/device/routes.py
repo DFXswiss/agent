@@ -142,6 +142,8 @@ class _StateFlight:
 
     reading: bool = False
     waiting: _Batch | None = None
+    task: asyncio.Task[None] | None = None
+    """The running read, kept while it runs."""
 
 
 _FLIGHTS: dict[tuple[int, UUID], _StateFlight] = {}
@@ -193,22 +195,19 @@ def _start(context: HubContext, device: UUID, key: tuple[int, UUID], flight: _St
         try:
             now = context.clock()
             found = await _read(context, lambda connection: state.active_state(connection, device, context.config, now))
-        except BaseException as error:  # noqa: BLE001 - every outcome reaches the requests of the batch
-            if not batch.answer.done():
-                if isinstance(error, Exception):
-                    batch.answer.set_exception(error)
-                else:
-                    batch.answer.cancel()
-            if not isinstance(error, Exception):
-                raise
+        except Exception as error:  # every failure reaches the requests of the batch alike
+            batch.answer.set_exception(error)
+        except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
+            batch.answer.cancel()
+            raise
         else:
-            if not batch.answer.done():
-                batch.answer.set_result(found)
+            batch.answer.set_result(found)
         finally:
-            flight.reading = False
+            # only this read completes the batch's answer, and every request waits through `asyncio.shield`
+            flight.reading, flight.task = False, None
             _start(context, device, key, flight)
 
-    asyncio.get_running_loop().create_task(read(), context=batch.origin)
+    flight.task = asyncio.get_running_loop().create_task(read(), context=batch.origin)
 
 
 @router.get("/v1/device/state", auth="device", right="device:any", read_resource="device.state")
