@@ -65,11 +65,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
 from agent_hub.credentials import notices, records, renewal
-from agent_hub.credentials.eligibility import holds, is_eligible
+from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import MULTI_AGENT, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
+from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS, URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import pending
@@ -79,7 +79,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import hours, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import hours, orgowned, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -106,6 +106,9 @@ class PutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     use: UseBody | None = None
+    org_id: Uuid | None = None
+    """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
+    `org_subscriptions` on."""
 
 
 class DevicePutBody(BaseModel):
@@ -297,34 +300,68 @@ async def get_subscriptions_summary(
     return await _encoded(body)
 
 
+def _org_on(context: HubContext) -> bool:
+    """The switch `org_subscriptions` (ADR-1892) in this hub's environment."""
+    return context.config.features.enabled(ORG_SUBSCRIPTIONS)
+
+
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")
 async def get_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
-    user, record_id = user_id(principal), _path(id)
-    return await _in_transaction(context, lambda c: store.answer(store.own(c, record_id, user)))
+    user, record_id, enabled = user_id(principal), _path(id), _org_on(context)
+    return await _in_transaction(
+        context, lambda c: store.answer(orgowned.manageable(c, record_id, user, enabled=enabled))
+    )
 
 
 @router.get("/v1/subscriptions/{id}/limits", auth="browser", right="user", read_resource="subscription.limits")
 async def get_subscription_limits(
     context: Context, principal: CurrentPrincipal, id: str, *, cursor: str | None = None
 ) -> dict[str, Any]:
-    """The history of the limits of an own subscription record (`refusals.answer`); another caller's record and an
-    unknown one are `404 not_found`."""
-    user, record_id, now = user_id(principal), _path(id), context.clock()
+    """The history of the limits of an own subscription record, or of one of an organization the caller is an active
+    admin of (`refusals.answer`, ADR-1892); another caller's record and an unknown one are `404 not_found`."""
+    user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     after = refusals.checked(cursor)
-    return await _in_transaction(context, lambda c: refusals.answer(c, store.own(c, record_id, user), user, after, now))
+
+    def work(connection: Any) -> dict[str, Any]:
+        identity = orgowned.manageable(connection, record_id, user, enabled=enabled)
+        return refusals.answer(connection, identity, identity.owner.id, after, now)
+
+    return await _in_transaction(context, work)
+
+
+def _write_owner(connection: Any, record_id: UUID, user: UUID, org_id: str | None, *, enabled: bool) -> records.Owner:
+    """The owner of a browser write (module docstring): the stored record's owner when the caller manages it, else -
+    a new record - the caller, or the organization `org_id` names while the caller is an active admin of it and the
+    switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
+    `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892); the primary record is `403 forbidden`."""
+    stored = records.load_identity(connection, record_id, KIND)
+    if stored is not None:
+        if stored.primary:
+            raise HubError("forbidden")
+        try:
+            return orgowned.manageable(connection, record_id, user, enabled=enabled).owner
+        except HubError:
+            return records.Owner(user, records.USER)
+    if org_id is None:
+        return records.Owner(user, records.USER)
+    org = UUID(org_id)
+    if not enabled or not orgowned.is_admin(connection, org, user):
+        raise HubError("forbidden")
+    return records.Owner(org, records.ORG)
 
 
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
-    user, record_id, now = user_id(principal), _path(id, write=True), context.clock()
+    user, record_id, now, enabled = user_id(principal), _path(id, write=True), context.clock(), _org_on(context)
     effects = Effects()
+    if body.org_id is not None and not enabled:
+        raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
-        if _primary(connection, record_id):
-            raise HubError("forbidden")
+    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+        owner = _write_owner(connection, record_id, user, body.org_id, enabled=enabled)
         change = records.put_identity(
             connection,
-            owner=records.Owner(user, records.USER),
+            owner=owner,
             record_id=record_id,
             record=body.record,
             expected_version=body.expected_version,
@@ -332,36 +369,37 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             now=now,
             root_key=context.config.platform_root_key,
             kind=KIND,
+            org_admins=enabled,
         )
         if body.use is not None:
-            store.set_use(connection, record_id, user, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
+            store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(connection, effects, user, record_id, now)
-        return change, account
+        _decide_again(connection, effects, owner.id, record_id, now)
+        return change, account, owner.id
 
-    change, account = await _in_transaction(context, work)
-    await _after(context, change, user, account)
+    change, account, owner_id = await _in_transaction(context, work)
+    await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
 
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
 async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
-    user, record_id, now = user_id(principal), _path(id), context.clock()
+    user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
-        identity = store.own(connection, record_id, user)
+    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+        identity = orgowned.manageable(connection, record_id, user, enabled=enabled)
         actor = records.Author(id=user, kind="user", sig_public=b"")
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
         account = account_change(connection, user, "credential_changed", now, target=KIND)
-        _decide_again(connection, effects, user, record_id, now)
-        return change, account
+        _decide_again(connection, effects, identity.owner.id, record_id, now)
+        return change, account, identity.owner.id
 
-    change, account = await _in_transaction(context, work)
-    await _after(context, change, user, account)
+    change, account, owner_id = await _in_transaction(context, work)
+    await _after(context, change, owner_id, account)
     effects.flush()
     return {}
 
@@ -424,24 +462,27 @@ async def put_device_subscription(
     context: Context, principal: ActiveDevice, id: str, body: DevicePutBody
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
-    owner_id = UUID(body.owner_id)
+    owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
     effects = Effects()
 
     def work(connection: Any) -> records.Change:
+        # an organization's subscription (ADR-1892) only while the switch is on; the device holds its key
+        org = is_org(connection, owner_id)
+        if org and not enabled:
+            raise HubError("forbidden")
         if body.request_id is None:
-            allowed = _device_write_allowed(
-                connection, record_id, owner_id, device, now, root_key=context.config.platform_root_key
-            )
+            allowed = _device_write_allowed(connection, record_id, owner_id, device, now, root_key=root)
         else:
             allowed = authorizes_write(
                 connection, device, owner_id, request_id=UUID(body.request_id), kind=KIND, now=now
             ) and not _primary(connection, record_id)
-        if not allowed or not is_eligible(connection, device, owner_id):
+        if not allowed or not writes_for(connection, device, owner_id, root):
             raise HubError("forbidden")
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(
             connection,
-            owner=records.Owner(owner_id, records.USER),
+            owner=records.Owner(owner_id, records.ORG if org else records.USER),
+            org_admins=enabled,
             record_id=record_id,
             record=body.record,
             expected_version=body.expected_version,
@@ -457,3 +498,199 @@ async def put_device_subscription(
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
+
+
+# --- an organization's subscriptions (ADR-1892), behind the switch `org_subscriptions` -----------------------------
+
+
+@router.get(
+    "/v1/orgs/{org}/subscriptions",
+    auth="browser",
+    right="user",
+    read_resource="org.subscriptions",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, org: str) -> Response:
+    """The organization's subscriptions with reading, state and need, as the owner's list shows its own
+    (`store.rows_for`), and whether its credential key waits for a rotation (`rotation_due`): every active admin reads
+    the same; anybody else `404 not_found`."""
+    user, found, now = user_id(principal), path_id(org), context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        orgowned.require_admin(connection, found, user)
+        rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
+        due = orgowned.rotation_due(connection, found, context.config.platform_root_key)
+        return {"subscriptions": rows, "rotation_due": due}
+
+    return await _encoded(await _in_transaction(context, work))
+
+
+class TransferBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/subscription-transfers` (ADR-1892 section 4)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Uuid
+    direction: Annotated[str, Field(pattern="^(to_org|to_user)$")]
+    filter: Annotated[str, Field(max_length=200, pattern="^[ -~]*$")]
+    subscriptions: list[Uuid] = Field(min_length=1, max_length=orgowned.MAX_ITEMS)
+
+
+class TransferItemBody(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}`: the record sealed for the new
+    owner, or the client's reason why it could not move it (`failed`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    record: dict[str, Any] | None = None
+    expected_version: Version | None = None
+    failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
+
+
+class RotateBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2)."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+    wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
+    records: list[dict[str, Any]] = Field(max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS)
+
+
+@router.post(
+    "/v1/orgs/{org}/subscription-transfers",
+    auth="browser",
+    right="user",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_subscription_transfer(
+    context: Context, principal: CurrentPrincipal, org: str, body: TransferBody
+) -> dict[str, Any]:
+    """Record a transfer job (`orgowned.start_transfer`); it moves nothing itself."""
+    user, found, now = user_id(principal), path_id(org), context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        return orgowned.start_transfer(
+            connection,
+            org=found,
+            user=user,
+            transfer_id=UUID(body.id),
+            direction=body.direction,
+            filter_text=body.filter,
+            subscriptions=[UUID(item) for item in body.subscriptions],
+            now=now,
+        )
+
+    return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/orgs/{org}/subscription-transfers",
+    auth="browser",
+    right="user",
+    read_resource="org.subscription_transfers",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def get_subscription_transfers(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    """The organization's newest transfer jobs, for every active admin."""
+    user, found = user_id(principal), path_id(org)
+
+    def work(connection: Any) -> dict[str, Any]:
+        orgowned.require_admin(connection, found, user)
+        return {"transfers": orgowned.transfers_of(connection, found)}
+
+    return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/orgs/{org}/subscription-transfers/{id}",
+    auth="browser",
+    right="user",
+    read_resource="org.subscription_transfer",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def get_subscription_transfer(context: Context, principal: CurrentPrincipal, org: str, id: str) -> dict[str, Any]:
+    """One transfer job with every item, for every active admin."""
+    user, found, transfer = user_id(principal), path_id(org), _path(id)
+
+    def work(connection: Any) -> dict[str, Any]:
+        orgowned.require_admin(connection, found, user)
+        return orgowned.transfer_view(connection, found, transfer)
+
+    return await _in_transaction(context, work)
+
+
+@router.put(
+    "/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}",
+    auth="browser",
+    right="user",
+    max_body=EVENT_BATCH_BYTES,
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def put_subscription_transfer_item(
+    context: Context, principal: CurrentPrincipal, *, org: str, id: str, subscription: str, body: TransferItemBody
+) -> dict[str, Any]:
+    """Store one record of a job under its new owner (`orgowned.put_item`), or end it `failed`."""
+    user, found, now = user_id(principal), path_id(org), context.clock()
+    transfer, record_id = _path(id, write=True), _path(subscription, write=True)
+    if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
+        raise HubError("request_invalid", detail={"pointers": ["/record"]})
+    effects = Effects()
+
+    def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
+        if body.failed is not None:
+            orgowned.fail_item(
+                connection, org=found, user=user, transfer_id=transfer, record_id=record_id, reason=body.failed, now=now
+            )
+            return None, None
+        change = orgowned.put_item(
+            connection,
+            org=found,
+            user=user,
+            transfer_id=transfer,
+            record_id=record_id,
+            record=dict(body.record or {}),
+            expected_version=int(body.expected_version or 0),
+            author=user_author(connection, principal),
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
+        owner = records.load_identity(connection, record_id, KIND)
+        if owner is not None and change.stored:
+            _decide_again(connection, effects, owner.owner.id, record_id, now)
+        return change, None if owner is None else owner.owner.id
+
+    change, owner_id = await _in_transaction(context, work)
+    if change is None:
+        return {"state": "failed"}
+    if owner_id is not None:
+        await _after(context, change, owner_id, [])
+    effects.flush()
+    return {"state": "done", "version": change.version}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotate",
+    auth="browser",
+    right="user",
+    max_body=EVENT_BATCH_BYTES,
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: str, body: RotateBody) -> dict[str, Any]:
+    """Rotate the organization's credential key (`orgowned.rotate_org`): an active admin's client after an admin
+    left."""
+    user, found, now = user_id(principal), path_id(org), context.clock()
+
+    def work(connection: Any) -> records.Rotation:
+        return orgowned.rotate_org(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            epoch=body.epoch,
+            wraps=body.wraps,
+            record_list=body.records,
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
+
+    rotation = await _in_transaction(context, work)
+    notices.hint_devices(rotation.devices, found)
+    return {"epoch": body.epoch, "records": len(body.records)}

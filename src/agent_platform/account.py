@@ -58,7 +58,7 @@ from agent_runner.crypto.log.events import check_event
 from agent_runner.crypto.log.platform import PlatformState, VerifiedPlatformLog, verify_platform_log
 from agent_runner.crypto.log.state import ORG, USER, WG, OrgState
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
-from agent_runner.crypto.log.wraps import CRED, WRAP_KEYS, check_wrap, revoked_agents
+from agent_runner.crypto.log.wraps import CRED, WRAP_KEYS, check_cred_wrap, check_wrap, revoked_agents
 
 PAGE = 1000
 OWN, USER_MODE = "own", "user"
@@ -645,6 +645,42 @@ class Account:
         found = {epoch: key for epoch, (key, sealable) in self.cred_epochs().items() if sealable}
         if not found:
             raise unverified("cred_key_missing")
+        epoch = max(found)
+        return epoch, found[epoch]
+
+    def org_cred_keys(self, org: str) -> dict[int, bytes]:
+        """Every epoch of the organization's credential key the actor can open (ADR-1892: an active admin and its
+        agents read it): the wraps to the actor that pass W1/W2 of the organization's `cred` scope against its
+        verified log (`check_cred_wrap`); every other wrap is ignored."""
+        log = self.org_log(org)
+        found: dict[int, bytes] = {}
+        for item in self.wraps():
+            epoch = item.get("epoch")
+            if item.get("scope") != CRED or item.get("scope_id") != org or item.get("recipient_id") != self.actor:
+                continue
+            if not isinstance(epoch, int) or isinstance(epoch, bool):
+                continue
+            try:
+                slot = check_cred_wrap(_wrap_record(item), str(item.get("wrapped_by")), [log], epoch)
+                found[slot.epoch] = wrap_format.unwrap_key(
+                    self.signer.kem,
+                    scope=CRED,
+                    scope_id=org,
+                    epoch=slot.epoch,
+                    recipient=self.actor,
+                    wrap=str(item["wrap"]),
+                )
+            except CryptoError:
+                continue
+        return found
+
+    def org_cred_key(self, org: str) -> tuple[int, bytes]:
+        """The newest epoch of the organization's credential key the actor holds (`org_cred_keys`), the one new
+        records of the organization are sealed under; `org_key_missing` without one (the key reaches a new admin by
+        catch-up of another holder)."""
+        found = self.org_cred_keys(org)
+        if not found:
+            raise unverified("org_key_missing")
         epoch = max(found)
         return epoch, found[epoch]
 

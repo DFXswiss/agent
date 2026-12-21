@@ -14,8 +14,10 @@ from typing import Any
 import pytest
 
 from agent_cli import a38_review as guard
+from agent_hub.agents import acceptance
+from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review
-from agent_runner.github import approval_gate, approval_policy
+from agent_runner.github import approval_gate, approval_policy, review2_decision
 from agent_runner.github import review_rule as device
 
 HEAD = "a" * 40
@@ -110,14 +112,26 @@ def test_codes_texts_and_reports_agree() -> None:
     )
 
 
-BASES = (None, SimpleNamespace(reviews="a38", review2_model=MODEL), SimpleNamespace(reviews="a38", review2_model=None),
-         SimpleNamespace(reviews="none", review2_model=None))  # fmt: skip
+PREFERRED, PROGRAM = "gpt-6.3-astra", "codex-app-server"
 
 
+def base(reviews: str, model: str | None, preferred: str | None = None) -> SimpleNamespace:
+    """A base as both copies read it; `preferred` names a preferred Review 2 model of the second program (ADR-1882)."""
+    return SimpleNamespace(reviews=reviews, review2_model=model, review2_preferred=preferred,
+                           review2_program=None if preferred is None else PROGRAM)  # fmt: skip
+
+
+BASES = (None, base("a38", MODEL), base("a38", None), base("none", None), base("a38", MODEL, PREFERRED),
+         base("none", MODEL, PREFERRED))  # fmt: skip
+
+
+@pytest.mark.parametrize("accepted", [True, False])
 @pytest.mark.parametrize(("serves", "override", "central"), list(itertools.product((True, False), BASES, BASES)))
 def test_the_requirement_of_a_base_agrees(
-    serves: bool, override: Any, central: Any, monkeypatch: pytest.MonkeyPatch
+    serves: bool, override: Any, central: Any, accepted: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Also for a base naming a preferred model, its program accepted and pending: the hub's copy takes its own decision
+    (`policy.decide`), the device the one the hub named in its device state (`review2_decision`) - the same model."""
     policy = SimpleNamespace(serves=lambda _repo: serves, rule=SimpleNamespace(base=lambda _ref: central))
 
     async def rule_of(_client: Any, _policy: Any, _repo: str) -> Any:
@@ -125,7 +139,17 @@ def test_the_requirement_of_a_base_agrees(
 
     monkeypatch.setattr(approval_policy, "load", lambda: policy)
     monkeypatch.setattr(approval_gate, "rule_of", rule_of)
-    expected = asyncio.run(device.requirement(None, "o/r", "develop"))  # type: ignore[arg-type]
+    monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == PROGRAM)
+    # the device state as the hub builds it (`Policy.decisions`) for the base in force
+    in_force = override if override is not None else central
+    hub_rule: Any = SimpleNamespace(rule=SimpleNamespace(bases={} if in_force is None else {"develop": in_force}))
+    review2_decision.take({"review2_models": hub_policy.Policy.decisions(hub_rule)})
+    try:
+        expected = asyncio.run(device.requirement(None, "o/r", "develop"))  # type: ignore[arg-type]
+    finally:
+        review2_decision.forget()
     found = review.requirement_of(serves, override, central)
     assert (None if found is None else found.model) == (None if expected is None else expected.model)
     assert (found is None) == (expected is None)
+    if found is not None and in_force is not None and in_force.review2_preferred is not None:
+        assert found.model == (PREFERRED if accepted else MODEL)

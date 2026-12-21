@@ -75,13 +75,20 @@ UNREAD_FACTS = Reviews(UNREAD, UNREAD)
 
 
 class Base(Protocol):
-    """A base of the approval policy's rule (`approval_policy` of the device): its reviews and Review 2's model."""
+    """A base of the approval policy's rule (`approval_policy` of the device): its reviews, Review 2's model and the
+    preferred one with its program (ADR-1882)."""
 
     @property
     def reviews(self) -> str: ...
 
     @property
     def review2_model(self) -> str | None: ...
+
+    @property
+    def review2_preferred(self) -> str | None: ...
+
+    @property
+    def review2_program(self) -> str | None: ...
 
 
 def is_stale_review_reason(reason: object) -> bool:
@@ -175,13 +182,17 @@ def refusal_text(found: str, model: str | None = None) -> str:
 def requirement_of(serves: bool, override: Base | None, central: Base | None) -> Requirement | None:
     """Whether a merge into the base needs the A38 reviews (`review_rule.requirement` without its reads): None for a
     repository the policy does not serve; the base of the repository's override, else the central one (an override that
-    leaves the base out narrows the bases, never the reviews); None unless that base asks for `a38` reviews."""
+    leaves the base out narrows the bases, never the reviews); None unless that base asks for `a38` reviews. Its model
+    is the hub's decision (`policy.decide`, ADR-1882) - the one the device's original takes from the device state -,
+    never the base's `review2_model` as it stands while a preferred model is accepted."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
     if not serves:
         return None
     base = override if override is not None else central
     if base is None or base.reviews != "a38":
         return None
-    return Requirement(base.review2_model)
+    return Requirement(policy.decide(base)[0])
 
 
 def report(reviews: Reviews) -> dict[str, str]:

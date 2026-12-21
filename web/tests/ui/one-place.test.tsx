@@ -571,10 +571,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
   ],
-  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows, and the way back of
-  // its full table
-  '/o/:org/open-pulls': [
+  // the one entry "Pull Requests" (ADR-1516 section 5): from the page of its setting, whose list it shows, and the way
+  // back of its sub-pages
+  '/o/:org/pulls': [
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+  ],
+  // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
+  // one pull request to the list of its workgroup
+  '/o/:org/w/:wg/pulls': [
+    'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
@@ -778,20 +784,15 @@ const SUB_PAGES: Readonly<
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
-  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
-  '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
+  // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
-  '/o/:org/pulls/people': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx' },
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
   },
   // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
-  '/o/:org/pulls/obligations': {
-    landing: '/o/:org/pulls',
-    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
-  },
   '/o/:org/w/:wg/pulls/obligations': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
@@ -821,8 +822,13 @@ const SUB_PAGES: Readonly<
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
-  // ADR-1516 as a calm page (owner decision of 2026-12-18): every repository of the open pull request overview
-  '/o/:org/open-pulls/all': { landing: '/o/:org/open-pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
+  // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
+  '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  '/o/:org/pulls/repos/:owner/:name': {
+    landing: '/o/:org/pulls',
+    module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',
+  },
 };
 
 function sources(dir: string): string[] {

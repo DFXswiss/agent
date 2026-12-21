@@ -26,7 +26,7 @@ from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.log.state import ORG, WG
+from agent_hub.log.state import DEVICE, ORG, WG
 from agent_hub.log.verify import VerifiedLog
 from agent_hub.log.wraps import CRED, WRAP_KEYS, WrapSlot, check_cred_wrap, check_wrap, cred_readers
 from agent_hub.orgs import logs
@@ -112,12 +112,27 @@ def check_one(connection: Connection, loaded: _Logs, wrap: object, wrapper: str)
     return check_wrap(wrap, wrapper, log, loaded.excluded(log), require_active=True, roster=roster)
 
 
-def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes) -> frozenset[str]:
+def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes, *, admins: bool = False) -> frozenset[str]:
     """The readers of the org's own `cred` scope in the hub's verified log: its active devices assigned to a
-    workgroup of it, decertified platform devices left out (KM-35)."""
+    workgroup of it, decertified platform devices left out (KM-35), and - with `admins`, while the switch
+    `org_subscriptions` is on (ADR-1892) - its active admins and their agents that are not revoked."""
     loaded = _Logs(connection, root_key, {})
     log = loaded.of(org_id)
-    return cred_readers([log.state], str(org_id), loaded.excluded(log))
+    readers = cred_readers([log.state], str(org_id), loaded.excluded(log))
+    return readers if admins else frozenset(reader for reader in readers if _is_device(log, reader))
+
+
+def _is_device(log: VerifiedLog, principal: str) -> bool:
+    found = log.state.principals.get(principal)
+    return found is not None and found.kind == DEVICE
+
+
+def _person_of_org_scope(connection: Connection, loaded: _Logs, slot: WrapSlot) -> bool:
+    """The wrap is one of an org's `cred` scope for a person (an admin or an admin's agent), not for a device."""
+    if slot.scope != CRED:
+        return False
+    org = scope_org(connection, ORG, slot.scope_id)
+    return org is not None and not _is_device(loaded.of(org), slot.recipient)
 
 
 def store_wraps(
@@ -128,9 +143,12 @@ def store_wraps(
     now: datetime,
     root_key: bytes,
     known: Mapping[UUID, VerifiedLog] | None = None,
+    org_admins: bool = False,
 ) -> Stored:
     """Check every wrap (W3) and store the new ones; refusals as `HubError`. `known` maps an org to its verified log
-    appended in the same transaction (used instead of the stored log, which is not cached before the commit)."""
+    appended in the same transaction (used instead of the stored log, which is not cached before the commit).
+    Without `org_admins` (the switch `org_subscriptions` off, ADR-1892) a valid wrap of an org's `cred` scope for a
+    person is not stored and counted in `ignored`, so no admin receives the org's credential key."""
     loaded = _Logs(connection, root_key, known or {})
     try:
         slots = [check_one(connection, loaded, wrap, wrapper) for wrap in wraps]
@@ -139,6 +157,8 @@ def store_wraps(
         raise HubError(code if code in ("header_invalid", "signature_invalid") else "wrap_unauthorized") from None
     stored, recipients = 0, set()
     for slot, wrap in zip(slots, wraps, strict=True):
+        if not org_admins and _person_of_org_scope(connection, loaded, slot):
+            continue
         data = cast(dict[str, Any], wrap)
         inserted = connection.execute(
             "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"

@@ -1,19 +1,24 @@
 // The open pull request overview of an organization (ADR-1516 as the owner's decision of 2026-12-18 on release #1560
 // amends its section 4): a calm page like every other, without an exception to C2, C3, C14 or E-61.
 //
-// - The landing page `/o/:org/open-pulls` (`Landing`) in the compact look the owner chose on 2026-12-18 instead of the
+// Since the owner's decision of 2026-12-19 (ADR-1516 sections 5 and 6) the overview is the landing page of the one
+// entry "Pull Requests" at `/o/:org/pulls` (its former addresses `/o/:org/open-pulls` and `/open-pulls/all` lead here),
+// each repository a link to its open pull requests (`RepoPullsScreen.tsx`), with the filter "Responsible person" in the
+// calm filter bar (`usePersonFilter`) and a link to the pull request pages of the workgroups.
+//
+// - The landing page `/o/:org/pulls` (`Landing`) in the compact look the owner chose on 2026-12-18 instead of the
 //   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
 //   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
 //   "Organization" / "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the
 //   setting names more. The search stays on the sub-page; the setting is reached from the navigation of the
 //   organization.
-// - The sub-page `/o/:org/open-pulls/all` is the one place of the whole table (C4): every repository of the setting in
+// - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository of the setting in
 //   the shared sub-page shell, with its search, each row with the same three parts.
 //
 // The organization and the repository are the hub's `owner/name` split at its first slash for display only
 // (`splitRepo`), in the casing the hub answers; the key of a row, its `data-repo` and the search keep the full
-// `owner/name`, so the identity of a row does not change. A row is no link, as before.
+// `owner/name`, so the identity of a row does not change. The repository's name is the link to its open pull requests.
 //
 // The rows are the repositories of the organization's setting (`/o/:org/settings/pull-overview`) as the hub answers
 // them (`GET /v1/orgs/{org}/pulls/open-counts`, read with every visit and again on every live frame `pulls` of the org);
@@ -36,13 +41,14 @@
 // dropped.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
 import { selectDirectory } from '../../../core/tasks/directory';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Card } from '../../calm/Card';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
@@ -55,26 +61,120 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
-import { OpenPullHistory } from './OpenPullHistory';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
+import { usePeople } from '../tasks/tickets';
+import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { personName } from '../../names/names';
 
-/** The address of the landing page of `org`. */
-export const openPullsPath = (org: string): string => `/o/${encodeURIComponent(org)}/open-pulls`;
+/** The key of the address that holds the chosen responsible person (ADR-1516 section 6): a user ID, `mine`, or absent
+ *  for "All" - the one key of the chart (`OpenPullHistory`) and the counts. */
+export { PERSON_KEY };
+const PERSON_KEYS = [PERSON_KEY];
+
+/** `path` with the chosen person's query, so a link keeps the choice ('' adds nothing). */
+export const withPerson = (path: string, person: string): string =>
+  person === '' ? path : `${path}?${new URLSearchParams({ [PERSON_KEY]: person }).toString()}`;
+
+/** The address of the landing page of `org`: the one entry "Pull Requests" (owner decision of 2026-12-19). */
+export const openPullsPath = (org: string, person = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person);
+
+/** The address of the sub-page of every repository of the setting. */
+export const allReposPath = (org: string, person = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person);
+
+/** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
+ *  identifier without an owner has no page. */
+export function repoPullsPath(org: string, repo: string, person = ''): string | null {
+  const { owner, name } = splitRepo(repo);
+  if (owner === '') return null;
+  return withPerson(
+    `/o/${encodeURIComponent(org)}/pulls/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    person,
+  );
+}
+
+/** The responsible person the address names (`choice`: '' for "All", `mine` or a user ID) and the user ID the reads
+ *  send (null for "All"; `mine` is the signed-in user). */
+export function usePersonChoice(): { readonly choice: string; readonly person: string | null } {
+  const { app } = useAppEnv();
+  const [choice] = useQueryParam(PERSON_KEY);
+  const me = useStore((state) => state.me.userId, app.store);
+  const person = choice === '' ? null : choice === 'mine' ? me : choice;
+  return { choice, person };
+}
+
+/** The filter "Responsible person" (ADR-1516 section 6) as a filter of the calm filter bar (C5): "All" (the bar's
+ *  empty choice) by default, then "Mine" and the people of the organization by name (as the organization's verified log
+ *  names them; no read of its own); a person in the address who is no option is named as well, never shown as an ID.
+ *  The choice stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar
+ *  shows it as a chip with "Reset". */
+export function usePersonFilter(org: string): FilterDef {
+  const { t } = useI18n();
+  const [choice] = useQueryParam(PERSON_KEY);
+  const people = usePeople(org);
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  return useMemo(() => {
+    const known = choice === '' || choice === 'mine' || people.some((person) => person.id === choice);
+    return {
+      key: PERSON_KEY,
+      label: t('repos.open.person'),
+      options: [
+        { value: 'mine', label: t('repos.open.person.mine') },
+        ...people.map((person) => ({ value: person.id, label: person.name })),
+        ...(known ? [] : [{ value: choice, label: personName(t, directory, choice) }]),
+      ],
+    };
+  }, [t, choice, people, directory]);
+}
+
+/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
+ *  filter counts in one sentence. */
+function PersonBar({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  const filter = usePersonFilter(org);
+  const filters = useMemo(() => [filter], [filter]);
+  const { values, set, write } = useUrlFilters(PERSON_KEYS);
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
+      <FilterBar
+        filters={filters}
+        values={values}
+        onChange={set}
+        onReset={() => write({ [PERSON_KEY]: null })}
+        testId="open-pulls.filter"
+      />
+      {values[PERSON_KEY] !== '' && (
+        <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
+          {t('repos.open.person.hint')}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /** The fallback beside the live frames: the page reads again this often while it is visible (`useFreshReload`). */
 export const FALLBACK_MS = 20_000;
 
-/** The read of the counts of `org`: the answer, the code of the newest failure and "Reload". */
-export interface OpenCountsRead extends HubReadView {
-  readonly answer: OpenCounts | null;
+/** A read of the Agent API for `org`: the answer, the code of the newest failure and "Reload". */
+export interface OrgRead<T> extends HubReadView {
+  readonly answer: T | null;
   /** When the newest answer of the Agent API for `org` arrived (Unix milliseconds), null before the first. */
   readonly readAt: number | null;
 }
 
+/** The read of the counts of `org`. */
+export type OpenCountsRead = OrgRead<OpenCounts>;
+
 /** What the hook keeps across renders to run one read at a time (module comment). */
-interface ReadControl {
-  /** The org the page shows now and the context its reads go through. */
+interface ReadControl<T> {
+  /** The org and the key of what the page shows now (`scope`), the read of it and the context it goes through. */
   org: string;
+  load: (tasks: TasksContext) => Promise<T>;
   tasks: TasksContext;
   /** The number of the newest read started; an answer of an older one is dropped. */
   seq: number;
@@ -90,17 +190,27 @@ interface ReadControl {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. */
-export function useOpenCounts(org: string): OpenCountsRead {
+export function useOpenCounts(org: string, person: string | null = null): OpenCountsRead {
+  return useOrgRead(org, person ?? '', (tasks) => loadOpenCounts(tasks, org, person));
+}
+
+/** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
+ *  comment says: again on every live frame `pulls` of the org, on "Reload" and as the visible-only fallback, one read
+ *  at a time with at most one follow-up. A new org or key reads at once, and an answer of an older one is dropped, so a
+ *  live refresh keeps what the page shows selected. `load` is the read of the current org and key. */
+export function useOrgRead<T>(org: string, key: string, load: (tasks: TasksContext) => Promise<T>): OrgRead<T> {
   const { app } = useAppEnv();
   const changes = useChanges(org);
+  const scope = `${org}\n${key}`;
   const [state, setState] = useState<{
     readonly org: string;
-    readonly answer: OpenCounts | null;
+    readonly answer: T | null;
     readonly error: string | null;
     readonly readAt: number | null;
   } | null>(null);
-  const control = useRef<ReadControl>({
-    org,
+  const control = useRef<ReadControl<T>>({
+    org: scope,
+    load,
     tasks: app.tasks,
     seq: 0,
     running: null,
@@ -123,7 +233,7 @@ export function useOpenCounts(org: string): OpenCountsRead {
     c.runningOrg = target;
     c.queued = false;
     const current = () => c.alive && c.org === target && c.seq === seq;
-    loadOpenCounts(c.tasks, target)
+    c.load(c.tasks)
       .then(
         (answer) => {
           if (current()) setState({ org: target, answer, error: null, readAt: Date.now() });
@@ -156,18 +266,20 @@ export function useOpenCounts(org: string): OpenCountsRead {
   }, []);
   // the first read, a new org (its read starts at once, a follow-up asked for the old org is dropped) and every live
   // frame of the org
+  // the newest `load` of the current org and key, read by the next read that starts
+  control.current.load = load;
   useEffect(() => {
     const c = control.current;
     c.tasks = app.tasks;
-    if (c.org !== org) {
-      c.org = org;
+    if (c.org !== scope) {
+      c.org = scope;
       c.queued = false;
     }
     request();
-  }, [app, org, changes, request]);
+  }, [app, scope, changes, request]);
   // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
   useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
-  const mine = state?.org === org ? state : null;
+  const mine = state?.org === scope ? state : null;
   return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
 }
 
@@ -246,6 +358,30 @@ export function splitRepo(slug: string): { readonly owner: string; readonly name
   return { owner: slug.slice(0, at), name: slug.slice(at + 1) };
 }
 
+const REPO_LINK =
+  'font-medium text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 [overflow-wrap:anywhere]';
+
+/** The repository's name as the link to its open pull requests in the Agent (the selection of a repository); the
+ *  link names the whole `owner/name` for a screen reader. */
+function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
+  const { t } = useI18n();
+  const { choice } = usePersonChoice();
+  const to = repoPullsPath(org, repo, choice);
+  const { name } = splitRepo(repo);
+  if (to === null) {
+    return (
+      <span className="font-medium text-blue-800" data-testid={testId}>
+        {name}
+      </span>
+    );
+  }
+  return (
+    <Link to={to} className={REPO_LINK} aria-label={t('repos.open.repo.open', { repo })} data-testid={testId}>
+      {name}
+    </Link>
+  );
+}
+
 /** The label of a cell for a screen reader on a phone, where the card table shows no head row (from `md` the column
  *  header names the cell). */
 function PhoneLabel({ text }: { readonly text: string }) {
@@ -256,7 +392,7 @@ function PhoneLabel({ text }: { readonly text: string }) {
  *  at the end, in tabular figures), in the setting's order and without sorting. On a phone the repository is the first
  *  line and the second line holds the organization at its start and the count at its end (the place of kind
  *  `status`, which pushes the cells after it to the end). */
-function useColumns(): Column<OpenCount>[] {
+function useColumns(org: string): Column<OpenCount>[] {
   const { t } = useI18n();
   const owner = t('repos.open.column.owner');
   const open = t('repos.open.column.open');
@@ -276,11 +412,7 @@ function useColumns(): Column<OpenCount>[] {
       id: 'repo',
       header: t('repos.open.column.repo'),
       kind: 'title',
-      cell: (row) => (
-        <span className="font-medium text-blue-800" data-testid="open-pulls.name">
-          {splitRepo(row.repo).name}
-        </span>
-      ),
+      cell: (row) => <RepoName org={org} repo={row.repo} testId="open-pulls.name" />,
     },
     {
       id: 'open',
@@ -300,9 +432,10 @@ function useColumns(): Column<OpenCount>[] {
  *  line, and the card of the first ten repositories with "Show all {n}". */
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
-  const read = useOpenCounts(org);
+  const { choice, person } = usePersonChoice();
+  const read = useOpenCounts(org, person);
   const answer = read.answer;
-  const columns = useColumns();
+  const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
   const figures = (counts: OpenCounts): Figure[] => [
     {
@@ -324,22 +457,28 @@ function Landing({ org }: { readonly org: string }) {
           <Heading org={org} />
           <ReadAt at={read.readAt} />
         </header>
-        {/* the open pull requests over time, at the top of the page (`OpenPullHistory`, ADR-1516 section 8) */}
+        {/* the open pull requests over time, at the very top of the page directly below its heading, the summary
+            directly after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10); the filter "Responsible
+            person" stands above the table and the chart reads its choice from the address as well */}
         <OpenPullHistory org={org} />
         <Read read={read} />
-        {answer !== null &&
-          (answer.repos.length === 0 ? (
-            <Empty />
-          ) : (
-            <Overview
-              figures={figures(answer)}
-              inline
-              total={answer.repos.length}
-              limit={OVERVIEW_LIMIT}
-              allTo={`${openPullsPath(org)}/all`}
-              testId="open-pulls.overview"
-            >
-              {/* no number beside a title: the card has none, the hub's figures are the summary's (rule E-58) */}
+        {/* one summary in every state, so the filter keeps its place in the tree (and its focus) while a new choice is
+            read: the hub's figures and the table only with an answer that names repositories, never a stale one */}
+        <Overview
+          figures={answer !== null && answer.repos.length > 0 ? figures(answer) : []}
+          inline
+          total={answer?.repos.length ?? 0}
+          limit={OVERVIEW_LIMIT}
+          allTo={allReposPath(org, choice)}
+          testId="open-pulls.overview"
+        >
+          {/* the filter of the table and of the chart above, directly above the table */}
+          <PersonBar org={org} />
+          {answer !== null &&
+            (answer.repos.length === 0 ? (
+              <Empty />
+            ) : (
+              // no number beside a title: the card has none, the hub's figures are the summary's (rule E-58)
               <Card testId="open-pulls.repos">
                 <ResponsiveTable<OpenCount>
                   label={t('repos.open.label')}
@@ -351,16 +490,68 @@ function Landing({ org }: { readonly org: string }) {
                   testId="open-pulls.table"
                 />
               </Card>
-            </Overview>
-          ))}
+            ))}
+        </Overview>
+        <WorkgroupPulls org={org} />
       </div>
     </Page>
   );
 }
 
+/** The workgroup's own pull request pages (link a pull request, the filters, by responsible person, merged with
+ *  obligations) stay a secondary route of this entry: one link to those of the default workgroup, whose level bar
+ *  leads to every other workgroup the reader reads. Nothing before the organization's log is verified. */
+function WorkgroupPulls({ org }: { readonly org: string }) {
+  const { t } = useI18n();
+  const { state } = useOrgView(org);
+  if (state === null) return null;
+  return (
+    <p className="text-sm" data-testid="open-pulls.workgroup">
+      <Link
+        to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(state.defaultWg)}/pulls`}
+        className="inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8"
+        data-testid="open-pulls.workgroup.link"
+      >
+        {t('repos.open.workgroup')}
+      </Link>
+    </p>
+  );
+}
+
+/** `/o/:org/pulls`: the landing page; an address of the former workgroup landing page with its query `people`
+ *  (`?people=1`, the table by responsible person) is replaced by the same address of the default workgroup's page,
+ *  query and fragment kept. */
 export function OpenPullsScreen() {
   const { org } = useParams() as { readonly org: string };
+  const location = useLocation();
+  const { state } = useOrgView(org);
+  if (new URLSearchParams(location.search).has(PEOPLE_KEY)) {
+    if (state === null) return <p className="p-4" data-testid="open-pulls.redirecting" />;
+    return (
+      <Navigate
+        to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(state.defaultWg)}/pulls${location.search}${location.hash}`}
+        replace
+      />
+    );
+  }
   return <Landing org={org} />;
+}
+
+/** A former address of the overview (`/o/:org/open-pulls`, `/o/:org/open-pulls/all`) replaced by its address below
+ *  the one entry, query and fragment kept. */
+function Former({ to }: { readonly to: (org: string) => string }) {
+  // the query and the fragment of the former address stay as they are (also a chosen person)
+  const { org } = useParams() as { readonly org: string };
+  const location = useLocation();
+  return <Navigate to={`${to(org)}${location.search}${location.hash}`} replace />;
+}
+
+export function FormerOpenPulls() {
+  return <Former to={(org) => openPullsPath(org)} />;
+}
+
+export function FormerAllOpenPulls() {
+  return <Former to={(org) => allReposPath(org)} />;
 }
 
 /** One row of the full table: the organization, the repository and its count, as a row of the landing page shows
@@ -368,7 +559,9 @@ export function OpenPullsScreen() {
  *  of every row stand under each other; a long name breaks inside its part and the count stays at the end. */
 function OpenPullLine({ item }: RowProps<OpenCount>) {
   const { t } = useI18n();
+  const { org } = useParams() as { readonly org: string };
   const { owner, name } = splitRepo(item.repo);
+  const to = repoPullsPath(org, item.repo, '');
   return (
     <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="open-pulls.all.row">
       <span
@@ -380,7 +573,7 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
       </span>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="open-pulls.all.name">
         <span className="sr-only">{t('repos.open.column.repo')}: </span>
-        {name}
+        {to === null ? name : <RepoName org={org} repo={item.repo} testId="open-pulls.all.link" />}
       </span>
       <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
         <span className="sr-only">{t('repos.open.column.open')}: </span>
@@ -392,11 +585,15 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
 
 function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const read = useOpenCounts(org);
+  const { choice, person } = usePersonChoice();
+  const read = useOpenCounts(org, person);
+  const filter = usePersonFilter(org);
+  const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, choice), label: t('repos.open.title') }}
+      filters={filters}
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}
