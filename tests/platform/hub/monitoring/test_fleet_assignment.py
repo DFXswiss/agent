@@ -5,14 +5,17 @@ alone (contracts/changes/FLEET-ASSIGNMENT.md, `agent_hub.platform.fleet`)."""
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_fleet import admin, grant, read, refused
+from tests.platform.hub.monitoring.test_fleet import HeldOverview, admin, grant, in_thread, read, refused
 
 CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM, START_VM, STALE_CI_VM = (
     "wvm-c1000001",
@@ -198,6 +201,69 @@ def test_a_check_is_named_with_a_pull_request_of_its_own_organization_only(watch
     assert foreign["ci_pulls"] == []
     assert SHA not in json.dumps(foreign)
     assert "other/secret" not in json.dumps(foreign) + json.dumps(own)
+
+
+def ci_check(watch: Watch) -> None:
+    """A CI VM of `watch.mine` with a fresh check whose head is an open pull request of that org."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", CI_VM, watch.own, session=session)
+    assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    pull(watch, watch.mine.id, 1888, SHA)
+
+
+OWN_PULL = [{"vm_id": CI_VM, "sha": SHA, "repo": "dfxswiss/agent", "number": 1888}]
+
+
+def test_a_removed_membership_or_a_device_membership_names_no_pull_request(watch: Watch) -> None:
+    """Review 1 of #1888: only an active user membership counts (`reader_orgs`): a platform admin whose membership of
+    the org was removed, and a membership row of the kind `device` under the reader's ID, give no head and no name."""
+    ci_check(watch)
+    grant(watch, watch.admin, "operator")
+    assert read(watch.admin)["ci_pulls"] == OWN_PULL  # a member while the membership holds
+    watch.desk.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        watch.mine.id,
+        watch.admin.id,
+    )
+    removed = read(watch.admin, extensions={"contract": True})
+    assert removed["ci_pulls"] == []
+    assert SHA not in json.dumps(removed)
+    reader = admin(watch)
+    watch.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)",
+        watch.mine.id,
+        reader.id,
+    )
+    as_device = read(reader)
+    assert as_device["ci_pulls"] == []
+    assert SHA not in json.dumps(as_device)
+
+
+def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1888: a member and a non-member who join the same computation of the fleet get the same shared
+    answer, each with its own `ci_pulls` - the member its org's check, the non-member none - both by the contract."""
+    ci_check(watch)
+    grant(watch, watch.admin, "operator")
+    stranger = admin(watch, "inviter")
+    held = HeldOverview()
+    monkeypatch.setattr(fleet, "overview", held)
+    one, member = in_thread(lambda: watch.admin.browser.get("/v1/platform/fleet", extensions={"contract": True}))
+    assert held.started.wait(30)
+    two, other = in_thread(lambda: stranger.browser.get("/v1/platform/fleet", extensions={"contract": True}))
+    time.sleep(0.2)  # the second read waits for the running computation
+    held.released.set()
+    for thread in (one, two):
+        thread.join(30)
+    assert held.calls == 1
+    mine, theirs = member[0].json(), other[0].json()
+    assert (mine["ci_pulls"], theirs["ci_pulls"]) == (OWN_PULL, [])
+    assert SHA not in json.dumps(theirs)
+    assert {key: value for key, value in mine.items() if key != "ci_pulls"} == {
+        key: value for key, value in theirs.items() if key != "ci_pulls"
+    }
 
 
 def test_an_assignment_of_another_session_with_the_same_vm_id_is_not_shown(watch: Watch) -> None:
