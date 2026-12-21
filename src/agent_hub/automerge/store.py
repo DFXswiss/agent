@@ -1513,7 +1513,9 @@ SETTLED: dict[Key, tuple[Any, ...]] = {}
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
 whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
-"""At most this many entries; the cache is emptied once it would grow beyond (a miss only costs the full decision)."""
+"""The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
+`rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
+their next report (a miss only costs the full decision, never a wrong one)."""
 
 
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:

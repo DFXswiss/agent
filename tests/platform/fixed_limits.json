@@ -2106,10 +2106,10 @@
    "MAX_BYTES": "size"
   },
   "src/agent_hub/automerge/store.py": {
-   "MAX_REFUSALS": "retry"
+   "MAX_REFUSALS": "retry",
+   "SETTLED_MAX": "rate"
   },
   "src/agent_runner/github/automerge.py": {
-   "MAX_COMMITS": "external",
    "NAME_MAX": "size"
   },
   "src/agent_runner/logrepeat.py": {
