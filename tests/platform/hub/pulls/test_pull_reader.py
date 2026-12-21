@@ -34,6 +34,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
+from tests.platform.hub.installation import ORG_A
 from tests.platform.hub.pulls import test_a38_review_timing as hostile_reviews
 from tests.platform.hub.pulls.github_double import (
     FakeBranch,
@@ -1004,10 +1005,18 @@ def test_the_job_makes_one_reader_from_the_configuration(
         assert first.app is None
         assert reader.reader_of(context) is first
         reader._state["reader"] = None
-        configured = SimpleNamespace(github_app=AppCredentials(app_id=42, installation_id=77, key=key))
+        credentials = AppCredentials(app_id=42, installation_id=77, key=key)
+        # ADR-1778: credentials without the organization they were provisioned for are no installation
+        assert reader.reader_of(SimpleNamespace(config=SimpleNamespace(github_app=credentials))).app is None
+        reader._state["reader"] = None
+        configured = SimpleNamespace(
+            github_app=credentials, core_repos_org=ORG_A, github_api_url="https://github.invalid"
+        )
         made = reader.reader_of(SimpleNamespace(config=configured))
         assert made.app is not None
         assert repr(made.app) == "GitHubApp(app_id=42, installation_id=77)"
+        assert made.scope is not None
+        assert made.scope.org_id == ORG_A
     finally:
         reader._state["reader"] = None
     [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.read"]

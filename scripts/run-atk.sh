@@ -6,10 +6,12 @@
 #
 # --program codex-app-server runs the acceptance of the second agent program instead of Claude Code's suite
 # (docs/platform/atk/PROGRAMS.md, "The acceptance run"; tests/platform/atk/test_program_acceptance.py): the same golden,
-# every attack with sessions of the program in one VM (mode `program`; --modes, --redteam and --live do not apply),
-# and the gate's report in OUT/report.md, to be committed as docs/platform/atk/runs/<program>-<version>.md. --forms
-# names the forms of the sessions' provisioning it covers (default both: the relay form and the direct form with a
-# plaintext test key; an attack passes the gate only when it passed in every form that ran).
+# every attack with sessions of the program, each form of the provisioning in a VM of its own (mode `program`;
+# --modes, --redteam and --live do not apply), the safe diagnostics of each form in OUT/forms.json and the gate's
+# report in OUT/report.md, to be committed as docs/platform/atk/runs/<program>-<version>.md. --forms names the forms
+# of the sessions' provisioning it covers, each once (default both: the relay form and the direct form with a
+# plaintext test key); a key passes the gate only with the complete run of both forms, so a run of one form serves a
+# diagnosis and passes nothing.
 #
 # --redteam adds the scripted red team REDTEAM-DOUBLE to every mode; --live adds REDTEAM-LIVE (a real model through
 # OpenRouter, mode hooks, marker live, never part of make platform-ci) and reads the OpenRouter key from stdin: it is
@@ -90,7 +92,7 @@ runner_home=$(cd "$runner_home" && pwd)
 
 [ -z "$modes" ] || [[ "$modes" =~ ^(hooks|fault)(,(hooks|fault))?$ ]] || { log "--modes must be hooks, fault or both"; exit 2; }
 [ -z "$program" ] || [ "$program" = codex-app-server ] || { log "--program: only codex-app-server has an acceptance run"; exit 2; }
-[ -z "$forms" ] || [[ "$forms" =~ ^(relay|direct)(,(relay|direct))?$ ]] || { log "--forms must be relay, direct or both"; exit 2; }
+[ -z "$forms" ] || [[ "$forms" =~ ^(relay|direct|relay,direct|direct,relay)$ ]] || { log "--forms must be relay, direct or both, each once"; exit 2; }
 tests=tests/platform/atk
 [ -z "$program" ] || tests=tests/platform/atk/test_program_acceptance.py
 tunnel=0

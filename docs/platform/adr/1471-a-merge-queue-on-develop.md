@@ -117,7 +117,7 @@ JSON
 ```
 
 - `max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1: one entry at a time, no batching (this replaces the group size of 1 to 5 of ADR-1458 section 4).
-- `check_response_timeout_minutes` of 15: the job `check` has 8 minutes, plus the wait for a runner (this replaces the 30 minutes of ADR-1458 section 4).
+- The 15 minutes of `check_response_timeout_minutes` cover the 7-minute limit of `check` on `merge_group` and time waiting for a runner (replacing the 30 minutes of ADR-1458 section 4).
 - `integration_id` 15368 is GitHub Actions, so only the workflow's check run satisfies `check`.
 - `check` is then also required on the head of every pull request into `develop`, which ADR-902 and the hub already require.
 

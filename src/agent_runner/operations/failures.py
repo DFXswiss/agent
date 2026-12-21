@@ -81,7 +81,7 @@ HUB_REASONS = {
     "label_forbidden": "The hub refused the label ci: no defect-free Review 1 comment names the pull request's current"
     " head (ADR-983).",
     "review_duplicate": "The hub refused this review comment: it repeats one of the same kind for the same head with"
-    " the same result (ADR-1145).",
+    " the same result; a Review 2 of another known model is no repetition (ADR-1145).",
     "params_lost": "The hub could not hand this operation to the central executor that checked it: that executor no"
     " longer serves the session, so it lost the parameters. Nothing was done; ask again.",
 }

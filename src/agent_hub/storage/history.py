@@ -257,6 +257,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
         # registration that is released (auth/jobs.py), and the trigger keeps that row
         "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
+        # a deploy target (ADR-849 section 4): a change of the people to ask is a new version, a retirement a mark; the
+        # time of the newest refused device request (`refused_at`) is no part of its history
+        "deploy_target": (Kept(WG, ("id",), watched=("ask", "version", "updated_by", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
@@ -577,6 +580,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
+        # the release gate of ADR-1821 (20261219170459_release_approvals): a release request turns ordered or void,
+        # never deleted; the facts of a release pull request are overwritten by the job `release.facts`, whose read
+        # time alone keeps nothing (`release_approval` is append-only)
+        "release_request": (Kept(WG, ("id",)),),
+        "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -788,6 +796,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "a work VM the runtime items named a CI VM, written once and never changed; the items are counted in"
             " reservation_counter (monitoring.rollup.CI_VMS_FILL)",
+        ),
+        "test_vm": (
+            "3c",
+            "a work VM whose samples named the purpose test_run or ci, written once and never changed"
+            " (outbox.handlers_metrics, ADR-1836)",
         ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

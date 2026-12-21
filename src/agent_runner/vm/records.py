@@ -228,18 +228,21 @@ async def transition(db: Any, vm_id: str, expect: Sequence[str], **fields: Any) 
 
 
 async def take_pool(
-    db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime, *, size: tuple[int, int]
+    db: Any, golden_version: str, org_id: str, wg_id: str, at: datetime, *, size: tuple[int, int], disk_gib: int
 ) -> VmRow | None:
-    """Atomically move the oldest pool VM of the golden and of `size` (`(cpus, memory_mib)`, the size of a new VM) to
-    `assigning` for the workgroup (None: no such pool VM)."""
+    """Atomically move the oldest pool VM of the golden, of `size` (`(cpus, memory_mib)`, the size of a new VM) and of
+    the disk a clone of the golden gets now (`disk_gib`, `pool.clone_disk_gib`) to `assigning` for the workgroup (None:
+    no such pool VM). A pool VM of another disk - one cloned before the 15 GiB per core, or from a larger golden while
+    the row recorded less (a runner before #1858) - is never handed out, also with the same golden; the rotation
+    replaces it (`Pool.purge`)."""
     cpus, memory_mib = size
     rows = await _rows(
         db,
         "UPDATE runner.vm SET state = 'assigning', org_id = %s, wg_id = %s, assigned_at = %s"
         " WHERE id = (SELECT id FROM runner.vm WHERE state = 'pool' AND golden_version = %s"
-        " AND cpus = %s AND memory_mib = %s"
+        " AND cpus = %s AND memory_mib = %s AND disk_gib = %s"
         " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING " + COLUMNS,
-        (org_id, wg_id, at, golden_version, cpus, memory_mib),
+        (org_id, wg_id, at, golden_version, cpus, memory_mib, disk_gib),
     )
     return VmRow(**rows[0]) if rows else None
 

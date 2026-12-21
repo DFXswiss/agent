@@ -61,6 +61,7 @@ from agent_hub.attention.derive import (
     Inputs,
     Operation,
     derive,
+    quota_paused,
     served,
     waits,
 )
@@ -159,7 +160,9 @@ _INPUTS = (
     # delivery a device reports after the escalation never takes its place)
     " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
+    # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
+    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL)"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -211,10 +214,11 @@ _NO_PROMPT = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
 
 
 def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: datetime, *, held: bool) -> bool:
-    """Whether the org's credit is exhausted - read only for a main session that waits for model quota or is held by
-    the urgency rule (`held`, rule 2a)."""
+    """Whether the org's credit is exhausted - read only for a main session that waits for model quota, is held by
+    the urgency rule (`held`, rule 2a) or is suspended for model quota (rule 2a c: credit first once the wait is
+    lifted)."""
     main_state, main_reason, wait_until, org_id = inputs
-    if not held and not waits(main_state, main_reason, wait_until):
+    if not held and not waits(main_state, main_reason, wait_until) and not quota_paused(main_state, main_reason):
         return False
     return credit.exhausted(connection, org_id, now)
 
@@ -393,7 +397,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished = row[25]
+    pulls_unfinished, order_waits = row[25:27]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -407,6 +411,7 @@ def _read(
         main_working=bool(main_working),
         subagent_working=bool(subagent_working),
         main_wait_until=wait_until,
+        main_order_waits=bool(order_waits),
         main_dfx_choice=bool(dfx_choice),
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now, held=held),

@@ -71,6 +71,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION
@@ -295,6 +296,9 @@ class GitHubWriter:
             "ci_dispatch": self._dispatch,
             "ci_recover": self._dispatch,
         }
+        # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
+        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo):
+            raise WriteRefused("manual_retry")
         handler = handlers.get(write.kind)
         if handler is None:
             raise WriteRefused("unknown_kind")
