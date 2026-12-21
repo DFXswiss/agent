@@ -1292,7 +1292,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: open-pulls
-  - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests, ADR-1516 section 5; a calm page: its chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the organization's setting with GitHub's open pull requests and every one on its sub-page, a dash where the hub holds no count; live; ADR-1516 sections 4 and 8)
+  - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`
   - State: done
 - Action: pull-overview-setting
