@@ -425,7 +425,32 @@ SHADOWS = [
     "src/config/features/prd.json.js",
     "src/config/features/stg.ts",
     "src/config/features/nested/prd.json",
+    # the app is also built on file systems without case: a case variant is the same file there
+    "src/config/features/Prd.json",
+    "src/config/features/STG.json",
+    "src/config/features/prd.JSON",
+    "src/Config/features/prd.json",
+    "src/config/Feature-Flags.js",
+    "src/Config/feature-flags.js",
+    "src/config/feature-flags.TS",
+    "SRC/config/feature-flags.ts",
 ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Scripts/build.sh",
+        "SCRIPTS/generate-version.js",
+        "src/.ENV.production",
+        "Config-Overrides.JS",
+        "e2e-stack/images/frontend/dockerfile",
+        ".GitHub/workflows/prd.yml",
+        "src/Package.json",
+    ],
+)
+def test_the_build_chain_holds_without_case(path: str) -> None:
+    assert check(Read(), feature("walletExpertMode"), [*CODE, Changed(path)]) == ("none", "class_paths")
 
 
 @pytest.mark.parametrize("path", SHADOWS)
@@ -445,7 +470,7 @@ def test_a_new_json_switch_file_beside_the_others_is_no_shadow() -> None:
 
 def test_shadow_paths_change_nothing_for_another_repository() -> None:
     read = Read(repo="DFXswiss/agent")
-    changed = [*CODE, Changed("src/config/feature-flags.js")]
+    changed = [*CODE, Changed("src/config/feature-flags.js"), Changed("src/config/features/Prd.json")]
     assert check(read, BUGFIX, changed, repo="DFXswiss/agent") == ("bugfix", None)
 
 

@@ -43,7 +43,8 @@ every file at the top of the repository but a Markdown file (`config-overrides.j
 ...) - are paths no declared class changes, nor a file the build could resolve in place of a switch file or of
 `APP_NAMES_PATH` (`src/config/feature-flags.js`, `.mjs`, `.web.ts`, `src/config/feature-flags/index.ts`, a file below
 `src/config/features/` that is not a `.json` file there; `Layout.shadows`), and a bug fix changes no switch file and
-not `APP_NAMES_PATH`.
+not `APP_NAMES_PATH`. The app is also built on file systems without case, so these path rules hold without case, and
+only the exact lower-case paths pass `Layout.shadows_allowed` (`src/config/features/Prd.json` is refused).
 """
 
 from __future__ import annotations
@@ -135,6 +136,10 @@ class Layout:
     """Paths no declared class changes unless they also match `shadows_allowed`: files the build could resolve in
     place of the switch files or of `names_path`."""
     shadows_allowed: tuple[str, ...] = ()
+    """The exact paths of `shadows` a declared class may change: matched with their case, and only in lower case."""
+    casefold: bool = False
+    """Whether the path rules hold without case: the repository is also built on a file system without case, where a
+    case variant is the same file."""
     root_files: bool = False
     """Whether no declared class changes a file at the top of the repository other than a Markdown file (the build's
     configuration lives there)."""
@@ -151,6 +156,7 @@ APP = Layout(
     except_=("scripts/**", ".env*"),
     shadows=("src/config/feature-flags*", "src/config/feature-flags/**", "src/config/features/**"),
     shadows_allowed=(APP_NAMES_PATH, "src/config/features/*.json"),
+    casefold=True,
     root_files=True,
     bugfix_except=("src/config/features/**", APP_NAMES_PATH),
 )
@@ -235,14 +241,19 @@ def paths_reason(
     found = _paths(changed)
     if name == TESTS or migration_files is not False or not found:
         return "class_paths"
-    if layout.root_files and any("/" not in path and not path.endswith(".md") for path in found):
+    folded = [path.casefold() for path in found] if layout.casefold else found
+    if layout.root_files and any("/" not in path and not path.endswith(".md") for path in folded):
         return "class_paths"
-    if any(
-        paths.matches((path,), layout.shadows) and not paths.matches((path,), layout.shadows_allowed) for path in found
-    ):
-        return "class_paths"
+    for path, fold in zip(found, folded, strict=True):
+        allowed = path == fold and paths.matches((path,), layout.shadows_allowed)
+        if paths.matches((fold,), layout.shadows) and not allowed:
+            return "class_paths"
     excepted = EXCEPT + layout.except_ + (BUGFIX_EXCEPT + layout.bugfix_except if name == BUGFIX else ())
-    return "class_paths" if paths.matches(found, excepted) else None
+    if paths.matches(found, excepted):
+        return "class_paths"
+    if layout.casefold and paths.matches(folded, tuple(pattern.casefold() for pattern in excepted)):
+        return "class_paths"
+    return None
 
 
 def bugfix_reason(changed: Sequence[Changed], classes: Mapping[str, paths.ChangeClass]) -> str | None:
