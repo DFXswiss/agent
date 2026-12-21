@@ -1154,7 +1154,7 @@ DEVELOP_CHANGED = {"filename": WORKFLOW_PATH, "status": "modified"}
             develop_since(*([OTHER] * dispatch.MAX_FILES), commits=(commit(TIP, MERGE_BASE),)),
             "same",
         ),
-        # ... and develop renamed the workflow away and back: the walk decides
+        # ... and develop renamed the workflow away (its tip has no such file): the walk decides
         (
             develop_since(
                 {"filename": "x.yml", "status": "renamed", "previous_filename": WORKFLOW_PATH},
@@ -1198,8 +1198,8 @@ def test_the_merge_base_is_a_state_the_default_branch_held(
 @pytest.mark.parametrize(
     "case",
     [
-        # more commits of develop than one page lists, or a count that does not match the list
-        (develop_since(DEVELOP_CHANGED, commits=(commit(TIP, MERGE_BASE),), total=2), "size_exceeded"),
+        # a count that does not match the list is out of form; more commits of develop than one page lists cannot tell
+        (develop_since(DEVELOP_CHANGED, commits=(commit(TIP, MERGE_BASE),), total=2), "upstream_error"),
         (
             develop_since(
                 DEVELOP_CHANGED,

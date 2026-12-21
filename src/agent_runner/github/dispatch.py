@@ -277,9 +277,10 @@ async def _held(github: GitHubClient, repo: str, basehead: str, since: str, name
     direction) lists what the default branch did since the same merge base `since`. The file not among its files is
     the file of the default branch's tip. Otherwise the merge base must be on the default branch's first-parent chain:
     from the tip, the first parent of each listed commit leads to `since`. A merge base off that chain is a commit of a
-    branch merged into the default branch, a state the default branch never held. A list of commits or files that may
-    be cut, an answer without a unique tip, a first-parent chain that cycles, or another merge base cannot tell and
-    fail visibly (`size_exceeded`, `invalid_response`)."""
+    branch merged into the default branch, a state the default branch never held. A list of files that may be
+    cut leads to the walk. More commits than one page lists (`total_commits` above `MAX_COMMITS`) fail `size_exceeded`
+    (`UNTOLD`); a count that does not match the list, an answer without a unique tip, a first-parent chain that cycles,
+    or another merge base fail `invalid_response`."""
     theirs = await _compare(github, repo, basehead, MAX_COMMITS)
     if _merge_base(theirs) != since:
         raise ops.invalid()
@@ -290,8 +291,10 @@ async def _held(github: GitHubClient, repo: str, basehead: str, since: str, name
     total = theirs.get("total_commits")
     if not isinstance(commits, list) or type(total) is not int:
         raise ops.invalid()
-    if total != len(commits) or total > MAX_COMMITS:
+    if total > MAX_COMMITS:
         raise CheckFailed("size_exceeded", message=UNTOLD)
+    if total != len(commits):
+        raise ops.invalid()
     parents: dict[str, list[str]] = {}
     for item in commits:
         commit = ops.obj(item)
