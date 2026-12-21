@@ -12,6 +12,9 @@
 // TASK-MODEL-PLACEMENT.md) the session named there did not fail either: it waited to start on a device that does not
 // run the task's chosen model when the model was chosen, the hub ended it, and this session continues on a device that
 // runs the model. Only the value true counts, as for `cut`.
+// With `runner_not_updated` true next to `failover_of` (contracts/changes/RUNNER-NOT-UPDATED.md) the session named
+// there did not fail either: it rested on an online device whose runner stayed below the minimum version after a
+// release, the hub ended it, and this session continues on an updated device. Only the value true counts, as for `cut`.
 import { isUuid7 } from '../encoding/ids';
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
@@ -26,6 +29,8 @@ export interface DeviceFailure {
   readonly cut: boolean;
   /** `failoverOf` names a session ended on a device that does not run the task's chosen model, no device failure. */
   readonly modelOutdated: boolean;
+  /** `failoverOf` names a resting session moved off a device below the minimum runner version, no device failure. */
+  readonly runnerNotUpdated: boolean;
 }
 
 function time(value: unknown): number | null {
@@ -44,5 +49,8 @@ export function deviceFailure(entry: SessionEntry | null | undefined): DeviceFai
   const failoverOf = isUuid7(row.failover_of) ? row.failover_of : null;
   const cut = failoverOf !== null && row.cut === true;
   const modelOutdated = failoverOf !== null && row.model_outdated === true;
-  return interruptedAt === null && failoverOf === null ? null : { interruptedAt, failoverOf, cut, modelOutdated };
+  const runnerNotUpdated = failoverOf !== null && row.runner_not_updated === true;
+  return interruptedAt === null && failoverOf === null
+    ? null
+    : { interruptedAt, failoverOf, cut, modelOutdated, runnerNotUpdated };
 }

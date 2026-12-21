@@ -20,6 +20,11 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   itself continued an earlier session (the successor of a session lost with its device, `failover_of` set): its
   successor takes over the start's marks and continues the earlier session (`failover_of` = it), so it is listed with
   `from_session` = that session and its `cut`, and its row says `model_outdated: false`.
+  Not listed either: the successor of a resting session the hub ended `runner_not_updated`
+  (`agent_hub.failover.outdated`): its device is online, the session it continues rested and accepted no instruction the
+  runner could hand over (its new prompts were withheld from that device), and that device uploads its final checkpoint
+  when it stops it, so the successor restores as after any end of the session before it, and its row says
+  `runner_not_updated: true`.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql, model_outdated_sql
+from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql, model_outdated_sql, runner_not_updated_sql
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -39,7 +44,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" {failover_cut_sql('s.failover_of')}"
         " FROM hub.session s"
         " WHERE s.device_id = %s AND s.depth = 0 AND s.failover_of IS NOT NULL AND s.state NOT IN ('stopped', 'failed')"
-        f" AND NOT {model_outdated_sql('s.failover_of')} ORDER BY s.created_at, s.id",
+        f" AND NOT {model_outdated_sql('s.failover_of')} AND NOT {runner_not_updated_sql('s.failover_of')}"
+        " ORDER BY s.created_at, s.id",
         (DEVICE_FAILED, request.device_id),
     ).fetchall()
     return {

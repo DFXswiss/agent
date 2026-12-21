@@ -144,6 +144,9 @@ SPEC_SESSION_FAILURES = (
     " model_outdated"
     # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
     " combination_unavailable"
+    # contracts/changes/RUNNER-NOT-UPDATED.md: a resting session moved off an online device whose runner stayed below
+    # the minimum runner version after a release longer than the hub's grace
+    " runner_not_updated"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

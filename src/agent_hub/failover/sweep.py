@@ -32,7 +32,9 @@ once right after a retirement (signal `device.retired`, `agent_hub.scheduler.sig
      after the commit stops them at once.
 
 3. **A device below the minimum runner version** (KONZEPT E-89): after the points above, the same pass continues the
-   new instructions to such a device like those of a failed device (`agent_hub.failover.outdated`).
+   new instructions to such a device like those of a failed device once it has stayed below the minimum for
+   `outdated.GRACE`, with the reason `runner_not_updated` (`agent_hub.failover.outdated`); before that its resting
+   sessions wait for the runner's update and resume in place.
 4. **A monitor session on a device without its check's key epochs** (ADR-940 section 2): it moves to a device that
    holds them while it rests (`agent_hub.failover.keyless`).
 
@@ -177,20 +179,36 @@ def interrupt(
     _frame(connection, task, session.id, effects)
 
 
-def end(connection: Connection, task: TaskRow, session: Live, now: datetime, effects: Effects) -> None:
-    """End a session of a failed device `stopped` with `device_failed` (the hub's own step, no task derivation)."""
+def end(
+    connection: Connection,
+    task: TaskRow,
+    session: Live,
+    now: datetime,
+    effects: Effects,
+    *,
+    reason: str = DEVICE_FAILED,
+) -> None:
+    """End a session of a failed device `stopped` with `device_failed` (the hub's own step, no task derivation);
+    `reason` `runner_not_updated` for a session moved off an online device below the minimum runner version
+    (`agent_hub.failover.outdated`), whose device did not fail."""
     row = SessionRow(session.id, task.id, None if session.device_id is None else UUID(session.device_id), session.state)
-    record(
-        connection, task, row, STOPPED, DEVICE_FAILED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
-    )
+    record(connection, task, row, STOPPED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
 
 
-def end_all(connection: Connection, task: TaskRow, sessions: list[Live], now: datetime, effects: Effects) -> None:
+def end_all(
+    connection: Connection,
+    task: TaskRow,
+    sessions: list[Live],
+    now: datetime,
+    effects: Effects,
+    *,
+    reason: str = DEVICE_FAILED,
+) -> None:
     """End the sessions without a successor (module docstring, point 2: a closed task, a main session elsewhere, or
-    a retired device without another one): each `stopped`/`device_failed` with its prompts carried over without a new
-    session, then their operations."""
+    a retired device without another one): each `stopped`/`device_failed` (`reason`, as `end`) with its prompts
+    carried over without a new session, then their operations."""
     for session in sessions:
-        end(connection, task, session, now, effects)
+        end(connection, task, session, now, effects, reason=reason)
         prompts.carry_over(connection, task, session.id, now, effects, by_device=False, create=False)
     end_operations(connection, [session.id for session in sessions], now, effects)
 

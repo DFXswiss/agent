@@ -129,6 +129,7 @@
   "sessions.device.unreachable": "(not reachable)",
   "sessions.runtime": "Runtime {duration}",
   "sessions.device_failed": "Cancelled because the device failed or runs a runner below the minimum version",
+  "sessions.runner_not_updated": "Moved after a release: the device was not updated in time; it did not fail",
   "sessions.tmux": "Start tmux",
   "sessions.tmux.title": "Opens Terminal on your Mac and attaches it to this session's Claude Code",
   "sessions.details": "Details",

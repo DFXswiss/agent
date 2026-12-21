@@ -27,8 +27,27 @@ from tests.platform.hub.tasks.support import Desk, hints
 __all__ = ["two"]
 
 
-def _old(desk: Desk, device: Actor, version: int | None = None) -> None:
+def _old(desk: Desk, device: Actor, version: int | None = None, *, aged: bool = True) -> None:
+    """The device's runner reports `version`; `aged`: its current connection is `outdated.GRACE` old already, so the
+    sweep moves its resting sessions (without it the device is in the grace of a release and they stay)."""
     desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device.id)
+    if aged:
+        _aged(desk, device)
+
+
+def _aged(desk: Desk, device: Actor) -> None:
+    """The device's current connection began `outdated.GRACE` ago."""
+    desk.execute(
+        "UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s",
+        desk.hub.clock() - outdated.GRACE,
+        device.id,
+    )
+
+
+def _first_reason(desk: Desk, session: str) -> str | None:
+    """The reason of the session's first transition (`requested`)."""
+    rows = desk.rows("SELECT reason FROM hub.session_transition WHERE session_id = %s AND seq = 1", session)
+    return None if not rows else rows[0][0]
 
 
 def _notices(fleet: Fleet, device: Actor) -> list[str]:
@@ -64,14 +83,70 @@ def test_a_prompt_to_a_resting_session_on_an_old_device_continues_on_a_compliant
     assert sweep(two) == 1
     found = mains(two, task)
     successor = found[1][0]
+    # the device did not fail: the ended session and the successor's first transition name `runner_not_updated`
     assert found == [
-        (lost, "stopped", "device_failed", device.id, None),
+        (lost, "stopped", "runner_not_updated", device.id, None),
         (successor, "requested", None, other.id, lost),
     ]
+    assert _first_reason(two, successor) == "runner_not_updated"
     assert [prompt.event_id for prompt in routed(two, task)[successor].pending] == [event]
     assert [entry["event_id"] for entry in state(fleet, other)["pending_prompts"]] == [event]
+    # the successor's row says so, and the device state lists no failover for it (nothing to hand over)
+    shown = two.session(successor)
+    assert (shown["failover_of"], shown["runner_not_updated"], shown["model_outdated"]) == (lost, True, False)
+    assert state(fleet, other)["failovers"] == []
     # nothing more to do
     assert sweep(two) == 0
+
+
+def test_during_a_release_a_resting_session_is_resumed_in_place(
+    two: Desk, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The incident of 2026-12-21: the hub expects a newer runner than the devices run for a while after a release. A
+    resting session whose device is below the minimum on a connection younger than `outdated.GRACE` is neither
+    stopped nor replaced: its prompt waits, withheld, and the same session takes it once the runner reports the
+    minimum."""
+    device = two.scene.device
+    task, lost = working(two)
+    two.transition(lost, "suspended", "model_quota_exhausted")
+    _old(two, device, aged=False)
+    # the hub's release: the device connects again and its runner is judged below the minimum
+    two.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", two.hub.clock(), device.id)
+    published.clear()
+    event = _prompted(two, task)
+    assert state(fleet, device)["pending_prompts"] == []
+    # well inside the grace, and just before its end: nothing moves
+    assert sweep(two) == 0
+    two.hub.clock.advance(int(outdated.GRACE.total_seconds()) - 60)
+    two.online(device)
+    two.online(two.scene.other_device)
+    assert sweep(two) == 0
+    assert mains(two, task) == [(lost, "suspended", "model_quota_exhausted", device.id, None)]
+    # the runner of the release connects: the same session gets the prompt on its device
+    _old(two, device, runner_version.MINIMUM, aged=False)
+    assert [entry["event_id"] for entry in state(fleet, device)["pending_prompts"]] == [event]
+    assert [prompt.event_id for prompt in routed(two, task)[lost].pending] == [event]
+    assert sweep(two) == 0
+    assert [row[0] for row in mains(two, task)] == [lost]
+
+
+def test_the_grace_counts_from_the_current_connection(two: Desk) -> None:
+    """`outdated.devices` with `moving` takes only a device whose current connection is `GRACE` old: the same device
+    once that much time has passed on it is taken."""
+    device = two.scene.device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    _old(two, device, aged=False)
+    _prompted(two, task)
+    window = context(two).config.device_online_seconds
+    with two.hub.pool.connection() as connection:
+        assert set(outdated.devices(connection, two.hub.clock(), window)) == {device.id}
+        assert outdated.devices(connection, two.hub.clock(), window, moving=True) == {}
+    _aged(two, device)
+    with two.hub.pool.connection() as connection:
+        assert set(outdated.devices(connection, two.hub.clock(), window, moving=True)) == {device.id}
+    assert sweep(two) == 1
+    assert mains(two, task)[0][1:3] == ("stopped", "runner_not_updated")
 
 
 def test_without_a_compliant_device_the_successor_waits_device_outdated(two: Desk) -> None:

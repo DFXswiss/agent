@@ -54,6 +54,9 @@ so this session repeats it after a move, not after a device failure.
 failure. When that ended start itself continued an earlier session (`failover_of` set: the successor of a session lost
 with its device, or an attempt of such a chain), its successor takes over the start's marks and names the earlier
 session: `model_outdated` is then false and `cut` is that session's, because it continues the earlier session.
+`runner_not_updated`: with `failover_of`, it names a resting session the hub ended `runner_not_updated` - its device
+stayed online but below the minimum runner version for `agent_hub.failover.outdated.GRACE` - so this session continues
+it on an updated device, not after a device failure.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
@@ -92,7 +95,15 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
-from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql, model_outdated_sql
+from agent_hub.sessions.derive import (
+    CLOSED,
+    ENDING,
+    FINAL,
+    SUSPENDED,
+    failover_cut_sql,
+    model_outdated_sql,
+    runner_not_updated_sql,
+)
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -278,6 +289,7 @@ SESSION_FIELDS = (
     "failover_of",
     "cut",
     "model_outdated",
+    "runner_not_updated",
     "agent_profile",
     "agent_path",
     "recovery_of",
@@ -288,13 +300,16 @@ SESSION_FIELDS = (
 )
 MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
 """SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
+RUNNER_NOT_UPDATED_SQL = runner_not_updated_sql("hub.session.failover_of")
+"""SQL of `runner_not_updated` (module docstring): the session `failover_of` names ended `runner_not_updated`."""
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
-    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, {MODEL_OUTDATED_SQL}, agent_profile, agent_path,"
+    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, {MODEL_OUTDATED_SQL}, {RUNNER_NOT_UPDATED_SQL},"
+    " agent_profile, agent_path,"
     " recovery_of,"
     " recovery_cause, recovery_attempt,"
     " CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL AND state = 'requested' THEN not_before END,"

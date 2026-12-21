@@ -50,8 +50,8 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
   For them a device below the minimum counts exactly like an offline device, and its work continues the way a device failure continues it (ADR-087), never with the moves of ADR-631, which an older runner does not speak (`agent_hub.failover.outdated`):
   - Its device state lists no pending prompt of a session that has started and no open instruction of a child placed apart from its parent (`runner_version.withheld`); a follow-up prompt to such a main session sends no hint and tells its author that it waits for a device.
     A start the hub handed before keeps its first instruction.
-  - The failover sweep (every 15 s) takes each task with a session there that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while none of its sessions there does something.
-    Its main session there: the task's sessions on that device end `stopped` with `device_failed` and their operations end, and the successor takes the pending prompts from the newest checkpoint (`agent_hub.sessions.failover.successor`), placed on a device that meets the minimum.
+  - The failover sweep (every 15 s) takes, once the device's current connection is two hours old (`outdated.GRACE`, amendment of 2026-12-21 below), each task with a session there that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while none of its sessions there does something.
+    Its main session there: the task's sessions on that device end `stopped` with `runner_not_updated` and their operations end, and the successor takes the pending prompts from the newest checkpoint (`agent_hub.sessions.failover.successor`), placed on a device that meets the minimum.
   - Without such a device the successor waits with the scheduler's reason, `device_outdated` when every online device is below the minimum, and the rescheduling places it once a device meets it.
   - A child there whose main session runs elsewhere ends like a child on a failed device; the main session may ask for a new subagent.
   - A running turn is never ended: the task is taken once its sessions there rest.
@@ -94,3 +94,16 @@ The rule holds for every device ("eine Maschine"), also a device an organization
 
 - The commit of the release as the version: commits do not order, and a release that does not change the runner does not switch it (`release.plan runner=keep`), so the hub would refuse devices that run a fitting runner.
 - A feature token in `Agent-Features`: the tests and tools set the feature list of a device for many other reasons, and a token cut off by the bound of the list would read as an old runner.
+
+## Amendment of 2026-12-21: a release does not end resting sessions
+
+On 2026-12-21 the hub was released with a minimum its runners did not have yet, for more than an hour.
+In that time the failover sweep ended eight resting sessions on four online devices `stopped` with `device_failed`, each within seconds of a new prompt, and rebuilt them elsewhere: twenty minutes lost and a context restored for nothing.
+The device had not failed: it was online and only waited for its runner's update.
+
+- A resting session on a device below the minimum now stays there while the device's current connection is younger than `agent_hub.failover.outdated.GRACE` (two hours).
+  Its new instructions stay withheld, and the runner takes them in place once it reports the minimum: nothing is stopped and nothing replaced.
+- Only after the grace does the sweep move it, as section 3 says, with the reason `runner_not_updated` instead of `device_failed`, for the ended sessions and the first transition of the successor.
+  `device_failed` stays for a device that is gone (`agent_hub.failover.sweep`).
+- The successor's row says `runner_not_updated: true`, and the device state lists no failover for it: the session it continues rested and accepted no instruction, and its device uploads the final checkpoint when it stops it (contracts/changes/RUNNER-NOT-UPDATED.md).
+- The operations of the ended sessions still end with the operation error code `device_failed`, whose texts already name a runner below the minimum.

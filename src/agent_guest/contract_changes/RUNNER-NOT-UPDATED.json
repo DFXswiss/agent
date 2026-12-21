@@ -1,0 +1,6 @@
+{
+  "summary": "The session failure reason runner_not_updated, with which the hub ends a resting session on an online device whose runner stayed below the minimum runner version for longer than its grace after a release; the guest itself never writes the reason.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason"
+  ]
+}

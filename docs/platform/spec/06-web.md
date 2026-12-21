@@ -2229,6 +2229,9 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
   - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-89)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
+- Field: `failover_of` with `runner_not_updated: true` (contracts/changes/RUNNER-NOT-UPDATED.md)
+  - Shown (en / de): no device failure line: muted line (`task.runner-not-updated`) "Continued after a release on an updated device – the previous device was not updated in time; no device failed" / "Nach einem Release auf einem aktualisierten Gerät fortgesetzt – das vorige Gerät wurde nicht rechtzeitig aktualisiert; kein Gerät ist ausgefallen"
+  - Sessions tab: the ended session `stopped` with `runner_not_updated` gets its own line (`sessions.runner-not-updated`)
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 

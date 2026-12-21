@@ -10,24 +10,36 @@ does not speak:
   a follow-up prompt to such a main session sends no hint and tells its author that it waits for a device
   (`agent_hub.tasks.service.add_prompt`). A start the hub handed before (still in a start-up state) keeps its first
   instruction: work that was handed is not withdrawn.
-- **Moved like a failed device** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
+- **Resumed in place during a release** (`GRACE`): a hub release that expects a newer runner, or a runner rollout,
+  leaves the devices below the minimum for a while although nothing failed (the incident of 2026-12-21: the hub
+  expected version 7 for more than an hour, and eight resting sessions on four online devices ended `device_failed`
+  and were rebuilt elsewhere). So a resting session on such a device stays there while the device's current connection
+  is younger than `GRACE` (`devices` with `moving`): its new instructions wait, withheld, and its runner takes them
+  in place as soon as it reports the minimum (`agent_hub.sessions.device_state` lists them again). Nothing is stopped
+  and nothing replaced.
+- **Moved after the grace** (`sweep`, after the device-failure sweep of the same job, every 15 s; the due tasks
   are found without a lock, `due`, with the hub's own prompt routing for all of them at once, and only they take the
   audit lock): each task with a
-  session on such a device that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while
+  session on such a device whose connection is `GRACE` old or older that rests (`idle`, `suspended`) and holds a
+  pending prompt or an open instruction, while
   none of the task's sessions there is doing something (`QUIET`; running work is never ended, the task is taken once
-  it rests). Its main session there: every session of the task on that device ends `stopped` with `device_failed`,
-  their operations end, and the successor takes the pending prompts from the newest checkpoint
-  (`agent_hub.sessions.failover.successor`) - placed by the scheduler on a device that meets the minimum, or, without
-  one, waiting with the scheduler's reason, `device_outdated` when every online device is below the minimum, until the
-  rescheduling places it (`agent_hub.scheduler.reschedule`). A child there whose main session runs elsewhere ends like
-  a child on a failed device (`end_all`): the main session may ask for a new subagent.
+  it rests). Its main session there: every session of the task on that device ends `stopped` with `runner_not_updated`
+  (`REASON`: the device did not fail, it is online and only below the minimum), their operations end, and the
+  successor - first transition `requested` with `runner_not_updated` - takes the pending prompts from the newest
+  checkpoint (`agent_hub.sessions.failover.successor`) - placed by the scheduler on a device that meets the minimum,
+  or, without one, waiting with the scheduler's reason, `device_outdated` when every online device is below the
+  minimum, until the rescheduling places it (`agent_hub.scheduler.reschedule`). The successor's row says how it
+  continues (`runner_not_updated`, `agent_hub.sessions.rows`) and the device state lists no failover for it
+  (`agent_hub.failover.device_state`): no device failed, the session it continues rested and accepted no instruction,
+  and its runner uploads its final checkpoint when it stops it. A child there whose main session runs elsewhere ends
+  like a child on a failed device (`end_all`, with `runner_not_updated`): the main session may ask for a new subagent.
 - Every device whose sessions ended gets the hint `reconcile`, so its runner stops them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -46,7 +58,7 @@ from agent_hub.operations import remote
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import DEVICE_OUTDATED, Decision, NoPlacement, choose
 from agent_hub.sessions import failover, prompts
-from agent_hub.sessions.derive import DEVICE_FAILED, IDLE, SUSPENDED
+from agent_hub.sessions.derive import IDLE, RUNNER_NOT_UPDATED, SUSPENDED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, refresh_task
@@ -54,21 +66,32 @@ from agent_hub.sessions.taskstate import HUB, TaskRow, refresh_task
 Connection = psycopg.Connection[Any]
 QUIET = frozenset({IDLE, SUSPENDED})
 """Session states in which a session does nothing: only then are a task's sessions on such a device ended."""
+GRACE = timedelta(hours=2)
+"""How long a resting session stays on a device below the minimum, counted from the device's current connection (the
+one whose version was judged below): long enough for a hub release and the runner rollout that follows it, so the
+session is resumed in place (module docstring). The incident of 2026-12-21 lasted more than an hour."""
+REASON = RUNNER_NOT_UPDATED
+"""The end reason of the sessions moved off such a device after `GRACE` and the reason of the successor's first
+transition: the device did not fail (`device_failed` stays for a device that is gone, `agent_hub.failover.sweep`)."""
 
 
 def devices(
-    connection: Connection, now: datetime, online_seconds: int, *, lock: bool = False
+    connection: Connection, now: datetime, online_seconds: int, *, lock: bool = False, moving: bool = False
 ) -> dict[str, failed.Failed]:
     """The online active devices whose runner is below the minimum runner version, by ID (as a failed device of the
     device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a
     device that is connecting - its runner may just have been updated - is not taken in this transaction. Only a
     connection whose version the live channel of this release judged counts (`device_presence.runner_reported`): a
-    presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it."""
+    presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it.
+    `moving`: only those whose current connection is `GRACE` old or older, whose resting sessions the sweep moves (a
+    younger one waits for its runner's update, module docstring)."""
+    grace = " AND p.connected_at <= %s" if moving else ""
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND p.runner_reported"
-        f" AND NOT {runner_version.meets_sql('d')}" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
-        (load.online_after(now, online_seconds),),
+        f" AND NOT {runner_version.meets_sql('d')}{grace}"
+        + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        (load.online_after(now, online_seconds), *((now - GRACE,) if moving else ())),
     ).fetchall()
     return {
         str(row[0]): failed.Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), now) for row in found
@@ -155,12 +178,19 @@ def decision(
 
 
 def _monitor_successor(
-    connection: Connection, task: TaskRow, lost: UUID, placement: Decision, *, now: datetime, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    lost: UUID,
+    placement: Decision,
+    *,
+    now: datetime,
+    effects: Effects,
+    reason: str = failed.DEVICE_FAILED,
 ) -> UUID:
     """The successor of a resting monitor session that holds no prompt (`failover.successor` creates none for it): a
-    main session that continues it from the newest checkpoint, first transition `requested` with `device_failed`, so
-    its device delivers the wake or the notices or runs the due run (`agent_hub.monitor.store` orders it once the
-    session is live)."""
+    main session that continues it from the newest checkpoint, first transition `requested` with `reason` (`REASON`
+    here, `device_failed` for the move of `agent_hub.failover.keyless`), so its device delivers the wake or the notices
+    or runs the due run (`agent_hub.monitor.store` orders it once the session is live)."""
     pinned = contexts.newest(connection, str(task.id))
     created = now + prompts.TICK
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
@@ -172,7 +202,7 @@ def _monitor_successor(
         created,
         actor=HUB,
         effects=effects,
-        reason=DEVICE_FAILED,
+        reason=reason,
         continues=Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"]),
     )
     return session_id
@@ -184,7 +214,9 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     task = failed._task(connection, task_id)
     if task is None:
         return False
-    old = devices(connection, now, online_seconds, lock=True)
+    # only a device below the minimum for `GRACE` on its current connection: a younger one is being updated, and its
+    # resting sessions are resumed in place (module docstring)
+    old = devices(connection, now, online_seconds, lock=True, moving=True)
     live = failed._live(connection, task_id) or []
     newest = failed._newest_main(connection, task_id)
     ended: list[failed.Live] = []
@@ -195,11 +227,11 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
             continue
         main = next((item for item in there if item.id == newest), None)
         if task.state == "closed" or main is None:
-            failed.end_all(connection, task, there, now, effects)
+            failed.end_all(connection, task, there, now, effects, reason=REASON)
         else:
             placement = decision(connection, task, old[device_id], now, online_seconds)
             for session in there:
-                failed.end(connection, task, session, now, effects)
+                failed.end(connection, task, session, now, effects, reason=REASON)
             failed.end_operations(connection, [session.id for session in there], now, effects)
             found = failover.successor(
                 connection,
@@ -210,11 +242,14 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
                 decision=placement,
                 now=now,
                 effects=effects,
+                reason=REASON,
             )
             if found is None and monitor_work(connection, [task.id], now):
                 # a resting monitor or hosted orchestrator session without a prompt: its wake, notices or due run are
                 # taken by a successor all the same
-                found = _monitor_successor(connection, task, main.id, placement, now=now, effects=effects)
+                found = _monitor_successor(
+                    connection, task, main.id, placement, now=now, effects=effects, reason=REASON
+                )
             prompts.carry_over(connection, task, main.id, now, effects, by_device=False, create=found is None)
             # the successor's placement derived the task with the scheduler's reason (`lifecycle.place`)
             derived = found is not None
@@ -255,7 +290,7 @@ def sweep(context: Any) -> int:
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         now = context.clock()
-        old = devices(connection, now, online)
+        old = devices(connection, now, online, moving=True)
         if not old:
             return 0
         affected = due(connection, set(old), now)

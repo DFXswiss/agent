@@ -79,6 +79,7 @@ FAILURE_REASONS = frozenset(
         "context_overflow",
         "model_outdated",
         "combination_unavailable",
+        "runner_not_updated",
     }
 )
 """Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):

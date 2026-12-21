@@ -1641,6 +1641,10 @@
           "type": "boolean",
           "description": "with failover_of (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md): failover_of names a session the hub ended model_outdated - it waited to start on a device that does not run the task's chosen model when the model was chosen; this session continues it on a device that does, not after a device failure. Absent from older hubs."
         },
+        "runner_not_updated": {
+          "type": "boolean",
+          "description": "with failover_of (contracts/changes/RUNNER-NOT-UPDATED.md): failover_of names a resting session the hub ended runner_not_updated - its device stayed online but below the minimum runner version for the hub's grace (agent_hub.failover.outdated.GRACE); this session continues it on an updated device, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {

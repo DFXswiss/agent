@@ -280,8 +280,8 @@ subscriptions of the operator, records measured by the central executor, and end
      the wait and `dfx_choice` of a session with its access order; no runner has a limit of its own, and no pool
      chooses.
      Amended again by ADR-818 §6, 2026-12-16: the hub decides on the product of the share left of the 5-hour window
-     and of the week, which equals "net free" for a reading of both windows; a partial reading counts as unmeasured,
-     and the owner's own subscription competes as well.)
+     and of the week, which equals "net free" for every readable reading (a window it does not report is whole, ADR-818
+     amendment 2026-12-21), and the owner's own subscription competes as well.)
    - Open (owner's decision): the token files of the platform devices (ADR-052, ADR-079/081 §6) and the shared
      subscriptions of the pool (ADR-090 §3) may name the same Claude account; the hub cannot tell, because a token
      file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them.

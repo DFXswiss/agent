@@ -1605,13 +1605,32 @@ class OrgFigure:
     accounts: int
 
 
-def org_rows(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+def org_rows(
+    connection: Connection,
+    org: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    devices: Sequence[UUID | str] | None = None,
+) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
-    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike."""
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike.
+    `devices`: only the further subscriptions whose owner's records one of these devices opens
+    (`agent_hub.credentials.eligibility.eligible_owners`, the rule the decision of a session's access applies,
+    `agent_hub.models.access._shared`) - the subscriptions the sessions on these devices may actually run on; None: all
+    of them."""
+    releases = released_in(connection, [str(org)], platform)
+    if devices is not None:
+        # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
+        from agent_hub.credentials.eligibility import eligible_owners  # noqa: PLC0415
+
+        owners = sorted({str(release.owner) for release in releases})
+        opened: set[UUID] = set()
+        for device in sorted({str(device) for device in devices}):
+            opened |= eligible_owners(connection, device, owners)
+        releases = [release for release in releases if UUID(str(release.owner)) in opened]
     usable = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, [str(org)], platform)
+        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
     granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
     files = [file_row(entry) for entry in _files(connection, granted, now)]

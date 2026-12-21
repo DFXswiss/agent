@@ -719,6 +719,11 @@
     "body": "The passkey belongs to another site.",
     "action": "Use a passkey created for this platform."
   },
+  "runner_not_updated": {
+    "title": "Continued after a release on an updated device",
+    "body": "This session rested on a device whose runner stayed below the version the platform's release needs for longer than the platform waits for its update. The device did not fail. The platform ended the session there, and the task continues in a new session on an updated device, from the last saved checkpoint.",
+    "action": "No action needed. An operator updates the runner of the device."
+  },
   "runner_outdated": {
     "title": "The device's runner is older than the platform",
     "body": "The runner of the device that registered this operation is older than the platform's release and does not send what the platform needs to judge it, so nothing was done.",

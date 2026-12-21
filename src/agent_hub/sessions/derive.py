@@ -82,9 +82,13 @@ CAPACITY_EXHAUSTED = "capacity_exhausted"
 MODEL_OUTDATED = "model_outdated"
 """The end reason of a start the hub ended on a device without the task's chosen model (ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`)."""
-NO_AGENT_REASONS = (CAPACITY_EXHAUSTED, MODEL_OUTDATED, DEVICE_FAILED)
+RUNNER_NOT_UPDATED = "runner_not_updated"
+"""The end reason of a resting session the hub moved off an online device whose runner stayed below the minimum
+runner version (`agent_hub.failover.outdated`), and the reason of its successor's first transition: no device
+failed."""
+NO_AGENT_REASONS = (CAPACITY_EXHAUSTED, MODEL_OUTDATED, DEVICE_FAILED, RUNNER_NOT_UPDATED)
 """End reasons of a session that ran no agent when it ended before it ever worked (`ran_no_agent_sql`): refused for
-lack of capacity, ended for the task's model, or moved off a failed device while it still started."""
+lack of capacity, ended for the task's model, or moved off a failed or outdated device while it still started."""
 
 
 def ran_no_agent_sql(session: str) -> str:
@@ -106,6 +110,17 @@ def model_outdated_sql(failover_of: str) -> str:
     return (
         f"EXISTS (SELECT 1 FROM hub.session outdated WHERE outdated.id = {failover_of}"
         f" AND outdated.state = 'failed' AND outdated.state_reason = '{MODEL_OUTDATED}')"
+    )
+
+
+def runner_not_updated_sql(failover_of: str) -> str:
+    """SQL: the session whose `failover_of` column is `failover_of` (qualified) continues a resting session the hub
+    ended `runner_not_updated` (`agent_hub.failover.outdated`): no device failure and nothing accepted to hand over -
+    the session row says so (`runner_not_updated`) and the device state lists no failover for it
+    (`agent_hub.failover.device_state`)."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.session moved WHERE moved.id = {failover_of}"
+        f" AND moved.state = 'stopped' AND moved.state_reason = '{RUNNER_NOT_UPDATED}')"
     )
 
 
