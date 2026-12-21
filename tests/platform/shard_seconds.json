@@ -835,6 +835,7 @@
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 0.0,
   "hub/pulls/routes/test_open_counts_device_load_timing.py": 0.0,
   "hub/pulls/routes/test_pull_overview.py": 9.8,
+  "hub/pulls/routes/test_pull_overview_lock_timing.py": 0.0,
   "hub/pulls/routes/test_pull_overview_timing.py": 0.0,
   "hub/pulls/routes/test_pulls_ignores.py": 17.8,
   "hub/pulls/routes/test_pulls_read.py": 47.7,
