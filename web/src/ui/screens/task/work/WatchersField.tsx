@@ -41,6 +41,10 @@ import type { DetailSectionProps } from './DetailColumn';
 import { DetailItem, refusedText, useSaid, useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/watching';
 
+/** The refusals of a watch and of an added watcher in their own words: the hub's bound of open watches of a task
+ *  (`quota_exceeded`, `agent_hub/watchers/store.py`). */
+const WATCHERS_OWN = { quota: 'watching.refused.quota' } as const;
+
 type Read = { readonly status: 'loading' } | { readonly status: 'error'; readonly code: string } | WatcherPage;
 
 /** The first page of the watchers, read again when `round` changes (after an own change of the list). */
@@ -106,7 +110,8 @@ export function WatchersSection({ row, writer, directory }: DetailSectionProps) 
       setRound((was) => was + 1);
       say(t(on ? 'watching.watched' : 'watching.unwatched', { task }));
     } catch (failure) {
-      const text = refusedText(t, pageRefusal(failure), task, '', 'field');
+      // the hub's bound of open watches is said as such, never in the children's words
+      const text = refusedText(t, pageRefusal(failure), task, '', 'field', WATCHERS_OWN);
       setRefused({ reason: pageRefusal(failure).reason, text });
       say(text);
     } finally {
@@ -324,7 +329,10 @@ function AddWatcher({
       close();
     } catch (failure) {
       const found = pageRefusal(failure);
-      const text = t('watching.add.refused', { person, reason: refusedText(t, found, task, person, 'field') });
+      const text = t('watching.add.refused', {
+        person,
+        reason: refusedText(t, found, task, person, 'field', WATCHERS_OWN),
+      });
       setRefused({ reason: found.reason, text });
       say(text);
       setPending(false);

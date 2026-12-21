@@ -621,7 +621,11 @@ export function LogForm({
       focusAfter(() => noteField.current);
     } catch (failure) {
       const reason = pageRefusal(failure);
-      const text = refusedText(t, reason, task, '', 'field', { conflict: 'watching.log.refused.voided' });
+      // a voided log and the hub's bound of live logs of a task in their own words, never in the children's
+      const text = refusedText(t, reason, task, '', 'field', {
+        conflict: 'watching.log.refused.voided',
+        quota: 'watching.log.refused.quota',
+      });
       setRefused({ reason: reason.reason, text });
       say(text);
       setPending(false);
@@ -942,8 +946,10 @@ export function LogRow({
       // the hub's voided log takes the place of the live one: no list is read again, none is dropped
       onChanged(answer.log!);
     } catch (failure) {
+      // a log the task no longer holds is said as the log's, never as the task's
       refusal.current = refusedText(t, pageRefusal(failure), task, '', 'field', {
         conflict: 'watching.log.refused.voided',
+        not_found: 'watching.log.refused.gone',
       });
       say(refusal.current);
       throw failure;
