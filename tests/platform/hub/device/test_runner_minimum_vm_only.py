@@ -10,21 +10,60 @@ What fails here:
 - a runner version without its reason in `RAISES`, or a reason of an unknown kind;
 - a `MINIMUM` whose reason is not of the kind `VM` - a hub change that needs a runner change for anything but running,
   stopping, sizing or connecting Lima VMs;
-- while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
-  base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
-  gates no longer run on a runner.
+- a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
+  which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
+  rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
+  (`MODEL_NAMES`) - so a business rule can never again depend on the runner version (WP-29c, items RG-02 and RG-03 of
+  ADR-1932). `ALLOWED` only shrinks: an entry whose module no longer reads any of them fails too, except the modules
+  an open package of WP-29 removes the reads from (`PENDING`).
+
+Until WP-29c a pin stood here instead: while the minimum is below 7, the hub had to decide for every base the base's own
+`review2_model`, which a runner of version 6 takes itself. The hub decides the preferred model since its acceptance of
+the program (`agent_hub/agents/acceptance.json`); a runner of version 6 or 7 keeps its own gates and fails closed (its
+merge pre-check, Ready rule and auto-merge attempt refuse a Review 2 of the hub's model), and no runner of this release
+judges reviews for a merge any more, so the pin is obsolete.
 """
 
 from __future__ import annotations
 
-from agent_hub.automerge.rules import policy
+import ast
+from collections.abc import Iterator
+from pathlib import Path
+
 from agent_hub.device import runner_version
-from agent_hub.sessions import review2
 from agent_runner.sync import ws as runner_ws
 
 KINDS = frozenset({runner_version.VM, runner_version.RULE})
 REVIEW2_DEVICE_VERSION = 7
 """The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882)."""
+SRC = Path(__file__).resolve().parents[4] / "src"
+PACKAGES = ("agent_runner", "agent_guest")
+GATES = frozenset({"review_rule", "checks_rule", "review2_decision"})
+"""The runner's review rule (RG-02), light-check rule (RG-03) and Review 2 decision (RG-02) in `agent_runner.github`."""
+MODEL_NAMES = frozenset(
+    {"review2_model", "review2_models", "review2_model_preferred", "review2_preferred", "review2_program"}
+)
+"""The Review 2 model keys of the approval policy (`bases.*`) and of the device state, and their attributes."""
+ALLOWED = {
+    "agent_runner.github.review_rule": "RG-02 remainder: the review facts of a merged pull request (`facts`) and the"
+    " Review 2 model of `github.get_pull_request` (`governed_model`); no merge or Ready reads it since WP-29c",
+    "agent_runner.github.review2_decision": "RG-02 remainder: takes the hub's `review2_models` for the facts and the"
+    " answer of `review_rule`; never a merge or Ready",
+    "agent_runner.github.approval_policy": "the parser of the shipped approval policy, which the hub copies"
+    " (`SHIPPED`)",
+    "agent_runner.github.checks_rule": "RG-03: the light-check rule itself; its last caller is `automerge` (WP-29a)",
+    "agent_runner.contexts.obligations": "RG-02 remainder: the review facts the hub asks for of a merged pull request"
+    " (`read_reviews`, `agent_hub.tasks.obligations`) - a fact the hub asks for, no merge or Ready",
+    "agent_runner.github.pulls": "RG-02 remainder: `review2_model` of the answer of `github.get_pull_request`, a hint"
+    " to the session; no merge or Ready",
+    "agent_runner.sessions.reconcile": "RG-02 remainder: hands the device state to `review2_decision.take`",
+}
+"""The modules that may still read them, with why (module docstring)."""
+PENDING = {
+    "agent_runner.github.automerge": "#1938 (WP-29a, RG-04) removes the device's auto-merge attempt and its re-check",
+    "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
+}
+"""Modules an open package of WP-29 removes the reads from: allowed, and not stale when they no longer read them."""
 
 
 def test_every_runner_version_names_its_reason_and_kind() -> None:
@@ -49,15 +88,68 @@ def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
     assert runner_version.RAISES[REVIEW2_DEVICE_VERSION].kind == runner_version.RULE
 
 
-def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:
-    """While the hub accepts runners that ignore `review2_models`, the hub's decision of every base is the base's own
-    `review2_model`, which such a runner takes itself: the hub and every accepted runner require the same Review 2
-    model. A preferred model takes effect only once the GitHub gates no longer run on a runner."""
-    if runner_version.MINIMUM >= REVIEW2_DEVICE_VERSION:
-        return
-    shipped = policy.load()
-    decided = review2.models()
-    for name, base in shipped.rule.bases.items():
-        if base.review2_preferred is None:
-            continue
-        assert decided.get(name) == base.review2_model, (name, decided.get(name), base.review2_model)
+def _modules() -> Iterator[tuple[str, ast.Module]]:
+    for package in PACKAGES:
+        for path in sorted((SRC / package).rglob("*.py")):
+            parts = path.relative_to(SRC).with_suffix("").parts
+            name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+            yield name, ast.parse(path.read_text("utf-8"), filename=str(path))
+
+
+def _gate(module: str | None) -> bool:
+    return module is not None and module.startswith("agent_runner.github.") and module.rsplit(".", 1)[1] in GATES
+
+
+def reads(name: str, tree: ast.Module) -> list[str]:
+    """Why the module `name` decides reviews, light checks or a Review 2 model (module docstring); empty for none."""
+    found = [f"is {name}"] if _gate(name) else []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            found += [f"imports {node.module}.{a.name}" for a in node.names if _gate(f"{node.module}.{a.name}")]
+            found += [f"imports {node.module}"] if _gate(node.module) else []
+        elif isinstance(node, ast.Import):
+            found += [f"imports {a.name}" for a in node.names if _gate(a.name)]
+        elif isinstance(node, ast.Attribute) and node.attr in MODEL_NAMES:
+            found.append(f"reads .{node.attr} (line {node.lineno})")
+        elif isinstance(node, ast.Constant) and node.value in MODEL_NAMES:
+            found.append(f"names {node.value!r} (line {node.lineno})")
+        elif isinstance(node, ast.Name) and node.id in MODEL_NAMES:
+            found.append(f"names {node.id} (line {node.lineno})")
+        elif isinstance(node, ast.keyword) and node.arg in MODEL_NAMES:
+            found.append(f"passes {node.arg}= (line {node.lineno})")
+    return found
+
+
+def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> None:
+    """No module of the runner or the guest outside `ALLOWED` and `PENDING` imports the review rule, the light-check
+    rule or the Review 2 decision, or reads a Review 2 model key (module docstring): which reviews and light checks a
+    merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
+    release (ADR-1932)."""
+    found = {name: why for name, tree in _modules() if (why := reads(name, tree))}
+    assert found, "the scan finds nothing at all: check SRC"
+    outside = {name: why for name, why in found.items() if name not in ALLOWED and name not in PENDING}
+    assert not outside, outside
+
+
+def test_the_allowed_readers_only_shrink() -> None:
+    """Every entry of `ALLOWED` still reads what it is allowed for: an entry whose module no longer does is removed,
+    so the list only shrinks (WP-29). `PENDING` entries may already be gone with their package."""
+    found = {name for name, tree in _modules() if reads(name, tree)}
+    assert not set(ALLOWED) - found, sorted(set(ALLOWED) - found)
+    assert not set(ALLOWED) & set(PENDING)
+
+
+def test_the_scan_sees_a_decision_in_any_form() -> None:
+    """The scan's own proof: each form of a decision is found, and a docstring that only names the key is not."""
+    forms = {
+        "from agent_runner.github import review2_decision": "imports agent_runner.github.review2_decision",
+        "import agent_runner.github.checks_rule": "imports agent_runner.github.checks_rule",
+        "from agent_runner.github.review_rule import refusal": "imports agent_runner.github.review_rule",
+        "x = base.review2_model": "reads .review2_model (line 1)",
+        "x = state.get('review2_models')": "names 'review2_models' (line 1)",
+        "x = dict(review2_preferred=1)": "passes review2_preferred= (line 1)",
+    }
+    for text, why in forms.items():
+        assert reads("agent_runner.example", ast.parse(text)) == [why], text
+    assert reads("agent_runner.example", ast.parse('"""The base\'s `review2_model`."""')) == []
+    assert reads("agent_runner.github.checks_rule", ast.parse("")) == ["is agent_runner.github.checks_rule"]
