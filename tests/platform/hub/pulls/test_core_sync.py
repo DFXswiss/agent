@@ -346,7 +346,9 @@ def test_the_job_is_registered_to_run_at_start_and_every_ten_minutes() -> None:
 def test_the_overview_job_is_registered_to_run_every_second() -> None:
     """ADR-1191 V51: the list follows a save of the overview setting within a second, written by this job."""
     [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.sync_overview"]
-    assert job is jobs.JOBS[-1]
+    # the job of the package's own list, found by its name (its place in the list is no property of it)
+    [registered] = [found for found in jobs.JOBS if found.name == "pulls.sync_overview"]
+    assert job is registered
     assert not job.at_start
     assert job.interval_seconds == job.initial_delay_seconds == 1.0
     assert job.run is sync.sync_overview
