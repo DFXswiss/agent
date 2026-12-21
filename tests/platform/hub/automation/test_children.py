@@ -174,37 +174,60 @@ def test_a_move_names_the_parent_the_task_left(desk: Desk) -> None:
     assert found == [(first, None), (second, first)]
 
 
-def test_a_move_that_names_no_parent_it_left_leaves_the_completion_without_an_event(desk: Desk) -> None:
+def _undecided(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The reasons of the log lines `engine.UNDECIDED`, in their order."""
+    return [
+        record.getMessage().rsplit("reason=", 1)[1]
+        for record in caplog.records
+        if record.getMessage().startswith(engine.UNDECIDED)
+    ]
+
+
+def test_a_move_that_names_no_parent_it_left_leaves_the_completion_without_an_event(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
     """A move of a hub before `from_parent_id` cannot tell whose child the task was: the completion has no event, as
-    with more later rows than the window."""
+    with more later rows than the window, and leaves the counted log line `UNDECIDED` (no run record)."""
     saved = rule(desk, spec("children_done", NOTICE))
     parent, (only,) = _family(desk, 1)
     elsewhere, (other,) = _family(desk, 1)
     _complete(desk, only)
     event(desk, other, "task.fields", {"parent_id": elsewhere})
-    run(desk)
+    counted = engine.UNDECIDED_COUNT[engine.UNNAMED_MOVE]
+    with caplog.at_level("WARNING", logger="agent_hub.automation"):
+        run(desk)
     assert runs(desk, parent) == []
+    assert _undecided(caplog) == [engine.UNNAMED_MOVE]
+    assert engine.UNDECIDED_COUNT[engine.UNNAMED_MOVE] == counted + 1
+    caplog.clear()
     # a move that names the parent it left hides the completion of no other parent
     second, (child,) = _family(desk, 1)
     _complete(desk, child)
     _move(desk, other, task_of(desk, "story"))
-    run(desk)
+    with caplog.at_level("WARNING", logger="agent_hub.automation"):
+        run(desk)
     assert runs(desk, second) == [(saved, "done", 0)]
+    assert _undecided(caplog) == []
 
 
 def test_more_later_rows_than_the_window_leave_the_completion_without_an_event(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The job cannot see every move among more of the organization's later rows than `WINDOW`: it does not fire."""
+    """The job cannot see every move among more of the organization's later rows than `WINDOW`: it does not fire, and
+    leaves the counted log line `UNDECIDED` with the completion's audit row."""
     saved = rule(desk, spec("children_done", NOTICE))
     parent, (only,) = _family(desk, 1)
     _complete(desk, only)
     for _ in range(3):
         capture(desk)
-    with monkeypatch.context() as patch:
+    counted = engine.UNDECIDED_COUNT[engine.WINDOW_PASSED]
+    with monkeypatch.context() as patch, caplog.at_level("WARNING", logger="agent_hub.automation"):
         patch.setattr(engine, "WINDOW", 2)
         run(desk)
     assert runs(desk, parent) == []
+    assert _undecided(caplog) == [engine.WINDOW_PASSED]
+    assert f"seq={_last_completion(desk, only)} " in caplog.text
+    assert engine.UNDECIDED_COUNT[engine.WINDOW_PASSED] == counted + 1
     second, (child,) = _family(desk, 1)
     _complete(desk, child)
     run(desk)

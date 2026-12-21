@@ -83,6 +83,7 @@ action was refused: its changes are rolled back, the run is recorded), `depth`, 
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -235,7 +236,9 @@ def _fields_events(
     ]
     if "status" in detail or "status_id" in detail:
         found.append(Event(trigger=catalog.STATUS_CHANGED, key=own, **base))
-    if detail.get("status") == fields.COMPLETED:
+    if detail.get("status") == fields.COMPLETED and "parent_id" not in detail:
+        # a request that completes the task and gives it another parent is a move (cases (b) and (c) of the state
+        # machine): it fires for neither parent
         found += _children(connection, row, base)
     return found
 
@@ -302,8 +305,8 @@ def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str,
 
 
 MOVED_AWAY_SQL = (
-    "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id'"
-    "  AND (NOT a.detail ? 'from_parent_id' OR a.detail ->> 'from_parent_id' = %(parent)s::text))"
+    "SELECT count(*), bool_or(a.action = 'task.fields' AND a.detail ->> 'from_parent_id' = %(parent)s::text),"
+    " bool_or(a.action = 'task.fields' AND a.detail ? 'parent_id' AND NOT a.detail ? 'from_parent_id')"
     " FROM (SELECT action, detail FROM hub.audit WHERE org_id = ANY(%(orgs)s::uuid[]) AND seq > %(seq)s"
     "  ORDER BY org_id, seq DESC LIMIT %(cap)s) a"
 )
@@ -320,11 +323,29 @@ def _moved_away(connection: Connection, org: UUID, parent: UUID, seq: int) -> bo
     it reads the organization's next `WINDOW` audit rows (the index `audit_org`); a move among them names the parent the
     task left (`from_parent_id`, `agent_hub.workitems.task_fields.audit_detail`), and the first move of a child of
     `parent` after `seq` names `parent`. A move that names no parent it left (a row of a hub before that detail) cannot
-    tell, and neither can more rows than `WINDOW`: the completion has no event."""
-    scanned, moved = cast(tuple[int, bool | None], connection.execute(
+    tell, and neither can more rows than `WINDOW`: the completion has no event, and the job writes the line
+    `UNDECIDED` (WARNING) with the completion's audit row and the reason (`window`, `unnamed_move`) and counts it
+    (`undecided`). The trace is a log line of the operator, never a run record: a record on the parent would tell its
+    readers that the organization wrote many rows, also of workgroups they cannot read (invariant 2)."""
+    scanned, moved, unnamed = cast(tuple[int, bool | None, bool | None], connection.execute(
         MOVED_AWAY_SQL, {"orgs": [org], "parent": parent, "seq": seq, "cap": WINDOW + 1}
     ).fetchone())  # fmt: skip
-    return scanned > WINDOW or bool(moved)
+    if moved:
+        # a child of the parent left it: whatever else the rows hold
+        return True
+    reason = WINDOW_PASSED if scanned > WINDOW else UNNAMED_MOVE if unnamed else None
+    if reason is None:
+        return False
+    UNDECIDED_COUNT[reason] += 1
+    LOG.warning("%s seq=%s reason=%s", UNDECIDED, seq, reason)
+    return True
+
+
+UNDECIDED = "automation.children_undecided"
+"""The log line of a completion `children_done` cannot judge (`_moved_away`)."""
+WINDOW_PASSED, UNNAMED_MOVE = "window", "unnamed_move"
+UNDECIDED_COUNT: Counter[str] = Counter()
+"""The completions this process could not judge, by reason (`_moved_away`): the count of the log lines `UNDECIDED`."""
 
 
 def _rules(connection: Connection, orgs: Sequence[UUID]) -> dict[UUID, list[Rule]]:

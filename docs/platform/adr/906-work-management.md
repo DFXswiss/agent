@@ -1990,6 +1990,14 @@ What it settled beyond the decision above:
     status that takes over has the same category, so no child is completed or reopened by it;
   - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
     is open; a completed child moved away after its completion: nothing fires for either parent.
+  One request of `PUT /v1/tasks/{task}/fields` writes one `task.fields` row, classified by what it names:
+  - `status` `completed` (or an own status of that category, which the row names with its category) with `parent_id`:
+    a move, case (b) or (c) - it fires for neither the parent the child left nor the one it joined;
+  - `status` `completed` with any other field - `urgency`, `assignee_id`, `topic_id` of a task that is no sub-task
+    (its sub-tasks follow with rows of their own that name `cause`, case (e)), `issue_type` and `type_id` within the
+    level, `resolution_id`, `sprint_id`, `points`, the dates, the estimates, `rank`: a completion, case (a) or (d);
+  - a request the hub refuses (another topic for a sub-task, a colour on a task that is no epic, an archived or unknown
+    status) writes no row and fires nothing.
   The job judges the state at a completion where no child came, went or was completed since it: a change of the
   parent's children between the completion and the job's read leaves that completion without an event (the job reads
   every few seconds; it does not reconstruct the children of an earlier moment).
@@ -1997,6 +2005,9 @@ What it settled beyond the decision above:
   `task.fields` row that gives a task another parent names the parent it left (`from_parent_id`), so the job reads
   nothing per moved task; a move without it (a row of an earlier hub) or more rows than 5000 cannot tell, and the
   completion has no event.
+  Such a completion leaves the log line `automation.children_undecided` (WARNING, its audit row and the reason
+  `window` or `unnamed_move`), counted per reason; never a run record, which would tell the parent's readers that the
+  organization wrote many rows, also of workgroups they cannot read (invariant 2).
   A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
   never stands in a chain of runs on tasks of another workgroup.
 - **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
