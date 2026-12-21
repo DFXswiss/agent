@@ -133,8 +133,7 @@ LATEST = (
     " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET "
     + ", ".join(f"{name} = {_NEWER.format(name)}" for name in ("ts", "device_id", "session_id", "state"))
     + " WHERE CASE WHEN l.entity_kind = 'workvm' AND l.entity_id IN (SELECT unnest(%(fresh)s::text[]))"
-    " THEN (l.entity_id, l.ts, l.device_id, l.session_id) IN (SELECT * FROM unnest(%(fresh)s::text[],"
-    " %(seen_ts)s::timestamptz[], %(seen_device)s::uuid[], %(seen_session)s::uuid[]))"
+    " THEN (l.entity_id, l.xmin::text) IN (SELECT * FROM unnest(%(fresh)s::text[], %(seen)s::text[]))"
     " ELSE l.ts < EXCLUDED.ts END"
     " RETURNING l.entity_kind, l.entity_id"
 )
@@ -143,10 +142,11 @@ the order of its key (`ORDER BY n` over the sorted rows): an older sample, one r
 a newer one changes nothing.
 
 It is also the claim of every fresh work VM of the item (`fresh`: one without a stored sample, which the item keeps):
-its row must still be what `owners` read (`seen_*`, all NULL when there was none, which no row equals). Both tests are
-uncorrelated subqueries over the parameter arrays, so PostgreSQL hashes them once per statement instead of scanning
-the arrays for every conflicting row. A device whose push claims the same
-fresh work VM first inserts or changes that row; a second push waits for that row's transaction at this statement and,
+its row must still be the version `owners` read (`seen`: the row's `xmin`, NULL when there was none, which no row
+equals). The version, not the values: a claim whose samples are not newer than a stored row keeps the row's values,
+yet still writes a new version, so a second push loses also then. Both tests are uncorrelated subqueries over the
+parameter arrays, so PostgreSQL hashes them once per statement instead of scanning the arrays for every conflicting
+row. A device whose push claims the same fresh work VM first inserts or changes that row; a second push waits for that row's transaction at this statement and,
 once it committed, finds the row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then
 dropped (`store`), as if it had read the winner's samples. Row locks only, taken in key order; nothing waits unless two
 pushes write the same entity."""
@@ -158,8 +158,8 @@ def joined_alarms(alarms: list[str] | None) -> str | None:
     return None if alarms is None else ",".join(alarms)
 
 
-Seen = tuple[Any, UUID | None, UUID | None]
-"""The `metric_latest` row of a fresh work VM as `owners` read it: time, device and session, all None for no row."""
+Seen = str | None
+"""The version (`xmin`) of the `metric_latest` row of a fresh work VM as `owners` read it, None for no row."""
 
 
 def store(
@@ -176,9 +176,7 @@ def store(
     params: dict[str, Any] = dict(zip(names, map(list, zip(*latest, strict=True)), strict=True))
     params |= {
         "fresh": claimed,
-        "seen_ts": [fresh[vm][0] for vm in claimed],
-        "seen_device": [fresh[vm][1] for vm in claimed],
-        "seen_session": [fresh[vm][2] for vm in claimed],
+        "seen": [fresh[vm] for vm in claimed],
     }
     written = {(kind, entity) for kind, entity in cursor.execute(LATEST, params).fetchall()}
     lost = {vm for vm in claimed if ("workvm", vm) not in written}
@@ -264,14 +262,14 @@ SESSIONS = (
 """Device, workgroup and pull-request link of each session the item names (`Owners`), as `session_on_device` and
 `session_of_workvm` read them one by one: one read by the primary key and `pr_link_session` for at most 1000 IDs."""
 NEWEST_WORKVM = (
-    "SELECT e.id, n.device_id, n.session_id, l.ts, l.device_id, l.session_id FROM unnest(%s::text[]) AS e(id)"
+    "SELECT e.id, n.device_id, n.session_id, l.xmin::text FROM unnest(%s::text[]) AS e(id)"
     " LEFT JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
     " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
     " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'workvm' AND l.entity_id = e.id"
 )
 """Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
-key probe with `LIMIT 1`), and its `metric_latest` row (by its primary key), which the claim of a work VM without a
-stored sample compares against (`LATEST`); one statement for at most 1000 IDs."""
+key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
+a work VM without a stored sample compares against (`LATEST`); one statement for at most 1000 IDs."""
 
 
 @dataclass(frozen=True)
@@ -289,7 +287,7 @@ class Owners:
     sessions: dict[UUID, tuple[UUID | None, UUID, bool]]
     newest: dict[str, tuple[UUID, UUID | None]]
     seen: dict[str, Seen]
-    """The `metric_latest` row of each work VM of the item without a stored sample (all None when it has none)."""
+    """The version of the `metric_latest` row of each work VM of the item without a stored sample (None for no row)."""
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
@@ -323,13 +321,11 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     newest: dict[str, tuple[UUID, UUID | None]] = {}
     latest: dict[str, Seen] = {}
     if workvms:
-        for vm, device, session, ts, latest_device, latest_session in connection.execute(
-            NEWEST_WORKVM, (sorted(workvms),)
-        ):
+        for vm, device, session, version in connection.execute(NEWEST_WORKVM, (sorted(workvms),)):
             if device is not None:
                 newest[vm] = (device, session)
             else:
-                latest[vm] = (ts, latest_device, latest_session)
+                latest[vm] = version
     return Owners(found_vms, found_sessions, newest, latest)
 
 

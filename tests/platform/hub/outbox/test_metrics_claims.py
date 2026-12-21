@@ -226,6 +226,46 @@ def test_a_newest_row_without_samples_is_taken_over_as_before(outbox: Outbox, ga
     ) == [(VMS[0], outbox.device.id, mine), (VMS[1], outbox.device.id, mine)]
 
 
+def test_two_claims_of_a_row_newer_than_their_samples(
+    outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
+) -> None:
+    """A newest row without samples that is newer than both pushes' samples (a runner reporting a backlog): the first
+    claim keeps the row's values (the newest rule) but writes a new version of it, so the waiting second push still
+    loses and stores nothing under those work VMs."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, foreign = outbox.session(other)
+    _task, stale = outbox.session(other)
+    for vm in VMS:
+        outbox.desk.execute(
+            "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)"
+            " VALUES ('workvm', %s, %s, %s, %s, 'deleted')",
+            vm,
+            outbox.hub.clock() + timedelta(days=1),
+            other.id,
+            stale,
+        )
+    gates.after[outbox.device.id] = Gate()
+    first, first_result = in_thread(outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, mine, 0)}))
+    assert gates.after[outbox.device.id].arrived.wait(30)  # written, not committed
+    second, second_result = in_thread(
+        outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)}), device=other
+    )
+    wait_for_a_waiter(watch)
+    gates.after[outbox.device.id].release.set()
+    first.join(30)
+    second.join(30)
+    assert first_result["value"] == [(1, "ok", None)]
+    assert second_result["value"] == [(1, "ok", None)]
+    assert gates.lost == {outbox.device.id: [set()], other.id: [set(VMS)]}
+    claimed = {(outbox.device.id, mine)}
+    assert owners_of(outbox) == {
+        "metric_sample": claimed,
+        "metric_latest": {(other.id, stale)},  # the newer row keeps its values, as the newest rule says
+        "test_vm": claimed,
+    }
+
+
 def test_pushes_of_other_work_vms_never_wait(outbox: Outbox, gates: Gates) -> None:
     """While one push holds its uncommitted claims, another device's push of other new work VMs completes."""
     other = outbox.scene.other_device
