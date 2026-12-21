@@ -777,6 +777,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
         # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
         ("retry_of", U),
+        # ADR-1191, migration 20261221112743_session_parent_device: the device of a child's parent, kept by triggers,
+        # for the remote children of the device state; NULL for a main session and a child that ended before it
+        ("parent_device_id", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -3619,6 +3622,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            # the device of a child's parent on the child's row (ADR-1191, migration
+            # 20261221112743_session_parent_device): read from the parent, and written into the children on a move
+            ("session_children_device",),
+            ("session_parent_device",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),
@@ -3970,6 +3977,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
         # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
         ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
+        # ADR-1191, migration 20261221112748_session_remote_child: a device's children that run on another device, by
+        # their end, for the remote children of the device state (`agent_hub.operations.remote.LISTING_SQL`)
+        (
+            "session",
+            "(parent_device_id, ended_at)"
+            " WHERE ((parent_device_id IS NOT NULL) AND (parent_device_id IS DISTINCT FROM device_id))",
+        ),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -4538,6 +4552,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_claimed_now",
         "core_pull_changed",
         "core_pull_changed_by",
+        "session_parent_device",  # ADR-1191, migration 20261221112743_session_parent_device
+        "session_children_device",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

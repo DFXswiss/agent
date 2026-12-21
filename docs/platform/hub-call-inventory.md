@@ -230,6 +230,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - `remote.listing`, normal plan: base 31.4 / 30.3 ms, head 2.4 / 1.9 ms (0.5 to 1.0 ms warm).
   - `remote.listing`, generic plan: base 77.6 / 69.9 ms, head 1.7 / 1.1 ms (0.3 ms warm).
   - `GET /v1/device/state` at the hub: base 137.5 / 138.7 ms (steady about 98 to 100 ms), head 194.4 (the cold first call; the next 97.8) / 117.3 ms (steady about 68 to 98 ms); over 100 ms on both sides on this VM, so the rest of the request still decides the violation.
+- Measured on 2026-12-21 for #1894 on a work VM with 1 CPU and 2 GiB, PostgreSQL 16, same test file in an isolated clone, before = `develop` 805364c5 (`AGENT_HUB_E87_BEFORE=1`), after = 3e571ba5.
+  - `remote.listing`: normal plan 37.8 -> 1.1 ms, generic plan 106.9 ms (over 100 ms) -> 1.1 ms; the former join for the record 46.1 / 52.6 ms.
+  - `GET /v1/device/state` at the hub: 186.0 ms with every one of 20 calls over 100 ms -> 134.5 ms with 11 of 20 over (steady calls 81 to 87 ms).
+  - The request figures of both VMs come from the version of the test up to 3e571ba5, which also timed the whole request; since Review 1 of #1894 the test bounds `remote.listing` alone, because the statement below keeps the request over 100 ms without this read.
+- Statement over 100 ms: the device's session list of the device state (`agent_hub.sessions.device_state.provide`, `device_state.py:378`: `SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth ...`).
+  - Measured 2026-12-21 on the 1-CPU / 2 GiB work VM in the runs above: before 11 times over 100 ms (up to 121.7 ms), after 3 times (up to 113.6 ms); the request 186.0 -> 134.5 ms.
+  - It is on `develop` without #1894 and is not the read #1894 repairs.
+  - Repair: none yet.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 
 ### V2

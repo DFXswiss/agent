@@ -13,7 +13,12 @@
 -- parent's row, whatever the statement gave, and `session_children_device` (AFTER UPDATE OF `device_id`, when it
 -- changed) writes the new device into the parent's children, through `session_parent` (a parent placed after its
 -- children were written, or one that moved). Neither column is one the history trigger `session_history` keeps, so
--- the copy writes no history row. Existing children are filled below, with the trigger in place.
+-- the copy writes no history row.
+--
+-- The fill below runs under the lock of `ADD COLUMN`, so it writes only the children the listing can still return:
+-- those without an end and those that ended within the listing's window (`agent_hub.operations.remote.RECENT`, one
+-- hour), with one more hour for a clock of the hub behind the database's. A child that ended before keeps
+-- `parent_device_id` NULL: it is outside the window for good, and its parent's later move writes it anyway.
 
 ALTER TABLE hub.session ADD COLUMN parent_device_id uuid NULL;
 
@@ -43,4 +48,5 @@ CREATE TRIGGER session_children_device AFTER UPDATE OF device_id ON hub.session
   FOR EACH ROW WHEN (OLD.device_id IS DISTINCT FROM NEW.device_id) EXECUTE FUNCTION hub.session_children_device();
 
 UPDATE hub.session c SET parent_device_id = p.device_id FROM hub.session p
-WHERE p.id = c.parent_session_id AND p.device_id IS NOT NULL;
+WHERE p.id = c.parent_session_id AND p.device_id IS NOT NULL
+  AND (c.ended_at IS NULL OR c.ended_at > now() - interval '2 hours');
