@@ -5,8 +5,11 @@ Every report figure comes from these tables, and they come from the audit rows a
 to the tables below. Nothing else writes them, so they can be rebuilt from the audit at any time, also for the time
 before this package: the job starts at `seq` 0.
 
-**Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction deletes the
-derived rows and puts the cursor back to `seq` 0, and the job projects the audit again in its steps, beside the running
+**Rebuilt anew** by `agent-hub reports-reset` (`reset`, `agent_hub.reports.cli`): one short transaction puts the cursor
+back to `seq` 0, then steps of at most `RESET_ROWS` rows delete the derived rows, each a transaction of its own under
+`REPORT_LOCK` that does not wait for the disk's flush, so neither the job nor the disk is held for the whole deletion.
+While rows are left at `seq` 0 a step of the job skips; a reset stopped half way leaves the job skipping until the
+reset runs again, which deletes the rest. Then the job projects the audit again in its steps, beside the running
 hub - 2,000,000 audit rows in 264 s of steps of at most 22 ms (#1834). The tables are not part of `agent-hub
 rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table it
 rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so every
@@ -119,6 +122,8 @@ SCAN_ROWS = 5000
 """The most rows of the chain one step looks at (by the key `seq`)."""
 APPLY_ROWS = 500
 """The most rows of `ACTIONS` one step applies."""
+RESET_ROWS = 5000
+"""The most rows one step of `reset` deletes."""
 CHECK_SECONDS = 5.0
 PASS_SECONDS = 2.0
 PAUSE_SECONDS = 0.05
@@ -618,6 +623,8 @@ def step(connection: Connection, now: datetime) -> bool:
         if locked != (True,):
             return False
         after, reached = cursor(connection)
+        if after == 0 and reached is None and _leftover(connection):
+            return False  # a reset is deleting the derived rows (`reset`), or one stopped before it ended
         head = _head(connection)
         if after >= head:
             _store_cursor(connection, after, now, now)
@@ -676,13 +683,63 @@ def _clear(connection: Connection) -> int:
     return deleted
 
 
-def reset(connection: Connection, now: datetime) -> int:
-    """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): the derived rows deleted and the cursor back at
-    `seq` 0 without a time it reached the head, in one transaction; the job projects the audit again from there. The
-    number of rows deleted."""
+_TABLE_KEYS = (
+    ("report_task", "task_id"),
+    ("report_topic", "topic_id, wg_id, bucket"),
+    ("report_sprint_series", "sprint_id, wg_id, bucket"),
+    ("report_sprint", "sprint_id, wg_id"),
+    ("report_scope_wg", "scope_id, wg_id"),
+    ("report_worklog", "worklog_id"),
+)
+"""The derived tables with their primary keys, in the order `reset` empties them."""
+
+_WAIT_LOCK = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+"""Waits for `REPORT_LOCK` and sets `synchronous_commit` off for the reset step's transaction only: a step lost in a
+crash leaves its rows, which the next run of the reset deletes (module docstring, "Rebuilt anew")."""
+
+
+def _leftover(connection: Connection) -> bool:
+    """Whether a derived table still holds a row: one probe per table."""
+    probes = " OR ".join(f"EXISTS (SELECT 1 FROM hub.{table})" for table, _ in _TABLE_KEYS)
+    found = connection.execute(f"SELECT {probes}").fetchone()
+    return bool(found and found[0])
+
+
+def _delete_step(connection: Connection, table: str, key: str, after: tuple[Any, ...] | None) -> list[tuple[Any, ...]]:
+    """One step of `reset`: at most `RESET_ROWS` rows of `table` after the key `after`, in the order of its key, in a
+    transaction of its own under `REPORT_LOCK`; the keys deleted."""
+    since = "" if after is None else f" WHERE ({key}) > ({', '.join(['%s'] * len(after))})"
     with connection.transaction():
-        deleted = _clear(connection)
+        connection.execute(_WAIT_LOCK, (REPORT_LOCK,))
+        return list(
+            connection.execute(
+                f"DELETE FROM hub.{table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM hub.{table}{since} ORDER BY {key}"
+                f" LIMIT %s)) RETURNING {key}",
+                (*(after or ()), RESET_ROWS),
+            ).fetchall()
+        )
+
+
+def reset(connection: Connection, now: datetime) -> int:
+    """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): the cursor back at `seq` 0 without a time it
+    reached the head, then the derived rows deleted in steps of at most `RESET_ROWS`, each its own transaction under
+    `REPORT_LOCK`; a step of the job skips while rows are left at `seq` 0 (`step`), and projects the audit again from
+    there once they are gone. The number of rows deleted."""
+    with connection.transaction():
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (REPORT_LOCK,))
         _store_cursor(connection, 0, now, None)
+    deleted = 0
+    for table, key in _TABLE_KEYS:
+        after: tuple[Any, ...] | None = None
+        while True:
+            keys = _delete_step(connection, table, key, after)
+            deleted += len(keys)
+            if len(keys) < RESET_ROWS:
+                break
+            after = max(keys)
     return deleted
 
 

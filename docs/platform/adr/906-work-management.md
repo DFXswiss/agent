@@ -1839,8 +1839,9 @@ the contract changes `contracts/changes/WM-12.md`).
   A move to another topic that keeps the task's own status names it in the move's audit row (`task.fields`, written by
   `agent_hub.tasks.fields.update` and for the sub-tasks by `agent_hub.workitems.task_fields`), so the audit alone
   decides the status and a rebuild keeps it.
-  `agent-hub reports-reset` rebuilds them anew: one short transaction deletes the derived rows and puts the cursor
-  back to `seq` 0, and the job projects the audit again in its steps beside the running hub (2,000,000 audit rows in
+  `agent-hub reports-reset` rebuilds them anew: one short transaction puts the cursor back to `seq` 0, steps of at
+  most 5,000 rows each (`RESET_ROWS`) delete the derived rows, and while rows are left the job does not step; then it
+  projects the audit again in its steps beside the running hub (2,000,000 audit rows in
   264 s of steps of at most 22 ms); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).

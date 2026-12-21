@@ -27,8 +27,9 @@ def _created(desk: Desk, topic_id: str) -> dict[str, Any]:
 
 
 def _tables(desk: Desk) -> dict[str, list[Any]]:
+    """Every row of the report tables, ordered by all their values, so two equal tables compare equal."""
     return {
-        table: desk.rows(f"SELECT * FROM hub.{table} ORDER BY 1, 2")
+        table: sorted(desk.rows(f"SELECT * FROM hub.{table}"), key=repr)
         for table in (
             "report_task",
             "report_topic",
@@ -114,6 +115,46 @@ def test_a_reset_waits_for_a_step_and_a_step_skips_a_reset(desk: Desk) -> None:
     project(desk)
     assert _tables(desk) == kept
     # a reset while no step runs, then the job: the same tables again
+    with desk.hub.pool.connection() as connection:
+        projection.reset(connection, desk.hub.clock())
+    project(desk)
+    assert _tables(desk) == kept
+
+
+def test_a_reset_deletes_in_bounded_steps_and_the_job_waits_for_its_end(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reset deletes at most `RESET_ROWS` rows per transaction, after the key it reached; a reset stopped half way
+    (cursor at `seq` 0, rows left) keeps the job from stepping until a reset runs again, then the job keeps the same
+    tables."""
+    main = topic(desk)
+    in_topic(desk, main, 3)
+    project(desk)
+    kept = _tables(desk)
+    total = sum(len(rows) for rows in kept.values())
+    monkeypatch.setattr(projection, "RESET_ROWS", 2)
+    steps: list[int] = []
+    original = projection._delete_step
+
+    def counted(*args: Any) -> Any:
+        found = original(*args)
+        steps.append(len(found))
+        return found
+
+    monkeypatch.setattr(projection, "_delete_step", counted)
+    with desk.hub.pool.connection() as connection:
+        assert projection.reset(connection, desk.hub.clock()) == total
+    assert max(steps) == 2
+    assert len(steps) > len(kept)  # tables of more than two rows took several steps
+    assert all(not rows for rows in _tables(desk).values())
+    project(desk)
+    assert _tables(desk) == kept
+    # a reset stopped after its first transaction: rows left at seq 0, the job does not step
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.report_cursor SET seq = 0, reached_at = NULL")
+    with desk.hub.pool.connection() as connection:
+        assert projection.step(connection, desk.hub.clock()) is False
+    assert _tables(desk) == kept
     with desk.hub.pool.connection() as connection:
         projection.reset(connection, desk.hub.clock())
     project(desk)
