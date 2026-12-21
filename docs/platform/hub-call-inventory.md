@@ -1176,6 +1176,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1933 measures it in `tests/platform/hub/contexts/test_pr_person_filter_timing.py`: every request and every statement on its own, no percentile, on the volume of PR-STALE-BY-PERSON (620 open links, 400 older than 24 hours, 1000 tasks, 6000 ended links).
 - #1933 on a work VM with 1 core (PostgreSQL 16, 2026-12-21): 140 first open pages of 7 persons, slowest 28.1 ms; 28 pages of 25 rows of those persons, slowest 17.8 ms; 7 first open pages without `person`, slowest 12.8 ms; 2401 statements, the longest 8.5 ms (the aggregate of `conflict` and `waiting`).
 - With `open_people` added to the first open page (counted from the rows read anyway, no statement more), the same test on a fresh work VM with 1 core: first pages of one person slowest 29.5 ms, pages of 25 slowest 20.4 ms, first pages without `person` slowest 13.2 ms, 2401 statements, the longest 10.6 ms.
+- `person` is taken by `state=open` and `state=obligation` only; with `task` or another list it is refused like an unknown query, so those two are the statement shapes it adds.
+- #1933 measures `state=obligation&person` on the volume of `test_merge_obligations_timing.py` (6000 links of 2000 tasks, 200 open obligations, 20,000 obligations of other workgroups), every third task assigned to a second person.
+- On a work VM with 1 core (2026-12-21, two runs): 60 pages of 3 persons (the opener, the assignee, a user without a task), slowest 24.5 and 28.1 ms; 20 pages without `person`, slowest 25.8 and 27.6 ms; 840 statements each run, the longest 9.4 and 16.2 ms (the list's read of the links).
+- The same runs' `state=open&person`: 140 first pages, slowest 27.2 and 28.2 ms; 28 pages of 25, slowest 19.3 and 19.6 ms; without `person` slowest 12.8 and 15.9 ms; 2401 statements each run, the longest 8.3 and 10.2 ms.
 - These are no figures of a CI run, so the call stays a violation until a run of CI records it within the bound.
 
 ### V37

@@ -74,7 +74,7 @@ import {
   useOpenCounts,
   usePersonChoice,
 } from './OpenPullsScreen';
-import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
+import { onePageAddress, sectionOf, WG_KEY } from './onePage';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const CHIP =
@@ -111,17 +111,11 @@ function useSectionScroll(ready: boolean): void {
   }, [ready, key, hash, type]);
 }
 
-/** The scope of a workgroup with the addresses of the one page: a workgroup's tab keeps the chosen person, a sub-page
- *  of before is the section of the page. */
+/** The scope of a workgroup with the address of the one page: a workgroup's tab (`Levels`, the one caller on the page)
+ *  leads to the page of that workgroup and keeps the chosen person; the page shows every section, so it names none. */
 function onePageScope(scope: PullsScope, choice: string): PullsScope {
   const search = choice === '' ? '' : `?${new URLSearchParams({ [PERSON_KEY]: choice }).toString()}`;
-  return {
-    ...scope,
-    path: (id, page = false) => {
-      const section: Section | null = page === false ? null : page === true || page === 'all' ? 'list' : page;
-      return onePageAddress(scope.org, id, search, '', section);
-    },
-  };
+  return { ...scope, path: (id) => onePageAddress(scope.org, id, search, '', null) };
 }
 
 export function OnePullsPage() {
@@ -412,7 +406,8 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { values, write } = useUrlFilters(TILE_KEYS);
   const figure = (id: keyof PullCounts): Figure => {
     const sets = TILES[id];
-    const pressed = TILE_KEYS.every((key) => (values[key] ?? '') === (sets[key] ?? ''));
+    // the address names every key of `TILE_KEYS` ('' for one that is not set)
+    const pressed = TILE_KEYS.every((key) => values[key]! === (sets[key] ?? ''));
     return {
       id,
       label: t(id === 'open' ? 'pulls.one.summary.open' : `pulls.summary.${id}`),

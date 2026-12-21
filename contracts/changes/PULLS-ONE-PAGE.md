@@ -10,7 +10,8 @@ While the switch is off the hub answers exactly as before and the web client sho
 
 - `GET /v1/workgroups/{wg}/pr-links` (`api/workgroup-pr-links.request.json`) takes the query `person`, a user ID.
 - It keeps only the links whose responsible person is that user, by the one rule of PR-STALE-BY-PERSON (`agent_hub.contexts.store.responsible_sql`).
-- The filter holds for the rows and `next_cursor` of every list (a workgroup's, `state=open`, `state=obligation`, a task's).
+- It is a parameter of the two lists the one page reads, the workgroup's open list (`state=open`) and its list of open obligations (`state=obligation`), and holds for their rows and `next_cursor`.
+- With `task`, or with no state or another one, `person` is `400 request_invalid`, like an unknown query, so every list that takes it is measured (ADR-1191 section 6).
 - On the first page of a workgroup's open list it also holds for every figure of `counts` (`open`, `conflict`, `untold`, `waiting`, `stale`) and for `stale_people`, which then names that person alone or nobody.
 - A malformed value is `400 request_invalid` at `/person`.
 - The first page of a workgroup's open list with `stale_people` adds `open_people` `[{person_id, count}]` (`api/workgroup-pr-links.response.json`): per responsible person the number of open links, the most first, then by `person_id`, counted from the same rows as `counts`, so the numbers add up to `counts.open`; with `person` it names that person alone or nobody.
@@ -25,8 +26,8 @@ While the switch is off the hub answers exactly as before and the web client sho
 - The aggregate of `conflict` and `waiting` (`_OPEN_COUNTS`) takes the same condition inside its subquery of the open links, and `untold` (`watch.untold_count`) the same rule over the link and its task the statement joins already.
 - `open_people` is counted in the hub from the rows the first page reads anyway (`open_people` of `agent_hub.contexts.store`), so it adds no statement.
 - No new index and no migration.
-- `tests/platform/hub/contexts/test_pr_person_filter.py` checks the rows, the cursor, every figure and `stale_people` of each person against the whole list, a person without links, a task's list and the list of every link, a malformed value and the switch off.
-- `tests/platform/hub/contexts/test_pr_person_filter_timing.py` (marked `timing`) holds every single request and every statement of the filtered list to 100 ms on the volume of PR-STALE-BY-PERSON; its figures are in `docs/platform/hub-call-inventory.md` at V36.
+- `tests/platform/hub/contexts/test_pr_person_filter.py` checks the rows, the cursor, every figure and `stale_people` of each person against the whole list, a person without links, the list of open obligations, the refusal with a task's list and with the list of every link, a malformed value and the switch off.
+- `tests/platform/hub/contexts/test_pr_person_filter_timing.py` (marked `timing`) holds every single request and every statement to 100 ms: the filtered open list on the volume of PR-STALE-BY-PERSON, and every page of the filtered list of open obligations on the volume of `test_merge_obligations_timing.py`; its figures are in `docs/platform/hub-call-inventory.md` at V36.
 
 ## Clients
 

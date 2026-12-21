@@ -233,6 +233,8 @@ export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'bac
   /** False: no filter bar of its own; the section still takes the search text of the address (`text`), when the
    *  page's search stands in another section of it (default true). */
   readonly bar?: boolean;
+  /** The text the search matches: a section always has the page's search. */
+  readonly text: (item: T) => string;
 }
 
 /** The whole list as a section of a page that shows everything itself (a `Page` with `fullList`, the one page "Pull
@@ -240,7 +242,7 @@ export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'bac
  *  `FullListPage`, all in the address, under an `<h2>` instead of the head and the way back of a sub-page. */
 export function FullListSection<T>(props: FullListSectionProps<T>) {
   const { id, title, filters = NO_FILTERS, custom, testId = 'calm.list' } = props;
-  const { bar, values, query, filtered } = useListBar(props.text !== undefined, filters, custom, props);
+  const { bar, values, query, filtered } = useListBar(true, filters, custom, props);
   const heading = `${id}-title`;
   return (
     <section id={id} aria-labelledby={heading} className="flex min-w-0 scroll-mt-4 flex-col gap-4" data-testid={testId}>
@@ -255,9 +257,7 @@ export function FullListSection<T>(props: FullListSectionProps<T>) {
           {props.intro}
         </div>
       )}
-      {props.bar !== false && (props.text !== undefined || filters.length > 0 || custom !== undefined) && (
-        <FilterBar {...bar} />
-      )}
+      {props.bar !== false && <FilterBar {...bar} />}
       {props.ready === false ? props.empty : <Listed {...props} query={query} values={values} filtered={filtered} />}
     </section>
   );

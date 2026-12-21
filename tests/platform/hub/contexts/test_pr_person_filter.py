@@ -119,13 +119,16 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
         assert first["next_cursor"] is None
         assert [row["tag"] for row in pages(checkpoints, state="open", person=person)] == [row["tag"] for row in own]
     assert sum(read(checkpoints, state="open", person=person)[1]["counts"]["open"] for person in persons) == len(rows)
-    # a task's list and the list of every link (also the ended link) keep the person's rows of them, without figures
-    for query in ({"task": plain}, {}):
-        everything = read(checkpoints, **query)[1]["items"]
-        for person in (opener, other):
-            found = read(checkpoints, **query, person=person)[1]
-            assert "counts" not in found
-            assert found["items"] == [row for row in everything if row["person_id"] == person]
+    # the list of open obligations keeps the person's rows of it, without figures (the scene owes none)
+    for person in (opener, other):
+        found = read(checkpoints, state="obligation", person=person)[1]
+        assert (found["items"], "counts" in found) == ([], False)
+    # `person` belongs to the two lists of the one page only: with a task's list or the list of every link it is
+    # refused like an unknown query (each list that takes it is measured, ADR-1191 section 6)
+    reader = checkpoints.scene.reader.browser
+    for query in ({"task": plain}, {}, {"task": plain, "state": "open"}):
+        refused = reader.get(path(checkpoints), params={**query, "person": opener}, extensions=NOT_CONTRACT)
+        assert error(refused) == (400, {"error": "request_invalid"}), query
 
 
 def test_a_malformed_person_is_refused(checkpoints: Checkpoints) -> None:

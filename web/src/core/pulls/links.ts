@@ -610,8 +610,8 @@ export async function setAssignee(
     await refreshCounts(context, org, link.wg);
   }
   // a list of one person (only the one page reads them) holds other links once a link's person changed: read anew
+  // (`loadLinks` writes nothing after a sign-out)
   for (const key of persons) {
-    if (context.store.generation !== generation) return;
     await loadLinks(context, org, link.wg, null, false, { autoFix: true, person: personOf(key, link.wg) });
   }
 }

@@ -23,7 +23,7 @@
       ]
     },
     "person": {
-      "description": "contracts/changes/PULLS-ONE-PAGE.md, only while the feature pulls_one_page is on (off: no parameter of the route, 400 request_invalid): only the links whose responsible person (the rule of PR-STALE-BY-PERSON) is this user, in the rows, next_cursor, counts and stale_people alike",
+      "description": "contracts/changes/PULLS-ONE-PAGE.md, only while the feature pulls_one_page is on (off: no parameter of the route, 400 request_invalid) and only with state open or obligation and without task (else 400 request_invalid): only the links whose responsible person (the rule of PR-STALE-BY-PERSON) is this user, in the rows, next_cursor, counts, stale_people and open_people alike",
       "$ref": "../common.json#/$defs/uuid"
     }
   },

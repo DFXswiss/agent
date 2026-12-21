@@ -7,13 +7,17 @@
 // and the fragment of its section. Off, every address shows what it showed before and no list names a person.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadLinks, refreshCounts, setAssignee } from '../../src/core/pulls/links';
+import { HubError } from '../../src/core/net/signedFetch';
+import { loadFigures, loadLinks, refreshCounts, setAssignee } from '../../src/core/pulls/links';
 import { addLink, figuresKey, isPersonListOf, linkList, listKey, personListKey } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
 import { onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
+import { setQueue } from '../../src/core/store/slices/jobs';
+import { addKeys, setLog } from '../../src/core/store/slices/orgs';
+import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -268,6 +272,223 @@ describe('the states of the one page', () => {
   });
 });
 
+describe('the remaining states', () => {
+  it('reads the figures of every person, keeps them after a failure and drops an overtaken answer', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    await loadFigures(t.context, t.org, t.wg);
+    const figures = () => linkList(t.store.getState().pulls, figuresKey(t.wg));
+    expect(figures().openPeople).toEqual([{ person: t.me.id, count: 2 }]);
+    // the figures list holds no row of its own
+    expect(figures().ids).toEqual([]);
+    // a failed read marks the list and keeps the figures it had
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await loadFigures(t.context, t.org, t.wg);
+    expect([figures().status, figures().code, figures().openPeople?.length]).toEqual(['error', 'unavailable', 1]);
+    // an answer a newer read overtook writes nothing, also not its failure
+    const answers: ((value: unknown) => void)[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise((resolve) => answers.push(resolve)));
+    const older = loadFigures(t.context, t.org, t.wg);
+    const newer = loadFigures(t.context, t.org, t.wg);
+    const empty = { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+    answers[1]!({ items: [], next_cursor: null, counts: empty, stale_people: [], open_people: [] });
+    await newer;
+    answers[0]!({ items: [], next_cursor: null, counts: { ...empty, open: 9 }, stale_people: [], open_people: [] });
+    await older;
+    expect(figures().counts?.open).toBe(0);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise((_resolve, reject) => answers.push(reject)));
+    const failing = loadFigures(t.context, t.org, t.wg);
+    const winning = loadFigures(t.context, t.org, t.wg);
+    answers[3]!(new HubError('unavailable', 503));
+    await winning;
+    answers[2]!(new HubError('unavailable', 503));
+    await failing;
+    expect(figures().counts?.open).toBe(0);
+  });
+
+  it('refuses an answer whose open pull requests per person are out of form', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [],
+      next_cursor: null,
+      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 0 },
+      stale_people: [],
+      open_people: [{ person_id: 'not-a-user', count: 1 }],
+    }));
+    await loadLinks(t.context, t.org, t.wg, null);
+    expect(linkList(t.store.getState().pulls, listKey(t.wg, null))).toMatchObject({
+      status: 'error',
+      code: 'unavailable',
+    });
+  });
+
+  it('says that nobody has an open pull request, and shows a failed read of the merged ones above their rows', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const owed = { ...(await sealedRow(t, { task: TASK, ref: B, outcome: 'merged' })), person_id: t.me.id };
+    let failOwed = false;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (target.includes('state=obligation')) {
+        if (failOwed) throw new HubError('unavailable', 503);
+        return { items: [owed], next_cursor: null };
+      }
+      return {
+        items: [],
+        next_cursor: null,
+        counts: { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 },
+        stale_people: [],
+        open_people: [],
+      };
+    });
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No open pull request');
+    await waitFor(() =>
+      expect(within(screen.getByTestId('pulls.obligations')).getAllByTestId('pulls.item')).toHaveLength(1),
+    );
+    failOwed = true;
+    await act(() => loadLinks(t.context, t.org, t.wg, null, false, { obligations: true }));
+    const obligations = screen.getByTestId('pulls.obligations');
+    expect(within(obligations).getByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    expect(within(obligations).getAllByTestId('pulls.item')).toHaveLength(1);
+  });
+
+  it('waits for the default workgroup before it leads there, and scrolls only for an address opened', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    // an organization whose log the browser holds not: the default workgroup is not known yet
+    mount(t, ROUTES, `/o/0190f000-0000-7000-8000-0000000000aa/pulls/all`);
+    expect(screen.getByTestId('pulls.redirecting')).toBeInTheDocument();
+    cleanup();
+    const scrolled: string[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    try {
+      const { router } = mount(t, ROUTES, `/o/${t.org}/pulls#list`);
+      await waitFor(() => expect(scrolled).toEqual(['list']));
+      // a filter or search written into the address in place scrolls nothing
+      await act(() => router.navigate(`/o/${t.org}/pulls#list&q=app`, { replace: true }));
+      await act(() => router.navigate(`/o/${t.org}/pulls?age=stale#list&q=app`, { replace: true }));
+      expect(scrolled).toEqual(['list']);
+      // an address the person opens shows its section
+      await act(() => router.navigate(`/o/${t.org}/pulls#repos`));
+      await waitFor(() => expect(scrolled).toEqual(['list', 'repos']));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+});
+
+describe('the rest of the one page', () => {
+  it('waits for the user, names counts it has not and a setting without a repository', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('pulls.screen.loading')).toBeInTheDocument();
+    cleanup();
+    const s = await taskWorld();
+    await scene(s);
+    switches(s, true);
+    s.client.on(`GET /v1/orgs/${s.org}/pulls/open-counts`, () => ({
+      repos: [{ repo: 'example-org/unread', open: null }],
+      total: null,
+      uncounted: 1,
+    }));
+    mount(s, ROUTES, `/o/${s.org}/pulls`);
+    expect(await screen.findByTestId('open-pulls.overview.figure.total')).toHaveTextContent('–');
+    expect(screen.getByTestId('open-pulls.overview.figure.uncounted').querySelector('[data-tone]')).toHaveAttribute(
+      'data-tone',
+      'warn',
+    );
+    cleanup();
+    s.client.on(`GET /v1/orgs/${s.org}/pulls/open-counts`, () => ({ repos: [], total: null, uncounted: 0 }));
+    mount(s, ROUTES, `/o/${s.org}/pulls`);
+    expect(await screen.findByTestId('open-pulls.empty')).toBeInTheDocument();
+  });
+
+  it('names a person without old pull requests in the neutral tone, and orders the list by the address', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const other = '0190f000-0000-7000-8000-0000000000e1';
+    const old = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, person_id: t.me.id };
+    const young = { ...(await sealedRow(t, { task: TASK, ref: B })), stale: false, person_id: other };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('state=obligation')
+        ? { items: [], next_cursor: null }
+        : {
+            items: [{ ...young, created_at: '2026-11-25T12:00:00.000Z' }, old],
+            next_cursor: null,
+            counts: { open: 2, conflict: 0, untold: 0, waiting: 2, stale: 1 },
+            stale_people: [{ person_id: t.me.id, count: 1 }],
+            open_people: [
+              { person_id: t.me.id, count: 1 },
+              { person_id: other, count: 1 },
+            ],
+          },
+    );
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?sort=oldest`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.one.person')).toHaveLength(2));
+    const row = screen
+      .getAllByTestId('pulls.one.person')[1]!
+      .closest<HTMLElement>('[data-testid="pulls.one.people.table.row"]')!;
+    expect(within(row).getByTestId('pulls.one.person.stale')).toHaveAttribute('data-tone', 'neutral');
+    expect(within(row).getByTestId('pulls.one.person.stale')).toHaveTextContent(/^older than 24 h 0$/);
+    const order = () =>
+      within(screen.getByTestId('pulls.all'))
+        .getAllByTestId('pulls.item')
+        .map((item) => item.dataset.pull);
+    await waitFor(() => expect(order()).toEqual(['Org/App#7', 'Org/Lib#8']));
+    await act(() => router.navigate(`/o/${t.org}/pulls?sort=newest`, { replace: true }));
+    await waitFor(() => expect(order()).toEqual(['Org/Lib#8', 'Org/App#7']));
+  });
+
+  it('shows the workgroups as tabs that keep the person, and waits for the key of a workgroup', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg one page');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    await scene(t);
+    t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=mine`);
+    const tabs = await screen.findAllByTestId('pulls.level');
+    expect(tabs.map((tab) => tab.dataset.wg)).toEqual([t.wg, one]);
+    fireEvent.click(tabs[1]!);
+    await waitFor(() => expect(router.state.location.search).toBe(`?person=mine&wg=${one}`));
+    expect(await screen.findByTestId('pulls.screen')).toHaveAttribute('data-wg', one);
+    cleanup();
+    // without the key of the workgroup's epoch nothing of it is read, and the page says that it is being unlocked
+    const keys = t.store.getState().orgs.byId[t.org]!.keys;
+    act(() => {
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      }));
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    const reads = linkReads(t).length;
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.all')).toBeNull();
+    expect(linkReads(t).length).toBe(reads);
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys } },
+      })),
+    );
+  });
+});
+
 describe('the pages of before (switch off)', () => {
   it('shows the workgroup page and the overview as before, and no list names a person', async () => {
     const t = await taskWorld();
@@ -284,6 +505,14 @@ describe('the pages of before (switch off)', () => {
     expect(screen.getByTestId('open-pulls.overview.show-all')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.one.title')).toBeNull();
     expect(linkReads(t).every((call) => !call.target.includes('person='))).toBe(true);
+    cleanup();
+    // the sub-page of every repository stays, and a default workgroup's address waits for the organization's log
+    const { router: repos } = mount(t, ROUTES, `/o/${t.org}/pulls/repos`);
+    expect(await screen.findByTestId('open-pulls.all')).toBeInTheDocument();
+    expect(repos.state.location.pathname).toBe(`/o/${t.org}/pulls/repos`);
+    cleanup();
+    mount(t, ROUTES, '/o/0190f000-0000-7000-8000-0000000000aa/pulls/people');
+    expect(screen.getByTestId('pulls.redirecting')).toBeInTheDocument();
   });
 });
 

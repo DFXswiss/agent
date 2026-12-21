@@ -542,6 +542,10 @@ def _pr_links(
         )
 
 
+PERSON_STATES = ("open", "obligation")
+"""The lists of a workgroup that take the query `person` (`get_pr_links`): `state=open` and `state=obligation`."""
+
+
 def _by_person(context: HubContext) -> bool:
     """Whether the responsible person of the links and `stale_people` are answered (the feature
     `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md); off, the hub answers as before."""
@@ -571,6 +575,10 @@ async def get_pr_links(
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
+    if found_person is not None and (found_task is not None or found_state not in PERSON_STATES):
+        # `person` is a parameter of the workgroup's open list and its list of open obligations only (the two lists
+        # the one page reads, each measured, PULLS-ONE-PAGE): with any other list it is refused like an unknown query
+        raise HubError("request_invalid")
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
         _pr_links,
