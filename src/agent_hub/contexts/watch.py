@@ -315,16 +315,29 @@ watch settles"):a device's link whose session ran `github.merge_base` on the pul
 neither created nor adopted it - the link `involvement.register` made, which no device reports to
 `POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`). Kept in
 `agent_hub.tasks.obligations`, whose fix check leaves such a link out (its time is always the hub's)."""
+_PULL_STATE = (
+    " LEFT JOIN hub.core_repo cr ON cr.id = w.pull_repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
+    " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
+    " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.pull_number"
+)
+"""The reader's row of a link's core pull request (`hub.pr_link_watch.pull_*`, module docstring "The state from the
+hub's reader"): only of a listed coordinated repository whose newest read did not fail while the reader runs (`ok`), so
+a state the reader does not keep current is never served - the device then reads the pull request itself as before."""
+PULL_COLUMNS = (
+    "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
+    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at"
+)
+"""The columns of `_PULL_STATE` an assignment item's `pull` carries (`_pull_state`), in this order."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
     " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
     f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
     " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-    f" AND p.task_id = {_TASK}) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" AND p.task_id = {_TASK}), {PULL_COLUMNS} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
+    f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{_PULL_STATE}"
     " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
     f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
     f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
@@ -377,6 +390,32 @@ class Item:
     text: tuple[str, ...] | None = None
     """The codes of the rules the pull request's title and text break (`TEXT_CODES`, empty: they keep the rule), None
     when the device did not judge them this round (module docstring, "Pull request text")."""
+    pull: tuple[str, int] | None = None
+    """The link's pull request in the clear (`owner/name`, number), named by the device only for a link of a workgroup
+    of the core organization and a core repository (module docstring, "The state from the hub's reader"); None when it
+    named none."""
+
+
+def _pull_state(row: Sequence[Any]) -> dict[str, Any] | None:
+    """`pull` of an assignment item: the reader's state of the link's core pull request (`PULL_COLUMNS`, the last
+    eleven columns of `row`), None while the hub keeps none for the link (module docstring, "The state from the hub's
+    reader")."""
+    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated = row[-11:]
+    if repo is None or number is None:
+        return None
+    return {
+        "repo": repo,
+        "number": number,
+        "state": state,
+        "head": head,
+        "head_sha": head_sha,
+        "base": base,
+        "mergeable": mergeable,
+        "mergeable_head_sha": merge_head,
+        "mergeable_base_sha": merge_base,
+        "mergeable_current": bool(current),
+        "updated_at": format_time(updated),
+    }
 
 
 def _tell(row: tuple[Any, ...], now: datetime) -> bool:
@@ -388,14 +427,33 @@ def _tell(row: tuple[Any, ...], now: datetime) -> bool:
     return bool(noticed) or cast(datetime, since) <= now - timedelta(seconds=TELL_AFTER_S)
 
 
+_CORE_REPOS = (
+    "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
+    " AND coordinated ORDER BY full_name"
+)
+"""The core repositories whose pull request a device names in its report (`core_repos`), as `GET /v1/device/core-repos`
+lists them (`agent_hub.pulls.tasks.device_list`)."""
+
+
 def assigned(
-    connection: Connection, view: DeviceView, device: UUID, *, now: datetime, switches: Switches | None = None
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    *,
+    now: datetime,
+    switches: Switches | None = None,
+    core_org: str | None = None,
 ) -> dict[str, Any]:
-    """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
-    auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on (`switches`,
-    module docstring "Auto-fix")."""
-    wgs = [UUID(wg) for _org, wg in view.assigned()]
+    """`{items, notices, core_repos}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a
+    candidate for auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2);
+    every item carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on
+    (`switches`, module docstring "Auto-fix"). Every item carries `core` (its workgroup belongs to the core organization
+    `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with its state (`_pull_state`);
+    `core_repos` lists the core repositories a device names a pull request of (module docstring, "The state from the
+    hub's reader")."""
+    pairs = view.assigned()
+    wgs = [UUID(wg) for _org, wg in pairs]
+    core_wgs = {str(wg) for org, wg in pairs if core_org is not None and str(org) == core_org}
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
     items = [
@@ -412,9 +470,14 @@ def assigned(
             "told_key": row[10],
             "checked_at": None if row[11] is None else format_time(row[11]),
             "tell": _tell(row, now),
+            "core": str(row[0]) in core_wgs,
         }
         for row in rows
     ]
+    for item, row in zip(items, rows, strict=True):
+        pull = _pull_state(row)
+        if pull is not None:
+            item["pull"] = pull
     for item in items:
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
@@ -439,7 +502,10 @@ def assigned(
         }
         for row in found
     ]
-    return {"items": items, "notices": notices}
+    core_repos: list[str] = []
+    if core_wgs:  # one statement per read, never one per link, and none for a device outside the core organization
+        core_repos = [str(row[0]) for row in connection.execute(_CORE_REPOS, (core_org,)).fetchall()]
+    return {"items": items, "notices": notices, "core_repos": core_repos}
 
 
 def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> str | None:
@@ -481,24 +547,40 @@ _WATCH_MANY = (
 )
 """The watch rows `_watch` locks and reads, of several links in one statement, locked in the order of their keys
 (`_watch_all`), with `checked_at` for `_shown_anew`."""
+_CORE_PULL = (
+    " LEFT JOIN hub.core_repo cr ON cr.org_id = k.org AND cr.full_name = k.repo AND cr.unlisted_at IS NULL"
+    " AND cr.coordinated"
+)
+"""The core repository of the pull request an item names (`Item.pull`, `k.org` the core organization or null, `k.repo`
+in lower case): a name of no listed coordinated core repository of the link's organization joins none and is not kept
+(module docstring, "The state from the hub's reader")."""
 _POLLED_MANY = (
-    "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason"
-    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[]) k(wg, epoch, tag, reason)"
+    "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason, pull_repo_id = COALESCE(cr.id, w.pull_repo_id),"
+    " pull_number = CASE WHEN cr.id IS NULL THEN w.pull_number ELSE k.number END"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::uuid[], %s::text[], %s::int[])"
+    f" k(wg, epoch, tag, reason, org, repo, number){_CORE_PULL}"
     " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
 )
-"""`_polled` of several links in one statement."""
+"""`_polled` of several links in one statement, keeping the pull request an item names (`_CORE_PULL`; none named: the
+kept one stays)."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
-    " conflict_at, reason) SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::text[],"
-    " %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::text[])"
-    " k(wg, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since, conflict_at, reason)"
+    " conflict_at, reason, pull_repo_id, pull_number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
+    " k.checked_at, k.polled_at, k.conflict_since, k.conflict_at, k.reason, cr.id,"
+    " CASE WHEN cr.id IS NOT NULL THEN k.number END FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[],"
+    " %s::text[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::timestamptz[], %s::text[], %s::uuid[],"
+    " %s::text[], %s::int[]) k(wg, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
+    f" conflict_at, reason, org, repo, number){_CORE_PULL}"
     ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
     " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
     " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
-    " reason = EXCLUDED.reason"
+    " reason = EXCLUDED.reason, pull_repo_id = COALESCE(EXCLUDED.pull_repo_id, hub.pr_link_watch.pull_repo_id),"
+    " pull_number = CASE WHEN EXCLUDED.pull_repo_id IS NULL THEN hub.pr_link_watch.pull_number"
+    " ELSE EXCLUDED.pull_number END"
 )
-"""`_UPSERT` of several links in one statement, in the order of their keys; a key occurs at most once
-(`report` takes a link named twice item by item)."""
+"""`_UPSERT` of several links in one statement, in the order of their keys, keeping the pull request an item names
+(`_CORE_PULL`; none named: the kept one stays); a key occurs at most once (`report` takes a link named twice item by
+item)."""
 _DROP_MANY = (
     "DELETE FROM hub.pr_link_notice n USING unnest(%s::uuid[], %s::int[], %s::text[]) k(wg, epoch, tag)"
     " WHERE n.wg_id = k.wg AND n.epoch = k.epoch AND n.tag = k.tag"
@@ -517,16 +599,43 @@ class Stored:
     texted: bool
 
 
+Named = dict[tuple[str, int, str], tuple[str, str, int]]
+"""Link key -> (the core organization, `owner/name` in lower case, number) of an item that names its pull request and
+whose link belongs to the core organization (`_named`)."""
+
+
+def _named(item: Item, org_id: UUID, core_org: str | None) -> tuple[str, str, int] | None:
+    """What a report keeps of the pull request an item names (`Item.pull`): only for a link of the core organization
+    (module docstring, "The state from the hub's reader"); the repository is matched against the listed coordinated
+    core repositories in the statement that keeps it (`_CORE_PULL`)."""
+    if item.pull is None or core_org is None or str(org_id) != core_org:
+        return None
+    return core_org, item.pull[0].lower(), item.pull[1]
+
+
+def _pull_arrays(items: list[Item], named: Named) -> tuple[list[str | None], list[str | None], list[int | None]]:
+    """The arrays `org, repo, number` of `_POLLED_MANY` and `_UPSERT_MANY` for `items`, null where an item names
+    nothing to keep."""
+    found = [named.get((item.wg_id, item.epoch, item.tag)) for item in items]
+    return (
+        [None if entry is None else entry[0] for entry in found],
+        [None if entry is None else entry[1] for entry in found],
+        [None if entry is None else entry[2] for entry in found],
+    )
+
+
 def _watch_all(
-    connection: Connection, open_items: list[tuple[Item, UUID]], now: datetime
+    connection: Connection, open_items: list[tuple[Item, UUID]], now: datetime, named: Named | None = None
 ) -> dict[tuple[str, int, str], Stored]:
     """`_watch` and `_text` of several items of open tasks (each item with its watching task, each link once) in at
     most four statements and one per item with a text: their watch rows locked and read in the order of their keys
     (`_WATCH_MANY`), then the renewals of `checking` (`_POLLED_MANY`), the stored states (`_UPSERT_MANY`) and the
     dropped notices (`_DROP_MANY`), each decided by `_written` as the item-by-item `_watch` decides it. Read item by
-    item, the two reads of a watch row and its write were three round trips per link (ADR-1191)."""
+    item, the two reads of a watch row and its write were three round trips per link (ADR-1191). The pull request an
+    item names (`named`) is kept by the same two writes, no statement of its own."""
     if not open_items:
         return {}
+    named = named or {}
     keys = [(item.wg_id, item.epoch, item.tag) for item, _task in open_items]
     rows = connection.execute(
         _WATCH_MANY,
@@ -539,6 +648,7 @@ def _watch_all(
     ).fetchall()
     found = {(str(row[0]), int(row[1]), str(row[2])): tuple(row[3:]) for row in rows}
     polled: list[Item] = []
+    upserted: list[Item] = []
     upserts: list[tuple[Any, ...]] = []
     drops: list[Item] = []
     told: dict[tuple[str, int, str], str | None] = {}
@@ -550,6 +660,7 @@ def _watch_all(
         if written.polled:
             polled.append(item)
         else:
+            upserted.append(item)
             upserts.append(written.row)
         if written.drops:
             drops.append(item)
@@ -562,10 +673,12 @@ def _watch_all(
                 [item.epoch for item in polled],
                 [item.tag for item in polled],
                 [item.reason for item in polled],
+                *_pull_arrays(polled, named),
             ),
         )
     if upserts:
-        connection.execute(_UPSERT_MANY, tuple(list(column) for column in zip(*upserts, strict=True)))
+        columns = [list(column) for column in zip(*upserts, strict=True)]
+        connection.execute(_UPSERT_MANY, (*columns, *_pull_arrays(upserted, named)))
     if drops:
         connection.execute(
             _DROP_MANY, ([item.wg_id for item in drops], [item.epoch for item in drops], [item.tag for item in drops])
@@ -1021,6 +1134,7 @@ def _batch(
     locked: frozenset[UUID],
     *,
     now: datetime,
+    core_org: str | None = None,
 ) -> dict[tuple[str, int, str], Batched]:
     """The scopes and the stored watch of a report's items in a few statements for all of them (ADR-1191: they were
     four to six round trips per link): one read of the links (`_links_all`) after the report took its locks, as the
@@ -1038,6 +1152,7 @@ def _batch(
     open_items: list[tuple[Item, UUID]] = []
     closed: list[Item] = []
     scopes: dict[tuple[str, int, str], Watched] = {}
+    named: Named = {}
     for item in single:
         key = (item.wg_id, item.epoch, item.tag)
         row = rows.get(key) if view.reads_wg(item.wg_id) else None
@@ -1048,11 +1163,13 @@ def _batch(
             found[key] = None
             continue
         scopes[key] = scope
+        if (pull := _named(item, scope.org_id, core_org)) is not None:
+            named[key] = pull
         if scope.task_open:
             open_items.append((item, scope.task_id))
         else:
             closed.append(item)
-    stored = _watch_all(connection, open_items, now)
+    stored = _watch_all(connection, open_items, now, named)
     if closed:
         connection.execute(
             _POLLED_MANY,
@@ -1062,6 +1179,7 @@ def _batch(
                 [item.epoch for item in closed],
                 [item.tag for item in closed],
                 [item.reason for item in closed],
+                *_pull_arrays(closed, named),
             ),
         )
     for key, scope in scopes.items():
@@ -1247,17 +1365,20 @@ def report(
     online_seconds: int,
     effects: Effects,
     counted: list[str] | None = None,
+    core_org: str | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
     `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
-    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
+    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). The pull request an
+    item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
+    state from the hub's reader")."""
     locked = _lock(connection, view, device, items)
     # each link's `untold` at the start, of the workgroups the device reads (no other link is framed)
     before = _untold_all(
         connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds
     )
-    batch = _batch(connection, view, device, items, locked, now=now)
+    batch = _batch(connection, view, device, items, locked, now=now, core_org=core_org)
     # the hub's kept facts, the reasons without facts, the links and the locked auto-merge states of every candidate
     # at once (ADR-1191), not per link: read after the batch stored its watch rows, so a link's `ended` is current for
     # every item of the batch (`automerge.store._current`)
