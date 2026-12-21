@@ -636,6 +636,19 @@ def _replay(
         body["milestone"], notices = _milestone_work(
             connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
         )
+    # ADR-820 (WP-00): a repetition names the registered fields of the later work packages as the first answer did
+    decisions.operation_fields(
+        decisions.OperationDecisionRequest(
+            connection=connection,
+            device_id=row[11],
+            operation_id=operation,
+            operation_type=request.type,
+            state=str(decision[0]),
+            task_id=row[1],
+            now=now,
+        ),
+        body,
+    )
     unchanged()
     return Outcome({**body, "replayed": True}, notices=notices)
 
