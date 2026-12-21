@@ -27,18 +27,18 @@ the task (rule E-76, ADR-820):
 3. the workflow file must exist on that commit (`GET /contents/.github/workflows/{workflow}?ref=<head_sha>`; `404` or
    a directory -> `not_found`, `NO_WORKFLOW`) and declare the trigger `workflow_dispatch` outside a comment
    (`declares`; else `rights_denied`, `NO_TRIGGER`);
-4. the same path on the repository's default branch (`?ref=refs/heads/<default_branch>`): GitHub's blob `sha` of both
-   answers gives the fact `workflow` of the registration (`dispatch_facts.SAME`, `CHANGED`, or `NEW` when the default
-   branch has no such file). Only when that is not `SAME`, the same path on the head's merge base with the default
-   branch (`_merge_base`: its tip, then `GET /compare/{tip}...{head}`) decides instead (ADR-1259 amendment of
-   2026-12-21): a workflow develop changed after the branch left it is no change of the branch, and the merge base is a
-   commit of the default branch, so the head runs YAML the default branch held after review. Without a merge base (no
-   common history) the comparison with the tip stands. The allowlist names a file, so a session that rewrote the
-   workflow on its branch would run its own YAML with the repository's secrets; never the pull request's base, which
-   may be another feature branch that changed the workflow (a stacked pull request: its merge base with the default
-   branch lies before that change). This device refuses nothing by it: the **hub** refuses a changed or
-   new workflow (check H4c, rule E-76; `rights_denied`, the pipeline names `dispatch_facts.WORKFLOW_CHANGED` or
-   `WORKFLOW_NEW` by the hub's reason), and a person dispatches such a workflow.
+4. the branch's own change of the file (`_own_change`, ADR-1259 amendment of 2026-12-21): GitHub's comparison
+   `GET /compare/refs/heads/<default_branch>...<head>` lists the files the head changed since its merge base with the
+   default branch, and the workflow file among them gives the fact `workflow` of the registration
+   (`dispatch_facts.NEW` when the branch added it, `CHANGED` for any other change, `SAME` when it is not among them).
+   This one read replaced the read of the file on the default branch's tip, which refused a branch once the default
+   branch changed the workflow after the branch left it. A comparison without a merge base or with a list that may be
+   cut fails visibly; no common history is `not_found` (`NO_HISTORY`). The allowlist names a file, so a session that
+   rewrote the workflow on its branch would run its own YAML with the repository's secrets; never the pull request's
+   base, which may be another feature branch that changed the workflow (a stacked pull request: its changes are
+   changes since the merge base with the default branch). This device refuses nothing by it: the **hub** refuses a
+   changed or new workflow (check H4c, rule E-76; `rights_denied`, the pipeline names
+   `dispatch_facts.WORKFLOW_CHANGED` or `WORKFLOW_NEW` by the hub's reason), and a person dispatches such a workflow.
    A refusal of these reads that is an access refusal keeps its next step (`reach.refusal`).
 5. a pair of the contract's light checks (`contract.light`, `$defs/light`, ADR-1478) is named as the fact `light`:
    the **hub** admits it only for a task in the working mode `coordinator` while its switch is on (check H4c), and
@@ -109,6 +109,12 @@ NEW = dispatch_facts.WORKFLOW_NEW
 NO_BRANCH = "The branch does not exist in the repository."
 NO_WORKFLOW = "The workflow file does not exist below .github/workflows on the head of the branch."
 NO_TRIGGER = "The workflow does not declare the trigger workflow_dispatch on the head of the branch."
+NO_HISTORY = "The branch shares no history with the repository's default branch."
+CUT = (
+    "The branch changes too many files to tell whether it changed the workflow file; a person dispatches the workflow."
+)
+MAX_FILES = 300
+"""The most files GitHub lists in a comparison; a list of that length may be cut (`_own_change`)."""
 REFUSED = (
     "GitHub refused to start the workflow (for example an input the workflow does not declare, or the account may not"
     " write the repository's actions)."
@@ -206,12 +212,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("not_found", message=NO_WORKFLOW)
         if not declares(_text(found)):
             raise CheckFailed("rights_denied", message=NO_TRIGGER)
-        compared = _compared(found, await _workflow_file(github, repo, workflow, f"{HEADS}{default}"))
-        if compared != dispatch_facts.SAME:
-            # develop may have changed the file after the branch left it: the branch's own change decides (step 4)
-            since = await _merge_base(github, repo, default, sha)
-            if since is not None:
-                compared = _compared(found, await _workflow_file(github, repo, workflow, since))
+        compared = await _own_change(github, repo, default, sha, workflow)
     data: dict[str, Any] = {
         "head_sha": sha,
         dispatch_facts.DATA: numbers,
@@ -222,32 +223,36 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     return PrecheckResult(dedupe={"head_sha": sha}, data={**data, dispatch_facts.BASE: default})
 
 
-async def _merge_base(github: GitHubClient, repo: str, default: str, sha: str) -> str | None:
-    """The merge base of the head `sha` with the tip of the default branch (`GET /git/ref/heads/{default}`, then `GET
-    /compare/{tip}...{sha}`, `merge_base_commit`): a commit of the default branch. None when the default branch is gone
-    or the two share no history (`404`); an access refusal keeps its next step."""
-    tip = await _tip(github, repo, default)
-    if tip is None:
-        return None
+async def _own_change(github: GitHubClient, repo: str, default: str, sha: str, workflow: str) -> str:
+    """The fact `workflow` (module docstring, step 4): GitHub's comparison of the head `sha` with the default branch
+    (`GET /compare/refs/heads/<default>...<sha>`) lists the files the head changed since its merge base with it; the
+    workflow file among them as `added` or `copied` is `NEW`, with any other status, also as the former name of a
+    rename, `CHANGED`, and not among them `SAME`. A comparison without a merge base or with a list GitHub may have cut
+    is a visible failure (`invalid_response`, `size_exceeded`), never a fact; no common history is `not_found`."""
+    path = f"/repos/{repo}/compare/{quote(f'{HEADS}{default}', safe='/')}...{sha}"
     try:
-        answer = await github.request("GET", f"/repos/{repo}/compare/{tip}...{sha}", params={"per_page": 1})
+        answer = await github.request("GET", path, params={"per_page": 1})
     except GitHubError as error:
         if error.kind == "not_found":
-            return None
+            raise CheckFailed("not_found", message=NO_HISTORY) from None
         refused = reach.refusal(github, repo, error)
         if refused is not None:
             raise refused from None
         raise
-    return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
-
-
-def _compared(found: dict[str, Any], reviewed: dict[str, Any] | None) -> str:
-    """The workflow file on the head is GitHub's same blob as the file `reviewed` of a commit of the default branch
-    (`SAME`), another one (`CHANGED`), or that commit has none (`NEW`) - module docstring, step 4."""
-    if reviewed is None:
-        return dispatch_facts.NEW
-    same = ops.text(found.get("sha"), ops.SHA_RE) == ops.text(reviewed.get("sha"), ops.SHA_RE)
-    return dispatch_facts.SAME if same else dispatch_facts.CHANGED
+    compared = ops.obj(answer.data)
+    ops.text(ops.obj(compared.get("merge_base_commit")).get("sha"), ops.SHA_RE)  # the files are since a merge base
+    files = compared.get("files")
+    if not isinstance(files, list):
+        raise ops.invalid()
+    if len(files) >= MAX_FILES:
+        raise CheckFailed("size_exceeded", message=CUT)
+    name = f"{WORKFLOWS}/{workflow}"
+    for item in files:
+        entry = ops.obj(item)
+        if name in (entry.get("filename"), entry.get("previous_filename")):
+            added = entry.get("filename") == name and entry.get("status") in ("added", "copied")
+            return dispatch_facts.NEW if added else dispatch_facts.CHANGED
+    return dispatch_facts.SAME
 
 
 async def _tip(github: GitHubClient, repo: str, ref: str) -> str | None:

@@ -402,7 +402,7 @@
                 "changed",
                 "new"
               ],
-              "description": "the workflow file on the pull requests' head against the file of the same path on the repository's default branch, and, when that is not the same blob, on the head's merge base with it (GitHub's blob SHA of both; ADR-1259 amendment of 2026-12-21): same, changed (the branch changed it), or new (the commit compared with has none); absent only when tags is empty (the device read nothing more). The hub refuses changed and new with rights_denied (reason workflow_changed, workflow_new) before it matches the tags, and a missing or unknown value with params_invalid once a tag matches"
+              "description": "the branch's own change of the workflow file since the head's merge base with the repository's default branch, as GitHub's comparison of the default branch with the head lists it (ADR-1259 amendment of 2026-12-21): same (not listed), changed (listed with any other status), or new (added); absent only when tags is empty (the device read nothing more). The hub refuses changed and new with rights_denied (reason workflow_changed, workflow_new) before it matches the tags, and a missing or unknown value with params_invalid once a tag matches"
             },
             "light": {
               "type": "boolean",

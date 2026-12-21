@@ -158,7 +158,8 @@ To add an entry:
 A workflow whose file name holds `deploy`, `release`, `prd`, `prod`, `production` or `publish` is refused whatever the allowlist says (`$defs/workflow` of the contract, an assertion of its own that no entry lifts); rename such a workflow instead of adding it.
 So is a dispatch on `develop`, `staging`, `main`, `master` (any case), a name that starts with `refs/`, `heads/`, `tags/` or `remotes/` (any case) or a SHA (`$defs/ref`).
 The device sends the branch to GitHub as `refs/heads/<branch>`, so a tag of the same name is never run.
-A dispatch is also refused while the branch itself changed or added the workflow file: the file on the pull request's head is neither the blob of the repository's default branch nor the blob of the head's merge base with it (ADR-1259 amendment of 2026-12-21).
+A dispatch is also refused while the branch itself changed or added the workflow file: GitHub's comparison of the repository's default branch with the pull request's head lists it among the changes since their merge base (ADR-1259 amendment of 2026-12-21).
+A branch that changes 300 files or more, or shares no history with the default branch, is refused as well, because the comparison cannot tell.
 A session never runs a workflow YAML that was changed outside the default branch, also not through a pull request stacked on another branch, and a change of the default branch after the branch left it refuses nothing.
 The device reads that fact and names it in the registration (`dispatch_pull.workflow`); the hub refuses `changed` and `new` (check H4c) and answers the reason, so the device refuses nothing by it.
 The check protects the YAML (steps, permissions, exposed secrets); the dispatched workflow runs the branch's own code by design, which can use what the default branch's YAML exposes.

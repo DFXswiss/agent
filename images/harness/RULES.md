@@ -548,9 +548,9 @@ Operation types and parameter examples:
   never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
-  It runs only while your branch did not change the workflow file: the same as on the repository's default branch or
-  on your branch's merge base with it (a workflow your branch changed or added, also through a branch your pull request
-  is stacked on, is dispatched by a person); that and every other refusal is `rights_denied` with the reason.
+  It runs only while your branch did not change the workflow file since its merge base with the repository's default
+  branch (a workflow your branch changed or added, also through a branch your pull request is stacked on, is
+  dispatched by a person); that and every other refusal is `rights_denied` with the reason.
   Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
   for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
