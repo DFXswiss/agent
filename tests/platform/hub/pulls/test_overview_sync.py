@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import timedelta
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -15,9 +16,10 @@ import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub import github_access
 from agent_hub.db.pool import open_pool
 from agent_hub.glance import check as glance_check
-from agent_hub.pulls import overview, sync, tasks
+from agent_hub.pulls import core_repos, handoff, overview, store, sync, tasks
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.tasks import obligations
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
@@ -123,9 +125,7 @@ def set_overview(connection: psycopg.Connection[Any], org: str, names: list[str]
         overview.put(connection, UUID(org), UUID(USER), names, now=FIXED_NOW)
 
 
-def test_the_job_and_a_change_of_the_setting_read_the_core_organizations_setting_only(
-    pool: Any, writer: psycopg.Connection[Any]
-) -> None:
+def test_the_jobs_read_the_core_organizations_setting_only(pool: Any, writer: psycopg.Connection[Any]) -> None:
     set_overview(writer, ORG, ["example-org/extra"])
     set_overview(writer, OTHER_ORG, ["example-org/foreign"])
     result = sync.sync_repos(context(pool, ORG))
@@ -134,13 +134,117 @@ def test_the_job_and_a_change_of_the_setting_read_the_core_organizations_setting
     names = {row[0] for row in writer.execute("SELECT full_name FROM hub.core_repo").fetchall()}
     assert "example-org/extra" in names
     assert "example-org/foreign" not in names
-    with writer.transaction():
-        assert sync.sync_in(writer, context(pool, ORG).config, UUID(OTHER_ORG), FIXED_NOW) is None
-        assert sync.sync_in(writer, context(pool, None).config, UUID(ORG), FIXED_NOW) is None
-        set_overview(writer, ORG, ["example-org/extra", "example-org/second"])
-        again = sync.sync_in(writer, context(pool, ORG).config, UUID(ORG), FIXED_NOW)
+    # the list follows the setting: the job `pulls.sync_overview` writes nothing, also for another organization's change
+    assert sync.sync_overview(context(pool, ORG)) is None
+    set_overview(writer, OTHER_ORG, ["example-org/foreign", "example-org/other"])
+    assert sync.sync_overview(context(pool, ORG)) is None
+    assert sync.sync_overview(context(pool, None)) is None
+
+
+def test_the_overview_job_writes_the_list_once_it_lags_the_setting(pool: Any, writer: psycopg.Connection[Any]) -> None:
+    """ADR-1191 V51: the save writes no list; the job `pulls.sync_overview` lists a repository the setting adds and
+    unlists one it drops, and then writes nothing."""
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    set_overview(writer, ORG, ["Example-Org/Extra", "example-org/second", "DFXswiss/agent"])
+    # a save writes no list: the setting's new repositories have no row until the job's pass
+    names = {row[0] for row in writer.execute("SELECT full_name FROM hub.core_repo").fetchall()}
+    assert "example-org/extra" not in names
+    added = sync.sync_overview(context(pool, ORG))
+    assert added is not None
+    assert added.listed == ("example-org/extra", "example-org/second")
+    assert sync.sync_overview(context(pool, ORG)) is None
+    set_overview(writer, ORG, ["example-org/second"])
+    dropped = sync.sync_overview(context(pool, ORG))
+    assert dropped is not None
+    assert (dropped.listed, dropped.unlisted) == ((), ("example-org/extra",))
+    assert sync.sync_overview(context(pool, ORG)) is None
+    rows = {row[0]: row[2:] for row in listed(writer) if row[0] in ("dfxswiss/agent", "example-org/extra")}
+    # the file's repository stays coordinated; the dropped one keeps its row, unlisted (E-66)
+    assert rows == {"dfxswiss/agent": (True, True), "example-org/extra": (False, False)}
+
+
+def _in_effect(pool: Any) -> tuple[frozenset[str], set[str], set[str]]:
+    """The organization's authorized list (`github_access.AUTHORIZED`), the repositories the reader reads
+    (`store.listed`) and those a webhook delivery is handed to (`handoff.listed_repos`), as committed now."""
+    with pool.connection() as connection:
+        scope = github_access.Scope(ORG)
+        scope.set_installed(frozenset({"example-org/extra", "example-org/never-listed", "dfxswiss/agent"}))
+        scope.refresh(connection)
+        read = {str(repo.full_name) for repo in store.listed(connection) if repo.full_name is not None}
+        handed = {
+            name
+            for name in ("example-org/extra", "example-org/never-listed", "dfxswiss/agent")
+            if handoff.listed_repos(connection, name)
+        }
+        return scope.repos, read, handed
+
+
+def _pending(pool: Any) -> bool | None:
+    with pool.connection() as connection:
+        return sync.pending(connection, context(pool, ORG).config, UUID(ORG))
+
+
+@contextmanager
+def _list_lock_held(pool: Any) -> Iterator[None]:
+    """Another transaction holds the lock of the reader's list (a pass of `sync_repos`) until the block ends."""
+    with pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (sync.LOCK_KEY,))
+        yield
+
+
+def test_a_removal_is_in_effect_at_the_saves_commit_while_the_list_lock_is_held(
+    pool: Any, writer: psycopg.Connection[Any]
+) -> None:
+    """Point 1 of the review of 96dd8d2 (ADR-1191 V51): the save writes no list, so a repository it removes stays
+    listed until a pass of `pulls.sync_overview`. It is out of the authorized scope, the reader's reads and the webhook
+    hand-off at the save's commit (`github_access.IN_EFFECT`), also while another transaction holds the lock of the list
+    and the pass cannot write; a repository named again before the pass is in effect again at once, and one named again
+    after the pass unlisted it only once a pass listed it again. A name of the setting never authorizes by itself, and
+    `pending` tells the Agent API whether the list lags. The job never waits for the held lock."""
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    set_overview(writer, ORG, ["example-org/extra", "example-org/never-listed"])
+    assert sync.sync_overview(context(pool, ORG)) is not None
+    assert _pending(pool) is False
+    with pool.connection() as connection:  # never listed: the setting alone authorizes nothing
+        connection.execute(
+            "UPDATE hub.core_repo SET unlisted_at = %s WHERE full_name = 'example-org/never-listed'", (FIXED_NOW,)
+        )
+    repos, read, handed = _in_effect(pool)
+    assert "example-org/extra" in repos
+    assert "example-org/extra" in read
+    assert "example-org/extra" in handed
+    assert "example-org/never-listed" not in repos | read | handed
+    assert "dfxswiss/agent" in repos
+    assert "dfxswiss/agent" in handed
+    with _list_lock_held(pool):
+        set_overview(writer, ORG, ["example-org/never-listed"])  # removes extra
+        repos, read, handed = _in_effect(pool)
+        assert "example-org/extra" not in repos | read | handed
+        assert "dfxswiss/agent" in repos
+        started = time.perf_counter()
+        assert sync.sync_overview(context(pool, ORG)) is None  # the lock is held: no wait, nothing written
+        assert time.perf_counter() - started < 0.1
+        assert _pending(pool) is True
+        set_overview(writer, ORG, ["example-org/never-listed", "example-org/extra"])  # named again before a pass
+        assert "example-org/extra" in _in_effect(pool)[0]
+        set_overview(writer, ORG, ["example-org/never-listed"])
+    # the lock is free: the pass unlists extra; named again now, it is out of effect until the next pass lists it
+    removed = sync.sync_overview(context(pool, ORG))
+    assert removed is not None
+    assert "example-org/extra" in removed.unlisted
+    set_overview(writer, ORG, ["example-org/never-listed", "example-org/extra"])
+    assert "example-org/extra" not in _in_effect(pool)[0]
+    assert _pending(pool) is True
+    again = sync.sync_overview(context(pool, ORG))
     assert again is not None
-    assert again.listed == ("example-org/second",)
+    assert "example-org/extra" in again.relisted
+    assert "example-org/extra" in _in_effect(pool)[0]
+
+
+def test_the_list_state_is_none_for_an_organization_whose_setting_feeds_no_list(pool: Any) -> None:
+    with pool.connection() as connection:
+        assert sync.pending(connection, context(pool, ORG).config, UUID(OTHER_ORG)) is None
+        assert sync.pending(connection, context(pool, None).config, UUID(ORG)) is None
 
 
 def _waiting_for_the_list_lock(connection: psycopg.Connection[Any]) -> bool:
@@ -151,26 +255,61 @@ def _waiting_for_the_list_lock(connection: psycopg.Connection[Any]) -> bool:
     return row is not None and int(row[0]) > 0
 
 
+def _until_waiting(pool: Any, what: str) -> None:
+    with pool.connection() as probe:
+        deadline = time.monotonic() + 10
+        while not _waiting_for_the_list_lock(probe):
+            assert time.monotonic() < deadline, f"{what} never waited for the lock of the list"
+            time.sleep(0.01)
+
+
+def test_an_overview_pass_beside_another_pass_neither_waits_nor_writes_twice(
+    pool: Any, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job takes the lock of the list only with a try: beside another pass (of another hub process) that holds it
+    while it writes the same change, a pass ends at once and writes nothing; after that pass's commit the list follows
+    the setting and the next pass writes nothing either. A pass that gets the lock asks again under it: one whose
+    first question saw the list lag, while another pass committed before the try, writes nothing."""
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    set_overview(writer, ORG, ["example-org/late"])
+    with writer.transaction():
+        # the other pass: the lock of the list, the setting and the list, not committed yet
+        names = sync._locked_setting(writer, ORG)
+        other = sync.write_list(writer, ORG, core_repos.load(), ALIASES, FIXED_NOW, overview_names=names)
+        assert other.listed == ("example-org/late",)
+        started = time.perf_counter()
+        assert sync.sync_overview(context(pool, ORG)) is None
+        assert time.perf_counter() - started < 0.1
+    assert sync.sync_overview(context(pool, ORG)) is None
+    assert writer.execute(
+        "SELECT count(*) FROM hub.core_repo WHERE full_name = 'example-org/late' AND unlisted_at IS NULL"
+    ).fetchone() == (1,)
+    # the second question under the lock: the first one saw the list lag, the other pass committed before the try
+    set_overview(writer, ORG, ["example-org/late", "example-org/later"])
+    answers = iter([True, False])
+    monkeypatch.setattr(sync, "_lags", lambda _connection, _org: next(answers))
+    assert sync.sync_overview(context(pool, ORG)) is None
+    monkeypatch.undo()
+    assert writer.execute("SELECT count(*) FROM hub.core_repo WHERE full_name = 'example-org/later'").fetchone() == (0,)
+
+
 def test_a_pass_that_waits_for_a_change_of_the_setting_writes_that_change(
     pool: Any, writer: psycopg.Connection[Any]
 ) -> None:
     """Review 1 of #1516: the job reads the setting under the lock of the list, so a change that commits while the job
-    waits for that lock is the one it writes, never the older setting."""
+    waits for that lock is the one it writes, never the older setting. Since ADR-1191 V51 the save takes no lock; the
+    holder here is a pass of the job `pulls.sync_overview` in the save's transaction's place."""
     assert sync.sync_repos(context(pool, ORG)) is not None
     done: dict[str, Any] = {}
     with writer.transaction():
         overview.put(writer, UUID(ORG), UUID(USER), ["example-org/late"], now=FIXED_NOW)
-        assert sync.sync_in(writer, context(pool, ORG).config, UUID(ORG), FIXED_NOW) is not None
+        sync._locked_setting(writer, ORG)
         job = threading.Thread(target=lambda: done.setdefault("result", sync.sync_repos(context(pool, ORG))))
         job.start()
-        with pool.connection() as probe:
-            deadline = time.monotonic() + 10
-            while not _waiting_for_the_list_lock(probe):
-                assert time.monotonic() < deadline, "the pass never waited for the lock of the list"
-                time.sleep(0.01)
+        _until_waiting(pool, "the pass")
     job.join(10)
     assert not job.is_alive()
-    assert done["result"].unlisted == ()
+    assert (done["result"].listed, done["result"].unlisted) == (("example-org/late",), ())
     assert writer.execute(
         "SELECT coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE full_name = 'example-org/late'"
     ).fetchall() == [(False, True)]

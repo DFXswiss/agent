@@ -251,23 +251,30 @@ no longer names. Read by the unique index `core_repo_listed_name` and the organi
 statement whatever the setting holds (at most `overview.MAX_REPOS` names)."""
 
 
+_TRY_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+
+
 def sync_overview(context: Any) -> SyncResult | None:
     """One pass of the job `pulls.sync_overview` (ADR-1191 V51): writes the reader's list of the core organization
-    when it lags the overview setting (`_PENDING`), as `sync_repos` writes it; None without `AGENT_HUB_CORE_REPOS_ORG`
-    and while the list follows the setting. So a save of the setting (`PUT /v1/orgs/{org}/pull-overview`) writes no
-    list and waits for no lock of it: the list follows within a pass, also after a save whose process stopped before
-    any pass, and a change of `core_repos.json` stays with `sync_repos`. The question is asked again under the lock of
-    the list, so a pass that waited for another one's commit writes nothing that one wrote already. The pass waits for
-    that lock in the background only; no request takes it."""
+    when it lags the overview setting (`_PENDING`), as `sync_repos` writes it; None without `AGENT_HUB_CORE_REPOS_ORG`,
+    while the list follows the setting, and while another transaction holds the lock of the list. So a save of the
+    setting (`PUT /v1/orgs/{org}/pull-overview`) writes no list and waits for no lock of it: the list follows within a
+    pass, also after a save whose process stopped before any pass, and a change of `core_repos.json` stays with
+    `sync_repos`. Until then the removal of a repository is already in effect (`agent_hub.github_access.IN_EFFECT`),
+    and `pending` tells the Agent API that the list lags. The pass takes the lock of the list only with a try that
+    answers at once, so it never waits for it either: a held lock leaves the work to the next pass a second later. The
+    question is asked again under the lock, so a pass after another one's commit writes nothing that one wrote."""
     org_id = context.config.core_repos_org
     if org_id is None:
         return None
     with transaction(context.pool) as connection:
         if not _lags(connection, org_id):
             return None
-        names = _locked_setting(connection, org_id)
-        if not _lags(connection, org_id):
+        taken = connection.execute(_TRY_LOCK, (LOCK_KEY,)).fetchone()
+        assert taken is not None
+        if taken[0] is not True or not _lags(connection, org_id):
             return None
+        names = overview.setting(connection, org_id)  # under the lock of the list (`_locked_setting`)
         result = write_list(
             connection,
             org_id,
@@ -285,6 +292,15 @@ def _lags(connection: Any, org_id: UUID | str) -> bool:
     found = connection.execute(_PENDING, {"org": org_id}).fetchone()
     assert found is not None
     return bool(found[0])
+
+
+def pending(connection: Any, config: Any, org_id: UUID) -> bool | None:
+    """The state of the reader's list for the answer of `GET /v1/orgs/{org}/pull-overview` (`list_pending`): None for
+    an organization whose setting feeds no list (every one but `AGENT_HUB_CORE_REPOS_ORG`), else whether the list still
+    lags the committed setting (`_PENDING`, one statement), until a pass of `pulls.sync_overview` writes it."""
+    if config.core_repos_org is None or str(org_id) != str(config.core_repos_org):
+        return None
+    return _lags(connection, org_id)
 
 
 def _log(result: SyncResult) -> None:

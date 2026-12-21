@@ -19,7 +19,9 @@ organization's setting in its order, the pull requests GitHub lists as open, or 
 organization holds them. The `PUT` of the setting sends the frame `pulls` after the commit, and the job
 `pulls.sync_overview` writes the reader's list of the core organization within a second
 (`agent_hub.pulls.sync.sync_overview`), so the page and the reader follow the setting without a deploy and the save
-waits for no lock of that list (ADR-1191 V51).
+waits for no lock of that list (ADR-1191 V51). A repository the save removes is out of the authorized scope and the
+reader's reads at the save's commit (`agent_hub.github_access.IN_EFFECT`); the answer of both routes says in
+`list_pending` whether the list still lags the setting (null for an organization whose setting feeds no list).
 
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
@@ -53,7 +55,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, ignores, overview, read
+from agent_hub.pulls import frames, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -297,10 +299,20 @@ async def get_open_counts(context: Context, principal: CurrentPrincipal, org: st
     )
 
 
+def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/pull-overview`: the setting and the state of the reader's list
+    (`list_pending`, `agent_hub.pulls.sync.pending`)."""
+    return {**overview.answer(connection, org_id), "list_pending": sync.pending(connection, config, org_id)}
+
+
 @router.get("/v1/orgs/{org}/pull-overview", auth="browser", right="org:member", read_resource="org.pull_overview")
 async def get_overview(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     return await _read(
-        context, principal, org, "overview", lambda connection, org_id, _user: overview.answer(connection, org_id)
+        context,
+        principal,
+        org,
+        "overview",
+        lambda connection, org_id, _user: _overview(connection, context.config, org_id),
     )
 
 
@@ -314,7 +326,7 @@ async def put_overview(
         with transaction(context.pool) as connection:
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
             changed = overview.put(connection, org_id, user, body.repos, now=now)
-            return overview.answer(connection, org_id), changed
+            return _overview(connection, context.config, org_id), changed
 
     answer, changed = await asyncio.to_thread(run)
     if changed:

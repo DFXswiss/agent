@@ -8,16 +8,20 @@ test holds each in turn.
 
 Phases, each measured with its own figures:
 
-1. The audit lock held `HOLD_SECONDS` at a time by another transaction, again and again: `CALLS` changing saves and
-   `CALLS` unchanged saves, each unchanged one the first of its write-log key (the windows are ended before it), so its
-   generic row `request.write` is written and not only counted.
+1. The audit lock held `HOLD_SECONDS` at a time by another transaction, again and again: `CALLS` changing saves;
+   `CALLS` unchanged saves inside the write log's open window of their key (the window opened while the lock was
+   free), so the pipeline's generic row `request.write` of each is only counted; `CALLS` unchanged saves and `CALLS`
+   refused saves (a malformed entry, `400`) each the first of its write-log key (the windows are ended before it), so
+   each writes the write log's first row `request.write` or `request.refused`, which waits durably for its place
+   (`agent_hub.audit.readwait.deferrable_write`, this route only).
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
    statements stay within 100 ms as well.
 
 Afterwards the background work runs once more without a holder: every audit row of a save is in the chain in the
-order of the saves, the chain verifies, no row waits any more, and the reader's list holds the setting's repositories.
+order of the saves, every unchanged and refused save is in it once (a first row or a counted repeat), the chain
+verifies, no row waits any more, and the reader's list holds the setting's repositories.
 
 Every figure is printed before it is checked, so a run of the code before the fix shows its figures too."""
 
@@ -33,11 +37,13 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub import github_access
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.http import limits, timing
 from agent_hub.pulls import sync
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
 
@@ -53,6 +59,8 @@ ROUTE = "/v1/orgs/{org}/pull-overview"
 OWNER = f"PUT {ROUTE}"
 BACKGROUND = ("job pulls.sync_overview", "task read_log")
 """The owners of the background work's statements in phase 3."""
+REFUSED = ["no slash"]
+"""A list the route refuses (`400 params_invalid`)."""
 EIGHT = [f"example-org/repo-{index}" for index in range(1, 9)]
 NINE = [*EIGHT, "example-org/repo-9"]
 
@@ -127,13 +135,16 @@ def _measured(monkeypatch: pytest.MonkeyPatch) -> timing.Timings:
     return found
 
 
-def _saves(desk: Desk, lists: Callable[[int], list[str]], *, before: Callable[[], None] | None = None) -> None:
+def _saves(
+    desk: Desk, lists: Callable[[int], list[str]], *, before: Callable[[], None] | None = None, status: int = 200
+) -> None:
     admin, org = desk.scene.admin.browser, desk.scene.org
+    extensions = NOT_CONTRACT if status != 200 else {}
     for index in range(CALLS):
         if before is not None:
             before()
-        response = admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": lists(index)})
-        assert response.status_code == 200, response.text
+        response = admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": lists(index)}, extensions=extensions)
+        assert response.status_code == status, response.text
 
 
 def _changing(index: int) -> list[str]:
@@ -142,25 +153,53 @@ def _changing(index: int) -> list[str]:
 
 def _audit_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
     """Phase 1 (module docstring)."""
+    admin = desk.scene.admin.browser
     hub: Any = desk.hub.app.state.hub
+    # the write log's window of an unchanged save opens while the lock is free (its first row `request.write`)
+    assert admin.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": EIGHT}).status_code == 200
     holder = Holder(database, AUDIT_LOCK)
     with holder.holds_running():
         found = _measured(monkeypatch)
         _saves(desk, _changing)
         report.add(found, "audit lock held, changing")
         found = _measured(monkeypatch)
+        _saves(desk, lambda _index: EIGHT)
+        report.add(found, "audit lock held, unchanged in an open write-log window")
+        # every window ended before each save: each unchanged save writes the write log's first row `request.write`,
+        # each refused save `request.refused`
+        found = _measured(monkeypatch)
         _saves(desk, lambda _index: EIGHT, before=lambda: hub.read_log.flush(all_windows=True))
-        report.add(found, "audit lock held, unchanged")
+        report.add(found, "audit lock held, unchanged, first of its write-log window")
+        found = _measured(monkeypatch)
+        _saves(desk, lambda _index: REFUSED, before=lambda: hub.read_log.flush(all_windows=True), status=400)
+        report.add(found, "audit lock held, refused, first of its write-log window")
     report.lines.append(f"audit lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
 
 
 def _list_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
-    """Phase 2 (module docstring)."""
+    """Phase 2 (module docstring). Before it, while the lock is free, a pass lists repo-9 (one more save to nine and
+    back to eight); while the lock is held no pass can unlist it, yet each save that removes it takes it out of the
+    authorized list at its commit, and each that names it again puts it back."""
+    admin, org = desk.scene.admin.browser, desk.scene.org
+    assert admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": NINE}).status_code == 200
+    assert sync.sync_overview(desk.hub.app.state.hub) is not None
+    assert admin.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT}).status_code == 200
     holder = Holder(database, sync.LOCK_KEY)
     with holder.holds_running():
         found = _measured(monkeypatch)
         _saves(desk, _changing)
         report.add(found, "list lock held, changing")
+        with desk.hub.pool.connection() as connection:
+            authorized = {row[0] for row in connection.execute(github_access.AUTHORIZED, (org,))}
+            still_listed = connection.execute(
+                "SELECT count(*) FROM hub.core_repo WHERE org_id = %s AND full_name = 'example-org/repo-9'"
+                " AND unlisted_at IS NULL",
+                (org,),
+            ).fetchone()
+        # the last save removed repo-9: still listed (no pass while the lock is held), out of effect at its commit
+        assert still_listed == (1,)
+        assert "example-org/repo-9" not in authorized
+        assert "example-org/repo-1" in authorized
     report.lines.append(f"list lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
 
 
@@ -208,11 +247,25 @@ def _caught_up(desk: Desk, start: int) -> None:
     """The background work once more without a holder: every waiting row is in the chain, which verifies, the audit
     rows of the saves are in their order, and the reader's list follows the setting."""
     pool = desk.hub.pool
-    sync.sync_overview(desk.hub.app.state.hub)
+    hub: Any = desk.hub.app.state.hub
+    sync.sync_overview(hub)
+    hub.read_log.flush(all_windows=True)  # the sweeps: the windows end, the waiting rows are appended
     readwait.chain_all(pool)
     with pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok
+        write_log = dict(
+            connection.execute(
+                "SELECT action, count(*) FROM hub.audit WHERE seq > %s AND action IN ('request.write',"
+                " 'request.refused') AND detail->>'route' = %s AND detail->>'method' = 'PUT' GROUP BY action",
+                (start, ROUTE),
+            ).fetchall()
+        )
+        repeats = connection.execute(
+            "SELECT coalesce(sum((detail->>'repeats')::int), 0) FROM hub.audit WHERE seq > %s AND action ="
+            " 'audit.repeat' AND detail->>'action' = 'request.write'",
+            (start,),
+        ).fetchone()
         rows = connection.execute(
             "SELECT detail->>'before_count', detail->>'count' FROM hub.audit WHERE seq > %s AND action = %s"
             " ORDER BY seq",
@@ -222,9 +275,14 @@ def _caught_up(desk: Desk, start: int) -> None:
             "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND NOT coordinated",
             (desk.scene.org,),
         ).fetchall()
-    # three phases of `CALLS` changing saves; the chain holds them in the order of the saves (8 -> 9 -> 8 ...)
-    assert [(row[0], row[1]) for row in rows] == [("8", "9"), ("9", "8")] * (3 * CALLS // 2)
+    # three phases of `CALLS` changing saves and the two before phase 2; the chain holds them in the order of the saves
+    assert [(row[0], row[1]) for row in rows] == [("8", "9"), ("9", "8")] * (3 * CALLS // 2 + 1)
     assert sorted(row[0] for row in listed) == sorted(EIGHT)
+    # every unchanged and refused save is in the chain once: the window's first row before the holder and the
+    # `CALLS` first rows of phase 1 (`request.write`), the `CALLS` refused ones, and the `CALLS` saves in the open
+    # window counted in its `audit.repeat`
+    assert write_log == {"request.write": CALLS + 1, "request.refused": CALLS}
+    assert repeats == (CALLS,)
 
 
 @pytest.mark.timing

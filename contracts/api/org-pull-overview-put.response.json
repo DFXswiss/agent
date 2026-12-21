@@ -15,6 +15,10 @@
     },
     "set_at": {
       "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    },
+    "list_pending": {
+      "description": "ADR-1191 V51: as in the answer of GET, whether the reader's list still lags the setting just stored (null for an organization whose setting feeds no reader's list). Sent by every hub since that change.",
+      "anyOf": [{ "type": "boolean" }, { "type": "null" }]
     }
   },
   "required": ["repos", "set_at"],

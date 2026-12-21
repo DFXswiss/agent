@@ -31,12 +31,12 @@ JOBS = (
         initial_delay_seconds=SYNC_INTERVAL_SECONDS,
         at_start=True,
     ),
+    Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
+    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
     Job(
         "pulls.sync_overview",
         OVERVIEW_INTERVAL_SECONDS,
         sync_overview,
         initial_delay_seconds=OVERVIEW_INTERVAL_SECONDS,
     ),
-    Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
-    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
 )
