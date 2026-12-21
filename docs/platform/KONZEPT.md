@@ -4619,6 +4619,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
     Was GitHub nicht zustellen konnte, holt nichts nach.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
+- Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
+  - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
+    Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
+    Auf dem Hub-Host läuft noch kein zentraler Ausführer.
+  - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
@@ -4807,8 +4813,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
-    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6)
-    Eingeschränkt durch [E-95](#e-95) (2026-12-21): Abos misst und erneuert kein solches Gerät, sobald ein zentraler Ausführer misst, und den Schlüssel der Abos einer Organisation liest es nicht mehr
+    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6).
+    Ziel von [E-95](#e-95) (offen, Zeile „E-95 Jedes Abo nur beim zentralen Ausführer“): Abos misst und erneuert kein solches Gerät, sobald ein zentraler Ausführer misst, und den Schlüssel der Abos einer Organisation liest es nicht mehr
   - Schließt: Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket
 - Regel / Stelle: [E-62](#e-62) Registry-Token des CI-Controllers
   - Gebauter Stand heute: Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet).

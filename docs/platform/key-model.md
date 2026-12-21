@@ -1414,6 +1414,12 @@ bearing on keys).
     No new key and no new key holder unless the owner grants that exception.
   - Status: decision needed
   - Section: [§7](#7-what-the-hub-sees), KM-36
+- Concept: [E-95](KONZEPT.md#e-95)
+  - Bearing on the key model: Only the central executor measures, renews and, among devices, reads the key of an organization's subscriptions: the device readers of an organization's `cred` scope become the central executors alone (KM-35 as amended on 2026-12-21).
+    A device that holds an earlier epoch keeps it until the next rotation; the persons' `CK` sealed for the platform key stay on the runner devices until ADR-538 P5 and P6.
+    The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
+  - Status: carried
+  - Section: KM-35
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

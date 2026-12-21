@@ -97,7 +97,7 @@ The operator's secrets stay in their files on the runner devices, and no central
   The runner never pulls an image and refuses one whose label `agent.login.playwright` is not its own Playwright version.
 - The service: as root, `agent-runner service install --user <account> --profile platform` with the settings above in the environment; it writes `/etc/systemd/system/agent-runner.service`, which runs the daemon as the account with no capability and no new privilege, and enables and starts it.
   It refuses an account that is root or privileged (`service_user_privileged`), without linger (`service_linger_missing`) or without its rootless engine (`docker_rootless_missing`); on this host the profile installs only the login extra, no browser on the host and no sudo rule of the profiler.
-  `agent-runner service uninstall` stops and removes the unit.
+  `agent-runner service uninstall`, as root with at least `AGENT_RUNNER_LOGIN_SANDBOX=container` and `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` in the environment (§13.4), stops and removes the unit.
 - Each login then gets one container in that rootless engine: its own unprivileged user, every capability dropped, `no-new-privileges`, a read-only root file system, no network of its own and no mount but one directory of that login, read-only, with two sockets the executor serves.
   The container dials into one of them only once its browser server listens, and that server answers only on a random path of the login, which the executor's local bridge also requires.
   The bounds are 2 cores, 2 GiB without swap, 512 processes and 512 MiB of shared memory; the executor reads them back from the container's own cgroup, so the controllers `cpu`, `memory` and `pids` must be delegated (above).
@@ -660,7 +660,8 @@ The unit does not start an `agent-runner` program either: it starts its interpre
 Every `agent-runner` command checks the platform when it loads its settings, so from a plain shell on Linux each one refuses with `unsupported_os`.
 **The hub host's doctor**: every `agent-runner` command on the hub host (or another Linux host of a central executor) in this runbook - §2 to §5, §12 and §13, the doctor and the `enroll --platform` of DEV and STG alike - runs with the unit's environment and the unit's own interpreter, `sudo -u agentrun env $ENV "$PY" -m agent_runner <command>`.
 The exception are `agent-runner service install` and `service uninstall`: they run as root, the install before a unit exists.
-The install takes the settings of §2 (`AGENT_RUNNER_LOGIN_SANDBOX=container`, `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE=<image ID>` and the rest) from root's environment, for example `sudo env AGENT_RUNNER_LOGIN_SANDBOX=container … agent-runner service install --user agentrun --profile platform`.
+Both take the settings from root's environment, at least `AGENT_RUNNER_LOGIN_SANDBOX=container` and `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE=<image ID>` (the install also the rest of §2), because every command first checks the platform.
+For example `sudo env AGENT_RUNNER_LOGIN_SANDBOX=container AGENT_RUNNER_LOGIN_CONTAINER_IMAGE=<image ID> … agent-runner service install --user agentrun --profile platform`, and the same two settings before `agent-runner service uninstall`.
 For the doctor:
 
 ```sh
@@ -720,6 +721,7 @@ Measurement and renewal do not wait for this step.
 Once a valid executor announces `central.relay`, the hub names the function `relay` and lists every live session on every platform device to it (`agent_hub.central.relay`).
 Every such session with a boot key then takes the relay form at its next start or renewal of its provisioning, and a start without a grant fails `model_access_unavailable` (ADR-538 section 3a, "Rollout").
 An order of the kind `file` (an operator pool token) is refused `missing` at the relay until the operator's secrets are imported.
+With the platform key and the management key imported, the hub also names `secrets`, and from then on the runner devices stop issuing DFX keys and measuring the spend ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
 
 1. On the operator's machine with the root key: import the operator's secrets, platform key and management key first, then every pool token ([model-access.md §1a](model-access.md#1a-the-operators-secrets-at-the-central-executor-adr-538-step-p3)).
    Each command must print `stored` for the executor.
@@ -727,6 +729,7 @@ An order of the kind `file` (an operator pool token) is refused `missing` at the
 3. Check: `central.functions` of `GET /v1/device/state` names `relay` and `secrets`; the hub holds a grant for new sessions (`SELECT count(*) FROM hub.relay_grant WHERE created_at > now() - interval '10 minutes'`); a new session of any organization answers its first model request; and 13.9's session check for DFX passes.
 4. Way back: remove both settings and restart; the hub names no `relay` any more, and every relayed session is provisioned directly again at its next renewal (ADR-538 section 3a, "Rollout").
    DFX's sessions then have no access to the 77 subscriptions until the relay returns, because no runner device holds DFX's key.
+   The runner stops announcing `central.secrets` as well, so the DFX key issuing and the spend measurement return to the runner devices.
 
 ### 13.9 Verify
 
