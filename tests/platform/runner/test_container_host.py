@@ -107,6 +107,20 @@ def test_the_host_never_announces_ci_or_a_devices_image_build(
     assert set(ws.CENTRAL_FEATURES) <= set(found)
 
 
+def test_the_host_names_itself_the_central_executor_and_a_runner_device_never_does(
+    host_config: Config, mac_config: Config
+) -> None:
+    """The hub leaves a device that announced `host.central_executor` out of the platform's device list
+    (`agent_hub.platform.fleet`, `agent_hub.device.features.CENTRAL_HOST`, the same token): the container host
+    announces it, a runner device never."""
+    assert ws.CENTRAL_HOST == "host.central_executor"
+    context: Any = SimpleNamespace(config=host_config, host=SimpleNamespace(env={}))
+    assert ws.CENTRAL_HOST in ws.features(context)
+    runner_device: Any = SimpleNamespace(config=mac_config, host=SimpleNamespace(env={}))
+    assert ws.CENTRAL_HOST not in ws.features(runner_device)
+    assert ws.CENTRAL_HOST not in ws.features(None)
+
+
 def service_host(tmp_path: Path, groups: frozenset[str] = frozenset({"agentrun"}), **changes: Any) -> Host:
     """A host with the service account `agentrun` (uid 1500), lingering and with its rootless engine's socket up."""
     runtime, linger = tmp_path / "run-user", tmp_path / "linger"

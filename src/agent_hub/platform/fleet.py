@@ -10,6 +10,13 @@ workgroups, members and device labels are sealed and stay with the clients (the 
 decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org;
 the only text is the reason a platform operator wrote for the `pause` of a device.
 
+**Runner devices only** (`RUNNER_DEVICE_SQL`): the central executor is no device of this list. It is a VM on the hub
+host that provides no VM for sessions (ADR-538 sections 1 and 2; the owner's words of 2026-12-21: "in der geräteliste
+hat eine vm nichts verloren"): a device whose runner announced `host.central_executor`
+(`agent_hub.device.features.CENTRAL_HOST`, the runner's `LOGIN_SANDBOX=container`) or that a stored central certificate
+names (`hub.central_certificate`, valid or not: a host named there never provides VMs, central-executor.md §2) is left
+out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it counts in no total.
+
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
@@ -96,6 +103,7 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -164,6 +172,20 @@ KIND_SQL = (
 `work`. The order of `agent_hub.monitoring.rollup._HOUR_KIND`, so a VM has one kind in the fleet and in the hours."""
 
 
+RUNNER_DEVICE_SQL = (
+    "(NOT ('{feature}' = ANY({d}.features))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = {d}.id))"
+)
+"""The device row `{d}` is a runner device of the list (module docstring, "Runner devices only"): it announced no
+`host.central_executor` and no central certificate names it (a probe of the certificate's primary key, whose first
+column is the device). `{feature}` is the constant token, never a value of a request."""
+
+
+def runner_device_sql(d: str) -> str:
+    """`RUNNER_DEVICE_SQL` for the device alias `d`."""
+    return RUNNER_DEVICE_SQL.format(feature=CENTRAL_HOST, d=d)
+
+
 def kind_sql(vm: str, session: str) -> str:
     """`KIND_SQL` for the work VM column `vm` and its session column `session`."""
     return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
@@ -194,6 +216,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
             f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
+            f" AND {runner_device_sql('d')}"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
         ).fetchall(),
@@ -297,7 +320,8 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
         " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
         " FROM hub.device d"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
+        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        f" WHERE d.state <> 'removed' AND {runner_device_sql('d')}",
         (online_after(now, online_seconds),),
     ).fetchone()
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
@@ -311,11 +335,12 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
         f" {SESSIONS_SQL.format(vm='v.id')} AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
-        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
+        f" WHERE v.state <> 'deleted' AND d.state <> 'removed' AND {runner_device_sql('d')}"
+        " UNION ALL SELECT 'workvm', w.entity_id,"
         f" {kind_sql('w.entity_id', 'w.session_id')},"
         f" w.state, w.state = %(running)s, 0 FROM {RECENT_WORKVMS.replace('%s', '%(grace)s')} w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE d.state <> 'removed' AND w.state <> %(ended)s),"
+        f" WHERE d.state <> 'removed' AND {runner_device_sql('d')} AND w.state <> %(ended)s),"
         " sampled AS (SELECT l.entity, l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
         " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
         " AND (l.entity = 'workvm' OR l.sessions > 0), false) AS busy,"
