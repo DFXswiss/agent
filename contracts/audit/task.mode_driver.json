@@ -74,6 +74,11 @@
       "description": "ADR-1417: with job - the head SHA of the pull request the job is for",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
+    },
+    "number": {
+      "description": "ADR-1417: only on a row of an open pull request of the task besides its newest one - that pull request's number (addendum Every open pull request)",
+      "type": "integer",
+      "minimum": 1
     }
   },
   "required": [

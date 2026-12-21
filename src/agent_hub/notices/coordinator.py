@@ -4,7 +4,8 @@
   turn (`idle`, `suspended`), the task's current job while it is not delivered (`driver_state.order`, written by
   `agent_hub.coordinator.store.step`), with the hub's text (`agent_hub.coordinator.texts.text`). `prompt_id` is derived
   from the job and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session is
-  the same prompt and the guest takes it once.
+  the same prompt and the guest takes it once. The job of every other open pull request of the task (the driver
+  state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
   `refused` change nothing - the job stays listed. A job that is not the task's current job of a session the device
   runs is `404 not_found`. A repeated `delivered` of a job whose `delivered_at` the read already finds set is answered
@@ -26,7 +27,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
-from agent_hub.coordinator.machine import Order, State
+from agent_hub.coordinator.machine import State
 from agent_hub.errors import HubError, busy
 
 KIND = "coordinator"
@@ -36,37 +37,50 @@ _NEWEST = (
     "JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = tm.task_id AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
 )
+_UNDELIVERED = "jsonb_typeof({state} -> 'order' -> 'delivered_at') = 'null'"
+"""A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so)."""
 _LISTED = (
     f"SELECT tm.task_id, tm.driver_state, s.id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
-    " AND jsonb_typeof(tm.driver_state -> 'order') = 'object'"
-    " AND jsonb_typeof(tm.driver_state -> 'order' -> 'delivered_at') = 'null'"
+    f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
+    f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
+    f" WHERE {_UNDELIVERED.format(state='o.value')}))"
     " ORDER BY tm.driver_state -> 'order' ->> 'at', tm.task_id LIMIT %s"
 )
-_DELIVERED = "coalesce(jsonb_typeof(tm.driver_state -> 'order' -> 'delivered_at'), 'null') <> 'null'"
-"""Whether the job's `delivered_at` is set already (`outcome`)."""
+"""The tasks with a job not delivered: of the task's newest pull request or of another open one of it (the addendum
+"Every open pull request")."""
+
+
+def _states(value: dict[str, Any]) -> list[State]:
+    """The states of the driver state: the task's newest pull request's, then those of its other open ones."""
+    own = {key: item for key, item in value.items() if key != store.OTHERS}
+    found = [State.of(own)] if own else []
+    return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
 
 
 def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
-    leaves (`routes._listed`); none for a `limit` below one."""
+    leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests may have a job for
+    each; every one is listed, each its own prompt."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
-    found = []
+    found: list[dict[str, Any]] = []
     for _task, value, session in rows:
-        state = State.of(value)
-        order = cast(Order, state.order)  # the query lists only states with a job
-        found.append(
-            {
-                "id": str(order.id),
-                "kind": KIND,
-                "session_id": str(session),
-                "prompt_id": str(prompt_id(order.id, session)),
-                "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
-                "line": LINE,
-                "covers": [str(order.id)],
-            }
-        )
-    return found
+        for state in _states(value):
+            order = state.order
+            if order is None or order.delivered_at is not None:
+                continue
+            found.append(
+                {
+                    "id": str(order.id),
+                    "kind": KIND,
+                    "session_id": str(session),
+                    "prompt_id": str(prompt_id(order.id, session)),
+                    "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
+                    "line": LINE,
+                    "covers": [str(order.id)],
+                }
+            )
+    return found[: max(limit, 0)]
 
 
 def outcome(
@@ -76,17 +90,20 @@ def outcome(
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     row = connection.execute(
-        f"SELECT tm.task_id, {_DELIVERED} FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+        f"SELECT tm.task_id, tm.driver_state FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
         " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.id = %s AND s.device_id = %s"
-        " AND tm.driver_state -> 'order' ->> 'id' = %s",
-        (store.MODE, session, device, str(key)),
+        " AND (tm.driver_state -> 'order' ->> 'id' = %s OR EXISTS (SELECT 1 FROM"
+        f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
+        " WHERE o.value -> 'order' ->> 'id' = %s))",
+        (store.MODE, session, device, str(key), str(key)),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
-    if row[1]:
+    handed = next(state.order for state in _states(row[1]) if state.order is not None and state.order.id == key)
+    if handed.delivered_at is not None:
         unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
         return {"state": "delivered"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")

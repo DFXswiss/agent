@@ -605,6 +605,87 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     ]
 
 
+def _another(ops: Ops, task: str, repo: str, number: int, head: str) -> None:
+    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        head,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        task,
+    )
+
+
+def _driver(ops: Ops, task: str) -> dict[str, Any]:
+    [(value,)] = ops.desk.rows(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
+    )
+    return cast(dict[str, Any], value)
+
+
+def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
+    """The addendum "Every open pull request" (this task's own run: #1899 got no closing job once #1944 was opened):
+    an older open pull request of the task keeps its own state under `others` and gets its own jobs, which the device
+    lists and reports delivered; when a newer one becomes the task's, the older one's state moves there; a closed one
+    drops out."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)  # pull request NUMBER is the task's
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task)
+    assert first.order is not None
+    assert (first.number, first.order.kind) == (NUMBER, "review_1")
+    _post(ops, str(first.order.id), session)
+    newer, newer_head = NUMBER + 1, "e" * 40
+    _another(ops, task, repo, newer, newer_head)  # a newer pull request becomes the task's
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    driver = _driver(ops, task)
+    kept = machine.State.of(driver[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert (kept.number, kept.step) == (NUMBER, "review_1")
+    assert kept.order is not None
+    assert kept.order.id == first.order.id  # the older one goes on from where it stood
+    assert kept.order.delivered_at is not None
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert (newest.number, newest.order.kind, newest.order.head) == (newer, "review_1", newer_head)
+    [job] = _jobs(ops)  # the newest one's job; the older one's job was delivered before
+    assert job["id"] == str(newest.order.id)
+    _post(ops, job["id"], session)
+    # the older pull request NUMBER: Review 1 clean, a Review 2 record with defects
+    _review(ops, repo, 1, "no_defect", comment=950, at=now + timedelta(minutes=2))
+    _review(ops, repo, 2, "defects", comment=951, at=now + timedelta(minutes=2))
+    assert _sweep(ops, now + timedelta(minutes=3)) == 1  # the older one gets its fix job while the newer one waits
+    kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert kept.order is not None
+    assert (kept.order.kind, kept.order.comment_id) == ("fix_review", 951)
+    [job] = _jobs(ops)
+    assert job["id"] == str(kept.order.id)
+    assert f"#{NUMBER}" in job["text"]
+    assert _post(ops, job["id"], session).json() == {"state": "delivered"}
+    assert machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)]).order.delivered_at  # type: ignore[union-attr]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert {"mode": "coordinator", "step": "fixing", "job": "fix_review", "head": HEAD, "number": NUMBER} in hub
+    device = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
+    assert device[-1] == {"mode": "coordinator", "step": "fixing", "number": NUMBER}
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = %s", repo, NUMBER)
+    _sweep(ops, now + timedelta(minutes=4))
+    assert store.OTHERS not in _driver(ops, task)  # closed: dropped
+
+
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
     re-run still goes is pending, one without is held (Review 2 of #1944)."""

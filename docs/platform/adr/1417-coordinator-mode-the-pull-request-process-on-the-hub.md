@@ -4,6 +4,7 @@ Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-s
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no longer holds the machine, and the hub starts a main session for a job no session can take.
 Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
+Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -63,6 +64,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
 - The task's pull request is the highest number among the pull requests it opened (link role `created`) or names in its title, among those the hub's reader keeps.
+  Amended by the addendum of 2026-12-21 ("Every open pull request"): every other open pull request of the task is driven as well, each with its own state.
 
 ### 3. The state machine
 
@@ -207,6 +209,19 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
+
+## Addendum 2026-12-21: every open pull request
+
+In this task's own run (task `01a29823`), once DFXswiss/agent#1944 was opened at 17:22Z the driver followed only it (section 2: the task's pull request is the highest number).
+DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and its closing comment was written by hand (comment 7921718825).
+
+- The driver keeps every open pull request of the task until it is merged or closed: the newest one's state stays the driver state's own, every other one's is kept under `others` by `owner/name#number`, and the same machine decides each in the same pass (`store.others`).
+- When a newer pull request becomes the task's, the state of the one before moves to `others`, so it goes on from where it stood and never gets a job a second time (for example a second closing job).
+- Each pull request's jobs reach the session as today, each its own prompt (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
+- The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
+- A wake (addendum "No silent stall") starts at most one session in a pass: a second job of the same pass finds the session the first one started.
+- A merged or closed pull request besides the newest drops out of `others`.
+- No new rule, refusal or gate: each pull request goes through the steps of section 3 as before.
 
 ## Later
 
