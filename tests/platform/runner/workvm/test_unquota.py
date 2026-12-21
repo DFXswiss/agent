@@ -657,6 +657,7 @@ def _homes(root: Path) -> Path:
         handle.write(os.urandom(MIB))
     (vm / "config.yaml").write_text("cpus: 1\n")
     os.chmod(vm / "config.yaml", 0o640)
+    (vm / "empty").write_bytes(b"")  # macOS 27.3: `SEEK_HOLE` of an empty file is ENXIO
     os.link(vm / "config.yaml", vm / "config.hard")
     (vm / "current").symlink_to("disk")
     with contextlib.suppress(OSError):  # a file system without user attributes
@@ -725,6 +726,8 @@ def test_the_copy_writes_only_data_ranges_and_never_more_than_the_source_holds(
     assert flags["config.hard"] & unquota.COPYFILE_DATA  # the first of its hard links by name
     assert not flags["config.hard"] & unquota.COPYFILE_DATA_SPARSE
     assert "config.yaml" not in flags  # a hard link of the copy, not a second copy
+    assert flags["empty"] & unquota.COPYFILE_DATA  # an empty file has no hole
+    assert (target / "wvm00/lima/vm/empty").read_bytes() == b""
     assert unquota.manifest(str(target), native) == unquota.manifest(str(source), native)
     assert (
         os.lstat(target / "wvm00/lima/vm/config.hard").st_ino == os.lstat(target / "wvm00/lima/vm/config.yaml").st_ino
@@ -830,6 +833,30 @@ def test_the_scan_names_what_the_copy_cannot_carry(tmp_path: Path, monkeypatch: 
     assert [name for name, _ in found.entries] == ["wvm00", "wvm00/.Trashes"]
 
 
+def test_a_directory_the_scan_cannot_read_refuses_instead_of_being_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`os.walk` skips a directory it cannot list unless told otherwise: the scan refuses (`scan`), so neither the plan
+    nor the copy nor the manifest ever misses what such a directory holds."""
+    root = tmp_path / "homes"
+    (root / "wvm00" / "locked").mkdir(parents=True)
+    (root / "wvm00" / "locked" / "disk").write_bytes(b"data")
+    real = os.scandir
+
+    def scandir(path: Any = ".") -> Any:
+        if str(path).endswith("/locked"):
+            raise PermissionError(errno.EACCES, "denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(RunnerError) as caught:
+        unquota.scan(str(root))
+    assert caught.value.name == "scan"
+    assert isinstance(caught.value.__cause__, PermissionError)
+    with pytest.raises(RunnerError):
+        unquota.manifest(str(root), Posix())
+
+
 def test_the_manifest_reads_kind_owner_time_attributes_links_and_content(tmp_path: Path) -> None:
     root = tmp_path / "homes"
     (root / "home").mkdir(parents=True)
@@ -858,6 +885,12 @@ def test_holed_tells_a_sparse_file_from_a_dense_one(tmp_path: Path) -> None:
     _sparse_or_skip(holes)
     assert not unquota.holed(str(dense), 8192)
     assert unquota.holed(str(holes), 32 * MIB)
+    empty = tmp_path / "empty"
+    empty.write_bytes(b"")
+    with open(empty, "rb") as handle, pytest.raises(OSError, match="No such device") as caught:  # never asked
+        os.lseek(handle.fileno(), 0, os.SEEK_HOLE)
+    assert caught.value.errno == errno.ENXIO
+    assert not unquota.holed(str(empty), 0)
     assert unquota.allocated(str(tmp_path))["holes"] < 16 * MIB
     assert unquota.free_bytes(str(tmp_path)) > 0
 

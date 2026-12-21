@@ -217,6 +217,7 @@ its content moves to a volume without one, with supported commands only (`agent_
    or the journal of an earlier run; `special`: a socket, FIFO or device below the homes; `mount`: a volume mounted
    inside the homes; `system_entry`: such a macOS name at the root that is no directory of root).
    A stale socket a stopped VM left behind is removed by a person before the run; nothing is left out silently.
+   A directory or entry below the homes that cannot be read stops the command with `scan` instead of being skipped.
    The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
    without it the command refuses (`not_mounted`) and copies nothing.
 2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`

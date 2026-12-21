@@ -4,27 +4,33 @@ Run on a Mac from the repository root with the runner's Python, as root so owner
 
     sudo .venv/bin/python scripts/probes/probe_unquota_copy.py [--keep]
 
-It never touches a volume it did not make: it creates a sparse disk image of 3 GiB (the host holds only what is
-written) in a new temporary directory, attaches it without Finder below that directory, adds two more volumes to the
-image's own APFS container (`dst` without a quota and `quota` with a quota of 8 MiB) mounted below the same directory,
-and refuses to go on when any mount point or the container is not that image's. It never names `/var/agent-workvm` or
-any other path of a device.
+It never touches a volume it did not make. It creates a sparse disk image of 3 GiB (the host holds only what is
+written) in a new temporary directory and attaches it below that directory without Finder and with owners honoured
+(`hdiutil attach -nobrowse -owners on -plist`). Before it adds anything it verifies that the volume it mounted is
+that image's: its bus is `Disk Image`, and the physical stores of its APFS container are devices the attach itself
+reported. Only then it adds two volumes to that container - `dst` without a quota and `quota` with a quota of 256 MiB,
+below the copy's margin of 1 GiB - mounts them below the same directory, checks each is that container's, and turns
+owners on for each (`mount -u -o owners`). It never names `/var/agent-workvm` or any other path of a device. Whatever
+fails, it detaches only the image device it verified (by its device node, `-force` only for that one after a plain
+detach failed), removes the image and the temporary directory only when nothing is mounted below it any more, and
+leaves everything in place - saying so - when it verified nothing.
 
 In the volume `src` it builds a slot home as a work VM leaves it - a disk of 8 GiB apparent size with 4 MiB written
-(larger than the container's free space), a dense file, a hard link, a symbolic link, an extended attribute, an ACL, a
-hidden flag, a directory of mode 0500 with a time of its own and, as root, an owner other than root - and then runs
-the exact helpers of `agent_runner.workvm.unquota`:
+(larger than the container's free space), a dense file, an empty file, a hard link, a symbolic link, an extended
+attribute, an ACL, a hidden flag, a directory of mode 0500 with a time of its own and, as root, an owner other than
+root - and then runs the exact helpers of `agent_runner.workvm.unquota`:
 
-1. `scan` of `src`: nothing it cannot carry, the volume's own `.fseventsd` named as skipped;
+1. `scan` of `src`: nothing it cannot carry (macOS's own root entries, such as `.fseventsd`, may or may not exist);
 2. `copy` to `dst` with `Darwin` and `free_bytes`, recording the container's free space before every file: the copy
    never holds more than the source's allocated bytes plus slack, the disk keeps its holes (`st_blocks`), and the
    `manifest` of both trees is equal (content, owner, mode, flags, times, attributes, ACL, links);
-3. the root of `dst` keeps exactly the entries macOS made there (`SYSTEM_ENTRIES`), none written into or over;
-4. `copy` of the same tree to `quota`, whose 8 MiB cannot hold a file and the margin (`MARGIN_BYTES`): it stops with
-   `space` before the first file, and the source's manifest is unchanged.
+3. the root of `dst`: every entry it had before is still there with the same inode, and besides `wvm00` only entries
+   of `SYSTEM_ENTRIES` appeared (macOS may create them at any time);
+4. `copy` of the same tree to `quota`, whose 256 MiB cannot hold a file and the margin (`MARGIN_BYTES`): it stops
+   with `space` before the first file, and the source's manifest is unchanged.
 
-It prints one JSON object with every figure and `"ok"`, exits 0 only when every check holds, and detaches and
-removes the image (`--keep` leaves it attached for a look).
+It prints one JSON object with every figure and `"ok"`, and exits 0 only when every check holds (`--keep` leaves the
+image attached for a look).
 """
 
 from __future__ import annotations
@@ -33,6 +39,8 @@ import argparse
 import json
 import os
 import plistlib
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -46,6 +54,11 @@ from agent_runner.workvm import unquota
 MIB = 2**20
 HDIUTIL = "/usr/bin/hdiutil"
 DISKUTIL = "/usr/sbin/diskutil"
+MOUNT = "/sbin/mount"
+
+
+class Refused(Exception):
+    """A fact of the disposable image does not hold: nothing more is done with it."""
 
 
 def run(*argv: str) -> str:
@@ -54,37 +67,102 @@ def run(*argv: str) -> str:
 
 def plist(*argv: str) -> dict[str, Any]:
     data = plistlib.loads(run(*argv).encode())
-    assert isinstance(data, dict)
+    if not isinstance(data, dict):
+        raise Refused(f"no plist dictionary from {argv[:2]}")
     return data
 
 
-def container_of(mount: Path) -> str:
-    found = plist(DISKUTIL, "info", "-plist", str(mount)).get("APFSContainerReference")
-    if not isinstance(found, str) or not found:
-        raise SystemExit(f"refused: no APFS container behind {mount}")
-    return found
+def same(left: str | Path, right: str | Path) -> bool:
+    return Path(left).resolve() == Path(right).resolve()
 
 
-def mounted_at(mount: Path) -> bool:
-    found = plist(DISKUTIL, "info", "-plist", str(mount)).get("MountPoint")
-    return isinstance(found, str) and Path(found).resolve() == mount.resolve()
+class Image:
+    """The probe's disk image and its volumes below `base`; `device` is set only once it is verified."""
 
+    def __init__(self, base: Path) -> None:
+        self.base = base
+        self.path = base / "unquota-probe.sparseimage"
+        self.src, self.dst, self.quota = base / "src", base / "dst", base / "quota"
+        self.entries: set[str] = set()
+        """The device nodes the attach reported (`disk7`, `disk7s1`, ...)."""
+        self.device: str | None = None
+        """The verified whole device of the image (`disk7`): the only one ever detached."""
+        self.container = ""
 
-def volumes(base: Path) -> tuple[Path, Path, Path, str]:
-    """The image and its three volumes below `base`; refuses anything that is not that image's."""
-    image = base / "unquota-probe.sparseimage"
-    src, dst, quota = base / "src", base / "dst", base / "quota"
-    for path in (src, dst, quota):
-        path.mkdir()
-    run(HDIUTIL, "create", "-size", "3g", "-fs", "APFS", "-volname", "uqsrc", "-type", "SPARSE", str(image))
-    run(HDIUTIL, "attach", "-nobrowse", "-mountpoint", str(src), str(image))
-    container = container_of(src)
-    run(DISKUTIL, "apfs", "addVolume", container, "APFS", "uqdst", "-mountpoint", str(dst))
-    run(DISKUTIL, "apfs", "addVolume", container, "APFS", "uqquota", "-quota", "8m", "-mountpoint", str(quota))
-    for path in (src, dst, quota):
-        if not mounted_at(path) or container_of(path) != container:
-            raise SystemExit(f"refused: {path} is not a volume of the probe's own image")
-    return src, dst, quota, container
+    def attach(self) -> None:
+        for path in (self.src, self.dst, self.quota):
+            path.mkdir()
+        run(HDIUTIL, "create", "-size", "3g", "-fs", "APFS", "-volname", "uqsrc", "-type", "SPARSE", str(self.path))
+        attached = plist(
+            HDIUTIL, "attach", "-nobrowse", "-owners", "on", "-plist", "-mountpoint", str(self.src), str(self.path)
+        )
+        for entity in attached.get("system-entities", []):
+            entry = entity.get("dev-entry") if isinstance(entity, dict) else None
+            if isinstance(entry, str) and entry.startswith("/dev/disk"):
+                self.entries.add(entry.removeprefix("/dev/"))
+        wholes = sorted(entry for entry in self.entries if re.fullmatch(r"disk\d+", entry))
+        if not wholes:
+            raise Refused("the attach reported no device")
+        self.verify(wholes)
+
+    def verify(self, wholes: list[str]) -> None:
+        """The volume at `src` is this image's: bus `Disk Image`, its container's physical stores among the attach's
+        devices. Only then `device` names the image's whole device."""
+        info = plist(DISKUTIL, "info", "-plist", str(self.src))
+        mount, bus, container = info.get("MountPoint"), info.get("BusProtocol"), info.get("APFSContainerReference")
+        if not isinstance(mount, str) or not same(mount, self.src):
+            raise Refused("src is not mounted where the probe attached it")
+        if bus != "Disk Image" or not isinstance(container, str) or not container:
+            raise Refused(f"src is no volume of the probe's image (bus {bus!r}, container {container!r})")
+        listing = plist(DISKUTIL, "apfs", "list", "-plist")
+        found = [c for c in listing.get("Containers", []) if c.get("ContainerReference") == container]
+        stores = [s.get("DeviceIdentifier") for c in found for s in c.get("PhysicalStores", [])]
+        if len(found) != 1 or not stores or not all(isinstance(s, str) and s in self.entries for s in stores):
+            raise Refused(f"the container {container} is not backed by the probe's image ({stores})")
+        parents = {re.sub(r"s\d+$", "", str(store)) for store in stores}
+        if len(parents) != 1 or not parents <= set(wholes):
+            raise Refused(f"the physical stores {stores} are not on one device of the image")
+        self.device, self.container = parents.pop(), container
+
+    def add(self) -> None:
+        assert self.device is not None
+        run(DISKUTIL, "apfs", "addVolume", self.container, "APFS", "uqdst", "-mountpoint", str(self.dst))
+        run(
+            DISKUTIL,
+            "apfs",
+            "addVolume",
+            self.container,
+            "APFS",
+            "uqquota",
+            "-quota",
+            "256m",
+            "-mountpoint",
+            str(self.quota),
+        )
+        for path in (self.dst, self.quota):
+            info = plist(DISKUTIL, "info", "-plist", str(path))
+            mount = info.get("MountPoint")
+            if (
+                not isinstance(mount, str)
+                or not same(mount, path)
+                or info.get("APFSContainerReference") != self.container
+            ):
+                raise Refused(f"{path} is not a volume of the probe's container")
+            run(MOUNT, "-u", "-o", "owners", str(path))
+
+    def clean(self, keep: bool) -> str:
+        """Detach the verified device, then remove the image and the directory; never anything unverified."""
+        if self.device is None:
+            return f"nothing verified: left {self.base} as it is"
+        if keep:
+            return f"kept attached: /dev/{self.device} at {self.base}"
+        detach = subprocess.run([HDIUTIL, "detach", f"/dev/{self.device}"], check=False, capture_output=True)
+        if detach.returncode != 0:
+            subprocess.run([HDIUTIL, "detach", "-force", f"/dev/{self.device}"], check=False, capture_output=True)
+        if any(os.path.ismount(path) for path in (self.src, self.dst, self.quota)):
+            return f"still mounted: left /dev/{self.device} and {self.base}"
+        shutil.rmtree(self.base)
+        return "removed"
 
 
 def home(root: Path, as_root: bool) -> Path:
@@ -98,6 +176,7 @@ def home(root: Path, as_root: bool) -> Path:
         handle.seek(8190 * MIB)
         handle.write(os.urandom(2 * MIB))
     (vm / "dense").write_bytes(os.urandom(12 * MIB))
+    (vm / "empty").write_bytes(b"")
     (vm / "config.yaml").write_text("cpus: 1\n")
     os.chmod(vm / "config.yaml", 0o640)
     os.link(vm / "config.yaml", vm / "config.hard")
@@ -107,7 +186,7 @@ def home(root: Path, as_root: bool) -> Path:
     run("/usr/bin/chflags", "hidden", str(vm / "config.yaml"))
     if as_root:
         os.chown(root / "wvm00", 602, 601)
-        for path in (vm / "disk", vm / "config.yaml"):
+        for path in (vm / "disk", vm / "config.yaml", vm / "empty"):
             os.chown(path, 602, 601)
     for path in (disk, vm / "config.yaml", vm):
         os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_123_456_789), follow_symlinks=False)
@@ -115,11 +194,15 @@ def home(root: Path, as_root: bool) -> Path:
     return disk
 
 
-def probe(base: Path) -> dict[str, Any]:
-    src, dst, quota, _ = volumes(base)
+def inodes(root: Path) -> dict[str, int]:
+    return {name: os.lstat(root / name).st_ino for name in os.listdir(root)}
+
+
+def probe(image: Image) -> dict[str, Any]:
+    src, dst, quota = image.src, image.dst, image.quota
     as_root = os.geteuid() == 0
     disk = home(src, as_root)
-    result: dict[str, Any] = {"root": as_root}
+    result: dict[str, Any] = {"root": as_root, "device": image.device, "container": image.container}
     found = unquota.scan(str(src))
     result["scan"] = {"entries": len(found.entries), "skipped": list(found.skipped), "reasons": list(found.reasons)}
     source_allocated = sum(info.st_blocks * 512 for _, info in found.entries if stat.S_ISREG(info.st_mode))
@@ -133,7 +216,7 @@ def probe(base: Path) -> dict[str, Any]:
         lowest["free"] = min(lowest["free"], now)
         return now
 
-    dst_root_before = sorted(os.listdir(dst))
+    dst_before = inodes(dst)
     source_manifest = unquota.manifest(str(src), unquota.DARWIN)
     unquota.copy(str(src), str(dst), found.entries, unquota.DARWIN, free)
     lowest["free"] = min(lowest["free"], unquota.free_bytes(str(dst)))
@@ -145,8 +228,8 @@ def probe(base: Path) -> dict[str, Any]:
         "manifest_equal": unquota.manifest(str(dst), unquota.DARWIN) == source_manifest,
         "inflated": unquota.inflated(unquota.allocated(str(src)), unquota.allocated(str(dst))),
     }
-    dst_root_after = sorted(os.listdir(dst))
-    result["dst_root"] = {"before": dst_root_before, "after": dst_root_after}
+    dst_after = inodes(dst)
+    result["dst_root"] = {"before": sorted(dst_before), "after": sorted(dst_after)}
     try:
         unquota.copy(str(src), str(quota), found.entries, unquota.DARWIN, unquota.free_bytes)
         result["guard"] = "no stop"
@@ -155,13 +238,16 @@ def probe(base: Path) -> dict[str, Any]:
     result["guard_files_written"] = sum(len(names) for _, _, names in os.walk(quota / "wvm00"))
     result["source_unchanged"] = unquota.manifest(str(src), unquota.DARWIN) == source_manifest
     checks = {
-        "scan_clean": not found.reasons and ".fseventsd" in found.skipped,
+        "scan_clean": not found.reasons,
         "disk_larger_than_free": result["disk"]["apparent"] > free_before,
         "disk_sparse_kept": result["copy"]["disk_allocated"] <= result["disk"]["allocated"] + unquota.SLACK_BYTES,
         "peak_within_allocated": result["copy"]["peak_bytes"] <= source_allocated + 16 * MIB,
         "manifest_equal": result["copy"]["manifest_equal"],
         "nothing_inflated": result["copy"]["inflated"] == [],
-        "system_entries_untouched": [n for n in dst_root_after if n != "wvm00"] == dst_root_before,
+        "system_entries_untouched": all(dst_after.get(name) == ino for name, ino in dst_before.items()),
+        "only_system_entries_appeared": all(
+            name == "wvm00" or name in unquota.SYSTEM_ENTRIES for name in set(dst_after) - set(dst_before)
+        ),
         "space_guard": result["guard"] == "space" and result["guard_files_written"] == 0,
         "source_unchanged": result["source_unchanged"],
     }
@@ -171,18 +257,21 @@ def probe(base: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--keep", action="store_true", help="leave the image attached")
     args = parser.parse_args()
     if os.uname().sysname != "Darwin":
         raise SystemExit("refused: macOS only")
-    base = Path(tempfile.mkdtemp(prefix="unquota-probe-")).resolve()
+    image = Image(Path(tempfile.mkdtemp(prefix="unquota-probe-")).resolve())
+    result: dict[str, Any] = {"ok": False}
     try:
-        result = probe(base)
+        image.attach()
+        image.add()
+        result = probe(image)
+    except (Refused, subprocess.CalledProcessError, OSError, RunnerError) as error:
+        result["error"] = f"{type(error).__name__}: {error}"
     finally:
-        if not args.keep:
-            subprocess.run([HDIUTIL, "detach", "-force", str(base / "src")], check=False, capture_output=True)
-            (base / "unquota-probe.sparseimage").unlink(missing_ok=True)
+        result["cleanup"] = image.clean(args.keep)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["ok"] else 1
 

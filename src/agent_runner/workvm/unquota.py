@@ -12,7 +12,8 @@ removes or changes the quota of an existing volume. So its content moves, and th
    which counts the holes of a sparse VM disk), the container's free space, the slot accounts that run a process
    (`pgrep -u`: exit 0 runs, 1 idle, anything else an error, never idle), a volume or journal left by an earlier run,
    what the copy cannot carry (`scan`: a socket, FIFO or device is `special`, a volume mounted inside the homes is
-   `mount`, a name of `SYSTEM_ENTRIES` at the volume root that is no directory of root is `system_entry`), and says
+   `mount`, a name of `SYSTEM_ENTRIES` at the volume root that is no directory of root is `system_entry`; an entry it
+   cannot read refuses as `scan`, never skipped), and says
    `none` (no quota: nothing to do), `blocked` with every reason, or `ready`. It names the entries of `SYSTEM_ENTRIES`
    the volume root holds (`skipped`): the operating system keeps them per volume, so they are neither copied nor
    compared, and nothing else is left out.
@@ -429,12 +430,24 @@ def scan(root: str) -> Scan:
     """Every entry below `root` that `copy` copies, parents first (module docstring, 1): directories on the volume of
     `root`, regular files and symbolic links. The root's own entries of `SYSTEM_ENTRIES` are left out and named when
     they are directories of root, else `system_entry`; a socket, FIFO or device is `special`, a directory of another
-    volume `mount` - neither is ever left out silently."""
+    volume `mount` - neither is ever left out silently. A directory or entry it cannot read is no omission either: it
+    refuses (`scan`)."""
+    try:
+        return _scan(root)
+    except OSError as error:  # `os.walk` would skip an unreadable directory silently: `_raise` makes it an error
+        raise RunnerError("workvm_unquota", "scan") from error
+
+
+def _raise(error: OSError) -> None:
+    raise error
+
+
+def _scan(root: str) -> Scan:
     entries: list[tuple[str, os.stat_result]] = []
     skipped: list[str] = []
     reasons: set[str] = set()
     device = os.lstat(root).st_dev
-    for top, dirs, files in os.walk(root):
+    for top, dirs, files in os.walk(root, onerror=_raise):
         descend: list[str] = []
         for name in sorted([*dirs, *files]):
             path = os.path.join(top, name)
@@ -503,7 +516,10 @@ def inflated(source: Mapping[str, int], copy: Mapping[str, int]) -> list[str]:
 
 
 def holed(path: str, size: int) -> bool:
-    """`path` has a hole before its end (`SEEK_HOLE`; a file without one answers its end)."""
+    """`path` has a hole before its end (`SEEK_HOLE`; a file without one answers its end). An empty file has none:
+    `SEEK_HOLE` at its end fails with `ENXIO` (macOS 27.3 and Linux), so it is never asked."""
+    if size == 0:
+        return False
     handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         return os.lseek(handle, 0, os.SEEK_HOLE) < size
