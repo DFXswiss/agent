@@ -6,11 +6,15 @@ subscriptions released for it, each with a complete reading, of one owner and of
 the hub itself as section 2 measures it (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over
 of the request to the last byte of its answer) and by the client, every single request.
 
-Three series per request: warm; right after a restart whose job `subscriptions.warm_signatures` has run (the process's
-kept checks, time texts and reset times emptied, the pool's connections replaced by new ones - no prepared plan, cold
-catalog caches - then the job); and right after such a restart before the job has run, when the decision checks every
-signature in the request (`BEFORE_JOB`: reported, not bounded - an open overrun, recorded with the violations V7 and
-V33 of `docs/platform/hub-call-inventory.md`). Every statement stays within the budget (`statement_budget`).
+Three series per request: warm; right after a restart whose job `subscriptions.warm_signatures` has run (the hub's
+process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and right after
+such a restart before the job has run, when the decision checks every signature in the request (`BEFORE_JOB`:
+reported, not bounded). Every statement stays within the budget (`statement_budget`).
+
+The bound is not held at this volume on a one-core machine: single requests over 100 ms occur in every state, and the
+window before the job is over it throughout (the known violations V7 and V33 of `docs/platform/hub-call-inventory.md`,
+the owner's decision of 2026-12-21 on #1942, option D). This test fails until their repair, option C (the candidate
+lists prepared in the background, ADR-1191 section 4, a pull request of its own), lands.
 
 This file needs the release statement of #1930: without it the statement alone takes 65-130 ms here after the seed's
 `VACUUM (ANALYZE)` (JIT compiling). The volume is an estimate (#1930 names "a few dozen" released subscriptions in
@@ -22,6 +26,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -29,15 +34,17 @@ from typing import Any
 
 import pytest
 
+from agent_hub.agents import review_child
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
-from agent_hub.models import quotas
+from agent_hub.http import pipeline, timing
+from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import summary, verdict
+from agent_hub.sessions import review2
+from agent_hub.subscriptions import verdict
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
@@ -62,6 +69,8 @@ HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
 ROOM = {**CAPACITY, "vm_memory_budget_mib": 1_048_576, "vm_slots_total": 512, "vm_slots_free": 512}
 """Room for every session the series place on the scene's device."""
+KEPT: tuple[dict[Any, Any], ...] = (review_child._PREFERRED, review2._DECIDED, pipeline._QUERY_NAMES)
+"""Further results the hub keeps per process and a restart starts without (`_restart`)."""
 
 
 @pytest.fixture(autouse=True)
@@ -160,12 +169,31 @@ def estate(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDatabase)
 
 
 def _restart(keys: Keys) -> None:
-    """What a restart of the hub empties: the process's kept signature checks, time texts and reset times, and the
-    pool's connections - each replaced by a new one, without a prepared plan and with cold catalog caches."""
+    """The process state a restart of the hub starts without, emptied in this test process (a new process per restart
+    is not feasible here: the scene's clients, its device and the hub context belong to the fixtures of one process):
+    every `functools` cache of the hub's modules (`summary.ms_text`, `summary._kind`, `quotas._reset` among them),
+    the verified organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`),
+    the kept signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request
+    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and with cold
+    catalog caches. What stays warm: the imported modules, the hub context with its app, routes and configuration and
+    the bindings made at its start (which a start makes again before it serves), and the database server's buffers and
+    the machine's file cache (the server is not restarted)."""
+    for name, module in list(sys.modules.items()):
+        if name != "agent_hub" and not name.startswith("agent_hub."):
+            continue
+        for value in list(vars(module).values()):
+            if callable(getattr(value, "cache_clear", None)) and getattr(value, "__module__", None) == name:
+                value.cache_clear()
+    logs.ORG_LOGS.clear()
+    logs.PLATFORM_LOGS.clear()
     with verdict._SIGNED_LOCK:
         verdict._SIGNED.clear()
-    summary.ms_text.cache_clear()
-    quotas._reset.cache_clear()
+    for kept in KEPT:
+        kept.clear()
+    with timing._SHAPES_LOCK:
+        timing._SHAPES.clear()
+        timing._COMPOSED.clear()
+        timing._COMMAND_SEEN.clear()
     _new_connections(keys)
 
 
