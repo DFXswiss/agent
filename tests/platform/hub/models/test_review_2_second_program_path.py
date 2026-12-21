@@ -18,7 +18,9 @@ and the profile the coordinator's real Review 2 job names - and passes, in order
 6. the decision both merge gates take (the device's merge rule and the hub's auto-merge rule, `_gates`).
 
 Simulated are only the facts `test_review_child` simulates: the release's acceptance, the owner's record of the family
-and the devices' features."""
+and the devices' features. Not part of it: the device's start of the child (`agent_runner.subagents.remote` `_start`),
+the opening of the owner's record on the device (`agent_runner.model.ordered._program_own`) and the guest's start of
+the second program."""
 
 from __future__ import annotations
 
