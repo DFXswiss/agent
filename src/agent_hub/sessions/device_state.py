@@ -1,6 +1,12 @@
-"""The sections `vm_class`, `default_cpus`, `test_rule`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`,
-`prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `sessions`, `pending_prompts`,
+`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
+
+- `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
+  workgroup and in which order, by its soft target of open sessions (`agent_hub.placement.density`: per workgroup
+  `{order, withheld}`, one statement for the whole device, only while the device has a session in `sessions`; empty
+  otherwise). The runner takes its running VMs in that order through its room check and passes the withheld ones over
+  (`agent_runner.vm.lifecycle`); an older runner reads past the field and keeps the order by VM ID.
 
 - `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
   set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
@@ -139,6 +145,7 @@ from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.placement import density
 from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
@@ -417,15 +424,19 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
     # the requesting device's row exists: the signature gate admitted it
     device_class = cast(
-        tuple[str | None],
+        tuple[str | None, Any],
         request.connection.execute(
-            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (request.device_id,)
+            f"SELECT {vm_size.class_sql('d')}, d.capacity FROM hub.device d WHERE d.id = %s", (request.device_id,)
         ).fetchone(),
     )
+    # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
+    # device has a session of the hub (no session, no placement)
+    order = density.section(request.connection, request.device_id, request.now, device_class[1]) if sessions else {}
     return {
         "vm_class": device_class[0],
         # rule E-84 point 2 (owner decision of 2026-12-15): the size of a VM request that names none
         "default_cpus": vm_size.default_cpus(device_class[0]),
+        density.FIELD: order,
         # ADR-1594: the tests the runner sends to a test VM of `test.run` (null while `tests_in_run_vm` is off)
         "test_rule": test_rule.rule(request.config.features),
         # ADR-1836: the cores of an ordinary work VM (null while `work_vm_one_core` is off)
@@ -447,6 +458,7 @@ SECTION = Section(
     fields=(
         "vm_class",
         "default_cpus",
+        density.FIELD,
         "test_rule",
         "work_max_cpus",
         "work_cap_scopes",
