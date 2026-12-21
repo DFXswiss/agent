@@ -562,7 +562,7 @@ beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze hab
   - Budget of a device: Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes
   - Counted per VM: Configured vCPUs
 - Resource: Disk
-  - Budget of a device: Volume quota per workload kind − reserve for image generations
+  - Budget of a device: the measured free disk the hub allocates once with its reservations (no volume quota since #1855) − reserve for image generations
   - Counted per VM: Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7)
 - Resource: macOS VMs
   - Budget of a device: 2 (§8.4)
@@ -625,7 +625,8 @@ all start.
 - One wide workflow (matrix) counts as many jobs and as many active instances.
 
 **Pool.**
-One warm VM per device in total (§6.2), not one per kind or class.
+At most one warm VM per device in total (§6.2), not one per kind or class.
+A device keeps it only while the hub's switch `warm_vm_pool` is on ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)); otherwise every VM is created on demand.
 
 **Visible.**
 `agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
@@ -1094,7 +1095,7 @@ The recommendation flips (research 2 §7):
     countermeasure was researched; the effect is **unsure** and the risk is listed in §15.
     D-24 covers co-residency
     of classes, not of workload kinds, which E-35 and E-36 set.
-  - Exhaustion: CI has quotas for CPU, RAM, disk and slot accounts (§6.6), its own APFS volume with quota, a wall-clock
+  - Exhaustion: CI has budgets for CPU, RAM and slot accounts (§6.6), each VM bounded by its own disk size with the hub's allocation of the measured free disk behind the runner's last check (no volume quota since #1855), a wall-clock
     limit per job, and a limit on egress.
     Work VMs have no bandwidth limit today (`13-work-vm.md` §6.2), so one is
     needed for CI (`CI_EGRESS_LIMIT`, to be measured, M-7).
@@ -1207,7 +1208,7 @@ The concrete assignment to the fleet is kept in the operator's internal infrastr
 - Resource: RAM
   - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (the package catalogue); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
 - Resource: Disk
-  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1)
+  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against the measured free disk, which the hub alone allocates (`13-work-vm.md` §7, `contracts/changes/DISK-MEASURED.md`); the work volume without a quota since #1855 (`13-work-vm.md` §6.1)
 - Resource: Isolation
   - Requirement: Work boundary installed (`13-work-vm.md` §6), CI slot accounts apart from the work slots; for class U the interface boundary of gate U is recommended (§9.3; open, D-7, D-20)
 - Resource: Enrollment
@@ -1761,7 +1762,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
   - Countermeasure: Drain/takeover, alarm, never repeat silently (D-14)
 - Risk: Disk overflow
   - Path: Docker layers, Xcode/simulator, hanging VMs
-  - Countermeasure: Volume quota, reserve, two generations, sweep, disk alarm
+  - Countermeasure: each VM's own disk size and the hub's allocation of the measured free disk (no volume quota since #1855), reserve, two generations, sweep, disk alarm
 - Risk: Cloudflare outage or throttling
   - Path: All VMs fail-closed on one exit
   - Countermeasure: Load test (M-7), capacity alarm, D-8
@@ -2002,7 +2003,7 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota.
+- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
   The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
   A check is never handed to another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, the head archive is one).
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
@@ -2909,8 +2910,8 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      A Dockerfile without `FROM`, that is a JSON document, whose `escape` directive is not `\`, or with `ONBUILD` or a heredoc is refused as well; its instructions and flags are read as BuildKit v0.29.0's parser reads them.
      A `SHELL` must be a JSON array of `/bin/` or `/usr/bin/` `sh`, `bash`, `ash` or `dash`, only `-e`, `-u`, `-x` (also combined) or `-o pipefail`, and `-c` last; any other is `build_conf_invalid`, since BuildKit runs a shell-form `RUN` as the `SHELL` words and its text (#1798).
      A `RUN --mount` spec is read as BuildKit's CSV (`csvvalue`, quoted fields, its keys in any case), and one BuildKit could not read is refused (`build_conf_invalid`).
-     A cargo build (a command with the word `cargo` and later `build`, `install` or `b`; commands end at `&&`, `||`, `;`, `|`, `&` and a newline) must prove its lock literally (#1771).
-     Its command is plain words - letters, digits, blanks and `-_./=:,+@%^~`, no quote, `$`, redirection, backtick, glob or comment - of the form `[NAME=value ...] cargo [options] build|install|b ... --locked|--frozen ...`; the exec form takes the same words from its JSON array (read after Go's leading Unicode space, as BuildKit's `parseJSON` does).
+     A cargo build (a command with the word `cargo` and later `build`, `install` or `b`; commands end at `&&`, `||`, `;`, `|`, `&` other than in `&>`, and a newline) must prove its lock literally (#1771).
+     Its command is plain words - letters, digits, blanks and `-_./=:,+@%^`, no quote, `$`, `~`, redirection (also `&>`), backtick, glob or comment - of the form `[NAME=value ...] cargo [options] build|install|b ... --locked|--frozen ...`; the exec form takes the same words from its JSON array (read after Go's leading Unicode space, as BuildKit's `parseJSON` does).
      Anything else, also a shell or another program running cargo and an expansion such as `-j $(nproc)`, is refused as `cargo_unlocked` (#1771); an option word holding `cargo` (`env -Scargo build`) names cargo run by a wrapper (#1798).
      A command with the word `cargo` followed by any character the contract excludes counts as a cargo build, since the shell may put the subcommand together (`cargo bu''ild`, `cargo ${X:-build}`); fail closed, also one without a build such as `echo "installing cargo"` (#1806).
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).

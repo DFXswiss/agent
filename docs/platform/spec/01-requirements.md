@@ -281,6 +281,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§3 b4](../KONZEPT.md#k-3-b4)
   - Requirement: Initially only macOS is supported.
   - Decision / interpretation: Runner refuses non-darwin hosts at start (`unsupported_os`); guest is Linux inside Lima.
+    The one exception: the central executor's own Linux aarch64 host with `LOGIN_SANDBOX=container`, where the runner runs no VM (ADR-538 §2).
   - Comp: RUN
   - Spec: 05
   - Tests: E2E-04 (enrollment on the macOS runner device), U-RUN-config (non-darwin refused, R-P exception: a non-macOS host is not available in the E2E topologies), `agent-runner doctor` assertion in E2E-04
@@ -1780,7 +1781,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     How the referral is paid is rule E-85 (pull request #1104), and how a whole Mac mini is booked is rule E-86 (pull request #1106).
     A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
     Sizes, RAM and disk belong to a device class the hub keeps per device, one size table per class: class M6 (above) is the only class sold, offered and priced;
-    class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 25, 25, 50, 100, 200 GiB; decided on the owner's behalf, being verified),
+    class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 15, 30, 60, 120, 240 GiB - 15 GiB per core as on class M6, owner decision of 2026-12-19, ADR-1085 addendum of that day),
     is handed out several times over as today without the disk-sum check, so its devices hold no fewer VMs than before, and is never charged and never offered to another organization; the hub stores the class per device, derived once from its chip and set by a platform operator, and no member or device names it.
     A class is one configured entry of the catalogue (size table, sold, handed out several times over; its price in the price list by class); a device of an undefined class gets no VM until the operator sets a defined class.
     Exactly one class is sold today: a new class that is not sold needs no code change; a second sold class needs a code change in `agent_hub.vm_size`, the refusal sentence and the contract `vm_cpus_sold`.
@@ -1829,7 +1830,15 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
     no shared host path, implicit access, runner-local state, location or local credential; the same workspace with uncommitted changes, exactly once, no code copy at the hub.
   - Status: offen
-  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V9 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md) (rule, scope, gaps V1 to V10 in section 5, acceptance on one and on two devices in section 6); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-93
+  - Ref: [E-93](../KONZEPT.md#e-93)
+  - Rule (short): Only the central, independent background synchronizer reads GitHub; the Agent database is the sole authoritative source of GitHub data for the whole platform, served to every client by the Agent API alone, and no step of a check, approval, execution, retry or verification triggers a GitHub read.
+    Missing, stale or inconsistent facts are synchronization blockers in the database.
+    All open pull requests are reassessed completely and periodically (and promptly on relevant changes) into one persisted decision with head, rule version and every blocker.
+    Only central executors write to GitHub, and the merge executor sends only the approved merge command for the exact checked head and confirms success through synchronized database facts.
+  - Status: offen
+  - Where: no ADR yet; the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

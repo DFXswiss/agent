@@ -591,6 +591,26 @@ vectors of the operations `verify_vault_item` (`record`, `author_sig_pk`) and `o
 The Python reference and its runner copy are also tested by
 `tests/platform/hub/crypto/test_vault.py`.
 
+### 4.4b Deploy target record **(new, ADR-849 section 4)**
+
+```json
+{"header":{"v":1,"alg":"A256GCM-HKDF","id":"<target id>","wg":"<workgroup>","epoch":3,"author":"<user or agent>",
+           "ts":"…","salt":"…","nonce":"…"},
+ "ct":"<AES-GCM(k_target, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'deploy-target-sig\\0'‖canonical(header)‖ct)>"}
+```
+
+The form of §4.4 with the workgroup in place of the owner (`agent_hub.deploy.record`): `k_target = HKDF(ikm=WK_e,
+salt=header.salt, info=P‖"deploy-target")`, `epoch` the workgroup key's current epoch when the target is created (the
+hub refuses another, `epoch_stale`), `id` the target's ID, `ct` at most 4 KiB.
+The body is `{label, repository, environment:"prd", branch:"main", target, reader_sk, release?}`: `repository` and
+`target` in the forms of the deploy gate, `reader_sk` the 32 bytes (b64u) of the reader's X25519 private key whose public
+key the hub keeps as `reader_kem`, `release` true only for `DFXswiss/agent` and `agent-core/agent-hub` (the one-step
+release of the gate; the mark is defined by ADR-1821, which amends ADR-849 section 4 for that target: a hint for the
+browser that decides nothing, the gate alone decides).
+Authors: a writer of the workgroup or that writer's own-identity agent; the hub checks the form and the author's
+signature and opens nothing; readers check the author against the verified log.
+A target's body never changes: a change is a new target and the retirement of the old one (ADR-849 section 4).
+
 ### 4.5 Device request and response **(new)**
 
 Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):

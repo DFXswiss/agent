@@ -216,8 +216,9 @@ from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import OFF
+from agent_hub.features import OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -1167,15 +1168,20 @@ required when a person chose them, a preference when the hub chose them as a rol
 model on purpose: a strong main agent on the task's model, cheaper children. (Not `MODEL`: that is the trigger of a
 decision made again for a task's model.)"""
 BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
-PINNED_JOIN = " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+PINNED_JOIN = (
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+)
 """The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
-attempt, a subagent - reads the same row."""
+attempt, a subagent - reads the same row; and, read first, the own combination of a review subagent of the accepted
+second program (`sc`, ADR-1882, `agent_hub.agents.review_child`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
-    " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind,"
+    " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
+    " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
     " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
@@ -1950,6 +1956,17 @@ def _orchestrator(connection: Connection, facts: Facts) -> bool:
     return profile is not None and profile.name == ORCHESTRATOR
 
 
+def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
+    """The session's task works on an open pull request waiting for no person while the switch `open_pull_guard` is
+    on (ADR-1517, "Never paused"): the rule never holds it. Asked only for a session the rule would otherwise hold."""
+    from agent_hub.openpulls.store import works_on_open_pull  # noqa: PLC0415 - the guard imports the sessions area
+
+    known = bound.access()
+    if known is None or not known.features.enabled(OPEN_PULL_GUARD):
+        return False
+    return works_on_open_pull(connection, subject.task)
+
+
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     connection: Connection,
     facts: Facts,
@@ -2026,6 +2043,7 @@ def _over(
         figure=once.figures,
         held=once.holds,
         orchestrator=lambda: _orchestrator(connection, facts),
+        open_pull=lambda: _open_pull(connection, subject),
     )
     if not verdict.hold:
         return order, verdict
@@ -2521,7 +2539,9 @@ def adopt(connection: Connection, device: UUID, now: datetime, effects: Effects 
 
 # --- the order on the wire ---
 
-ORDERS = "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s)"
+ORDERS = (
+    "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s::uuid[])"
+)
 
 
 def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, dict[str, Any]]:
@@ -2532,7 +2552,7 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     then names the reason."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
-    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (wanted,)).fetchall():
+    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():
         order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": cause}
         if source is not None:
             order["source"] = source

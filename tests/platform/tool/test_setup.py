@@ -996,12 +996,16 @@ def _late(reason: str, session: str = _IDLE, state: str = "waiting") -> dict[str
         ({"prompts": [_late("session_paused", _PAUSED)]}, "prompt_undelivered"),
         # a session paused without a holding reason (here `user_paused`) does not hold its prompts on purpose
         ({"prompts": [_queued("waiting", _at(240), _PAUSED)]}, "prompt_undelivered"),
-        # a session in a quota wait or a credit or budget stop holds its prompts on purpose: no finding before five
-        # minutes (no mark yet) or after them (the hub's `session_held`, or no mark at all)
-        ({"prompts": [_queued("waiting", _at(240), _HELD)]}, "task_running"),
+        # a session in a credit or budget stop holds its prompts on purpose: no finding before five minutes (no mark
+        # yet) or after them (the hub's `session_held`, or no mark at all)
         ({"prompts": [_queued("waiting", _at(240), _CREDIT), _queued("waiting", _at(240), _BUDGET)]}, "task_running"),
         ({"prompts": [_late("session_held", _HELD)]}, "task_running"),
-        ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "task_running"),
+        # 2026-12-19 (tasks #1718 and #2216): `model_quota_exhausted` alone holds nothing - it outlives the wait the
+        # hub lifted; without the attention record of a wait (`test_diagnose_a_prompt_held_by_a_quota_wait`) the
+        # prompt is not delivered, never `task_running`
+        ({"prompts": [_queued("waiting", _at(240), _HELD)]}, "prompt_undelivered"),
+        ({"prompts": [_queued("waiting", _at(400), _HELD)]}, "prompt_undelivered"),
+        ({"prompts": [_late("session_paused", _HELD)]}, "prompt_undelivered"),
         # a follow-up behind a running turn waits on purpose, also past five minutes (`session_working`)
         ({"prompts": [_queued("waiting", _at(240), _WORKING)]}, "task_running"),
         ({"prompts": [_late("session_working", _WORKING)]}, "task_running"),
@@ -1052,6 +1056,9 @@ def test_diagnose_a_prompt_that_does_not_reach_the_agent(
         # task's attention record names it (`quota_wait`, or `quota_choice` while DFX access could take over)
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
         ({"reason": "quota_choice", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        # a held session (the urgency rule, ADR-1148) or one whose credit is used up holds its prompts on purpose
+        ({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
+        ({"reason": "credit_empty", "ref_kind": "session", "ref_id": _IDLE}, "task_running"),
         # a quota wait of another session, another reason or no record holds nothing
         ({"reason": "quota_wait", "ref_kind": "session", "ref_id": _PAUSED}, "prompt_undelivered"),
         ({"reason": "idle", "ref_kind": None, "ref_id": None}, "prompt_undelivered"),
@@ -1071,6 +1078,43 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240))]})}
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        # the wait holds: the attention record names it, or the task's open urgency hold names the session
+        (({"reason": "quota_wait", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
+        (({"reason": "urgency_hold", "ref_kind": "session", "ref_id": _HELD}, None), "task_running"),
+        (({"reason": "question", "ref_kind": "operation", "ref_id": _IDLE}, {"session_id": _HELD}), "task_running"),
+        # 2026-12-19 (tasks #1718 and #2216): the hub lifted the wait, the session stayed `suspended` with the reason
+        # `model_quota_exhausted` and its prompts `waiting`; diagnose said `task_running`
+        (({"reason": "idle", "ref_kind": None, "ref_id": None}, None), "prompt_undelivered"),
+        ((None, None), "prompt_undelivered"),
+        ((None, {"session_id": _IDLE}), "prompt_undelivered"),
+        ((None, "x"), "prompt_undelivered"),
+    ],
+)
+def test_diagnose_a_prompt_to_a_session_whose_quota_wait_was_lifted(
+    tool: Tool, hub: HubFake, account: User, case: tuple[dict[str, Any] | None, Any], reason: str
+) -> None:
+    attention, hold = case
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    sessions = [{"session": {"session_id": _HELD, "state": "suspended", "state_reason": "model_quota_exhausted"}}]
+    record = None if attention is None else {"task_id": task_id, **attention}
+    hub.tasks[task_id] = {
+        "task": {"state": "idle"},
+        "sessions": sessions,
+        "transitions": [],
+        "attention": record,
+        "urgency_hold": hold,
+    }
+    answer = {"task_id": task_id, "withdrawals": [], **_resolved({"prompts": [_queued("waiting", _at(240), _HELD)]})}
+    hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    if reason == "prompt_undelivered":
+        assert document["healthy"] is False
 
 
 # --- the generic call, status, display name ---

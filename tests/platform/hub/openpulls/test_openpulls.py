@@ -262,11 +262,52 @@ def test_a_second_report_of_a_delivery_waits_for_the_first_and_writes_nothing(op
     assert _steps(ops, task) == ["notice", "delivered"]
 
 
+def _counted(ops: Ops, repo: str, now: datetime) -> store.Step:
+    """One count of the pull request's head (`store._record`, kind `no_task`) in a transaction of its own."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        found = store.read_pull(connection, UUID(repo), NUMBER)
+        assert found is not None
+        return store._record(connection, found, store.NO_TASK, now)
+
+
+def test_two_passes_that_count_one_head_at_once_count_it_once(ops: Ops) -> None:
+    """ADR-1517 section 6, "Counted": a second pass that read the head uncounted while the first had not committed
+    waits on the unique index `core_pull_order_once` and then counts nothing (`ON CONFLICT DO NOTHING`) - one order
+    and one audit row."""
+    now = _now(ops)
+    repo = _pull(ops, str(uuid7()))  # a link to a task the hub does not know: no responsible task
+    waiting = (
+        "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database()"
+        " AND wait_event_type = 'Lock'"
+    )
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        with ops.hub.pool.connection() as first, first.transaction():
+            found = store.read_pull(first, UUID(repo), NUMBER)
+            assert found is not None
+            counted = store._record(first, found, store.NO_TASK, now)
+            assert counted == store.Step("left", why="no_task", recorded="no_task")
+            second = executor.submit(_counted, ops, repo, now)
+            deadline = time.monotonic() + 30
+            while ops.desk.rows(waiting) == [(0,)]:  # the second pass waits on the unique index
+                assert time.monotonic() < deadline
+                assert not second.done()
+                time.sleep(0.01)
+        assert second.result(timeout=30) == store.Step("left", why="no_task")
+    finally:
+        executor.shutdown()
+    assert _orders(ops, repo) == [("no_task", None, HEAD, False)]
+    [(pull_id,)] = ops.desk.rows("SELECT id::text FROM hub.core_pull WHERE repo_id = %s", repo)
+    assert ops.desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = %s AND target_id = %s", store.AUDIT, pull_id
+    ) == [(1,)]
+
+
 def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     """Rule: the responsible task is closed - the hub reopens it with a new main session of the reason
     `platform_open_pull` (which takes over undelivered prompts), and its notice goes to that session once its start
-    ended its turn; a second end of a session the hub started for the same head is recorded once (`gave_up`), never a
-    second start."""
+    ended its turn; a second end of a session the hub started for the same head is recorded once (`gave_up`), and the
+    next start follows `REPEAT_AFTER` after the last one (the owner's order of 2026-12-19)."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task, role=None)  # linked by its title only
@@ -294,13 +335,21 @@ def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     assert "started this session" in notice["text"]
     assert _sweep(ops, started_at + LATER) == {"told": 1}  # its `start` order carries the notice: no second one
     assert _post(ops, notice["id"], started[0]).json() == {"state": "delivered"}
-    # the session the hub started ended again without a new head: recorded once, no second start
+    # the session the hub started ended again without a new head: recorded once, and no new start within the hour
     _session(ops, started[0], "failed", started_at)
     assert _sweep(ops, started_at + LATER) == {"gave_up": 1}
     assert _sweep(ops, started_at + LATER) == {"told": 1}
     assert len(_main_sessions(ops, task)) == 2
-    assert _steps(ops, task) == ["start", "delivered", "gave_up"]
-    assert [row[0] for row in _orders(ops, repo)] == ["start", "gave_up"]
+    # the owner's order of 2026-12-19: the hub keeps going - an hour after its start, the next start
+    again = started_at + store.REPEAT_AFTER
+    assert _sweep(ops, again) == {"start": 1}
+    third = _main_sessions(ops, task)[2]
+    assert third[2] == OPEN_PULL_REASON
+    assert _sweep(ops, again) == {"left": 1}  # the new session starts
+    _session(ops, third[0], "failed", again)
+    assert _sweep(ops, again + LATER) == {"told": 1}  # `gave_up` once per head, and not yet the next start
+    assert _steps(ops, task) == ["start", "delivered", "gave_up", "start"]
+    assert [row[0] for row in _orders(ops, repo)] == ["start", "gave_up", "start"]
 
 
 def test_an_order_that_no_longer_holds_is_never_handed(ops: Ops) -> None:
@@ -333,6 +382,45 @@ def test_an_order_that_no_longer_holds_is_never_handed(ops: Ops) -> None:
     assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
 
 
+def test_a_task_works_on_an_open_pull_request(ops: Ops) -> None:
+    """`works_on_open_pull`, the lookup of the urgency rule (ADR-1517, "Never paused"): a link by the title or in a
+    working role to an open pull request of a listed core repository that waits for no person."""
+    task, _session_id = ops.session()
+    other, _other_session = ops.session()
+    waiting, _waiting_session = ops.session()
+
+    def works(found: str) -> bool:
+        with ops.hub.pool.connection() as connection:
+            return store.works_on_open_pull(connection, UUID(found))
+
+    assert not works(task)
+    repo = _pull(ops, task)
+    _pull(ops, waiting, labels=["waits-for:owner-login"], name="invented-org/invented-other")
+    assert works(task)
+    assert not works(waiting)
+    assert not works(other)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
+    assert not works(task)
+
+
+def test_an_idle_session_is_told_again_after_an_hour(ops: Ops) -> None:
+    """The owner's order of 2026-12-19: a session that ends its turn again without working on the pull request gets the
+    notice again once the last one was handed and is `REPEAT_AFTER` old; an undelivered one is not ordered twice."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    later = now + LATER + store.REPEAT_AFTER
+    assert _sweep(ops, later) == {"told": 1}  # the first one is still listed, not handed
+    [notice] = _notices(ops)
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    assert _sweep(ops, now + LATER + LATER) == {"told": 1}  # handed, but within the hour
+    assert _sweep(ops, later) == {"notice": 1}
+    assert [row[0] for row in _orders(ops, repo)] == ["notice", "notice"]
+    assert len(_notices(ops)) == 1  # the new one is listed
+
+
 def test_a_task_whose_session_ended_is_started_again(ops: Ops) -> None:
     """Rule: the task is open, its newest main session ended (`stopped` or `failed`) - after `GUARD_AFTER`, so HOT-51
     and the conflict watch start their own attempts first - the hub starts a new main session (no question of the
@@ -348,8 +436,8 @@ def test_a_task_whose_session_ended_is_started_again(ops: Ops) -> None:
 
 
 def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
-    """Rule 1: the label `waits-for:<login>` records the person-wait on the pull request; an empty login records
-    nothing."""
+    """Rule 1: the label `waits-for:<login>` records the person-wait on the pull request, and the guard counts it once
+    per head (`waits`, audited on the task); an empty login records nothing."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task, labels=["ci", "Waits-For:owner-login"])
@@ -359,8 +447,8 @@ def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
     assert closed.status_code == 200
     _session(ops, session, "stopped", now)
     assert _sweep(ops, now + LATER) == {"left": 1}  # also a closed task is not taken over
-    assert _orders(ops, repo) == []
-    assert _steps(ops, task) == []
+    assert _orders(ops, repo) == [("waits", None, HEAD, False)]  # counted once per head
+    assert _steps(ops, task) == ["waits"]
     assert store.person_wait(["waits-for:owner-login"]) == "owner-login"
     assert store.person_wait(["waits-for: ", "ci"]) is None
     ops.desk.execute("UPDATE hub.core_pull SET labels = %s WHERE repo_id = %s", ["waits-for:"], repo)
@@ -425,8 +513,16 @@ def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:
     assert _sweep(ops, now + LATER) == {}
     assert _orders(ops, repo) == []
     untied = _pull(ops, str(uuid7()))  # a link to a task the hub does not know
-    assert _sweep(ops, now + LATER) == {"left": 1}  # nothing to wake
-    assert _orders(ops, untied) == []
+    assert _sweep(ops, now + LATER) == {"left": 1}  # nothing to wake, but counted once per head
+    assert _orders(ops, untied) == [("no_task", None, HEAD, False)]
+    assert _sweep(ops, now + LATER) == {"left": 1}
+    assert len(_orders(ops, untied)) == 1
+    counted = ops.desk.rows(
+        "SELECT target_kind, task_id, detail ->> 'step' FROM hub.audit WHERE action = %s AND target_id = %s",
+        store.AUDIT,
+        ops.desk.rows("SELECT id::text FROM hub.core_pull WHERE repo_id = %s", untied)[0][0],
+    )
+    assert counted == [("core_pull", None, "no_task")]
     # a pull request that ended between the candidates and its decision is left alone
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", untied)
     with transaction(ops.hub.pool) as connection:

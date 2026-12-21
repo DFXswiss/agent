@@ -3,7 +3,9 @@
 A ceremony is created by a `…/begin` endpoint with a 32-byte random challenge (registration) or hub value (login),
 lives 300 s (03-api.md section 12) and is used at most once: `take_ceremony` marks it used in its own committed
 transaction before any verification runs, so a failed `…/finish` consumes it as well (one attempt per challenge,
-like `take_sign_in` of the legacy passkey hub). Ceremonies are purged one day after their creation (`auth/jobs.py`).
+like `take_sign_in` of the legacy passkey hub). `consumed` keeps that rule and puts the request's work into the same
+commit, in a savepoint that a failure rolls back alone. Ceremonies are purged one day after their creation
+(`auth/jobs.py`).
 
 The relying party is the origin and host of `AGENT_HUB_PUBLIC_URL` (04-crypto.md section 4.9, ADR-004); the options
 follow 03-api.md section 4.1 exactly: ES256 only, resident key and user verification required, the PRF input of
@@ -15,11 +17,13 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, LiteralString
 
+import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_core.passkey.relying_party import RelyingParty
@@ -186,19 +190,96 @@ def take_ceremony(
         ).fetchone()
         if row is None or row[1] not in kinds:
             raise HubError("ceremony_invalid")
-        ceremony = Ceremony(
-            id=row[0],
-            kind=row[1],
-            challenge=bytes(row[2]),
-            user_id=row[3],
-            invite_id=row[4],
-            hub_value=None if row[5] is None else bytes(row[5]),
-            pairing_id=row[6],
-        )
+        ceremony = _ceremony(row)
         if check is not None:
             check(ceremony)
         connection.execute("UPDATE hub.ceremony SET used_at = %s WHERE id = %s", (now, ceremony.id))
     return ceremony
+
+
+USER_KEY_SHARE: LiteralString = (
+    "SELECT 1 FROM hub.principal WHERE id = %s AND kind = 'user' AND disabled_at IS NULL FOR KEY SHARE"
+)
+USER_UPDATE: LiteralString = (
+    "SELECT 1 FROM hub.principal WHERE id = %s AND kind = 'user' AND disabled_at IS NULL FOR UPDATE"
+)
+"""The lock `consumed` takes on the caller's principal row before the ceremony's: `FOR KEY SHARE` where the work only
+needs the user to stay, `FOR UPDATE` where it stores a row of the user under the lock the release of a registration
+deletes the principal under (`agent_hub.auth.jobs._release`)."""
+
+
+@dataclass(frozen=True)
+class Consumption:
+    """The open transaction of `consumed`, its consumed ceremony and whether the caller's principal row is an active
+    user's (locked)."""
+
+    connection: psycopg.Connection[Any]
+    ceremony: Ceremony
+    active: bool
+
+
+@contextmanager
+def consumed(
+    pool: Pool,
+    ceremony_id: str,
+    kinds: Collection[str],
+    now: datetime,
+    check: Callable[[Ceremony], None],
+    *,
+    user_id: uuid.UUID,
+    user_lock: LiteralString = USER_KEY_SHARE,
+) -> Iterator[Consumption]:
+    """`take_ceremony` and the request's work behind it in one transaction, so a request that succeeds waits for one
+    flush of the write-ahead log instead of two (ADR-1191 section 4); for the approval passkeys' begin and finish
+    (`agent_hub.auth.approval_passkeys`).
+
+    The ceremony is consumed as `take_ceremony` consumes it: `ceremony_invalid` when it is unknown, of another kind,
+    used or expired, and `check` refuses the request before the ceremony is consumed (nothing is written then). The
+    work runs in a savepoint after the consumption: when it raises, the savepoint is rolled back, the consumption alone
+    is committed and the error leaves the block, so a failed assertion or registration still consumes its challenge
+    (one attempt per challenge) and leaves nothing else behind. The row is locked with `SKIP LOCKED`: a ceremony that
+    another request holds at this moment is `ceremony_invalid` at once, never waited for (ADR-1191 section 7): that
+    request commits the consumption whatever its work does, unless its `check` refuses the ceremony first (then
+    nothing is consumed and the ceremony stays open for its owner).
+
+    The caller's principal row is locked first (`user_lock`), before the ceremony's row and every row of the work: the
+    release of an unfinished registration (`agent_hub.auth.jobs._release`) locks the principal first and then deletes
+    the user's passkeys and ceremonies, so both take their locks in the same order and never wait for each other in a
+    circle (a deadlock that PostgreSQL would only break after `deadlock_timeout`). Whether the row is an active user's
+    is `Consumption.active`; the caller decides what that means for its work."""
+    failure: Exception | None = None
+    with transaction(pool) as connection:
+        active = connection.execute(user_lock, (user_id,)).fetchone() is not None
+        row = connection.execute(
+            "SELECT id, kind, challenge, user_id, invite_id, hub_value, pairing_id FROM hub.ceremony"
+            " WHERE id = %s AND used_at IS NULL AND expires_at > %s FOR UPDATE SKIP LOCKED",
+            (uuid.UUID(ceremony_id), now),
+        ).fetchone()
+        if row is None or row[1] not in kinds:
+            raise HubError("ceremony_invalid")
+        ceremony = _ceremony(row)
+        check(ceremony)
+        connection.execute("UPDATE hub.ceremony SET used_at = %s WHERE id = %s", (now, ceremony.id))
+        try:
+            with connection.transaction():
+                yield Consumption(connection, ceremony, active)
+        except Exception as error:  # the consumption commits; the error leaves after the commit
+            failure = error
+    if failure is not None:
+        raise failure
+
+
+def _ceremony(row: Sequence[Any]) -> Ceremony:
+    """A `Ceremony` of the columns `id, kind, challenge, user_id, invite_id, hub_value, pairing_id`."""
+    return Ceremony(
+        id=row[0],
+        kind=row[1],
+        challenge=bytes(row[2]),
+        user_id=row[3],
+        invite_id=row[4],
+        hub_value=None if row[5] is None else bytes(row[5]),
+        pairing_id=row[6],
+    )
 
 
 def purge_ceremonies(pool: Pool, now: datetime) -> int:

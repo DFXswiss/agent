@@ -21,6 +21,11 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission, targets booked full`: as the last, but every other device books a move that leaves it no room
   (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
   the caller's device.
+- `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
+  every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
+  asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
+  VMs per device fall into the window, and `VM_HISTORY` VMs - nearly all deleted, as the hub keeps them - lie behind
+  them; its plan reads both tables by their indexes (Review 1 of #1855).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import room, starts
+from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -101,11 +107,41 @@ _CLOSED = """
 WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
   d AS (SELECT array_agg(id) AS a FROM hub.device)
 INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, created_at, expires_at, retry_at,
-  closed_at)
+  closed_at, granted_at, disk_mib)
 SELECT s.a[1 + i %% cardinality(s.a)], lpad(to_hex(i), 16, '0'), d.a[1 + i %% cardinality(d.a)], 'work', 2, 4096,
-  %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day'
+  %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day',
+  %(now)s - interval '1 day', 30720
 FROM s, d, generate_series(1, %(count)s) i
 """
+RECENT_GRANTS = 5
+"""Closed grants per device within the reservations' window (`diskroom.WINDOW`), after its last measurement."""
+_RECENT_GRANTS = """
+WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, created_at, expires_at, retry_at,
+  closed_at, granted_at, disk_mib)
+SELECT s.a[1 + i %% cardinality(s.a)], 'e' || lpad(to_hex(i), 15, '0'), d.a[1 + i %% cardinality(d.a)], 'work', 2,
+  4096, %(now)s - interval '2 minutes', %(now)s, %(now)s, %(now)s - interval '1 minute', %(now)s - interval '2 minutes',
+  30720
+FROM s, d, generate_series(1, %(count)s * cardinality(d.a)) i
+"""
+VM_HISTORY = 500_000
+"""Session VMs the fleet ever had (`hub.vm`): the hub keeps a deleted row, so the history only grows."""
+LIVE_VMS = 3
+"""New live session VMs per device within the window, after its last measurement; the rest of the history is old and
+deleted."""
+_VM_HISTORY = """
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device)
+INSERT INTO hub.vm (id, device_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
+SELECT 'vm-' || lpad(to_hex(i), 8, '0'), d.a[1 + i %% cardinality(d.a)],
+  CASE WHEN i <= %(live)s * cardinality(d.a) THEN 'running' ELSE 'deleted' END, 'timing', 2, 4096, 30,
+  CASE WHEN i <= %(live)s * cardinality(d.a) THEN %(now)s - interval '1 minute'
+    ELSE %(now)s - interval '1 day' - (i %% 9000) * interval '1 hour' END,
+  %(now)s - interval '1 minute'
+FROM d, generate_series(1, %(count)s) i
+"""
+_MEASURED_BEFORE = "UPDATE hub.device SET updated_at = %(now)s - interval '5 minutes'"
+"""Every device measured last before the recent grants and VMs: each of them counts (`diskroom.RESERVED_SQL`)."""
 _WAITING = """
 WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'idle'),
   d AS (SELECT array_agg(id) AS a FROM hub.device WHERE id <> %(caller)s)
@@ -163,9 +199,12 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_CLOSED, {**values, "count": CLOSED})
         connection.execute(_WAITING, {**values, "count": WAITING})
+        connection.execute(_RECENT_GRANTS, {**values, "count": RECENT_GRANTS})
+        connection.execute(_VM_HISTORY, {**values, "count": VM_HISTORY, "live": LIVE_VMS})
+        connection.execute(_MEASURED_BEFORE, values)
         connection.execute("UPDATE hub.device SET features = array_remove(features, 'capacity.move')")
-        connection.execute("ANALYZE hub.work_start")
-    quiet(migrated_db, *SEEDED, "hub.work_start")
+        connection.execute("ANALYZE hub.work_start, hub.vm, hub.device")
+    quiet(migrated_db, *SEEDED, "hub.work_start", "hub.vm")
     return mains
 
 
@@ -269,8 +308,33 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
         figures_ms = (time.perf_counter() - started) * 1000
     print(f"WORK-START waiting (the fleet's work_starts): {figures_ms:.1f} ms for {waits}")
     assert figures_ms < BOUND * 1000
+    _reservations(hub)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+def _reservations(hub: Any) -> None:
+    """`disk reservations` of the module docstring: each single call over every device within `BOUND`, every
+    device's recent grants and new live VMs counted, both tables read by their indexes (no sequential scan)."""
+    with hub.pool.connection() as connection:
+        ids = [str(row[0]) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
+        params = {"ids": ids, "floor": hub.clock() - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}
+        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + diskroom.RESERVED_SQL, params))
+        seconds, found = [], {}
+        for _ in range(TRIES):
+            started = time.perf_counter()
+            found = diskroom.reservations(connection, ids, hub.clock())
+            seconds.append(time.perf_counter() - started)
+    print(f"WORK-START disk reservations ({len(ids)} devices): {max(seconds) * 1000:.1f} ms; plan\n{plan}")
+    assert "Seq Scan on vm" not in plan, plan
+    assert "vm_device_counted" in plan, plan  # the live VMs created or taken since the measurement, by their index
+    assert "vm_device_stopped" in plan, plan  # the restarts by the device's stopped VMs
+    assert "JIT" not in plan, plan  # no compilation in the request path (ADR-1191)
+    assert "Seq Scan on work_start" not in plan, plan
+    assert len(found) == len(ids)
+    assert all(item.work_mib >= RECENT_GRANTS * 30720 for item in found.values()), found
+    assert all(item.session_mib == LIVE_VMS * 30 * 1024 for item in found.values()), found
+    assert max(seconds) < BOUND, seconds
 
 
 def _counted_bookings(monkeypatch: pytest.MonkeyPatch) -> list[int]:

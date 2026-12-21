@@ -2,10 +2,14 @@
 
 Status: Proposed (2026-12-17); amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 1 and 7 narrowly.
 Amended 2026-12-18 by the owner's decision on release #1560 (finding B2): section 4 keeps no exception; the page is a calm page under C2, C3, C14 and E-61 like every other.
+Amended 2026-12-19 by the owner's decision on one entry "Pull Requests" (#1828): sections 5 and 6 move the page to `/o/:org/pulls`, add one repository's open pull requests and the filter by responsible person.
+Amended 2026-12-19 by the owner's order of the open pull requests over time (section 8): the chart stands open at the top of the landing page, above its summary (C6, C14; ADR-796 section 10); every other criterion stays.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
-- Summary: A calm page `/o/:org/open-pulls` opens with its heading, two figures of the hub and the first ten rows of a table with the columns "Repository" and "Open PRs"; the sub-page `/o/:org/open-pulls/all` shows every row.
+- Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, the chart of the open pull requests over time (section 8), two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open PRs".
+  The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`.
+  A filter by responsible person narrows the counts, the chart and the lists to one person's pull requests (sections 6 and 8).
   Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
   A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
 
@@ -51,7 +55,7 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 - The job `pulls.sync_repos` and every change of the setting of the core organization (`AGENT_HUB_CORE_REPOS_ORG`) write the reader's list: the entries of `core_repos.json` and, in addition, every repository of the setting that no entry of the file takes.
 - Such an additional repository is listed in `hub.core_repo` with `coordinated` false and without branches.
-- A change of the setting writes the list in the transaction of the `PUT` and sends the frame `pulls`: the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
+- A change of the setting sends the frame `pulls`, and the list follows it (the amendment below): the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
 - A repository the setting drops is unlisted (`unlisted_at`); nothing is deleted.
 - Only a coordinated repository takes part in A38 coordination: the device's list of core repositories, the task links by operation and by title (written and read), merge obligations, the stages of merged pull requests, automatic conflict resolution, the auto-merge facts the hub builds and their reasons, and the coordinator's facts and carry-over read `coordinated` rows only.
   So does the open-pull guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md).
@@ -59,6 +63,11 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 - For coordination a repository with `coordinated` false is what an unlisted one was before: one moved from `core_repos.json` into the setting keeps its rows and task links (E-66), and no coordination acts on them any more.
 - The reads of ADR-1137 section 7 read `coordinated` rows only as well: the summary, the list, one pull request, the change feed and the ignore list; only the counts of section 3 take the other rows.
 - The job reads the setting under the lock of the list, so a change that commits while a pass waits for that lock is the one the pass writes.
+- Amendment for ADR-1191 V51 (proposed by #1889 for the owner's confirmation, this route only): the save no longer writes the list in its transaction, which made it wait for the lock of the list and, before that, for the global audit lock.
+  - The job `pulls.sync_overview` writes the list within a second once it lags the setting, taking the lock of the list only with a try that answers at once.
+  - A repository the save removes is out of effect at the save's commit: the authorized scope of ADR-1778, the reader's reads and the webhook hand-off take a row the list holds only for the setting while the committed setting still names it (`github_access.IN_EFFECT`); the setting adds nothing by itself.
+  - `list_pending` in the answer of `GET` and `PUT` says whether the list still lags the setting.
+  - The save's audit row and the write log's first row of a key of this route wait for their place in `hub.audit_read_wait` while another transaction holds the global audit lock, as the read log's rows do (ADR-063 section 3); every other route's rows are appended as before.
 - So `core_repos.json` stays the one list of A38 coordination, and the existing views stay as they are.
 - The setting of any other organization lists nothing: the App reads for the core organization only.
 
@@ -66,30 +75,78 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 
 - `GET /v1/orgs/{org}/pulls/open-counts` (`org:member`) answers, per repository of the organization's setting in its order, the number of rows of `hub.core_pull` in the state `open` of that organization's listed repository of that name.
 - That number holds drafts, every author, every base, pull requests with or without a task and the ones a person ignores: it is GitHub's count of open pull requests.
-- It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- It is null - a dash on the page, never a zero - while the organization lists no such repository, its read never ran, its newest read failed, no reconciliation of it ever completed (`reconciled_at`, ADR-1490), or its newest read is older than 600 seconds (twice the reconciliation interval while GitHub's bucket runs low).
+- So a repository read for the first time, or first read after a read error before any reconciliation of it completed (a private repository refused `forbidden` from its first read), shows a dash until its first reconciliation wrote every open pull request, never the zero or the part written so far.
+- A repository that completed a reconciliation before its read error keeps that mark (`reconciled_at` only moves forward), so after the error it counts its stored open pull requests again from the first page on, as a repository between two reconciliations does.
 - The same answer holds the two figures of the page's summary (section 4): `total`, the sum of the counts that are not null, null while no repository has one, and `uncounted`, the number of repositories whose count is null.
 - The hub computes both from the rows of the same statement; the page computes nothing (E-58).
-- The answer is one indexed statement; its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
+- The answer is one indexed statement (with the filter `person` of section 6, two statements before it: the workgroups of the organization the caller reads by its own access, and the person's tasks in them); its time is observed in `agent_hub_pulls_read_seconds` under the route `open_counts`.
 - Isolation: the route requires membership of the organization in the path, and the statement reads only that organization's rows, so a setting of another organization that names a core repository answers a dash.
 
-### 4. The page, a calm page without exception
+### 4. The page, a calm page with one exception
 
 This section as the owner's decision of 2026-12-18 amends it; until then it held exceptions to C2, C3, C14 and E-61, which are withdrawn.
+The owner's order of 2026-12-19 adds the one exception of the chart of section 8 (C6, C14; ADR-796 section 10).
 
-- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages).
-- It opens with its heading "Open pull requests", one sentence that says what the count counts, and its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
-- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Repository" and "Open PRs" (C3).
-- With more than ten, "Show all {n}" leads to the sub-page `/o/:org/open-pulls/all`, the one place of the whole table (C4): every repository of the setting in the shared sub-page shell, with the way back, the heading, the number of rows, a search over the names and the shared windowed list.
+- The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories"; since section 5 `/o/:org/pulls`, the entry "Pull Requests") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) but that one exception.
+- It opens with its heading "Open pull requests", one sentence that says what the count counts, the chart of section 8 open below the heading, and then its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
+- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open PRs" (C3).
+- The columns "Organization" and "Repository" are the hub's `owner/name` split at its first slash for display only, in the casing the hub answers; the count stands at the end of its row.
+- Every key, `data-repo` and the search of the sub-page keep the full `owner/name`, and the rows of the sub-page show the same three parts.
+- With more than ten, "Show all {n}" leads to the sub-page `/o/:org/open-pulls/all` (since section 5 `/o/:org/pulls/repos`), the one place of the whole table (C4): every repository of the setting in the shared sub-page shell, with the way back, the heading, the number of rows, a search over the names and the shared windowed list.
 - So every row stays reachable, and the landing page stays within the height of C2 at both sizes; neither page is in `C2_ACCEPTED` of `web/e2e/volume/calm.ts`, and the guard knows no exception to C3 any more.
 - A setting without a repository shows one sentence instead of the table; before the first answer the page says that it reads, and a failed read says so with its reason and "Reload" (role `alert`) and shows no row and no figure, so nothing looks current that is not.
 - Both pages read the counts with every visit and again on every frame `pulls` of the organization, so they follow every write of the reader and every change of the setting without a reload.
 - One read of an organization runs at a time: a frame, "Reload" or the fallback that comes while one runs asks for at most one follow-up read, started when the running one ends; an answer for another organization, of an older read or after the page closed is dropped.
 - As a fallback beside the frames, a page reads the same endpoint again every 20 seconds while it is visible, at once when it becomes visible again or its window gets the focus (one read per return to the page), and after a reconnect of the live channel, through the shared `useFreshReload`.
-- The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs", the line "Agent API · HH:MM:SS · every 20 s" with the time of the newest answer, and the two-column table in its card at most 680 px wide.
+- The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs", the line "Agent API · HH:MM:SS · every 20 s" with the time of the newest answer, and the three-column table in its card at most 680 px wide.
 - That look replaces the prototype's tiles, search card, sorting and "Manage the list" on the landing page; the search stays on the sub-page and the setting in the navigation of the organization.
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
 - The setting stays the one place of the list of repositories (section 1), and the counts stay the organization's own rows (section 3).
+
+### 5. One entry "Pull Requests"
+
+This section is the owner's decision of 2026-12-19.
+
+- The two lists of pull requests become one navigation entry "Pull Requests" at `/o/:org/pulls`; its landing page is the page of section 4, which shows repositories and their counts and no single pull request.
+- The page of section 4 moves there: `/o/:org/open-pulls` is replaced by `/o/:org/pulls` and `/o/:org/open-pulls/all` by `/o/:org/pulls/repos`, query and fragment kept; the entry "Open pull requests" is gone.
+- The landing page of the default workgroup that stood at `/o/:org/pulls` stays at `/o/:org/w/:wg/pulls` as a secondary page of the same entry, with its full list, its people and its obligations; `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` keep their meaning, and `/o/:org/pulls?people=1` of before leads to the default workgroup's page with the same query.
+- A repository of the setting opens its open pull requests inside the Agent at `/o/:org/pulls/repos/:owner/:name`, read with `GET /v1/orgs/{org}/pulls/open-list` (`org:member`).
+- That read is one statement (with `person`, the two of section 3 before it) over exactly the rows its count of section 3 counts, newest number first, at most 50 per page addressed by `after`; `open` is null and no row is listed while that count is null (section 3, also before the first completed reconciliation), and a repository the setting does not name is `404 not_found`.
+- The repositories page of ADR-1137 is no substitute: its reads take coordinated repositories only and leave out release pull requests and the ones the reader ignores, so it would not list what the count counts.
+- The page reads again on every frame `pulls`, on "Reload" and every 20 seconds while visible, one read at a time, the page of the address kept.
+- Each row holds GitHub's facts and whether the reader ignores it; the read joins no task, workgroup or review, so it widens neither the access to a workgroup nor to coordination; its statement is the second one that takes repositories with `coordinated` false (section 2).
+
+### 6. The filter by responsible person
+
+This section is the owner's decision of 2026-12-19; the semantics were decided by the task's orchestrator on the owner's standing rule.
+
+- The landing page, the sub-page of every repository and the page of one repository offer "Responsible person" (default "All") in the calm filter bar (C5, a chip with "Reset" while chosen); the choice stands in the address as `?person=<user ID>` (or `mine`) and goes with "Show all", the repository links, the loaded pages and the live reads.
+- The page of one repository is a full-list sub-page in the shared shell (C4) with search and orders; "Load more" reads the next page of 50 and the number of loaded pages stands in the address (`?pages=`, at most 20), so a reload, a link and back show the same rows and a live read reads the same pages again.
+- The default workgroup's former sub-pages `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` lead to the same pages of the default workgroup (`/o/:org/w/:wg/pulls/...`), query and fragment kept.
+- The hub filters `open-counts` and `open-list` by `person`: a pull request counts for the responsible person of its responsible task (ADR-1137 section 6), the task's person, else its owner, an agent read as its user - the rule `agent_hub.tasks.people.PERSON_SQL` that the workgroup's pages fall back to.
+- Only a task in a workgroup the caller reads by its own access (one statement over its workgroup access, as the live channel decides it; a support release widens nothing) names a person, so the filter reveals nothing of another workgroup, and the options are the people of the organization the page already knows.
+- The person a member sets on one workgroup link by hand is not part of it: those links are sealed and name no repository the hub could count (ADR-014), so a hub count by them is impossible and a count in the browser would break E-58 and read every link page.
+- A repository the hub reads only for the overview links no task (section 2): with a person chosen it counts zero.
+- Cost: the person's tasks are read once, the rule runs once in one grouped pass over the task links of the claimed open pull requests (`agent_hub.pulls.tasks.RESPONSIBLE_BY_ROWS`) and only for the unclaimed ones whose title names one of the person's tasks; measured in `test_pull_overview_timing.py`.
+
+### 8. The open pull requests over time
+
+The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Requests page: how many pull requests were open at each time.
+
+- The figure is an absolute stock: the count of section 3 at that time, never creations, merges, throughput or net changes.
+- The hub holds no reliable history of that stock: it reads a repository only from its listing on, so a pull request closed before that is unknown, and `hub.core_pull` keeps only the newest `closed_at`, so the closed spans of a reopened pull request are lost.
+- So the history starts at the activation and is never rebuilt: the job `pulls.open_history` (`agent_hub.pulls.history`) writes at most one snapshot per organization and slot of 30 minutes into the append-only `hub.core_pull_open_snapshot`.
+- One transaction of REPEATABLE READ reads the counts with the function of `GET /v1/orgs/{org}/pulls/open-counts`, so a complete snapshot equals the page's total at the same database state.
+- A snapshot is complete when the setting names a repository and every count is current; otherwise it is partial, written only in the last minutes of its slot, so a later pass of the slot may still find every count.
+- For a complete snapshot the job also writes the open pull requests per responsible person and workgroup into `hub.core_pull_open_person`: the person of the responsible task of ADR-1137 section 6 (its `assignee_id`, else its owner) at that time, never GitHub's author and never a person of a later time.
+- The rest, the pull requests without a responsible task, is `unattributed` of the snapshot; the job writes no snapshot where the rows read differ from the count.
+- `GET /v1/orgs/{org}/pulls/open-history` answers one point per slot of the window (24 hours, 7 or 30 days): `complete` with its count, `partial` or `missing` without one.
+- Without a person the count is the total; with one, the sum of that person's rows in the workgroups the reader reads, so a reader never sees a figure of a workgroup they do not read.
+- The chart draws a partial or missing slot as a gap, never as a zero and never as a line across it, and says when there is no snapshot yet, only one, or none complete in the window, how fresh the newest snapshot is and since when the hub takes them.
+- The read is two or three bounded range reads by index, at most 1,440 rows each; the request reads nothing from GitHub and computes no history.
+- The person filter follows the responsible-person filter of the unified page (`?person=<id>`); the attribution by the responsible task is the hub's own, because the person a member sets on a sealed link of ADR-608 is not readable by the hub.
 
 ## Rejected alternatives
 
@@ -99,6 +156,8 @@ This section as the owner's decision of 2026-12-18 amends it; until then it held
 - The page as only the table of every repository, with exceptions to C2, C3, C14 and E-61 (this ADR until 2026-12-18): the owner decided against any exception.
 - A column of GitHub's count on the repositories page instead of a page of its own: that page lists the core repositories of `core_repos.json`, not the setting's, and a second count of open pull requests beside its "Open" would be two figures of one name on one page.
 - The sum of the counts computed in the web client: the page computes no figure (E-58), so the hub answers it.
+- A history rebuilt from `created_at`, `closed_at` and the change feed: it would miss every pull request closed before the listing and count a reopened one as open across its closed spans.
+- Gaps filled by the neighbours or drawn as zero: a figure the hub never counted would look like a count.
 
 ## Consequences
 

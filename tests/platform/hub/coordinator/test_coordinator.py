@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -363,7 +363,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     asked: list[str] = []
 
     class App:
-        async def rest(self, path: str, params: Any = None) -> Any:
+        async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> Any:
             asked.append(path)
             return SimpleNamespace(data=answers[path], has_next=False)
 
@@ -403,6 +403,76 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         raised.append(error)
         assert run(switches)["failure"] == code
     assert asked == list(answers)
+
+
+def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1778: the reader hands `build_due` only the repositories of its organization's scope (`org_of`). A due pull
+    request of any other repository - one the installation no longer reaches, one listed by another organization -
+    takes no place of the pass, is not built, is asked of no client and gets no facts row and no failure; the pass
+    ends normally (no `KeyError` that would end the reader's pass), and the in-scope one is built as before."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    other_task, _other_session = _on(ops)
+    other = str(uuid7())  # organization B's listed repository with a due pull request, outside the scope handed over
+    org_b = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'synthetic-other/gamma', now(), 'ok', 60, false)",
+        other,
+        org_b,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        str(uuid7()),
+        org_b,
+        other,
+        NUMBER,
+        HEAD,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        org_b,
+        other,
+        NUMBER,
+        other_task,
+    )
+    with ops.hub.pool.connection() as connection:
+        assert {str(item.repo_id) for item in hubfacts.due(connection, now, 100)} == {repo, other}
+        assert [str(item.repo_id) for item in hubfacts.due(connection, now, 1, repos=[UUID(repo)])] == [repo]
+    built: list[str] = []
+
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+        built.append(name)
+        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+
+    class App:
+        async def rest(self, path: str, params: Any = None) -> Any:
+            raise AssertionError(path)  # nothing outside the scope is asked of GitHub
+
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=None))
+    org = UUID(str(ops.desk.org))
+    # nothing in scope (a failed first read of the installation): nothing built, the pass ends normally
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {})) == 0
+    # a scope that names no repository with a due pull request: neither A's nor B's due pull is touched
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {UUID(str(uuid7())): UUID(org_b)})) == 0
+    assert built == []
+    # the scope holds `repo` only: it is built; `other` gets neither facts nor a failure row
+    assert asyncio.run(hubfacts.build_due(context, cast(Any, App()), {UUID(repo): org})) == 1
+    assert built == [REPO]
+    rows = ops.desk.rows(
+        "SELECT repo_id::text, failure FROM hub.core_pull_facts WHERE repo_id = ANY(%s::uuid[])", [repo, other]
+    )
+    assert rows == [(repo, None)]
 
 
 def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:

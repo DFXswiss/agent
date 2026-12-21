@@ -82,7 +82,13 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with a log login (`agent_hub.loki`)
     "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)
     "default_cpus": lambda: OMIT,  # KONZEPT E-84 point 2: always provided by the sessions area (`vm_size`)
+    "session_vm_order": lambda: OMIT,  # ADR-1872: always provided by the sessions area (`placement.density`)
     "test_rule": lambda: OMIT,  # ADR-1594: always provided by the sessions area (`sessions.test_rule`)
+    "warm_pool": lambda: False,  # ADR-1824: always provided by the sessions area (the switch `warm_vm_pool`)
+    "work_max_cpus": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
+    "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
+    "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
+    "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }

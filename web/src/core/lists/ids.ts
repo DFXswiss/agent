@@ -31,6 +31,8 @@ export const LIST_IDS = [
   'repos.pulls',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
+  // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
+  'open-pulls.repo',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',

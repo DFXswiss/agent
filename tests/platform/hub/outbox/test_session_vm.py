@@ -5,6 +5,8 @@ per workgroup (05-runner.md section 3), so the hub links the open sessions of a 
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from tests.platform.hub.outbox.support import Outbox, new_vm
 
 
@@ -46,6 +48,87 @@ def test_a_transition_takes_the_running_vm_of_its_workgroup(outbox: Outbox) -> N
     outbox.desk.execute("UPDATE hub.session SET vm_id = NULL WHERE id = %s", session)
     outbox.ok(outbox.transition(4, session, "working"))
     assert _vm_of(outbox, session) == vm
+
+
+def test_a_pool_vm_a_session_takes_is_reserved_from_the_take(outbox: Outbox) -> None:
+    """Review 1 of #1855 at 464e126: a ready pool VM is reported when the pool is filled, so the device's measurement
+    holds it as the pool's and its stale `pool_ready` still offers it after a session took it. The take gives it its
+    workgroup (`taken_at`), and the disk reservations count it from then until a measurement holds it - never from its
+    first report, which lies before that measurement."""
+    from agent_hub.scheduler import diskroom  # noqa: PLC0415 - only this test
+
+    device = str(outbox.scene.device.id)
+
+    def taken_disk() -> int:
+        with outbox.desk.hub.pool.connection() as connection:
+            return diskroom.reservations(connection, [device], outbox.hub.clock())[device].session_mib
+
+    def taken_at(vm: str) -> object:
+        return outbox.desk.rows("SELECT taken_at FROM hub.vm WHERE id = %s", vm)[0][0]
+
+    pool = new_vm()
+    outbox.ok(outbox.vm(1, pool, "pool", wg=None))
+    assert taken_at(pool) is None
+    # filled five minutes ago, measured one minute ago: the measurement holds it as the pool's
+    now = outbox.hub.clock()
+    outbox.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", now - timedelta(minutes=5), pool)
+    measured = now - timedelta(minutes=1)
+    outbox.desk.execute(
+        "UPDATE hub.device SET updated_at = %s, capacity = coalesce(capacity, '{}'::jsonb)"
+        " || jsonb_build_object('disk_measured_s', %s::bigint) WHERE id = %s",
+        measured,
+        int(measured.timestamp()),
+        device,
+    )
+    assert taken_disk() == 0
+    outbox.ok(outbox.vm(2, pool, "assigning"))  # a session of the workgroup took it, before the pool heartbeat
+    first = taken_at(pool)
+    assert first is not None
+    assert taken_disk() == 20 * 1024
+    outbox.ok(outbox.vm(3, pool, "running"))  # the same workgroup again: the take keeps its time
+    assert taken_at(pool) == first
+    cold = new_vm()
+    outbox.ok(outbox.vm(4, cold, "running"))  # first reported with a workgroup: taken at that report
+    assert taken_at(cold) is not None
+
+
+def test_a_stopped_vm_an_occupying_session_names_is_reserved_until_a_measurement_holds_its_restart(
+    outbox: Outbox,
+) -> None:
+    """Review 2 of #1855 at bbb33c6: a stopped session VM is out of the measured figures. While an occupying session
+    names it (placed onto it, or resumed) the hub reserves its disk (`Reserved.restarts`); once it runs again it counts
+    from its restart (`taken_at`) until a measurement holds it - also when it was created long before."""
+    from agent_hub.scheduler import diskroom  # noqa: PLC0415 - only this test
+
+    device = str(outbox.scene.device.id)
+
+    def reserved() -> diskroom.Reserved:
+        with outbox.desk.hub.pool.connection() as connection:
+            return diskroom.reservations(connection, [device], outbox.hub.clock())[device]
+
+    vm = new_vm()
+    outbox.ok(outbox.vm(1, vm, "stopped"))
+    _task, session = outbox.session()
+    now = outbox.hub.clock()
+    measured = now - timedelta(minutes=1)
+    created = now - timedelta(hours=1)
+    outbox.desk.execute("UPDATE hub.vm SET created_at = %s, taken_at = NULL WHERE id = %s", created, vm)
+    outbox.desk.execute(
+        "UPDATE hub.device SET updated_at = %s, capacity = coalesce(capacity, '{}'::jsonb)"
+        " || jsonb_build_object('disk_measured_s', %s::bigint) WHERE id = %s",
+        measured,
+        int(measured.timestamp()),
+        device,
+    )
+    outbox.desk.execute("UPDATE hub.session SET vm_id = NULL, state = 'suspended' WHERE id = %s", session)
+    assert reserved().restarts == ()  # a resting session's stopped VM: nothing promised
+    outbox.desk.execute("UPDATE hub.session SET vm_id = %s, state = 'requested' WHERE id = %s", vm, session)
+    found = reserved()
+    assert found.restarts == ((vm, 20 * 1024),)  # named by an occupying session: its restart is reserved
+    assert found.without(outbox.desk.wg).restarts == found.restarts  # its own workgroup counts it too
+    outbox.ok(outbox.vm(2, vm, "running"))  # restarted, before a measurement holds it
+    found = reserved()
+    assert (found.restarts, found.session_mib) == ((), 20 * 1024)
 
 
 def _choose_vms(outbox: Outbox) -> None:

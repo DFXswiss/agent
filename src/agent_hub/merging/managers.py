@@ -130,11 +130,13 @@ def appoint(
     _admin(connection, user, org, session=session)
     if not _member(connection, org, person):
         raise HubError("request_invalid", detail={"pointers": ["/person_id"]})
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 16601))", (str(org),))
-    same = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.merge_manager WHERE org_id = %s AND person_id = %s AND ended_at IS NULL",
-        (org, person),
-    ).fetchone()
+    live = f"SELECT {_COLUMNS} FROM hub.merge_manager WHERE org_id = %s AND person_id = %s AND ended_at IS NULL"
+    # the same live manager again is answered before the organization's lock, so a repeat never waits for another
+    # appointment's commit (#1762); a new one takes the lock and reads again
+    same = connection.execute(live, (org, person)).fetchone()
+    if same is None:
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 16601))", (str(org),))
+        same = connection.execute(live, (org, person)).fetchone()
     if same is not None:
         unchanged()
         return _view(same)
@@ -162,12 +164,15 @@ def end(
     """`POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session): the manager loses the right at
     once; an ended manager stays ended, and the grants the manager set stay as they are."""
     _admin(connection, user, org, session=session)
-    row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.merge_manager WHERE id = %s AND org_id = %s FOR UPDATE", (manager_id, org)
-    ).fetchone()
+    found = f"SELECT {_COLUMNS} FROM hub.merge_manager WHERE id = %s AND org_id = %s"
+    # an ended manager is answered from an unlocked read: no row lock, so the transaction gets no ID and its commit
+    # waits for no flush of the write-ahead log (#1762, as #1748); only a live one is read again locked before the end
+    row = connection.execute(found, (manager_id, org)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[-1] is not None:
+    if row[-1] is None:
+        row = connection.execute(found + " FOR UPDATE", (manager_id, org)).fetchone()
+    if row is not None and row[-1] is not None:  # ended before, or by a request that committed while this one waited
         unchanged()
         return _view(row)
     ended = connection.execute(

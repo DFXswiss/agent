@@ -35,6 +35,8 @@ export const VIEW_PATTERNS = {
   workgroups: ['/o/:org/workgroups'],
   pulls: [
     '/o/:org/pulls',
+    '/o/:org/pulls/repos',
+    '/o/:org/pulls/repos/:owner/:name',
     '/o/:org/w/:wg/pulls',
     '/o/:org/pulls/all',
     '/o/:org/w/:wg/pulls/all',

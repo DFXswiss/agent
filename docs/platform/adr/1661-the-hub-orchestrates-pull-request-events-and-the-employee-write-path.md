@@ -8,8 +8,9 @@ Amended on 2026-12-18 by the owner's decision that no GitHub role, ACL, ruleset 
 The statements below about Triage (the mandate quoted as it was, part 5, step 4 of the order and the employee's role) describe the mandate before that decision.
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269): the hub's write credential below is a key of that App made for the hub, not the separate merge App of #1682.
 Amended on 2026-12-19 by the owner's rule that DEV and STG are development environments with no real access to the DFX repositories and that the real `dfx-agent` App is PRD's alone.
-The orchestration's jobs run only on PRD's hub, and on a local hub with synthetic fixtures (`live.ORCHESTRATED_ENVIRONMENTS`); its GitHub writes run only on PRD (`live.LIVE_ENVIRONMENTS`).
-Its shadow (step 2) and its parity (step 3) run on PRD with every GitHub write off, and a hub of DEV or STG plans and writes nothing, whatever its switches say.
+Amended again on 2026-12-19 by the owner's clarifications that features keep working in every environment and that access to a repository is a decision of the organization, never of repository code; they replace the environment lists the first amendment of that day put into the code.
+The orchestration's jobs run alike in every environment; the shadow reads only the hub's own tables, and the writes go only through the writer the hub's start registered for the pull request's own organization (`live.OrgWriters`), over that organization's existing installation and its authorized repository scope.
+DEV and STG get no real DFX access because their own organization configuration registers no real writer, not because of a list in the code; a writer never writes for another organization, and an intent whose repository belongs to another organization is recorded `refused:foreign_org` and never written.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -113,7 +114,11 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
+- `ci_approve` approves the initial runs GitHub holds for a fork's head once per head and open cycle, where the hub's own facts allow it as the guard's `workflow_approval` does (the addendum of the fork run approval below); it starts and re-runs nothing.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
+- On DFXswiss/agent the ten-minute automatic budget leaves retries to a person (ADR-1467 section 2).
+  A failed run gets `fix_checks` directly and a missing run after the dispatch wait gets `ask` directly.
+  The GitHub writer refuses earlier queued `ci_rerun` and `ci_recover` writes for this repository.
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
@@ -127,7 +132,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 ### 6. Rollout behind safe defaults
 
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
-2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`), on PRD's hub only (changed by the amendment of 2026-12-19 above); it writes nothing on GitHub.
+2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
@@ -227,7 +232,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - The job `prflow.live` (`agent_hub.prflow.live`) runs while the switches `hub_pr_orchestration` and `hub_pr_live` are on (set in `src/agent_hub/features.json`) and the hub's writer is available.
 - The shadow job records its intents in the mode `live` only while `hub_pr_live` is on and the writer is available; a `shadow` intent is never carried out, so a head planned before is written from its next change.
-- It takes the recorded `live` writes of the last hour without any row in `hub.core_pull_intent_run` (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), oldest first.
+- It takes the recorded `live` writes of the last hour without any row in `hub.core_pull_intent_run` (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, and `ci_approve` since the addendum of the fork run approval below), oldest first.
 - For each, a first transaction takes the hub's advisory lock of its key and skips it when another process claimed or recorded it meanwhile.
 - It revalidates each against the reader's newest row in a repository still listed and coordinated: a write for another head or for a pull request no longer open is `stale`; a cancellation is `stale` the other way round, once the pull request is open at its head again.
 - A `ready`, `draft_hold`, `ci_dispatch`, `ci_recover` or `ci_rerun` is decided on the assessment of the head, so the job asks the assessor again right before the write.
@@ -251,7 +256,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - All GitHub functions of the agent run under one existing GitHub App, the DFX Agent App `dfx-agent` (the owner's decision of 2026-12-19, which supersedes a separate merge App), each with its own least-privilege operation scope; no new App or installation and no copied key.
 - `GitHubWriter` carries a write out over one authenticated call (`live.Call`) that the hub's start hands it from that App's existing installation, scoped to this step's writes (commit statuses, Ready and draft, the dispatch, re-run and cancel of the light workflows); it never holds a token, and the light workflows a dispatch starts are named with it per repository.
 - This step adds no configuration key, environment variable or secret of its own and never a second credential.
-- Until the hub's start hands it that call the writer is `Unconfigured`: the job reads and writes nothing.
+- The hub's start registers such a writer per organization, over that organization's own installation and authorized repositories (`live.OrgWriters`, amended on 2026-12-19); a write goes only to the writer of its own organization, and until the start registers one the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
 
@@ -259,6 +264,27 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - The Agent shows the shadow read-only through the Agent API: `GET /v1/orgs/{org}/pr-intents` (`org:member`, behind `hub_pr_orchestration`, `agent_hub.prflow.view`) answers an organization's newest 200 recorded intents with their runs' outcomes, counts per kind and mode, and `cut`, as codes only ([KONZEPT E-67](../KONZEPT.md#e-67)).
 - It reads with one statement along the index `core_pull_intent_org_recorded` (hub migration `20261219082502_core_pull_intent_org_recorded`), measured within 100 ms on every call (`tests/platform/hub/merging/test_pr_intents_timing.py`, hub-call inventory M57).
+
+## Addendum: the fork run approval (step 5, pull request #1766)
+
+- GitHub holds the `pull_request` runs of a fork's head (`action_required`) until someone approves them; the guard's `workflow_approval` (`agent_cli.workflow_approval`) approves the initial ones after the local report gate and the review rule of Ready, where the trusted `.github/pr-guard.json` enables it.
+- The orchestration now plans and carries out that approval itself: the intent `ci_approve`, once per head and open cycle, for an open fork pull request on the ordinary route whose assessment of exactly the head allows it (`Assessment.fork_approval_allowed`) and holds nothing; never for a head of the repository itself.
+- The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces as the trusted file's A38 scope decides it (`evaluate_a38_scope`, enforce without the file), and the trusted file enables `workflow_approval`.
+- The report gate holds as the guard decides it for a public repository with `public_ci_on_github`, and the head changes no workflow, no action and not `.github/pr-guard.json`, whose change the guard refuses without a maintainer's approval (`check_pr_guard_config_migration`); a rename to or from these paths counts as a change.
+- Review 1 and Review 2 of the head are clean, or Review 1 is for an opener of `one_review_authors`.
+- The build of a fork's head adds those flags to its facts (`fork_approval`, `hubfacts.FORK_APPROVAL`), so the assessor reads nothing from GitHub; an accepted local report of a private repository, the author's write access and the owner's Review 2 waiver are not facts of the hub and allow no approval.
+- `prflow.live` asks the assessor again right before the write.
+- The writer reads the pull request first: it must be open at exactly the write's head, branch and base, and the only open pull request of its fork's branch (`head_moved`, `base_moved`, `head_shared` otherwise).
+  The base is the one of the reader's row the assessment was made for, and the assessor takes no facts built for another base, so a pull request retargeted without a push approves nothing until its facts are rebuilt.
+- It approves every initial run (attempt the integer 1) that GitHub holds for exactly that fork, head and branch and that belongs to this pull request, its base and its open cycle, whatever its workflow; it goes on after a refusal and takes `409` as done, like the other writes of several runs.
+- A run belongs to the pull request as the guard's `_foreign_or_ambiguous_pull_link` and `_belongs_to_pull` decide it: made no earlier than the pull request, and linked to exactly its number, head and base; a run with another link or more than one is left alone.
+- A run without links (GitHub's answer for a private fork) counts only together with the proof that the fork branch's only open pull request is this one, and only while the pull request's issue events name no `reopened`, `base_ref_changed` or `base_ref_force_pushed` after the run was made.
+- The approval is a write of production only: under the owner's rule of 2026-12-19 DEV and STG have no real access to the DFX repositories, so it has no DEV or STG rollout or parity; it has not run in any environment yet.
+- GitHub answers `403` to the approval of a run that no longer waits; the writer then reads the run again and counts it done when it is no longer held, as the guard's `approve_workflow_runs` does, and keeps the refusal otherwise.
+- The held-run drain and the environment approval stay with the guard: no core repository enables them (verified 2026-12-19: `held_run_drain` and `environment_approval` disabled or absent in agent, app, wallet-api, front-api, packages and docs).
+- In a repository the approval policy's `a38.guard_removed` names, the approval gate's `release_held_runs` releases held runs today on its own reading of the same report gate and review rule.
+  While both run, whichever approves first releases the run; the hub then finds it no longer held, or GitHub answers its second approval with `403` and the re-read run counts as done, so no false refusal is recorded.
+- The hub migration `20261219092435_core_pull_intent_approve` widens the CHECK of `hub.core_pull_intent.kind` to `ci_approve`; no new statement, credential, configuration key, environment variable or App.
 
 ## Consequences
 
@@ -274,6 +300,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Part 4: the explanation of `agent/hub` and the deferred intents shown through the Agent API.
 - Part 5: the switch that marks a repository migrated, read by `triggers.authority`.
 - Part 6: the guard keeps its comments, statuses, Ready marking, fork approvals and held-run drain until the parity of step 3; then this part's intents replace them.
+  The orchestration now plans and carries out the fork run approval as well (`ci_approve`, the addendum of the fork run approval); the held-run drain and the environment approval stay with the guard, since no core repository enables them.
 
 ## Alternatives considered
 

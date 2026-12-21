@@ -1,8 +1,9 @@
 """The approval policy of agent.dfx.swiss as code (ADR-871 section 3).
 
-`approval-policy.json` next to this module is the versioned policy: which repositories the approval gate
-(`approval_gate`) serves, and per base branch which head branches may target it (the release rule `develop` ->
-`staging` -> `main`; a listed head must be a branch of the repository itself, never a fork's branch of the same name),
+`approval-policy.json` next to this module is the versioned policy: which repositories its rule applies to (inventory,
+read by the approval gate `approval_gate` and the merge's review rule; never an access decision), and per base branch
+which head branches may target it (the release rule `develop` -> `staging` -> `main`; a listed head must be a branch
+of the repository itself, never a fork's branch of the same name),
 which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
 were reviewed in their own pull requests), optionally the model Review 2 must run with (`review2_model`, a model number;
 only with `a38`; read by the review rule of every merge, `review_rule`) and who merges (`agent` or `human`); the checks
@@ -12,11 +13,14 @@ rulesets' `integration_id`, read by the auto-merge facts of a repository whose g
 feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs
 no gate at all.
 
-**Real DFX repositories only in production** (owner rule of 2026-12-19, ADR-871 addendum): DEV and STG are
-development environments without any access to a real DFX repository. `parse` refuses a policy that switches `dev` or
-`stg` on while `repositories` names a repository of a real DFX owner (`REAL_OWNERS`, for example `DFXswiss/*`), so no
-policy edit can turn a non-production gate on against real repositories; `Policy.enabled` refuses it as well for a
-policy built without `parse`. Outside production the gate may only serve synthetic fixtures of other owners.
+**Access is the organization's decision, not this file's** (owner clarification of 2026-12-19, ADR-871 addendum):
+`repositories` and the `a38` lists describe which repositories the rule covers (inventory), never who may reach them.
+The gate reaches a repository only through a GitHub App record of an organization that the hub released to the device
+and whose installation covers the repository's owner (`approval_gate.apps`, `app_for`), with a token GitHub narrows to
+that one repository (`app.AppTokens`); without such a record it does nothing there (`no_app`). So an environment is
+isolated by the organization configuration and identities its hub holds - DEV and STG never get a record of a real DFX
+organization - and no owner, tenant or host name in code decides it. The switch of an environment only turns the gate
+on (`Policy.enabled`).
 
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
 fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, the same Review 2
@@ -26,10 +30,16 @@ so a change merged by an agent can never relax the gate that let it in. A pull r
 because only the default branch's file counts.
 
 Every form error fails closed (`PolicyInvalid`): a policy that does not load approves nothing.
+
+**The preferred Review 2 model** (ADR-1882): a base may name, beside `review2_model`, the model Review 2 prefers and
+its agent program (`review2_model_preferred`). This module only reads both (`BaseRule.review2_model`,
+`review2_preferred`, `review2_program`); which of them Review 2 must name now is the hub's decision, which the device
+takes from its device state (`agent_runner.github.review2_decision`, rule E-76).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import json
 import re
@@ -43,11 +53,6 @@ SCHEMA = "approval-policy/v1"
 PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
-PRODUCTION = "prd"
-"""The one environment that may reach a real DFX repository (module docstring, "Real DFX repositories only in
-production")."""
-REAL_OWNERS = frozenset({"dfxswiss"})
-"""The GitHub owners (lower case) whose repositories are real DFX repositories: never served outside `PRODUCTION`."""
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
@@ -58,6 +63,13 @@ OVERRIDE_KEYS = frozenset({"schema"}) | RULE_KEYS
 BASE_KEYS = frozenset({"heads", "reviews", "merge"})
 MODEL_KEY = "review2_model"
 """The optional key of a base that names the model Review 2 must run with (`BaseRule.review2_model`)."""
+PREFERRED_KEY = "review2_model_preferred"
+"""The optional key of a base that names the model Review 2 prefers once the hub decides its agent program accepted
+(ADR-1882): `{"model": <model number>, "program": <agent program>}`, only beside `review2_model`."""
+PREFERRED_FIELDS = frozenset({"model", "program"})
+PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
+"""The agent programs a preferred Review 2 model may name: the further program that runs review subagents (ADR-1027
+section 13: the third program runs none)."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -86,7 +98,12 @@ class BaseRule:
     merge: str
     review2_model: str | None = None
     """The model number Review 2 must name on every pass lane (`review2_model`, owner decision of 2026-12-14); None:
-    any model counts."""
+    any model counts. Where the base also names a preferred model, the hub decides which one applies (ADR-1882,
+    `review2_decision`)."""
+    review2_preferred: str | None = None
+    """The preferred model the base names (`review2_model_preferred.model`)."""
+    review2_program: str | None = None
+    """The agent program of the preferred model (`review2_model_preferred.program`)."""
 
 
 @dataclass(frozen=True)
@@ -147,14 +164,13 @@ class Policy:
         return named(self.a38_inline), named(self.a38_guard_removed)
 
     def enabled(self, environment: str | None) -> bool:
-        """The feature switch: on only for a known environment whose switch is true, and outside `PRODUCTION` only
-        while the policy serves no real DFX repository (module docstring)."""
-        if environment is None or self.environments.get(environment) is not True:
-            return False
-        return environment == PRODUCTION or not real_repositories(self.repositories)
+        """The feature switch: on only for a known environment whose switch is true. Which repositories the gate
+        reaches there is the organization's decision (module docstring), never this switch's."""
+        return environment is not None and self.environments.get(environment) is True
 
     def serves(self, repo: str) -> bool:
-        """Whether the gate serves `owner/name` (an exact name or `owner/*`, compared in lower case)."""
+        """Whether the rule covers `owner/name` (an exact name or `owner/*`, compared in lower case): inventory, not
+        access (module docstring)."""
         name = repo.lower()
         return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.repositories)
 
@@ -169,12 +185,6 @@ def _object(value: Any, keys: frozenset[str], where: str, required: frozenset[st
     if missing:
         raise PolicyInvalid(f"{where} misses keys: {', '.join(sorted(missing))}")
     return value
-
-
-def real_repositories(patterns: tuple[str, ...]) -> tuple[str, ...]:
-    """The entries of `patterns` (`owner/name` or `owner/*`) that name a repository of a real DFX owner
-    (`REAL_OWNERS`, compared in lower case)."""
-    return tuple(pattern for pattern in patterns if pattern.split("/", 1)[0].lower() in REAL_OWNERS)
 
 
 def _bool(value: Any, where: str) -> bool:
@@ -193,6 +203,24 @@ def _strings(value: Any, pattern: re.Pattern[str], where: str, *, empty: bool) -
     return tuple(value)
 
 
+def _parse_next_model(raw: Any, name: str, fallback: str | None) -> tuple[str | None, str | None]:
+    if raw is None:
+        return None, None
+    entry = _object(raw, PREFERRED_FIELDS, f"bases.{name}.{PREFERRED_KEY}")
+    model, program = entry["model"], entry["program"]
+    if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY}.model must be a model number")
+    if program not in PREFERRED_PROGRAMS:
+        raise PolicyInvalid(
+            f"bases.{name}.{PREFERRED_KEY}.program must be one of {', '.join(sorted(PREFERRED_PROGRAMS))}"
+        )
+    if fallback is None:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} needs {MODEL_KEY}, the model while its program is pending")
+    if model == fallback:
+        raise PolicyInvalid(f"bases.{name}.{PREFERRED_KEY} must name another model than {MODEL_KEY}")
+    return model, program
+
+
 def _bases(value: Any) -> dict[str, BaseRule]:
     if not isinstance(value, dict) or not value or len(value) > MAX_ITEMS:
         raise PolicyInvalid("bases must be a non-empty object")
@@ -200,7 +228,7 @@ def _bases(value: Any) -> dict[str, BaseRule]:
     for name, raw in value.items():
         if not BRANCH_RE.fullmatch(name):
             raise PolicyInvalid(f"bases: {name!r} is no branch name")
-        entry = _object(raw, BASE_KEYS | {MODEL_KEY}, f"bases.{name}", required=BASE_KEYS)
+        entry = _object(raw, BASE_KEYS | {MODEL_KEY, PREFERRED_KEY}, f"bases.{name}", required=BASE_KEYS)
         heads = entry["heads"]
         allowed = None if heads == FEATURE else _strings(heads, BRANCH_RE, f"bases.{name}.heads", empty=False)
         if entry["reviews"] not in REVIEWS:
@@ -212,7 +240,8 @@ def _bases(value: Any) -> dict[str, BaseRule]:
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} must be a model number")
         if model is not None and entry["reviews"] != "a38":
             raise PolicyInvalid(f"bases.{name}.{MODEL_KEY} needs the reviews a38")
-        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model)
+        preferred, program = _parse_next_model(entry.get(PREFERRED_KEY), name, model)
+        found[name] = BaseRule(allowed, entry["reviews"], entry["merge"], model, preferred, program)
     return found
 
 
@@ -257,20 +286,14 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    real = real_repositories(repositories)
-    outside = [name for name in ENVIRONMENTS if name != PRODUCTION and environments[name]]
-    if real and outside:
-        raise PolicyInvalid(
-            f"environments.{outside[0]} must be false while repositories names a real DFX repository ({real[0]}):"
-            " only production reaches real DFX repositories"
-        )
     a38 = _object(entry["a38"], A38_KEYS, "a38")
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
+    rule = _rule(entry)
+    return Policy(check, environments, repositories, rule, inline, removed, frozenset(accounts), app_id)
 
 
 def load(path: Path | None = None) -> Policy:
@@ -298,6 +321,10 @@ def _narrower_base(name: str, central: BaseRule, found: BaseRule, branches: froz
         raise PolicyInvalid(f"override gives the merge into {name} to the agent")
     if central.review2_model is not None and found.review2_model != central.review2_model:
         raise PolicyInvalid(f"override changes the Review 2 model of {name}")
+    named = (found.review2_preferred, found.review2_program)
+    if named not in ((None, None), (central.review2_preferred, central.review2_program)):
+        # leaving the key out keeps the central one (the base takes the central decision, `override`)
+        raise PolicyInvalid(f"override changes the preferred Review 2 model of {name}")
 
 
 def override(rule: Rule, data: Any) -> Rule:
@@ -309,12 +336,21 @@ def override(rule: Rule, data: Any) -> Rule:
         raise PolicyInvalid(f"override schema must be {SCHEMA}")
     bases = rule.bases
     if "bases" in entry:
-        bases = _bases(entry["bases"])
-        for name, found in bases.items():
+        named = _bases(entry["bases"])
+        bases = {}
+        for name, found in named.items():
             central = rule.bases.get(name)
             if central is None:
                 raise PolicyInvalid(f"override adds the base {name}")
             _narrower_base(name, central, found, rule.branches)
+            # leaving the preferred model out keeps the central one (ADR-1882): the base names the same two models
+            bases[name] = (
+                found
+                if central.review2_preferred is None
+                else dataclasses.replace(
+                    found, review2_preferred=central.review2_preferred, review2_program=central.review2_program
+                )
+            )
     checks = rule.required_checks
     if "required_checks" in entry:
         checks = _strings(entry["required_checks"], CHECK_RE, "required_checks", empty=True)
