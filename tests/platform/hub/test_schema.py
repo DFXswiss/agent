@@ -1011,6 +1011,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("replaced_by", T),
         ("switch_requested_at", TS),
         ("switch_requested_by", U),
+        # 20261220024000_vm_taken_at (#1855): when the VM got its workgroup
+        ("taken_at", TS),
     ],
     # 2.5
     "operation": [
@@ -2253,6 +2255,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("disk_mib", INT),
         ("reason", T),
         ("yield_pool", BOOL),
+        # when it was granted, so the hub counts its disk until the device measures it (#1855, migration
+        # 20261219213156_work_start_granted_at)
+        ("granted_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
