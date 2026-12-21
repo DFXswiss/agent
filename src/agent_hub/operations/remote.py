@@ -146,20 +146,48 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
     return found
 
 
+_CHILD_COLUMNS = (
+    "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
+    " created_at"
+)
+LISTING_SQL = (
+    "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
+    " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
+    f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
+    " LIMIT %(max)s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
+    " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
+    f" AND o.type = %(instruct)s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %(max)s),"
+    " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
+    f" FROM ((SELECT {_CHILD_COLUMNS} FROM hub.session WHERE parent_session_id IS NOT NULL AND ended_at IS NULL)"
+    f" UNION ALL (SELECT {_CHILD_COLUMNS} FROM hub.session WHERE parent_session_id IS NOT NULL"
+    " AND ended_at > %(since)s AND ended_at <= %(until)s::timestamptz)) c"
+    " CROSS JOIN LATERAL (SELECT p.device_id FROM hub.session p WHERE p.id = c.parent_session_id LIMIT 1) p"
+    f" WHERE p.device_id = %(device)s AND {ELSEWHERE}"
+    " ORDER BY c.created_at, c.id"
+)
+"""`remote_children` of a device (`listing`): the children of the hub that have not ended or ended within `RECENT`,
+each with its parent by primary key, kept when the parent runs on the device and the child elsewhere (ADR-1191, V1 of
+`docs/platform/hub-call-inventory.md`). The children come from two ranges of the partial index `session_child_ended`
+(`ended_at` of every session with a parent, migration `20261221101500_session_child_ended`): those without an end and
+those that ended within the window. Its cost follows the children running or ended within the hour on the whole hub,
+never the sessions the device ran before: joining the device's sessions (`p.device_id`) read every one of them, two
+parallel sequential scans of `hub.session` and a hash join, 35.7 ms at 300,000 ended sessions of the device.
+
+Both on purpose for the generic plan a prepared statement keeps after its first runs: the window is a range with two
+parameters, the upper one `infinity` (`UNTIL`), which excludes nothing - with a lower bound alone a generic plan takes a
+third of the index for it and may read the table whole (`agent_hub.central.device_state.ROUTED`); and the parent is a
+lateral subquery with `LIMIT 1`, one probe of `session_pkey` per child, which the planner can neither pull up nor turn
+into a join that starts from the device's sessions (`session_device`) when it guesses the device small. The rows,
+their order and their fields are those of the join before."""
+UNTIL = "infinity"
+"""The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
+
+
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`remote_children` of the device (module docstring), oldest first."""
+    """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first."""
     rows = connection.execute(
-        "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
-        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
-        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id"
-        " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
-        " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
-        f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s),"
-        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
-        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-        f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
-        " ORDER BY c.created_at, c.id",
-        (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
+        LISTING_SQL,
+        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
     ).fetchall()
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []

@@ -1,0 +1,208 @@
+"""U-HUB-operations-timing (rule E-87, ADR-1191 sections 2 and 6): `remote_children` of `GET /v1/device/state`
+(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within 100 ms each, every single
+call, for a device that ran `ENDED` sessions before (most of them main sessions, every third a child its parent placed
+on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other devices' parents run and as many
+ended within the hour on the whole hub. The device itself lists its one live child placed elsewhere and `OWN_RECENT`
+children that ended within the hour (`remote.RECENT`).
+
+The statement is measured on one connection of the hub's pool, so psycopg prepares it after its first runs, and once
+more on a connection with `plan_cache_mode = force_generic_plan`: the generic plan a prepared statement may keep. The
+request is measured at the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2). The answer is held to
+the join the statement ran before (`FORMER`): the same children, in the same order, with the same parents and states.
+
+The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
+`AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
+there. CI never sets the variable. The figures are printed (`pytest -s`)."""
+
+from __future__ import annotations
+
+import gc
+import json
+import os
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.operations import remote
+from tests.platform.hub import statement_budget
+from tests.platform.hub.autofix.test_autofix_timing import Timer
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.models.test_program_limits_timing import clone
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_remote_children import _remote_child, _third
+from tests.platform.hub.quiet import quiet
+
+BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
+"""The run on the base branch's source (module docstring); never set in CI."""
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+ENDED = 300_000
+"""Sessions the measured device ran before, all ended two hours ago or earlier (E-66: never deleted); every third one a
+child of the session before it, placed on the other device."""
+TASKS = 30_000
+"""Their tasks."""
+LIVE_ELSEWHERE = 2_000
+"""Running children on the whole hub whose parents run on the other device (none of the measured device's); as many
+children of such parents ended within the hour."""
+OWN_RECENT = 50
+"""Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
+
+_TASK = {"id": "md5('task' || i)::uuid", "number": "NULL", "rank": "NULL"}
+"""A task of its own; the hub's triggers number and rank it."""
+_ENDED = {
+    "id": "md5('ended' || i)::uuid",
+    "task_id": "md5('task' || (1 + ((i + 2) / 3) %% %(tasks)s))::uuid",
+    "depth": "CASE WHEN i %% 3 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 3 = 0 THEN md5('ended' || (i - 1))::uuid END",
+    "device_id": "CASE WHEN i %% 3 = 0 THEN %(other)s::uuid ELSE t.device_id END",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "created_at": "%(now)s - interval '2 hours' - i * interval '1 second'",
+    "ended_at": "%(now)s - interval '2 hours' - i * interval '1 second' + interval '1 minute'",
+}
+"""The device's history: a main session on it, or (every third) a child of the session before, on the other device."""
+_ELSEWHERE = {
+    "id": "md5('elsewhere' || i)::uuid",
+    "task_id": "md5('task' || (1 + ((i + 1) / 2) %% %(tasks)s))::uuid",
+    "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN md5('elsewhere' || (i - 1))::uuid END",
+    "device_id": "CASE WHEN i %% 2 = 0 THEN %(third)s::uuid ELSE %(other)s::uuid END",
+    "vm_id": "NULL",
+    "state": "CASE WHEN i %% 4 = 2 THEN 'stopped' ELSE 'working' END",
+    "created_at": "%(now)s - interval '50 minutes' - i * interval '1 millisecond'",
+    "ended_at": "CASE WHEN i %% 4 = 2 THEN %(now)s - interval '30 minutes' + i * interval '1 millisecond' END",
+}
+"""Other devices' work: a running main session on the other device and its child on the third device, every second
+child ended within the hour."""
+_OWN = {
+    "id": "md5('own' || i)::uuid",
+    "task_id": "md5('task' || (1 + ((i + 1) / 2) %% %(tasks)s))::uuid",
+    "depth": "CASE WHEN i %% 2 = 0 THEN 1 ELSE 0 END",
+    "parent_session_id": "CASE WHEN i %% 2 = 0 THEN md5('own' || (i - 1))::uuid END",
+    "device_id": "CASE WHEN i %% 2 = 0 THEN %(other)s::uuid ELSE t.device_id END",
+    "vm_id": "NULL",
+    "state": "'stopped'",
+    "created_at": "%(now)s - interval '3 hours' + i * interval '1 second'",
+    "ended_at": "CASE WHEN i %% 2 = 0 THEN %(now)s - interval '40 minutes' + i * interval '1 second'"
+    " ELSE %(now)s - interval '2 hours' END",
+}
+"""The measured device's recent children: an ended main session on the device and its child on the other device that
+ended within the hour."""
+FORMER = (
+    "SELECT c.id::text, c.parent_session_id::text, c.state"
+    " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+    f" WHERE p.device_id = %s AND {remote.ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
+    " ORDER BY c.created_at, c.id"
+)
+"""The children the statement listed before this change (the join over the device's sessions), with their parents and
+states, the reference of the answer."""
+
+
+@pytest.fixture
+def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
+    """The volume of the module docstring around a parent on the measured device whose live child runs on the other
+    device, quieted; its bulk inserts are the test's own SQL, reported with the test
+    (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
+    with statement_budget.fixture_setup("seeded"):
+        task, parent, _request, child = _remote_child(ops)
+        third = _third(ops)
+        values = {
+            "now": ops.hub.clock(),
+            "tasks": TASKS,
+            "other": ops.scene.other_device.id,
+            "third": third.id,
+        }
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            clone(connection, "task", task, TASKS, _TASK)
+            clone(connection, "session", parent, ENDED, _ENDED, **values)
+            clone(connection, "session", parent, 4 * LIVE_ELSEWHERE, _ELSEWHERE, **values)
+            clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
+        quiet(migrated_db, "hub.task", "hub.session")
+    return ops, child
+
+
+def _calls(call: Callable[[], object]) -> list[float]:
+    """The duration of each of `TRIES` calls in seconds, each on its own (ADR-1191 section 2: every single call)."""
+    found = []
+    for _ in range(TRIES):
+        started = time.perf_counter()
+        call()
+        found.append(time.perf_counter() - started)
+    return found
+
+
+def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """`node` of a JSON plan and every node below it."""
+    return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+    seeded: tuple[Ops, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ops, child = seeded
+    device, now = UUID(ops.device.id), ops.hub.clock()
+    [(sessions,)] = ops.desk.rows("SELECT count(*) FROM hub.session")
+    [(on_device,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.session c LEFT JOIN hub.session p ON p.id = c.parent_session_id"
+        " WHERE c.device_id = %s OR p.device_id = %s",
+        ops.device.id,
+        ops.device.id,
+    )
+    expected = ops.desk.rows(FORMER, ops.device.id, now - remote.RECENT)
+    assert len(expected) == 1 + OWN_RECENT, expected
+    assert child in {row[0] for row in expected}
+    figures: dict[str, list[float]] = {}
+    with ops.hub.pool.connection() as connection:
+        found: list[list[dict[str, Any]]] = []
+        figures["remote.listing"] = _calls(lambda: found.append(remote.listing(connection, device, now)))
+        figures["the former join (for the record)"] = _calls(
+            lambda: connection.execute(FORMER, (device, now - remote.RECENT)).fetchall()
+        )
+        if not BEFORE:  # the plan names the index of this change
+            [(plan,)] = connection.execute(
+                f"EXPLAIN (FORMAT JSON) {remote.LISTING_SQL}",
+                {"instruct": remote.INSTRUCT, "max": remote.LIST_MAX, "since": now - remote.RECENT,
+                 "until": remote.UNTIL, "device": device},
+            ).fetchall()
+            nodes = _nodes((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and node.get("Relation Name") == "session"]
+            assert scans == [], nodes
+            assert any(node.get("Index Name") == "session_child_ended" for node in nodes), nodes
+    with ops.hub.pool.connection() as generic:
+        generic.execute("SET plan_cache_mode = force_generic_plan")
+        figures["remote.listing (generic plan)"] = _calls(lambda: found.append(remote.listing(generic, device, now)))
+        generic.execute("RESET plan_cache_mode")
+    for answer in found:
+        assert [(item["session_id"], item["parent_session_id"], item["state"]) for item in answer] == expected
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    client = ops.fleet.client(ops.device)
+    listed: list[Any] = []
+
+    def state() -> None:
+        response = client.get("/v1/device/state")
+        assert response.status_code == 200, response.text
+        listed.append(response.json()["remote_children"])
+
+    gc.collect()
+    for _ in range(TRIES):
+        state()
+    figures["GET /v1/device/state"] = list(timer.seen)
+    assert all([item["session_id"] for item in answer] == [row[0] for row in expected] for answer in listed)
+    print(
+        f"\nV1 remote_children: {sessions} sessions, {on_device} of them on the device or children of its sessions,"
+        f" {len(expected)} listed"
+        + "".join(
+            f"\nE-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
+            for name, values in figures.items()
+        )
+    )
+    held = {name: values for name, values in figures.items() if not name.endswith("(for the record)")}
+    assert all(max(values) < BOUND for values in held.values()), figures
