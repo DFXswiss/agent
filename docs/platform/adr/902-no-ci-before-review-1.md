@@ -12,6 +12,7 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
 merge of the release pull request `staging` -> `main`.
@@ -413,6 +414,7 @@ open pull request by head repository, branch and SHA) and change only their two 
 - Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
+  Since the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check, and none is applied.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 

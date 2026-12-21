@@ -34,7 +34,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
 - Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
-- No ruleset of `develop` requires a merge queue today; should the queue of ADR-1471 be switched on, GitHub refuses the direct call and the pull request waits with the reason `merge_method` for a person's "Merge when ready" until the hub's own enqueue of ADR-1471 exists.
+- No ruleset of `develop` requires a merge queue or a status check, and none is applied (owner order of 2026-12-21, the correction of [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); should such a ruleset exist nevertheless, a person switches it off, since GitHub would also refuse a person's direct merge.
 - No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
 
 ## Release requirements that stay

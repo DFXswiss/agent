@@ -4,6 +4,7 @@ Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (s
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` also runs on the merge queue of develop (`merge_group`).
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so no `merge_group` run starts, and no ruleset of `develop` requires a status check.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 

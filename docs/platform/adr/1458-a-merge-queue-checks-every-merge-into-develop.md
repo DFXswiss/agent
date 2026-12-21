@@ -4,6 +4,7 @@ Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop 
 Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-pr-check` also runs on the merge queue, and the canceller leaves the queue's branches alone).
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) in sections 4 and 5: the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's (step 1), and the queue with its required check is a ruleset of its own, `develop merge queue` (step 2).
 The queue takes one entry at a time without batching, with a check timeout of 15 minutes, and the hub orders no direct merge on a base that requires the queue.
+Section 4 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): no ruleset of `develop` requires a status check or a merge queue, and none is applied, so a person's merge by hand into `develop` is never blocked on a check.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -46,7 +47,10 @@ The first run on the combined content was the push run of develop, after the mer
    Since the addendum "A push to develop, staging or main starts no canceller run" of [ADR-957](957-fewer-ci-runs-per-head.md) it runs on no push of exactly `develop`, `staging` or `main` either.
 5. The rule "No CI before Review 1" holds unchanged: a pull request enters the queue only at its merge, after both reviews, and the queue run checks its merge result once.
 
-## 4. Switching it on
+## 4. Switching it on (withdrawn on 2026-12-21)
+
+Withdrawn by the owner's order of 2026-12-21 (correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)): nobody carries out step 2 below, since a required status check or merge queue on `develop` also blocks a person's merge by hand.
+The steps stay as the record of what was planned.
 
 The merge queue is a setting of the ruleset of develop, which only a person with admin rights on the repository changes:
 

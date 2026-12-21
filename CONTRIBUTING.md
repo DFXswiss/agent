@@ -272,9 +272,9 @@ The review does not change files.
   The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
   While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
   The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
-- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` and `static` on its merge result with the newest `develop` before it lands ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-  `platform-pr-check` and `platform-static` run on the event `merge_group` of that queue; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
-  The queue is a ruleset of `develop` of its own ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) section 5): a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.
+- **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+  A required merge queue would also block a person's direct merge into `develop`.
+  `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The newest staging head is no exception any more: the release gate requires every heavy suite there and starts none ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
@@ -295,10 +295,10 @@ The review does not change files.
   A person starts them as the called workflows of one run of `release suites` (`gh workflow run platform-release-suites.yml --ref staging`), so every job shows live in the Checks of the release pull request with its duration, result and log; no push and no gate run dispatches it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
-- **Merge through the queue of `develop`** ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md), owner decision of 2026-12-17): while a ruleset of `develop` requires the merge queue of ADR-1458, a pull request into `develop` is merged only through the queue, one entry at a time and without batching.
-  Every rule of **Merge** above still holds for the pull request's head before it enters the queue; the queue's run of `check` on the merge result is one more check, not a replacement.
-  A person puts a finished pull request into the queue ("Merge when ready", or `gh pr merge <n> --squash`); GitHub refuses a direct merge call there (`github.merge` included), so the hub's auto-merge orders none and such a pull request waits with the reason `merge_method` until the hub enqueues by itself.
-  Whether the ruleset is active is the owner's switch on GitHub; ADR-1471 names the command that switches it on and off.
+- **No required checks on `develop`** (owner order of 2026-12-21, the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), in the owner's words: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
+  No ruleset or branch rule of `develop` requires a status check or a merge queue, and no session or person applies one: a person can always merge a pull request into `develop` by hand, and GitHub does not block that merge on a check.
+  The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
+  The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   The one exception is the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
@@ -543,8 +543,8 @@ No workflow runs it yet; until one does, a person runs it before a merge that ch
 
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
-`platform-pr-check` and `platform-static` also run on the merge queue of `develop`, on the merge result of a pull request that enters it at its merge ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-Both light jobs, `check` and `static`, are required before every merge into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+`platform-pr-check` and `platform-static` also name the event of the merge queue of `develop` ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), which is not applied (owner order of 2026-12-21), so no such run starts.
+Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); no ruleset of `develop` requires them, so GitHub does not block a person's merge by hand on them.
 By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before `develop`; the heavy suites run by hand and are judged on `staging` by the release gate, and they are no check of a pull request into `develop`.
 **No automatic CI on staging that is not automatic on develop** (owner rule of 2026-12-21, ADR-1921), in the owner's words: „auf staging darf es keine automatischen ci läufe geben die nicht auch auf develop automatisch sind“.
 In English: no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
@@ -634,13 +634,13 @@ No automatic trigger requests them.
 A timeout must be investigated and leaves the check unsatisfied.
 The manual `release suites` workflow on `staging` remains the entry point for the heavy suites including E2E.
 
-The repository owner can require these results on direct merges with the additive branch rules for [develop](docs/platform/runbooks/ci-rules/develop.json), [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
+The repository owner can require these results on direct merges into `staging` and `main` with the additive branch rules for [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
-The file of develop requires `check` and `static` (ADR-1921); none of the three files requires a base update (strict is false), and none enables a merge queue.
-The merge result of a pull request with the newest develop is checked by the merge queue of develop instead ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md)), where `check` and `static` both run on `merge_group`.
-Its ruleset, [develop-merge-queue](docs/platform/runbooks/ci-rules/develop-merge-queue.json), is applied by a person only once the hub's merge enqueues, since GitHub refuses the direct merge call on a base that requires the queue.
+Neither file requires a base update (strict is false), and neither enables a merge queue.
 A ruleset that requires checks has no bypass actor, so no account merges a head without them.
+`develop` gets no such rule: by the owner's order of 2026-12-21 (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)) no ruleset or branch rule of `develop` requires a status check or a merge queue, and nobody applies one, so a person's merge by hand into `develop` is never blocked on a check.
+`tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
 
 ## Local CI report (A38)
 
