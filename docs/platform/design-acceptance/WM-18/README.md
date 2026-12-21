@@ -35,7 +35,7 @@ Each picture is the viewport with the named part in it.
   search, which takes a key, a title or a query"; section 2, "Keys everywhere"; "Phone": "dialogs become sheets").
 - `05-search-title` - the search with a title: the way to the title search of the task overview, the one place that
   searches titles ("The header search jumps to a task from anywhere; the title search of the task overview ... stays").
-  Retaken when the search's status line came to name one result in the singular ("1 result. Press Enter to open it.").
+  Retaken when the search's status line came to name one result in the singular ("1 result").
 - `06-create-form` - "Create" from the topic's page: the one capture form in the dialog, the topic preset, the new
   fields type and parent ("Create from everywhere opens the one existing capture form, extended by the new fields and
   preset from where the person is").
