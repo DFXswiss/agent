@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-target-retire.request.json",
+  "title": "POST /v1/deploy-targets/{id}/retire request",
+  "description": "Retire a target that is not retired: a mark, never a delete (E-66).",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

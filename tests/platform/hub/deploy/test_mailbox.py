@@ -46,8 +46,13 @@ def test_the_cases_are_deterministic() -> None:
     assert json.dumps(again, sort_keys=True) == json.dumps(CASES, sort_keys=True)
 
 
-def test_no_vectors_file_is_registered_before_step_2() -> None:
-    assert vectors.SECTIONS == []
+def test_the_vectors_file_is_registered_and_current() -> None:
+    """Step 5 of ADR-849 registered the section: `contracts/vectors/deploy-mailbox.json` holds exactly the cases."""
+    assert [(section.name, section.build) for section in vectors.SECTIONS] == [
+        ("deploy-mailbox", vectors.build_deploy_mailbox)
+    ]
+    path = Path(__file__).resolve().parents[4] / "contracts" / "vectors" / "deploy-mailbox.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == json.loads(json.dumps(CASES))
 
 
 @pytest.mark.parametrize("case", CASES["invalid"], ids=lambda case: str(case["name"]))

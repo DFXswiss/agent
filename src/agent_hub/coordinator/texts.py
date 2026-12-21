@@ -243,9 +243,17 @@ def _red(order: Order, repo: str) -> list[str]:
     the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
+        if light.manual_retry(repo):
+            steps[-1] = (
+                "3. Never re-run CI automatically. For an unrelated failure, report the cause and ask a person"
+                " to retry the failed check manually with human.question."
+            )
         if order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
+    if light.manual_retry(repo):
+        # A retry job may already have been queued when the hub upgraded.
+        return ["1. Do not re-run this check. Report the failed run and ask for a manual retry with human.question."]
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     first = f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}."
     if order.run is not None:  # ADR-1478: a review of the head may still run, whose findings the session pushes

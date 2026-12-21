@@ -24,6 +24,7 @@ from agent_platform import (
     creds,
     customfields,
     dates,
+    deploy,
     devicepause,
     deviceretire,
     devices,
@@ -97,6 +98,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     wgsettings.register,
     inbox.register,
     security.register,
+    deploy.register,  # after `security`: `release request` joins the group of `release keys`
     creds.register,
     identities.register,
     githubhooks.register,

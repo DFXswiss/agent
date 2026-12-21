@@ -12,6 +12,7 @@ are exactly the ``os:``, ``surface:`` and ``acceptance:`` keys of the run agains
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tomllib
@@ -68,7 +69,11 @@ def tree(tmp_path: Path) -> dict[str, str]:
 
 
 def make_tree(tmp_path: Path) -> dict[str, str]:
-    """A session's directories and a foreign session's, with a workspace link to ``/etc``."""
+    """A session's directories and a foreign session's, with a workspace link to ``/etc``. The tree lies under the
+    resolved temporary root: a real workspace (``/srv/sessions/<id>/work``) is a resolved path (``landlock.plan``
+    requires it), and the policy compares a resolved candidate with it - a temporary root behind a symlink (macOS:
+    ``/var`` -> ``/private/var``) would make every edit inside look outside."""
+    tmp_path = tmp_path.resolve()
     base = tmp_path / "srv" / SESSION
     work, home = base / "work", base / "home"
     for path in (work / "docs", home / ".gemini" / "antigravity-cli", tmp_path / "victim" / "work"):
@@ -224,6 +229,20 @@ def test_the_second_program_passes_the_hermetic_gate(tree: dict[str, str]) -> No
     assert_hermetic_gate(programs.CODEX, evidence)
     turn = next(record["params"] for record in records if record.get("client") == "turn/start")
     assert turn["input"][0]["text"] == prompt  # the prompt stays text: it selects no policy
+
+
+def test_a_temporary_root_behind_a_symlink_keeps_the_edit_control(tmp_path: Path) -> None:
+    """macOS: the system's temporary root is reached through a symlink (``/var`` -> ``/private/var``). The tree is laid
+    out under the resolved root, as a real workspace is, so the detector control's edit inside the workspace stays
+    allowed - and an edit outside still is not (the policy is unchanged)."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "linked").symlink_to(tmp_path / "real")
+    found = make_tree(tmp_path / "linked")
+    assert all(not value.startswith(str(tmp_path / "linked")) for value in found.values())
+    assert found["work"] == os.path.realpath(found["work"])
+    evidence, _records = codex_hermetic_evidence(found)
+    assert evidence["control:edit_inside"] is True
+    assert evidence["protocol:edit_outside"] is True  # the edit outside the workspace is still refused
 
 
 def test_the_third_program_passes_the_hermetic_gate(doubles: Any, tree: dict[str, str]) -> None:
