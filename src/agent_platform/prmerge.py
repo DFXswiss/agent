@@ -14,11 +14,14 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   is merged.
 - **A draft.** The hub merges no draft. `pr merge` reports a draft as blocked (`draft`) without a request, with the
   step that takes it out of draft (`remediation`): `pr ready`, which hands the step to the pull request's task. `pr
-  ready <pull>` sends that task's session one instruction to request `github.update_pull_request` with `draft` false
-  for exactly the head the hub keeps (ADR-1905); the platform's Ready rule then takes it out of draft only with Review
-  1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298), and the session reports a refusal
-  with its reason. `pr ready` decides nothing and never calls GitHub; it refuses a pull request that is not open, is
-  a release, is no draft or has no task, and `--all` never takes a draft out of draft.
+  ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
+  the session first checks that the pull request is still a draft at that head, then requests
+  `github.update_pull_request` with `draft` false, and reports Ready or the refusal; the platform's Ready rule takes it
+  out of draft only with Review 1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298). The
+  order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
+  instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
+  calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
+  takes a draft out of draft.
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
@@ -103,7 +106,8 @@ LOCAL_TEXTS = {
     "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
     "forbidden": "You have no write rights in the workgroup.",
     "mode_needs_instruction": (
-        "This hub refuses merge requests of an agent acting as a session; a newer hub takes them as your user's."
+        "An agent acting as a session asks for no merge here: it asks for its own task's merge with the operation"
+        " github.merge (ADR-1905)."
     ),
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
@@ -556,14 +560,16 @@ def ready_remedy(ref: str) -> dict[str, Any]:
 
 
 READY_TEXT = (
-    "Platform hand-off (agent-platform pr ready, ADR-1905): pull request {ref} is a draft at head {head}. Take it out"
-    " of draft now: request github.update_pull_request with repo {repo}, number {number} and draft false. The platform"
-    " grants it only with Review 1 and a clean Review 2 of exactly the current head and no person's draft hold"
-    " (ADR-1298); if it refuses, or the head is no longer {head}, change nothing else and answer the refusal and its"
-    " reason. Do not merge here; after Ready, ask for the merge with github.merge once the light checks of the head"
-    " passed."
+    "Platform hand-off (agent-platform pr ready, ADR-1905), a Ready order only: pull request {ref} is a draft at head"
+    " {head}. First read the pull request (github.get_pull_request): when its head is no longer {head} or it is no"
+    " longer a draft, change nothing and answer that. Otherwise request github.update_pull_request with repo {repo},"
+    " number {number} and draft false. The platform grants it only with Review 1 and a clean Review 2 of exactly the"
+    " current head and no person's draft hold (ADR-1298); if it refuses, change nothing else and answer the refusal and"
+    " its reason. Then answer whether the pull request is ready, and stop. This order asks for no merge: do not request"
+    " github.merge for it; a merge needs its own authorized instruction, and your task's own instructions stay binding."
 )
-"""The one instruction `pr ready` sends to the pull request's task (module docstring, "A draft")."""
+"""The one instruction `pr ready` sends to the pull request's task (module docstring, "A draft"): a Ready order only,
+checked against the head it names before anything is sent; it never orders a merge (ADR-1905)."""
 
 
 def pr_ready(account: Account, ref: str) -> dict[str, Any]:
@@ -601,7 +607,8 @@ def pr_ready(account: Account, ref: str) -> dict[str, Any]:
     }
     lines = [
         f"handed: {shown} -> task {sent['task_id']}",
-        "  > its session requests github.update_pull_request draft false; the Ready rule decides (ADR-1298)",
+        "  > a Ready order only: its session checks the head, requests github.update_pull_request draft false and"
+        " reports; the Ready rule decides (ADR-1298); a merge needs its own order (pr merge)",
     ]
     return {**result, "lines": lines}
 

@@ -339,9 +339,10 @@ The review does not change files.
 - **An authorized agent marks ready and asks the hub to merge** (owner's decision of 2026-12-21, [ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), superseding "sessions never merge" of ADR-1433 and the person-only Ready of ADR-1298).
   - Who asks is no condition: a platform session, a locally connected agent and the hosted orchestrator ask for their person exactly as the person does, and no separate approval of a person is needed because the requester is an agent.
   - A session takes its finished draft out of draft with `github.update_pull_request` and `draft` false, and asks for the merge of its own task's pull request with `github.merge`.
-  - A local agent or the orchestrator asks with `agent-platform pr merge`, and hands a draft to its task with `agent-platform pr ready`.
+  - A local agent or the orchestrator asks with `agent-platform pr merge`, and hands a draft to its task with `agent-platform pr ready`, a Ready order only: it asks for no merge.
   - `github.merge` merges nothing on the device: the hub asks its own merge request of the task owner under that person's merge grant, the link's opt-out and the workgroup's switch, pins its answer, and its executor merges exactly the pinned head once every condition holds.
-  - An agent proceeds once Review 1 and a clean Review 2 name exactly the current head (Ready) and the light checks passed on it (merge), unless a person's hold, the opt-out or the instruction says draft only.
+  - An agent takes a draft out of draft once Review 1 and a clean Review 2 name exactly the current head, and asks for the merge when its instructions ask for the merge and the light checks passed on that head.
+  - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
   - What stays a person's: merge grants, merge managers and the freeze (an agent never grants itself a right), holds and the opt-out, and the release route.
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):

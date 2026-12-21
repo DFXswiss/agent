@@ -483,8 +483,10 @@ Operation types and parameter examples:
   merges in your work VM or on a device.
   The result names the request (`request_id`, `state`); read the pull request again (`github.get_pull_request`) to
   see the merge.
-  Ask when Review 1 and a clean Review 2 name the current head, it is ready (not a draft) and its light checks passed,
-  unless a person's hold, the opt-out or your instruction says draft only.
+  Ask when your task's instructions ask for the change to be merged, Review 1 and a clean Review 2 name the current
+  head, it is ready (not a draft) and its light checks passed; no extra step of a person is needed for it.
+  Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
+  `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
   A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
   (a release into `staging` or `main` follows its own release route), `stale_head` (ask again for the new head):
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
@@ -1121,7 +1123,7 @@ A pull request a person's merge order covers (ADR-1433) needs no class: the plat
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; the platform does not merge it by itself and does not tell your session of it.
-When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905); only when that answers `no_grant` tell the person in one sentence who provides the grant.
+When your finished pull request waits `not_eligible`, ask the hub to merge it with `github.merge` (ADR-1905), unless an instruction of the task says draft only, no merge or Ready only; only when that answers `no_grant` tell the person in one sentence who provides the grant.
 The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
@@ -1266,8 +1268,9 @@ The tools of the MCP server
    with the hub's reason; a refusal for lack of
    rights (`no_grant`) is for your user's merge manager to settle.
    A finished draft is blocked `draft` with its step out of draft: run `pr ready <owner>/<name>#<n>`, which hands it
-   to the pull request's task, whose session takes it out of draft under the Ready rule (ADR-1905); then `pr merge`
-   again.
+   to the pull request's task as a Ready order only (its session checks the head, takes it out of draft under the
+   Ready rule and reports, ADR-1905); a Ready order asks for no merge, so run `pr merge` again only on your user's
+   order to merge.
    Only the steps that stay with the person are refused (`not_in_session`): the passkey, the account's security, the
    person's approvals and the laptop bridge; tell your user which step is theirs.
    Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
@@ -1342,9 +1345,10 @@ You read code with
    Their findings go back to the executing subagent; you never fix them yourself.
 4. Post review comments and give `review.verdict` as the repository's rules say; comment, set titles, labels and the
    draft state of a pull request and re-run its checks with the operations your profile allows.
-5. Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and ask the hub to merge it
-   (`github.merge`, ADR-1905) once its reviews and light checks hold on its head; the hub's executor merges, under the
-   grant of the person you act for, and nothing else merges.
+5. Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, when the task's
+   instructions ask for the merge, ask the hub to merge it (`github.merge`, ADR-1905) once its reviews and light checks
+   hold on its head; the hub's executor merges, under the grant of the person you act for, and nothing else merges.
+   A draft-only, no-merge or Ready-only instruction asks for no merge.
 6. Ask the person with `human.question` or `human.approval` when only a person can decide, as the section "When only a
    person can decide" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.

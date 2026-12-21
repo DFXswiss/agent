@@ -685,6 +685,36 @@ def test_pr_ready_hands_the_draft_to_its_task_s_session(
     assert all(r.path.startswith("/v1/") for r in scene.hub.requests)
 
 
+def test_pr_ready_is_a_ready_order_only_that_checks_the_pinned_head_first(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Operator review of 24028e9 (ADR-1905): the hand-off reads the pull request and stops when its head is no longer
+    the pinned one before it requests anything, ends at reporting Ready or the refusal, and never tells the session to
+    ask for a merge; a merge needs its own authorized instruction and the task's instructions stay binding."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    tool.run("pr", "ready", f"{REPO}#42")
+    [(_, text)] = sent
+    check = text.index("First read the pull request (github.get_pull_request)")
+    stale = text.index(f"when its head is no longer {HEAD} or it is no longer a draft, change nothing")
+    ready = text.index("request github.update_pull_request")
+    assert check < stale < ready
+    assert "if it refuses, change nothing else and answer the refusal" in text
+    assert "Then answer whether the pull request is ready, and stop." in text
+    assert "This order asks for no merge: do not request github.merge for it" in text
+    assert "a merge needs its own authorized instruction, and your task's own instructions stay binding" in text
+    assert "ask for the merge" not in text
+    assert text.count("github.merge") == 1
+
+
+def test_a_session_is_pointed_at_its_own_merge_operation() -> None:
+    """Operator review of 24028e9: `mode_needs_instruction` names the path that works for a session now
+    (`github.merge`), never a later hub."""
+    text = prmerge.LOCAL_TEXTS["mode_needs_instruction"]
+    assert "github.merge" in text
+    assert "newer hub" not in text
+
+
 @pytest.mark.parametrize(
     ("changes", "code"),
     [

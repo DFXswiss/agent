@@ -648,8 +648,16 @@ def test_a_session_marks_ready_and_asks_the_hub_to_merge(text: str) -> None:
     assert "the hub refuses every `github.merge` of a session" not in flat
     assert "always where the repository's trusted `.github/pr-guard.json` gives Ready to its guard" not in flat
     assert "so take your own finished draft out of draft yourself" in flat
-    assert "ask the hub to merge a finished pull request at exactly `head_sha` (ADR-1905)" in flat
+    assert "ask the hub to merge a finished pull request of your own task at exactly `head_sha` (ADR-1905)" in flat
     assert "never try to grant it yourself" in flat
+    # operator review of 24028e9: an agent may ask without a person's extra step, but only on an instruction that asks
+    # for the merge; a Ready-only order (`pr ready`) asks for none, and the task's instructions stay binding
+    assert "Ask when your task's instructions ask for the change to be merged" in flat
+    assert "no extra step of a person is needed for it" in flat
+    assert (
+        "an instruction that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge"
+        in flat
+    )
 
 
 def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) -> None:
@@ -675,8 +683,9 @@ TASK_ORCHESTRATOR_SECTION = [
     "you never fix them yourself.",
     "Post review comments and give `review.verdict` as the repository's rules say",
     # ADR-1905: the orchestrator session marks a finished pull request ready and asks the hub's executor to merge it
-    "Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and ask the hub to merge it"
-    " (`github.merge`, ADR-1905)",
+    "Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, when the task's"
+    " instructions ask for the merge, ask the hub to merge it (`github.merge`, ADR-1905)",
+    "A draft-only, no-merge or Ready-only instruction asks for no merge.",
     "the hub's executor merges, under the grant of the person you act for, and nothing else merges.",
     "Ask the person with `human.question` or `human.approval` when only a person can decide",
     "A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.",

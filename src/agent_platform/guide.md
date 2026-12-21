@@ -1286,8 +1286,9 @@ A `merged` answer carries `verified`: true only once the hub's own row of the pu
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
-`pr ready` hands that step to the pull request's task: its session requests `github.update_pull_request` with `draft` false for exactly the head the hub keeps, and the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
-Run `pr merge` again once it is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
 ```
 agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
