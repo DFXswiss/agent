@@ -30,6 +30,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
@@ -1312,6 +1313,22 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Per listed device it adds two dictionary reads, one call of `share` (its comparisons and one division) and one subtraction (`disk_free`), and `hardware_total` sums the disk of the online devices with a fresh sample in one pass with at most five dictionary reads and three additions per device.
 - The answer grows by at most 32 bytes per device (free space below 10 TB) and at most 90 bytes for the sums (88 at the volume above), at most about 9.8 KB or under 0.4 % of the 2.7 MB answer at 302 devices, computed from the encoding.
 - V43 itself stays an open violation, owned by #1884; #1909 neither closes it nor worsens it beyond that growth.
+- #1945 (2026-12-21) leaves the central executor's hosts out of the route: one new statement reads them once per answer (`agent_hub.platform.fleet.CENTRAL_HOSTS_SQL`, 22 statements per request instead of 21).
+  The device read and both counts of `_summary` leave them out by their IDs (`NOT (d.id = ANY(...))`, an empty array while there is none), so their plans stay those of the base.
+  A first form with the rule as a predicate per row took the summary's read of the VMs to 120.2 and 110.7 ms where the base had 84.3 and 84.0 ms; it was replaced before the merge.
+  Measured at the hub with `test_fleet_timing.py` at the volume above, on a work VM with 1 core and PostgreSQL 16, three rounds of base and head alternating, the normal answer and one cut at 100 devices (`DEVICES_MAX`, so `_summary` counts in the database).
+  The base is develop ea4135d with its own test; the head's estate has two central hosts more.
+  The test's closing check `_complete` failed on the base after its figures were printed: it still counted the active CI VMs in `active_vms`, which ADR-1836 counts apart; #1945 repairs that assertion, and the figures are not affected.
+  The slowest single figure of each round, base then head, in ms; normal answer: warm request 78.0, 84.5, 84.8 and 79.2, 87.7, 107.7; 8 clients at once 101.6, 95.9, 107.0 and 98.1, 105.3, 116.7.
+  Normal answer, the changed device read: 2.7, 2.8, 3.4 and 2.6, 2.6, 2.9.
+  Cut answer: warm request 60.9, 57.9, 120.8 and 56.7, 56.9, 60.9; 8 clients at once 77.4, 67.3, 139.9 and 77.7, 69.5, 93.4.
+  Cut answer, the changed statements: the summary's read of the VMs 77.7, 111.6, 207.2 and 113.1, 53.2, 87.4; its device count 0.2 to 0.3 on both.
+  The new read of the central hosts: at most 1.2 ms; the slowest statement of the normal answer is the unchanged read of the work VMs (101.3, 109.9, 121.0 and 71.4, 77.0, 82.1).
+  That unchanged read was faster on the head in all three rounds; the change does not explain it, and base and head ran from two checkouts on the same work VM, so the runs differ in something besides the change, which this measurement does not isolate.
+  The changed statements stay within the base's spread, and the new read adds at most 1.2 ms.
+  The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the cut answer's warm request of the base: 57.9 to 120.8 ms), so they show no difference beyond that scatter.
+  Overruns this measurement saw on the head: the normal answer's warm request at 107.7 ms (the base stayed at most 84.8 ms there), 8 clients at once up to 116.7 ms (base 107.0 ms) and the summary's read of the VMs at 113.1 ms (base up to 207.2 ms).
+  On one core the route and two of its statements exceed the bound with and without the change: it stays this violation until a run of CI measures it within the bound.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
@@ -1531,6 +1548,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Before (develop 6be68415) and after (#1866), the hub started as `agent-hub serve`, all pull requests of a repository on one head, 2,160 requests each: 78 and 0 over 100 ms, slowest 291.2 and 97.4 ms, the 4 KiB burst at a median of 97.0 and 63.6 ms.
   After, with a head of its own per pull request: 0 of 2,160 over 100 ms, slowest 90.0 ms (2026-12-19, the same work VM).
 - The repair is measured on a work VM only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- ADR-1937 W1 (#1964) takes the hand-off out of the request: the route stores the delivery whole in one insert under its own short lock (`store.RAW_LOCK`) and answers, and the job `webhooks.relay` writes the feed row and the hand-off after the commit, one delivery per transaction, with a try lock that never waits.
+  On a work VM with 1 CPU and 2 GiB, the hub started as `agent-hub serve` with its jobs: 688 requests, slowest 65.1 ms, 0 over 100 ms, 10 statements per stored delivery; bursts of 16 × 4 KiB at most 54.8 ms and 4 × 1 MiB at most 65.1 ms; no statement of the route or the relay over 100 ms ([measurements/github-webhooks.md](measurements/github-webhooks.md), "W1 of ADR-1937").
+  Measured on a work VM only, so the entry stays as it is until a run of CI measures the call.
 
 ### V51
 
@@ -1691,6 +1711,23 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Production: no figure; the log store the platform reads holds no `hub.statement` line of the hub, and no timing test of CI calls the route.
 - Repair: none.
 - The record of M16: 20 warm requests over 6 hours at step 60 s from the raw samples, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
+
+### V59
+
+- Call: `PUT /v1/github-identities/{id}/head-read-installation` (ADR-1778 section 9, behind the switch `head_read_installation`), new with #1890, a write that appends its audit row (`github.head_read_installation`) the same way as [V52](#v52).
+- Without another holder of the audit lock (`tests/platform/hub/github/test_head_read_installation_timing.py`, 50,000 company records of other organizations with a chosen and an authorized installation and 50,000 overview settings, synthetic data):
+  200 calls after 20 warm ones, slowest / p99 / median in ms: a changed authorization 3.9 / 3.7 / 2.0, the same one again 3.6 / 3.1 / 2.0; every statement at most 0.6 ms.
+  The job `centralbuilds.loop` reads at use, outside every request, the current authorization (`HEAD_READ_BOUND`) and the overview setting (by its primary key), 200 runs: at most 0.42 and 0.15 ms.
+- Cells over 100 ms, `tests/platform/hub/github/test_head_read_installation_lock_timing.py` at #1890 on develop fcdce54e: another transaction holds the global audit lock 500 ms at a time, 20 ms apart, and every request is sent while it is held; 20 requests per kind.
+  - A changed authorization: 20 of 20 over, slowest 503.8 ms; a withdrawal: 20 of 20 over, slowest 498.6 ms; both in the statement `42389f250fe9` (`append_audit`'s wait for the audit lock), as [V52](#v52).
+  - The same authorization again: 1 of 20 over, slowest 496.3 ms; the record's own installation, refused `400`: 1 of 20 over, slowest 403.7 ms; both the write log's first row of its key (`request.write`, `request.refused`), which waits for the lock the same way.
+  - The job's statements beside them (`centralbuilds.jobs.head_allowed`, `binding.HEAD_READ_BOUND`) take no lock: none over 100 ms.
+- Measured: 2026-12-21 by #1890 at the hub (`agent_hub.http.timing`, ADR-1191 section 2) on a work VM with 1 core and PostgreSQL 16.
+- Repair: #1890 after #1889's merge: the route's row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED`, `ROUTES`, migration `20261221113000_audit_wait_head_read` widening the check of `hub.audit_read_wait` by exactly this route), measured on #1890 after its merge of develop f9d61795 (with #1889) on a work VM with 1 core and PostgreSQL 16, 2026-12-21:
+  - Under the held lock, three runs of 80 requests: 0 over 100 ms; slowest per kind changed 14.6, same 5.8, rejected 6.3, withdrawn 10.8 ms; the slowest statement of the job beside them 2.7 ms; every route row waited for its place (40 per run) and reached the chain in the order of the writes, the chain verified.
+  - Each run sent its requests into one or two holds of 500 ms, because the requests no longer wait for them.
+  - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
+  The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ## Held
 
@@ -2210,6 +2247,19 @@ A read of another table that no index fits, found by #1382 (2026-12-16); its cos
 - Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
 - In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
 
+A statement whose plan passed the JIT thresholds at volume, found by #1907 and repaired by #1930 (2026-12-21).
+
+### A11
+
+- `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
+- The scene of both measurements is `tests/platform/hub/models/test_release_statement_timing.py`: 1,000 released records of five organizations with 200 each, among 20,000 other organizations with three members each and 20,000 private organizations of one member each (80,000 more rows of `hub.org_member`), analysed and quieted.
+- It asks for 5, 100, 1,000 and 5,000 organizations at once (the five and others; the device state and the occasions ask with lists no bound limits), 20 calls on a fresh connection, each in a transaction of its own; one-core work VM, four runs.
+- The statement walks the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each, with a probe of the membership table for each: its estimate is 846,803, past the JIT thresholds, while its work takes a few milliseconds.
+- Before #1930 it ran with the server's JIT, and every call compiled with inlining and optimization: the first call took 115 to 146, 117 to 122, 119 to 130 and 132 to 165 ms for 5, 100, 1,000 and 5,000 organizations, the fastest of 20 82 to 97, 84, 88 and 101 to 102 ms (three runs).
+- Since #1930 `released_in` runs it with `SET LOCAL jit = off`, the statement unchanged: the first call takes 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 25.3 ms, the slowest of 20 5.1 to 5.4, 5.8 to 6.0, 10.3 to 11.0 and 24.3 to 26.9 ms.
+- In the same runs `store.shared_for` took 8.4 to 9.7 ms and `usable_by` 4.7 to 5.6 ms for five organizations, each the slowest of 20 calls.
+- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
+
 ## Candidates the owner must decide
 
 Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
@@ -2496,6 +2546,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | DELETE | `/v1/github-identities/{id}` | browser | plain | not measured |
 | GET | `/v1/github-identities/{id}` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}` | browser | plain | open, section 5; holds [M59](#m59) |
+| PUT | `/v1/github-identities/{id}/head-read-installation` | browser | plain | violation [V59](#v59) |
 | PUT | `/v1/github-identities/{id}/installation` | browser | plain | violation [V52](#v52) |
 | PUT | `/v1/github-identities/{id}/primary` | browser | plain | not measured |
 | PUT | `/v1/github-identities/{id}/workgroups` | browser | plain | not measured |

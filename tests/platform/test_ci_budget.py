@@ -134,8 +134,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # ADR-1921: develop requires both light jobs; the merge result is the merge queue's (ADR-1471), not strict's
-        ("develop", ["check", "static"]),
+        # develop has no rule file: no ruleset of develop requires a check (the correction of ADR-1921, owner order of
+        # 2026-12-21; tests/platform/test_develop_merge_gate.py keeps it so)
         ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
