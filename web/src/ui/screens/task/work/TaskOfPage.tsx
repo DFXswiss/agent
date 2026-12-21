@@ -9,6 +9,7 @@ import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
+import { useFocusAfter } from '../../../a11y/focusAfter';
 import { LoadError } from '../../errors/pages';
 import '../../../../core/i18n/lazy/watching';
 
@@ -83,6 +84,7 @@ export function TaskOfPage({
   useEffect(() => {
     if (!known) void load();
   }, [known, load]);
+  const focusAfter = useFocusAfter();
   if (row !== null) return <>{children(row)}</>;
   if (failed !== null)
     return (
@@ -91,6 +93,13 @@ export function TaskOfPage({
         testId={`${testId}.error`}
         retry={() => {
           setFailure(null);
+          // "Try again" goes while the task is read again: once it is read, the page's search field takes the focus,
+          // after another failure the new "Try again" - never the body
+          focusAfter(
+            () =>
+              document.querySelector<HTMLElement>('[data-testid="load-error.retry"]') ??
+              document.querySelector<HTMLElement>('main input[type="search"]'),
+          );
           void load();
         }}
       />
