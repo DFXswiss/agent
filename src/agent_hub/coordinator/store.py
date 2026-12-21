@@ -108,10 +108,12 @@ _PULLS = (
 _PULL = _PULLS.format(open="") + " LIMIT 1"
 """The task's pull request: the newest it opened or names (ADR-1417 section 2), the driver state's own."""
 _OPEN = _PULLS.format(open=" AND p.state = 'open'")
-"""The task's open pull requests: each one besides the newest is kept in the driver state's `others` until it is merged
-or closed (`others`, the addendum \"Every open pull request\")."""
+"""The task's open pull requests: each one besides the newest is decided with its state kept in the driver state's
+`others` (`others`, the addendum \"Every open pull request\"); a merged or closed one stays kept as `closed`
+(`_closed`)."""
 OTHERS = "others"
-"""The key of the driver state that keeps the state of every other open pull request of the task, by `key_of`."""
+"""The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
+`key_of`."""
 
 
 def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:

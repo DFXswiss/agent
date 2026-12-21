@@ -639,8 +639,8 @@ def _driver(ops: Ops, task: str) -> dict[str, Any]:
 def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     """The addendum "Every open pull request" (this task's own run: #1899 got no closing job once #1944 was opened):
     an older open pull request of the task keeps its own state under `others` and gets its own jobs, which the device
-    lists and reports delivered; when a newer one becomes the task's, the older one's state moves there; a closed one
-    drops out."""
+    lists and reports delivered; when a newer one becomes the task's, the older one's state moves there; one whose link
+    is gone drops out, a closed one stays kept as `closed`."""
     now = _now(ops)
     task, session = _on(ops)
     repo = _pull(ops, task)  # pull request NUMBER is the task's
@@ -693,14 +693,15 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert {"mode": "coordinator", "step": "fixing", "job": "fix_review", "head": HEAD, "number": NUMBER} in hub
     device = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
     assert device[-1] == {"mode": "coordinator", "step": "fixing", "number": NUMBER}
-    _restored_and_dropped(ops, task, session, repo, second=second, newer=newer, now=now)
+    _restored_and_kept_closed(ops, task, session, repo, second=second, newer=newer, now=now)
 
 
-def _restored_and_dropped(
+def _restored_and_kept_closed(
     ops: Ops, task: str, session: str, repo: str, *, second: str, newer: int, now: datetime
 ) -> None:
     """`store.delivered` of a job delivered before and of no job of the task; the older pull request becoming the
-    task's newest again from its own state; a newer one after it, and the older one dropped once closed."""
+    task's newest again from its own state, the newer one dropped once its repository is unlisted (no pull request of
+    the task any more); a newer one after it, and the older one kept as `closed` once closed."""
     fixing = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert fixing.order is not None
     with transaction(ops.hub.pool) as connection:
@@ -840,7 +841,7 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     pass in which the newest pull request's job starts a session while an older one is decided, no read of a pull
     request follows the start and the older one's job wakes nothing more; in one in which the newest pull request
     audits its `closed` and an older one's job starts a session, the start comes before every row. A kept older pull
-    request that is closed is decided `closed`, audited with its number, and then dropped."""
+    request that is closed is decided `closed`, audited with its number, and stays kept, not read again."""
     now = _now(ops)
     task, session = _on(ops)
     other, _other_session = ops.session()
@@ -962,7 +963,8 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
     _session(ops, early_session, "idle")
     _sweep(ops, now)  # its job at `now`
     # the early task's only undelivered job is one of an older pull request under `others` (written after the last
-    # sweep: a pull request the task does not keep open is dropped from `others` by the next decision)
+    # sweep: a pull request without a link of the task is no pull request of it, dropped from `others` by the next
+    # decision)
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state || jsonb_build_object('others',"
         " jsonb_build_object('invented-org/invented-older#7', driver_state)), '{order,delivered_at}',"
