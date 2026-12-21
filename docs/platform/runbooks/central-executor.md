@@ -105,7 +105,7 @@ The operator's secrets stay in their files on the runner devices, and no central
   The container sees no key, store, setting or socket of the executor and no other login; the executor reads it back after the start and removes it unless every restriction holds.
   It is removed when the login ends, fails or is cancelled, and a container a former process left is removed before the next login.
 - The executor calls Docker only through the account's own rootless socket, and refuses to call it at all as root, in a privileged group, while the host's rootful socket is reachable, with a socket another account owns or may open, or with an engine that does not report `rootless`.
-- Check, as the service account: `agent-runner doctor` answers `os` ok `linux-container` and `login_container` ok `ready`, or the reason it refuses.
+- Check, as the service account with the unit's environment and interpreter (the hub host's doctor, §13.4): `agent-runner doctor` answers `os` ok `linux-container` and `login_container` ok `ready`, or the reason it refuses.
   The reasons: `account_root`, `account_privileged`, `rootful_reachable`, `engine_missing`, `engine_unsafe`, `docker_client_unsafe`, `docker_timeout`, `docker_unavailable`, `docker_platform`, `docker_seccomp`, `docker_not_rootless`, `image_missing`, `image_version`, `image_unset`.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
@@ -122,6 +122,7 @@ The hold ended on 2026-12-21 (§2); in production the hub host was found enrolle
 
 Exactly as a platform device ([device-certification.md §1](device-certification.md#1-platform-device)): platform
 invitation, `agent-runner enroll`, `agent-hub platform certify`.
+On a Linux host of a central executor every `agent-runner` command of this section and of §4 runs as the hub host's doctor of §13.4 says (the unit's environment and interpreter).
 The device then joins every organization with platform
 access by itself (ADR-471) and receives the platform key and the organization keys over the existing wraps, like every
 certified platform device.
@@ -656,7 +657,8 @@ The operator confirms that no session, work, test or CI VM was ever placed on `0
 A daemon that runs and is online on Linux runs with `AGENT_RUNNER_LOGIN_SANDBOX=container` in its unit already: the runner refuses Linux without it at its start (`agent_runner.config`).
 `agent-runner doctor` reads the settings from the environment of the shell that calls it, not from the unit, so from a plain shell of `agentrun` it fails `os` `unsupported` whatever the unit says.
 The unit does not start an `agent-runner` program either: it starts its interpreter with `-m agent_runner run` (after the adopt of §12 `<base>/current/.venv/bin/python`).
-**The hub host's doctor**: every doctor on the hub host in this runbook (§5, §12, §13) runs with the unit's environment and the unit's own interpreter:
+Every `agent-runner` command checks the platform when it loads its settings, so from a plain shell on Linux each one refuses with `unsupported_os`.
+**The hub host's doctor**: every `agent-runner` command on the hub host (or another Linux host of a central executor) in this runbook - §2 to §5, §12 and §13, the doctor and the `enroll --platform` of DEV and STG alike - runs with the unit's environment and the unit's own interpreter, `sudo -u agentrun env $ENV "$PY" -m agent_runner <command>`; for the doctor:
 
 ```sh
 systemctl show agent-runner.service -p Environment --value      # the unit's settings
@@ -690,7 +692,8 @@ Check (read-only): `SELECT device_id, seq FROM hub.central_certificate WHERE dev
 The owner's order of 2026-12-21 is the approval of this step; the orchestrator holds the root key and runs it as the operator.
 With `LOGIN_SANDBOX=container` the host runs no VM and reports no VM capacity (§2), so it takes no session before or after the certificate.
 Check: the hub host's doctor (13.4) shows `hub` ok and `hardware_only` ok `central_executor`; the log shows `runner.platform_key`; `GET /v1/device/state` of any runner device names `measurement` and `requests` in `central.functions`.
-On DEV and STG, where no executor is enrolled yet, the invitation, `agent-runner enroll --platform` and `agent-hub platform certify-pending --device <id>` of §3 come first.
+On DEV and STG, where no executor is enrolled yet, the invitation, the enrolment and `agent-hub platform certify-pending --device <id>` of §3 come first.
+The enrolment runs as 13.4 says for every `agent-runner` command there: `sudo -u agentrun env $ENV "$PY" -m agent_runner enroll --platform --hub https://<hub> --code <code>`.
 
 ### 13.6 DFX's workgroups (operator with the root key, only if needed)
 
