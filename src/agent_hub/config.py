@@ -12,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -47,6 +48,13 @@ DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
 BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
+RELEASE_TRUST_DIR = "AGENT_HUB_RELEASE_TRUST_DIR"
+"""The trusted configuration of the release gate of ADR-1821 (`agent_hub.release.trust`): a root-owned, read-only
+directory of the hub's host; the hub only reads it in the background."""
+RELEASE_TRUST_FIXTURE = "AGENT_HUB_RELEASE_TRUST_FIXTURE"
+"""`1` lets a test hub read a trusted configuration its test wrote into a temporary directory: the files are then owned
+by the hub process's own user instead of root. Refused at the start of the production hub (ADR-1821, the browser
+regression of the release gate); every other check of `agent_hub.release.trust` stays."""
 HEALTH_SUBSCRIPTION_ORG = "AGENT_HUB_HEALTH_SUBSCRIPTION_ORG"
 """The one organization whose subscriptions `GET /v1/health/subscriptions` counts (`agent_hub.health.subscriptions`)."""
 HEALTH_SUBSCRIPTION_TOKEN_SHA256 = "AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256"
@@ -121,6 +129,8 @@ KNOWN_VARIABLES = frozenset(
         TEXTFILE_DIR,
         DATA_VOLUME_DIR,
         BACKUP_STATUS_DIR,
+        RELEASE_TRUST_DIR,
+        RELEASE_TRUST_FIXTURE,
         HEALTH_SUBSCRIPTION_ORG,
         HEALTH_SUBSCRIPTION_TOKEN_SHA256,
         DEVICE_ONLINE_SECONDS,
@@ -406,6 +416,13 @@ class HubConfig:
     data_volume_dir: Path | None = None
     """`AGENT_HUB_DATA_VOLUME_DIR`: a directory on the file system of the hub database (ADR-111 addendum 2026-12-07);
     `agent_hub.prom` then names that file system's size and free bytes. None = not measured."""
+    release_trust_dir: Path | None = None
+    """`AGENT_HUB_RELEASE_TRUST_DIR`: the absolute path of the release gate's trusted configuration (ADR-1821,
+    `agent_hub.release.trust`); None = no release ever counts. Not checked at start: a missing or unsafe directory is
+    fail-closed at each background reload."""
+    release_trust_owner: int = 0
+    """The user that must own the trusted configuration's directory and files: root (0), or the hub process's own user
+    on a test hub with `AGENT_HUB_RELEASE_TRUST_FIXTURE=1` (never on the production hub)."""
     backup_status_dir: Path | None = None
     """`AGENT_HUB_BACKUP_STATUS_DIR`: the directory, mounted read-only, in which the backup script of the hub host
     writes `agent_hub_backup.prom`; the job `health.backup_state` reads it for `GET /v1/health/backup`
@@ -646,6 +663,30 @@ def _downloads_dir(environ: Mapping[str, str], name: str = DOWNLOADS_DIR) -> Pat
     if not path.is_absolute() or not path.is_dir():
         raise ConfigError(f"{name} must be the absolute path of an existing directory")
     return path.resolve()
+
+
+def _release_trust_owner(environ: Mapping[str, str], *, production: bool) -> int:
+    """The owner of the release gate's trusted configuration (`RELEASE_TRUST_FIXTURE`): root unless a test hub names
+    the fixture; the production hub refuses the fixture at its start."""
+    value = _value(environ, RELEASE_TRUST_FIXTURE)
+    if value is None:
+        return 0
+    if value != "1":
+        raise ConfigError(f"{RELEASE_TRUST_FIXTURE} must be 1 or unset")
+    if production:
+        raise ConfigError(f"{RELEASE_TRUST_FIXTURE} is refused on the production hub")
+    return os.geteuid()
+
+
+def _absolute_path(environ: Mapping[str, str], name: str) -> Path | None:
+    """An absolute path whose existence is not checked here (its reader checks it each time)."""
+    value = _value(environ, name)
+    if value is None:
+        return None
+    path = Path(value)
+    if not path.is_absolute():
+        raise ConfigError(f"{name} must be an absolute path")
+    return path
 
 
 def _object_without_repeated_key(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1001,6 +1042,8 @@ def load_config(
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
         backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
+        release_trust_dir=_absolute_path(environ, RELEASE_TRUST_DIR),
+        release_trust_owner=_release_trust_owner(environ, production=real_access),
         **_health_subscriptions(environ),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS

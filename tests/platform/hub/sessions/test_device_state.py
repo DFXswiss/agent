@@ -220,6 +220,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
         assert provide(request) == {
             "vm_class": "M6",
             "default_cpus": 1,
+            "session_vm_order": {},  # ADR-1872: no session of the device, no order of its VMs
             "test_rule": test_rule.rule(desk.hub.config.features),
             "warm_pool": desk.hub.config.features.enabled(features.WARM_VM_POOL),
             "work_max_cpus": work_cap.work_max_cpus(desk.hub.config.features),

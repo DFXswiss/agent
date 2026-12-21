@@ -2211,9 +2211,10 @@ def test_an_entry_that_finishes_starting_after_the_switch_went_off_goes(
     async def body(vms: WorkVms) -> int:
         start = vms._clone_and_start
 
-        async def switched(vm: Any, *rest: Any) -> None:
-            await start(vm, *rest)
+        async def switched(vm: Any, *rest: Any) -> Any:
+            cloned = await start(vm, *rest)
             world.warm = False
+            return cloned
 
         monkeypatch.setattr(vms, "_clone_and_start", switched)
         return await vms.pool_pass()

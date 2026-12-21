@@ -2443,8 +2443,9 @@ class WorkVms:
         sets.append(".dns=[" + ",".join(f'"{address}"' for address in firewall.resolvers()) + "]")
         return sets
 
-    async def _clone_and_start(self, probe: WorkVm, phases: dict[str, float] | None = None) -> None:
-        """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given."""
+    async def _clone_and_start(self, probe: WorkVm, phases: dict[str, float] | None = None) -> WorkVm:
+        """Clone, start and wait for the VM; the seconds of each phase go into `phases` when given. Returns the VM with
+        the disk its clone really got (`_clone_disk`)."""
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         base = await self.deps.base_for(probe.slot, probe.image)
@@ -2455,6 +2456,7 @@ class WorkVms:
         lap = _lap(phases, "boot", lap)
         await self._wait_ready(probe)
         _lap(phases, "ready", lap)
+        return probe
 
     async def _clone_disk(self, lima: Lima, base: str, probe: WorkVm) -> WorkVm:
         """The VM with the disk its clone gets: the larger of its booked disk (`probe.disk_gib`, `_clone_gib`) and the
@@ -2537,7 +2539,7 @@ class WorkVms:
             )
 
         try:
-            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], build)
+            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], disk_gib, build)
         except RunnerError:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
@@ -2612,13 +2614,21 @@ class WorkVms:
             return 0
         image = await self.available()
         memory_mib = self.deps.settings.sizes[POOL_CPUS][1]
+        disk_gib = None if image is None else (await self._clone_disks(POOL_CPUS, image))[0]  # before `slot_lock`
         for entry in await records.pool(self.deps.db):
-            # an entry of another image, or of another class of the device (its RAM), is never handed out
-            if entry.image != image or entry.memory_mib != memory_mib:
+            # an entry of another image or of another class of the device (its RAM), one made before its disk was
+            # recorded (an upgrade, even with the same image) or one with less disk than a clone gets now is never
+            # handed out; one cloned from a larger base keeps its truthful larger disk
+            if (
+                entry.image != image
+                or entry.memory_mib != memory_mib
+                or entry.disk_gib is None
+                or disk_gib is None
+                or entry.disk_gib < disk_gib
+            ):
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
-        if image is None or self.queue:
+        if image is None or disk_gib is None or self.queue:
             return 0
-        disk_gib, _pooled = await self._clone_disks(POOL_CPUS, image)  # before `slot_lock`
         async with self.slot_lock:
             slot = await self._free_slot()
             if (
@@ -2629,18 +2639,19 @@ class WorkVms:
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
-            entry = Pooled(lima_name, slot, image, memory_mib, "starting", self.deps.now())
+            entry = Pooled(lima_name, slot, image, memory_mib, "starting", self.deps.now(), disk_gib)
             await records.pool_add(self.deps.db, entry)
         begun = time.monotonic()
         try:
-            await self._clone_and_start(self._probe(entry, disk_gib))
+            cloned = await self._clone_and_start(self._probe(entry, disk_gib))
         except Exception as error:  # any failure: the entry goes, so it never holds its slot (HOT-59)
             self.start_times.failures += 1
             cause = failure(error) if isinstance(error, (LimaError, WorkVmError)) else self._unexpected(error)
             self.deps.log(f"runner.workvm pool_failed slot={slot} {cause}")
             await self._drop(entry)
             return 0
-        if not await self._keep_started(entry):
+        # the entry records the disk its clone really got: a base larger than expected gave it more (`_clone_disk`)
+        if not await self._keep_started(entry, cloned.disk_gib):
             return 0
         self.deps.log(f"runner.workvm pool_ready slot={slot} start_ms={int((time.monotonic() - begun) * 1000)}")
         if len(await records.pool(self.deps.db)) < size:
@@ -2663,10 +2674,11 @@ class WorkVms:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
         return self.pool_target()
 
-    async def _keep_started(self, entry: Pooled) -> bool:
-        """Mark the started entry ready; False when it went while it started (guard, restart: its VM goes too) or the
-        hub switched the reserve off meanwhile (ADR-1824: the entry and its VM go)."""
-        if not await records.pool_ready(self.deps.db, entry.lima_name, self.deps.now()):
+    async def _keep_started(self, entry: Pooled, disk_gib: int) -> bool:
+        """Mark the started entry ready with the disk its clone really got (`disk_gib`); False when it went while it
+        started (guard, restart: its VM goes too) or the hub switched the reserve off meanwhile (ADR-1824: the entry and
+        its VM go)."""
+        if not await records.pool_ready(self.deps.db, entry.lima_name, self.deps.now(), disk_gib):
             await self._delete_instance(entry)
             return False
         if self.deps.warm_pool() is False:

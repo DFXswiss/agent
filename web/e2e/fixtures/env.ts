@@ -48,6 +48,19 @@ export function volumeCache(env: NodeJS.ProcessEnv = process.env): string {
 /** The lane of the worker's project (set by the worker fixture `lane`, `fixtures/test.ts`). */
 export const LANE_VARIABLE = 'WEB_E2E_LANE';
 
+/** The temporary directories of the release gate's trusted configuration by lane, as JSON (set by the global setup,
+ *  which made them and started each lane's test hub with its own). */
+export const RELEASE_TRUST_VARIABLE = 'WEB_E2E_RELEASE_TRUST_DIRS';
+
+/** The lane's temporary directory of the release gate's trusted configuration (ADR-1821): a spec writes its
+ *  `allowed_signers`, `device_sig.pub` and `target` there; the lane's test hub reads no other trust. */
+export function releaseTrustDir(lane: string, env: NodeJS.ProcessEnv = process.env): string {
+  const dirs = JSON.parse(env[RELEASE_TRUST_VARIABLE] ?? '{}') as Record<string, string>;
+  const dir = dirs[lane];
+  if (dir === undefined) throw new Error(`no release trust directory for the lane ${lane}`);
+  return dir;
+}
+
 export const laneOf = (project: string): string => PROJECT_LANES[project] ?? 'main';
 
 /** The hub port of a lane: `main` on `port`, lane n (1, 2, …) on `port + 6 + 2 (n - 1)`. */
