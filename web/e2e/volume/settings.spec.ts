@@ -13,6 +13,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   account: (page) => page.getByTestId('settings.account.copy'),
   passkeys: (page) => page.getByTestId('passkeys.add.open'),
   recovery: (page) => page.getByTestId('recovery.section'),
+  // the person's step confirmations (ADR-1750 gap G1, behind the switch `step_confirmation`)
+  confirmations: (page) => page.getByTestId('confirmations.section'),
   activity: (page) => page.getByTestId('agents.activity'),
   billing: (page) => page.getByTestId('settings.billing'),
   agents: (page) => page.locator('[data-testid="settings.agents"]:not(:has([data-testid="agents.loading"]))'),
@@ -47,7 +49,7 @@ const PAGES: readonly {
     route: '/settings',
     path: () => '/settings',
     primary: (page) => page.getByTestId('settings.sign-out'),
-    sections: ['account', 'passkeys', 'recovery', 'agents', 'activity'],
+    sections: ['account', 'passkeys', 'confirmations', 'recovery', 'agents', 'activity'],
   },
   {
     route: '/settings/preferences',
@@ -116,6 +118,7 @@ export const COVERS = [
   'route:/o/:org/settings/task-handling',
   'settings:account',
   'settings:activity',
+  'settings:confirmations',
   'settings:recovery',
   'settings:agents',
   'settings:appearance',

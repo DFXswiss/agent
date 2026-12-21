@@ -577,6 +577,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
+  'src/ui/settings/sections/confirmations/index.tsx': {
+    count: 2,
+    reason:
+      "the person's open step confirmations (at most 50 by the hub's answer, rarely more than one or two; ADR-1750 " +
+      'gap G1) and the decisive fields of one (at most 16)',
+  },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
     reason: 'organisations the user belongs to that wait for its confirmation (a handful)',

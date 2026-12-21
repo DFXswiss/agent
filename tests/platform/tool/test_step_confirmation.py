@@ -181,9 +181,17 @@ class Revoker(Account):
 def no_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Records every log write of the revocation (`cleanup`, `_leave`, the credential rotation)."""
     written: list[str] = []
-    monkeypatch.setattr(revoke, "cleanup", lambda *_args: written.append("cleanup") or [])
-    monkeypatch.setattr(revoke, "_leave", lambda *_args: written.append("leave") or [])
-    monkeypatch.setattr(revoke, "_logs", lambda *_args: written.append("logs") or [])
+
+    def recorder(name: str) -> Any:
+        def record(*_args: object) -> list[Any]:
+            written.append(name)
+            return []
+
+        return record
+
+    monkeypatch.setattr(revoke, "cleanup", recorder("cleanup"))
+    monkeypatch.setattr(revoke, "_leave", recorder("leave"))
+    monkeypatch.setattr(revoke, "_logs", recorder("logs"))
     return written
 
 
