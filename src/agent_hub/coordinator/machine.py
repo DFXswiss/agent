@@ -63,7 +63,8 @@ hub's own writes of the head (`State.writes`, kinds `WRITE_KINDS`), once per hea
 hub makes them (`Order.hub`); `agent_hub.coordinator.writes` carries them out as the hub's coordination executor. A
 review comment the hub posts for a review run is recorded by `writes.record_review` from the reviewer's facts (T2's
 seam). Without the writer the jobs are those of ADR-1417. A label or closing comment the hub could not write (an
-outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`); a
+outcome other than `done` and `stale`) is given back to the session once, as the job `write_back` (`_given_back`) -
+except a closing comment whose outcome is `unclear`, which may be on GitHub already and is never posted twice; a
 review comment it could not post is no result of the run, so the run's wait goes on as without one. A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 """
@@ -775,9 +776,7 @@ def _labelled(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
 def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
     """A label or closing comment of the head the hub could not write (`Write.failed`) goes back to the session once,
     as the job `write_back` (module docstring); the step and its wait stay as they are. None when there is none."""
-    found = next(
-        (write for write in state.writes if write.failed and not write.back and write.kind != REVIEW_COMMENT), None
-    )
+    found = next((write for write in state.writes if _back_wanted(write)), None)
     if found is None:
         return None
     labels = (*facts.labels, "ci") if found.kind == LABEL_CI else None
@@ -794,6 +793,15 @@ def _given_back(facts: Facts, state: State, now: datetime, make_id: MakeId) -> S
     )
     writes = tuple(replace(write, back=True) if write.id == found.id else write for write in state.writes)
     return replace(state, order=order, writes=writes)
+
+
+def _back_wanted(write: Write) -> bool:
+    """The write goes back to the session (`_given_back`): a label or closing comment that ended without being written,
+    not given back yet. A closing comment whose outcome is `unclear` may have reached GitHub, so it is never given back:
+    the session would post it twice (Review 1 of #1950); an added label is the same however often it is added."""
+    if not write.failed or write.back or write.kind == REVIEW_COMMENT:
+        return False
+    return write.kind == LABEL_CI or not str(write.outcome).startswith("unclear:")
 
 
 def _recorded(state: State, kind: str, now: datetime, make_id: MakeId, **params: Any) -> State:

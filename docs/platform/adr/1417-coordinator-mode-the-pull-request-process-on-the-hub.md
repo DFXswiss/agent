@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
-Amended on 2026-12-21 by the owner's decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 6): the hub makes the process writes - the review comments, the label `ci`, the closing comment and Ready - itself.
+Amended on 2026-12-21 by the owner's decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 6): the hub makes the process writes itself - the review comments, the label `ci` and the closing comment here, Ready with #1939.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -138,18 +138,27 @@ The session does not decide the next step; it ends its turn after each job.
 
 - **GitHub writes (decision D-1 of ADR-1316: decided by the owner on 2026-12-18 for merges, ADR-1660, and extended on 2026-12-21 to the process writes).**
   Until 2026-12-21 the hub held no write credential for these writes, so every GitHub write of the process was an operation of the task's session (or of its review subagent) carried out on the hub's job; in #2369 the review subagents' profile was refused `github.comment` every time and the main session posted every review comment by hand.
-  Owner decision of 2026-12-21, in the owner's words: "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready." (David May, 21.12.2026).
-  - **Credential.** The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
+  Owner decision of 2026-12-21, in the owner's words: "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready."
+  (David May, 21.12.2026).
+  - **Credential.**
+    The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
     The merge executor itself sends only the merge ([E-93](../KONZEPT.md#e-93) point 7); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
-  - **What it writes.** Only what a job of the state machine produced (`machine.State.writes`), only on the pull request of a task with the mode, each write at most once; never code, never a push, never a deletion.
+  - **What it writes.**
+    Only what a job of the state machine produced (`machine.State.writes`), only on the pull request of a task with the mode, each write at most once; never code, never a push, never a deletion.
     While the executor can write for the task's organization (`writes.writes_for`: the provider is ready and acts for it), the `review_2` job no longer names the label step and the hub sets `ci` on the draft itself; the `closing` job no longer carries the comment and the hub posts the closing comment itself, from the same template.
     Without it the jobs stay as section 5 describes them.
     A label or closing comment the hub could not write - the executor became unavailable (`refused:hub_writer_unavailable`), GitHub refused, or the answer did not come - is never left open: the machine gives it back to the session once, as the job `write_back` with the same step the session would have had.
-  - **Ready** is the hub's write of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (WP-29b, `agent_hub.prflow.ready`): the session's `github.update_pull_request` with `draft: false` in the closing job is decided and written by the hub, and auto-merge's Ready of a finished draft too.
-  - **Review comments.** The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67)); so the review comment the hub posts is the A38 record of a run without any defect, built from facts: the run, the head, the passes, the provider, model and model number of the reviewer's session as the hub recorded it ([E-80](../KONZEPT.md#e-80)), the run's fixed prompt and the auto-merge class the reviewer confirmed, with nothing set aside (`texts.review_record`); the hub's copy of the guard's parser must read it as a clean review of exactly that run and head before it is posted.
+    A closing comment whose answer did not come (`unclear`) may be on GitHub already and is never given back, so it is never posted twice; an added label is the same however often it is added.
+  - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
+    Until it is merged, the closing job keeps the session's Ready step of section 5.
+  - **Review comments.**
+    The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
+    so the review comment the hub posts is the A38 record of a run without any defect, built from facts: the run, the head, the passes, the provider, model and model number of the reviewer's session as the hub recorded it ([E-80](../KONZEPT.md#e-80)), the run's fixed prompt and the auto-merge class the reviewer confirmed, with nothing set aside (`texts.review_record`);
+    the hub's copy of the guard's parser must read it as a clean review of exactly that run and head before it is posted.
     The hub records it when the hub-started review run (the parallel task T2) reports such a pass (`writes.record_review`), only for the task's current review job of exactly that head, for a subagent of the task with that model, and only on a pull request DFX Agent's App opened - the A38 guard counts only the author's review comments.
     A run with findings goes back to the session as before; a run that sets something aside, or a pull request of another author, keeps the session's posting of section 5.
-  - **Merge base.** `merge_base` and the resolution of a conflict stay with the session, because they write code.
+  - **Merge base.**
+    `merge_base` and the resolution of a conflict stay with the session, because they write code.
 - **Review runs.**
   The hub cannot create a subagent session outside the operation pipeline today, so the session starts each review run on the hub's job; that costs one short turn per run.
 - **Pull requests the hub does not keep.**
@@ -179,7 +188,7 @@ The session does not decide the next step; it ends its turn after each job.
 
 One line each, for separate tasks after the comparison with established systems:
 
-- Done on 2026-12-21 (section 6): the hub writes the label `ci`, the closing comment, the review comments and Ready itself.
+- Done on 2026-12-21 (section 6): the hub writes the label `ci`, the closing comment and the review comments itself; Ready follows with #1939.
 - The hub keeps whether a repository's guard owns Ready (`lifecycle.auto_ready`) as a fact, so the closing job names the Ready step only where it applies.
 - The hub starts the review subagents itself instead of the session.
 - Review 1 and Review 2 in parallel where the rules allow it.

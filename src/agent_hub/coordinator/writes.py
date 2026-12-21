@@ -2,9 +2,10 @@
 merges to the process writes; ADR-1417 section 6).
 
 David May decided on 2026-12-21 that the hub makes the process writes of the working mode `coordinator` itself: the
-review comments, the label `ci`, the closing comment and Ready. Ready is the hub's write of ADR-1932 (WP-29b,
-`agent_hub.prflow.ready`); this module makes the others. It is the hub's coordination executor for them (KONZEPT E-93
-point 7: only the responsible central executors write, and the merge executor sends nothing but the merge): it writes
+review comments, the label `ci`, the closing comment and Ready. Ready comes with the open pull request #1939
+(WP-29b; until then the session asks for it); this module makes the others. It is the hub's coordination executor for
+them (KONZEPT E-93 point 7: only the responsible central executors write, and the merge executor sends nothing but the
+merge): it writes
 with DFX Agent's App on the credential path of ADR-1660's merge executor - the hub's shared credential provider of that
 App (`agent_hub.dfx_app.shared`, ADR-1759) - but through the provider's role `coordinator` and its existing operation
 `pull.comment` (`pull_requests` write, `metadata` read: a comment or an added label on exactly one pull request; no

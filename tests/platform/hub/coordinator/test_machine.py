@@ -333,14 +333,14 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
     closing = delivered(step(facts(**reviewed), State()))
     [write] = closing.writes
-    failed = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    failed = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
     back = step(facts(**reviewed), failed)
     assert back.order is not None
     assert (back.step, back.order.kind, back.order.reason, back.order.outcome) == (
         "closing",
         machine.WRITE_BACK,
         machine.CLOSING_COMMENT,
-        "unclear:http_502",
+        "refused:http_404",
     )
     prompt = texts.text(back.order, REPO, 7)
     assert texts.WRITE_BACK_CLOSING.split("(", 1)[0] in prompt
@@ -350,11 +350,14 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     assert step(facts(**reviewed), delivered(back)).order == delivered(back).order  # once
     stale = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="stale"),))
     assert step(facts(**reviewed), stale).order == closing.order
+    # a closing comment that may have reached GitHub is never posted a second time
+    unclear = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(facts(**reviewed), unclear).order == closing.order
     # the label: given back, and a second Review 2 job of the head names it for the session
     found = facts(review1=clean(1), hub_writes=True)
     labelled = delivered(step(found, State()))
     [label] = labelled.writes
-    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:hub_writer_unavailable"),))
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="unclear:http_502"),))  # idempotent
     given = delivered(step(found, refused))
     assert given.order is not None
     assert (given.step, given.order.kind, given.order.labels) == ("review_2", machine.WRITE_BACK, ("platform", "ci"))
