@@ -210,27 +210,34 @@ diskutil has no command that removes the quota of an existing volume, so a volum
 its content moves to a volume without one, with supported commands only (`agent_runner.workvm.unquota`):
 1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
    It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
-   (`allocated_bytes`: the blocks the VM disks really hold, which is all the copy writes, never their apparent size),
-   the container's free space and the entries macOS keeps itself at the volume root (`skipped`, for example
-   `.fseventsd`: neither copied nor compared, since the new volume has its own); `blocked` names every reason
-   (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the copy and 1 GiB; `leftover`: a volume
-   or the journal of an earlier run; `special`: a socket, FIFO or device below the homes; `mount`: a volume mounted
-   inside the homes; `system_entry`: such a macOS name at the root that is no directory of root).
-   A stale socket a stopped VM left behind is removed by a person before the run; nothing is left out silently.
+   (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
+   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
+   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   The copy writes only those allocated bytes, never the apparent size of a disk.
+   The plan also names the entries macOS keeps itself at the volume root (`skipped`, for example `.fseventsd`).
+   They are neither copied nor compared, since the new volume has its own.
+   Three more reasons block the plan: `special` (a socket, FIFO or device below the homes), `mount` (a volume mounted
+   inside the homes) and `system_entry` (such a macOS name at the root that is no directory of root).
+   A stale socket a stopped VM left behind is removed by a person before the run.
+   Nothing is left out silently.
    A directory or entry below the homes that cannot be read stops the command with `scan` instead of being skipped.
    The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
    without it the command refuses (`not_mounted`) and copies nothing.
 2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
    error counts as running).
 3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
-   `/var/agent-workvm.open`, which must hold nothing but macOS's own root directories owned by root (anything else is
-   `stage`), and the homes copied entry by entry with
-   `copyfile(3)`: a VM disk with holes with `COPYFILE_DATA_SPARSE` and never `COPYFILE_DATA`, so no hole is ever
-   written as zeros and a disk larger than the container's free space moves within its allocated bytes; owners,
-   modes, flags, times, ACLs, extended attributes and hard links kept; nothing written over an existing entry.
-   Before each file the container must keep the file's allocated bytes and 1 GiB free (`space`); after it the copy may
-   hold no more blocks than its source (`sparse_lost`) and must carry its metadata (`metadata`); an error of the file
-   system stops it as `copy`.
+   `/var/agent-workvm.open`, and the homes copied entry by entry with `copyfile(3)`.
+   The new volume must hold nothing but macOS's own root directories owned by root.
+   Anything else on it stops the command as `stage`, before anything is copied.
+   A VM disk with holes is copied with `COPYFILE_DATA_SPARSE` and never with `COPYFILE_DATA`.
+   So no hole is ever written as zeros, and a disk larger than the container's free space moves within its allocated
+   bytes.
+   Owners, modes, flags, times, ACLs, extended attributes and hard links are kept.
+   Nothing is written over an existing entry.
+   Before each file the container must keep the file's allocated bytes and 1 GiB free (`space`).
+   After each file the copy may hold no more blocks than its source (`sparse_lost`) and must carry its metadata
+   (`metadata`).
+   An error of the file system stops the copy as `copy`.
    Then the copy is checked against a manifest of the source - every path with its kind, size, mode, owner, group,
    flags, modification time, link target, extended attributes, ACL, hard-link group and, for a file, its SHA-256
    (`verify`) - and the slot accounts checked idle again.
@@ -238,14 +245,15 @@ its content moves to a volume without one, with supported commands only (`agent_
    `AgentWorkVMOpen` for a person to look at or remove.
    Before the first device, run the probe `scripts/probes/probe_unquota_copy.py` on a Mac: it runs the same copy
    between disposable volumes of its own disk image and touches nothing else.
-   A volume of an external disk image ignores owners until `mount -u -o owners`; there the copy stops at `metadata`,
-   while the volumes of a device's internal disk keep owners.
-   Then the journal `/var/db/agent-workvm-unquota.json` takes both volumes' UUIDs, and the swap runs by UUID: the old
-   volume is renamed `AgentWorkVMQuota` while it still serves and is then moved to `/var/agent-workvm.quota`, and the
-   new one is renamed `AgentWorkVM` at `/var/agent-workvm.open` and then moved to `/var/agent-workvm`; the `fstab`
-   entry names the new one.
-   diskutil renames only a mounted volume ("Volume must be mounted"), so no volume is renamed while it hangs nowhere,
-   and every mount names its mount point, so nothing is mounted below `/Volumes`.
+   A volume of an external disk image ignores owners until `mount -u -o owners`; there the copy stops at `metadata`.
+   The volumes of a device's internal disk keep owners.
+   Then the journal `/var/db/agent-workvm-unquota.json` takes both volumes' UUIDs, and the swap runs by UUID: the new
+   volume serves at `/var/agent-workvm`, the old one is kept as `AgentWorkVMQuota` at `/var/agent-workvm.quota`, and
+   the `fstab` entry names the new one.
+   The old volume is renamed while it still serves and only then moved; the new one is renamed at
+   `/var/agent-workvm.open` and only then moved.
+   diskutil renames only a mounted volume ("Volume must be mounted"), so no volume is renamed while it hangs nowhere.
+   Every mount names its mount point, so nothing is mounted below `/Volumes`.
    A failure of any step of the swap, also of the `fstab` entry, restores the old volume at once and answers
    `restored`; when that restore fails too it answers `restore_failed` and keeps the journal: run step 5.
 4. `sudo env <runner settings> agent-runner workvm install --runner-account <runner>`: the sudoers rule names the new
