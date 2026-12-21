@@ -142,7 +142,7 @@ def _ensure_key(account: Account, org: str) -> tuple[int, bytes]:
     except PlatformError as error:
         if error.fields.get("hub_error") == "version_conflict":
             # the organization has a key already, which has not reached the caller yet (catch-up of another holder)
-            raise PlatformError("no_key", reason="org_key_missing") from None
+            raise unverified("org_key_missing") from None
         raise
 
 
@@ -296,7 +296,7 @@ def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]
     org = uuid_argument(args.org)
     keys = account.org_cred_keys(org)
     if not keys:
-        raise PlatformError("no_key", reason="org_key_missing")
+        raise unverified("org_key_missing")
     try:
         opened = _org_records(account, org, keys)
     except subscriptions.Unverifiable as error:

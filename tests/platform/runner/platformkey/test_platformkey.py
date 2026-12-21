@@ -514,3 +514,42 @@ def test_a_record_of_a_certified_platform_device_verifies(rig: Rig) -> None:
                 cache.author_key(env.context, book, org, pid(OTHER))
 
     asyncio.run(body())
+
+
+def test_an_organizations_key_is_sealed_for_the_platform_key(rig: Rig) -> None:
+    """ADR-1892: the credential key of an organization whose verified log the device keeps is sealed for the platform
+    key like a user's, so the central executor renews the organization's subscriptions (the hub stores it only while
+    the switch `org_subscriptions` is on)."""
+
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            org = pid("a/org")
+            async with session(env.pool) as conn:
+                await store_scope_key(conn, env.sync.storage_key, ("cred", org, 3), ck("org", 3), source="wrap")
+            run = await once(env)
+            assert run.halted is None, env.log()
+            sealed = [(w["user_id"], w["cred_epoch"]) for post in hub.posts for w in post["cred_wraps"]]
+            assert (org, 3) in sealed
+
+    asyncio.run(body())
+
+
+def test_a_record_of_an_organizations_platform_device_verifies(rig: Rig) -> None:
+    """ADR-1892: a certified platform device that is a member of the organization writes its records (it holds the
+    organization's key through the platform key); a certified one outside the organization does not."""
+
+    async def body() -> None:
+        world = world_with_other()
+        (spec,) = [found for found in world.orgs.values()]
+        seq = len(world.platform.entries) - 1  # the certification of OTHER, the newest platform entry
+        spec.log.add("device_assign", spec.founder, device=pid(OTHER), wg=spec.default_wg, platform_seq=seq)
+        async with rig.env(world) as env:
+            await once(env)
+            book = book_for(env.context)
+            (org,) = book.logs
+            assert cache.author_key(env.context, book, org, pid(OTHER)) == b64u_decode(v.sig_pk(OTHER), 32)
+
+    asyncio.run(body())

@@ -315,3 +315,34 @@ def test_switched_off_nothing_of_it_exists(desk: Any) -> None:
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/org_id"]}},
     )
+
+
+def test_a_holder_that_reads_no_more_makes_the_rotation_due(desk: Any) -> None:
+    """A wrap of the current epoch for a principal that is no reader any more (a former admin: here a member that
+    holds one) makes `rotation_due` true until an admin rotates the key."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    studio.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " SELECT scope, scope_id, epoch, %s, wrap, wrapped_by, sig, created_at FROM hub.key_wrap"
+        " WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
+        scene.reader.id,
+        studio.org,
+        scene.admin.id,
+    )
+    listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
+    assert listed["rotation_due"] is True
+    record = studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=record_id,
+        version=2,
+        epoch=2,
+        author=scene.admin,
+        key=studio.org_key(2),
+        body=_body(),
+    )
+    assert _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin], [record]).status_code == 200
+    assert scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["rotation_due"] is False

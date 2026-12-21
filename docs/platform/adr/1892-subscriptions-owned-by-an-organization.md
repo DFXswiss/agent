@@ -55,9 +55,10 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - **Platform devices**: an admin's client (or a platform device that holds `OCK`) seals `OCK` for the platform key in `hub.platform_cred_wrap` (`user_id` holds the organization's ID; the column has no foreign key), as ADR-470 does for a user's `CK`, so the central executor opens, renews and measures the organization's subscriptions like a user's.
   `readable_for_platform` answers for an organization: an active platform device that is a member of the organization.
 - **Admin added**: catch-up (04-crypto.md section 5.11) wraps every epoch of `OCK` for the new admin, from any holder; no step of a person.
-- **Admin removed or demoted, member left**: the organization's `cred` scope becomes `rotation_pending` (like a user's `CK`, KM-20, it is never in R of the membership batch).
-  The next admin client draws `OCK_{e+1}`, wraps it for every remaining reader and the platform key, and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).
-  Until then the hub refuses every route of a removed admin at once (section 3); what the former admin read before stays with it, as for every rotation.
+- **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
+  The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
+  An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing); the platform devices of the organization seal the new epoch for the platform key by themselves.
+  The rotation is a step of an admin, not automatic: no client runs it by itself yet, which is the gap this decision leaves; until then the hub refuses every route of a removed admin at once (section 3), and what the former admin read before stays with it, as for every rotation.
 
 ### 3. Rights
 
