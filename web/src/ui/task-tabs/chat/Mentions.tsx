@@ -13,6 +13,12 @@
 //   told is their own preference, so the page never says "told") and whom it skipped (they do not read the task), or
 //   that naming them failed - the prompt was sent - with "Try again" for the same prompt event, which keeps its place
 //   and the focus while it waits.
+// - **Earlier failures** (`noticesBefore`, `noticesAfter`): the notice belongs to the last prompt that named people. A
+//   failure of an earlier prompt is never dropped: it stands above that notice with its own "Try again" - whether it
+//   was shown before the later prompt was sent or arrived only after it (an answer that is no failure shows nothing
+//   once a later prompt took the notice). At most `EARLIER` of them stand, in the order of their prompts, each keeping
+//   its place while it waits and after its answer; beyond the bound an answered one goes first, then the oldest
+//   failure. A later prompt that names people clears the answered ones and keeps the failures.
 // - **The text**: a mention in a prompt reads as `@<name>` (`MentionText.tsx`); while the switch is off the prompt
 //   renders exactly as before.
 import { type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -48,6 +54,53 @@ export type MentionOutcome =
       readonly skipped: readonly string[];
     }
   | FailedMention;
+
+/** The notices of a prompt input: the last prompt's that named people, and the earlier failures (module comment). */
+export interface MentionNotices {
+  readonly mentions: MentionOutcome | null;
+  /** Oldest prompt first, at most `EARLIER`. */
+  readonly earlier: readonly MentionOutcome[];
+}
+
+export const NO_NOTICES: MentionNotices = { mentions: null, earlier: [] };
+
+/** The most notices of earlier prompts that stand at once. */
+export const EARLIER = 3;
+
+/** At most `EARLIER` notices: beyond the bound an answered one goes first, then the oldest failure. */
+function bounded(list: readonly MentionOutcome[]): readonly MentionOutcome[] {
+  const kept = [...list];
+  while (kept.length > EARLIER) {
+    const answered = kept.findIndex((outcome) => outcome.status !== 'failed');
+    kept.splice(Math.max(answered, 0), 1);
+  }
+  return kept;
+}
+
+/** A prompt that names people is sent: its notice starts empty; every failure still standing - the last prompt's own
+ *  and the earlier ones - stays with its "Try again", the answered ones go. */
+export function noticesBefore(was: MentionNotices): MentionNotices {
+  const failed = was.earlier.filter((outcome) => outcome.status === 'failed');
+  const own = was.mentions?.status === 'failed' ? [was.mentions] : [];
+  return { mentions: null, earlier: bounded([...failed, ...own]) };
+}
+
+/** The hub's `outcome` for a prompt: the last prompt's notice (`last`), or the earlier notice of its prompt event; a
+ *  failure of a prompt whose notice a later prompt took becomes an earlier one, in the order of the prompts (`order`,
+ *  the place of each prompt event that named people). */
+export function noticesAfter(
+  was: MentionNotices,
+  outcome: MentionOutcome,
+  last: boolean,
+  order: ReadonlyMap<string, number>,
+): MentionNotices {
+  const mentions = last ? outcome : was.mentions;
+  const at = was.earlier.findIndex((kept) => kept.eventId === outcome.eventId);
+  if (at >= 0) return { mentions, earlier: was.earlier.map((kept, index) => (index === at ? outcome : kept)) };
+  if (last || outcome.status !== 'failed') return { mentions, earlier: was.earlier };
+  const place = (kept: MentionOutcome) => order.get(kept.eventId)!;
+  return { mentions, earlier: bounded([...was.earlier, outcome].sort((a, b) => place(a) - place(b))) };
+}
 
 /** The most people the list shows at once (a search narrows it). */
 const SHOWN = 8;

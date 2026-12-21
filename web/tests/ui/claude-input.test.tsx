@@ -33,7 +33,7 @@ function composer(overrides: Partial<Composer> = {}): Composer {
     control: vi.fn(async () => undefined),
     work: false,
     mentions: null,
-    earlier: null,
+    earlier: [],
     tellAgain: vi.fn(),
     ...overrides,
   };

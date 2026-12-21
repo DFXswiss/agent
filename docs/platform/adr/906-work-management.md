@@ -2568,6 +2568,14 @@ of work management").
      the list.
   9. A mention sent from the terminal tab's prompt is said there as in the chat ("Mentioned", "Not mentioned", or the
      failure with "Try again").
+  10. A failure to name the people of a prompt is never dropped, whatever order the answers come in.
+      The notice belongs to the last prompt that named people; the failure of an earlier prompt stands above it with
+      its own "Try again", also when it arrives only after the later prompt was sent.
+      An answer that is no failure shows nothing once a later prompt took the notice.
+      At most three earlier notices stand, in the order of their prompts, each keeping its place while it waits and
+      after its answer; beyond the bound an answered one goes first, then the oldest failure.
+      A later prompt that names people clears the answered ones and keeps the failures (`noticesBefore` and
+      `noticesAfter` of `Mentions.tsx`).
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
 - *Calm pages* (invariant 13).

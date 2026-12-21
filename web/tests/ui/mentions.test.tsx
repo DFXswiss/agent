@@ -9,6 +9,14 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { mentionText } from '../../src/core/work/watchers';
 import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
 import Markdown from '../../src/ui/task-tabs/chat/Markdown';
+import {
+  EARLIER,
+  type MentionNotices,
+  type MentionOutcome,
+  NO_NOTICES,
+  noticesAfter,
+  noticesBefore,
+} from '../../src/ui/task-tabs/chat/Mentions';
 import { MentionText } from '../../src/ui/task-tabs/chat/MentionText';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
 import { names, putSealed, setSwitch } from '../core/work/fixtures';
@@ -234,7 +242,7 @@ describe('the mentions of a sent prompt', () => {
     expect(screen.getByTestId('chat.mention.retry')).toHaveFocus();
   });
 
-  it('keeps the newest failure with its Try again beside the notice of a later prompt that names people', async () => {
+  it('keeps every failure with its Try again beside the notice of a later prompt that names people', async () => {
     const { t, row, admin } = await world();
     // prompt 1 and prompt 2 fail, prompt 3 is answered; then every "Try again" is answered
     const failing = new Set([1, 2]);
@@ -264,24 +272,22 @@ describe('the mentions of a sent prompt', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.failed')).toBeInTheDocument(),
     );
-    // prompt 3 names people: the newest failure - prompt 2's - is the one kept
+    // prompt 3 names people: both failures stand above its notice, in the order of their prompts
     await send('third');
     await waitFor(() =>
       expect(
         within(screen.getByTestId('chat.mention.notice')).getByTestId('chat.mention.answered'),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByTestId('chat.mention.notice.earlier')).toHaveAttribute('data-event', events()[1]);
-    expect(screen.getAllByTestId('chat.mention.retry')).toHaveLength(1);
-    // its Try again names prompt 2's people again, and its notice says the answer
-    const retry = within(screen.getByTestId('chat.mention.notice.earlier')).getByTestId('chat.mention.retry');
+    const kept = () => screen.getAllByTestId('chat.mention.notice.earlier');
+    expect(kept().map((notice) => notice.dataset.event)).toEqual([events()[0], events()[1]]);
+    expect(screen.getAllByTestId('chat.mention.retry')).toHaveLength(2);
+    // prompt 2's Try again names its people again, and its notice says the answer in its place
+    const retry = within(kept()[1]!).getByTestId('chat.mention.retry');
     act(() => retry.focus());
     fireEvent.click(retry);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId('chat.mention.notice.earlier')).getByTestId('chat.mention.answered'),
-      ).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(within(kept()[1]!).getByTestId('chat.mention.answered')).toBeInTheDocument());
+    expect(within(kept()[0]!).getByTestId('chat.mention.retry')).toBeInTheDocument();
     const bodies = t.client
       .of(`POST /v1/tasks/${TASK}/mentions`)
       .map((call) => (call.body as { event_id: string }).event_id);
@@ -292,7 +298,7 @@ describe('the mentions of a sent prompt', () => {
     fireEvent.change(prompt(), { target: { value: 'no one' } });
     fireEvent.click(screen.getByTestId('chat.composer.send'));
     await waitFor(() => expect(prompt().value).toBe(''));
-    expect(screen.getByTestId('chat.mention.notice.earlier')).toBeInTheDocument();
+    expect(screen.getAllByTestId('chat.mention.notice.earlier')).toHaveLength(2);
     expect(screen.getByTestId('chat.mention.notice')).toBeInTheDocument();
   });
 
@@ -389,6 +395,124 @@ describe('the mentions of a sent prompt', () => {
     mountWork(t, <MentionText text={`Ask ${mentionText('Ada', admin)}`} />);
     expect(screen.queryByTestId('chat.mention.inline')).toBeNull();
     expect(document.body).toHaveTextContent(`Ask @[Ada](user:${admin})`);
+  });
+});
+
+/** How the hub answers the mention call of a prompt: at once, with a failure, or held until the test lets it go. */
+type Call = 'ok' | 'fail' | 'held';
+
+/**
+ * The orders of a failure and a later prompt that names people (ADR-906 section 10): `calls` answers each prompt's
+ * mention call in turn, `late` is how the held call ends after every prompt was sent; `earlier` names the prompts whose
+ * failures stand above the last notice (0 the first), `last` what the last notice says.
+ */
+const ORDERS: readonly {
+  readonly name: string;
+  readonly calls: readonly Call[];
+  readonly late: 'ok' | 'fail' | null;
+  readonly earlier: readonly number[];
+  readonly last: 'answered' | 'failed';
+}[] = [
+  { name: 'fail, then send', calls: ['fail', 'ok'], late: null, earlier: [0], last: 'answered' },
+  { name: 'send, then fail', calls: ['held', 'ok'], late: 'fail', earlier: [0], last: 'answered' },
+  { name: 'two failures', calls: ['held', 'fail'], late: 'fail', earlier: [0], last: 'failed' },
+  {
+    name: 'two failures, a third prompt',
+    calls: ['held', 'fail', 'ok'],
+    late: 'fail',
+    earlier: [0, 1],
+    last: 'answered',
+  },
+  { name: 'a late success after a later failure', calls: ['held', 'fail'], late: 'ok', earlier: [], last: 'failed' },
+];
+
+describe.each([
+  {
+    input: 'the chat',
+    mount: (_t: WorkWorld, row: ReturnType<typeof stored>) => <ChatComposer task={row} main={null} />,
+  },
+  {
+    input: 'the terminal tab',
+    mount: (t: WorkWorld, _row: ReturnType<typeof stored>) => <TerminalTab orgId={t.org} taskId={TASK} />,
+  },
+])('a failure of an earlier prompt in $input', ({ input, mount }) => {
+  it.each(ORDERS)('stands with its Try again: $name', async ({ calls, late, earlier, last }) => {
+    const { t, row, admin } = await world();
+    const hold = held<'ok' | 'fail'>();
+    let call = 0;
+    t.client.on(`POST /v1/tasks/${TASK}/mentions`, async () => {
+      const how = calls[call] ?? 'ok';
+      call += 1;
+      if ((how === 'held' ? await hold.promise : how) === 'fail') throw new HubError('unavailable', 503);
+      return { mentioned: [admin], skipped: [] };
+    });
+    mountWork(t, mount(t, row));
+    const events = () =>
+      t.client
+        .of(`POST /v1/tasks/${TASK}/prompts`)
+        .map((sent) => (sent.body as { event: { header: { id: string } } }).event.header.id);
+    for (const [index] of calls.entries()) {
+      fireEvent.change(prompt(), { target: { value: `prompt ${index} ${mentionText('Ada', admin)}` } });
+      if (input === 'the chat') fireEvent.click(screen.getByTestId('chat.composer.send'));
+      else fireEvent.keyDown(prompt(), { key: 'Enter' });
+      await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/mentions`)).toHaveLength(index + 1));
+      await waitFor(() => expect(prompt().value).toBe(''));
+      // a failure answered at once is shown before the next prompt goes
+      if (calls[index] === 'fail') await screen.findByTestId('chat.mention.failed');
+    }
+    if (late !== null) await act(async () => hold.resolve(late));
+    const notice = await screen.findByTestId('chat.mention.notice');
+    await waitFor(() => expect(within(notice).getByTestId(`chat.mention.${last}`)).toBeInTheDocument());
+    const kept = screen.queryAllByTestId('chat.mention.notice.earlier');
+    expect(kept.map((one) => one.dataset.event)).toEqual(earlier.map((index) => events()[index]));
+    for (const one of kept) expect(within(one).getByTestId('chat.mention.retry')).not.toHaveAttribute('aria-disabled');
+    expect(screen.getAllByTestId('chat.mention.failed')).toHaveLength(earlier.length + (last === 'failed' ? 1 : 0));
+    if (kept.length === 0) return;
+    // the first one's Try again names that prompt's people again, and its notice says the answer in its place
+    fireEvent.click(within(kept[0]!).getByTestId('chat.mention.retry'));
+    await waitFor(() => expect(within(kept[0]!).getByTestId('chat.mention.answered')).toBeInTheDocument());
+    const named = t.client.of(`POST /v1/tasks/${TASK}/mentions`).at(-1)!.body as { event_id: string };
+    expect(named.event_id).toBe(events()[earlier[0]!]);
+    expect(screen.getAllByTestId('chat.mention.notice.earlier')[0]).toBe(kept[0]);
+  });
+});
+
+describe('the bound of the earlier failures', () => {
+  const failed = (eventId: string): MentionOutcome => ({
+    status: 'failed',
+    eventId,
+    users: ['u'],
+    code: 'x',
+    again: false,
+  });
+  const answered = (eventId: string): MentionOutcome => ({
+    status: 'answered',
+    eventId,
+    users: ['u'],
+    mentioned: ['u'],
+    skipped: [],
+  });
+  const order = new Map(['a', 'b', 'c', 'd', 'e'].map((id, index) => [id, index]));
+  const ids = (notices: MentionNotices) => notices.earlier.map((one) => `${one.eventId}:${one.status}`);
+
+  it(`keeps at most ${EARLIER}: an answered one goes first, then the oldest failure`, () => {
+    const full: MentionNotices = { mentions: null, earlier: [failed('a'), answered('b'), failed('d')] };
+    expect(ids(noticesAfter(full, failed('c'), false, order))).toEqual(['a:failed', 'c:failed', 'd:failed']);
+    const failures: MentionNotices = { mentions: null, earlier: [failed('b'), failed('c'), failed('d')] };
+    expect(ids(noticesAfter(failures, failed('a'), false, order))).toEqual(['b:failed', 'c:failed', 'd:failed']);
+    expect(ids(noticesBefore({ mentions: failed('e'), earlier: failures.earlier }))).toEqual([
+      'c:failed',
+      'd:failed',
+      'e:failed',
+    ]);
+  });
+
+  it('clears the answered ones when a prompt names people, and the last notice is not kept unless it failed', () => {
+    expect(noticesBefore({ mentions: answered('c'), earlier: [failed('a'), answered('b')] })).toEqual({
+      mentions: null,
+      earlier: [failed('a')],
+    });
+    expect(noticesBefore(NO_NOTICES)).toEqual(NO_NOTICES);
   });
 });
 
