@@ -19,6 +19,7 @@
   "hub/centralbuilds/test_routes_timing.py": 28.7,
   "hub/contexts/test_merge_obligations_timing.py": 137.9,
   "hub/contexts/test_pr_links_timing.py": 8.0,
+  "hub/contexts/test_pr_person_filter_timing.py": 5.3,
   "hub/contexts/test_pr_stale_people_timing.py": 20.5,
   "hub/contexts/test_pr_who.py": 3.8,
   "hub/contexts/test_pr_who_timing.py": 4.9,

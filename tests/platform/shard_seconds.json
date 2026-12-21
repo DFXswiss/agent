@@ -407,6 +407,8 @@
   "hub/contexts/test_pr_links_timing.py": 7.3,
   "hub/contexts/test_pr_missing.py": 14.1,
   "hub/contexts/test_pr_outcomes.py": 11.6,
+  "hub/contexts/test_pr_person_filter.py": 2.3,
+  "hub/contexts/test_pr_person_filter_timing.py": 0.5,
   "hub/contexts/test_pr_stale_people.py": 3.0,
   "hub/contexts/test_pr_stale_people_timing.py": 4.5,
   "hub/contexts/test_pr_watch.py": 38.1,
