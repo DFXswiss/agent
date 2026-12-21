@@ -648,8 +648,10 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-35
   - Statement: Credentials owned by an organization (a company identity, an organization's subscription) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
     The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
+    Amended 2026-12-21 (owner, ADR-1892 section 6 "Amended 2026-12-21"): among the devices only the central executors (named by a valid central certificate, ADR-538 section 1) are readers; no runner device - platform device or device of an organization - holds the key from the next rotation on.
     A member that is no admin and a removed or demoted admin are no readers.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
+    Superseded on 2026-12-21 for the organization's `cred` scope by the amendment above: there devices of an organization are no readers either, and the target holds from the code of that amendment on, not only from P6.
   - Enforced by: all
   - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_self`; `log-wraps.json#cred_org_device_for_admin`; `log-wraps.json#cred_org_admin_for_other_admin`;
     `log-wraps.json#cred_org_member_is_no_recipient`; `log-wraps.json#cred_org_removed_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
@@ -1412,6 +1414,12 @@ bearing on keys).
     No new key and no new key holder unless the owner grants that exception.
   - Status: decision needed
   - Section: [§7](#7-what-the-hub-sees), KM-36
+- Concept: [E-95](KONZEPT.md#e-95)
+  - Bearing on the key model: Only the central executor measures, renews and, among devices, reads the key of an organization's subscriptions: the device readers of an organization's `cred` scope become the central executors alone (KM-35 as amended on 2026-12-21).
+    A device that holds an earlier epoch keeps it until the next rotation; the persons' `CK` sealed for the platform key stay on the runner devices until ADR-538 P5 and P6.
+    The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
+  - Status: carried
+  - Section: KM-35
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
