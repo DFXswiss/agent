@@ -4967,18 +4967,18 @@
   "contracts/api/org-sprint-burndown.response.json": {
    "/properties/report/properties/days/items/properties/remaining/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/maxItems": "page",
-   "/properties/report/properties/figures/properties/committed/anyOf/0/maximum": "integer",
-   "/properties/report/properties/figures/properties/completed/maximum": "integer",
-   "/properties/report/properties/figures/properties/remaining/maximum": "integer"
+   "/properties/report/properties/figures/anyOf/0/properties/committed/anyOf/0/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/completed/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/remaining/maximum": "integer"
   },
   "contracts/api/org-sprint-burnup.response.json": {
    "/properties/report/properties/days/items/properties/completed/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/items/properties/logged/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/items/properties/scope/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/maxItems": "page",
-   "/properties/report/properties/figures/properties/completed/maximum": "integer",
-   "/properties/report/properties/figures/properties/logged/maximum": "integer",
-   "/properties/report/properties/figures/properties/scope/maximum": "integer"
+   "/properties/report/properties/figures/anyOf/0/properties/completed/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/logged/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/scope/maximum": "integer"
   },
   "contracts/api/org-topic-created-resolved.response.json": {
    "/properties/report/properties/days/items/properties/created/anyOf/0/maximum": "integer",
@@ -4986,14 +4986,14 @@
    "/properties/report/properties/days/items/properties/resolved/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/items/properties/resolved_sum/anyOf/0/maximum": "integer",
    "/properties/report/properties/days/maxItems": "page",
-   "/properties/report/properties/figures/properties/created/maximum": "integer",
-   "/properties/report/properties/figures/properties/net/maximum": "integer",
-   "/properties/report/properties/figures/properties/resolved/maximum": "integer"
+   "/properties/report/properties/figures/anyOf/0/properties/created/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/net/maximum": "integer",
+   "/properties/report/properties/figures/anyOf/0/properties/resolved/maximum": "integer"
   },
   "contracts/api/org-topic-cumulative-flow.response.json": {
    "/properties/report/properties/days/items/properties/bands/anyOf/0/items/properties/count/maximum": "integer",
    "/properties/report/properties/days/maxItems": "page",
-   "/properties/report/properties/figures/properties/open/anyOf/0/maximum": "integer"
+   "/properties/report/properties/figures/anyOf/0/properties/open/anyOf/0/maximum": "integer"
   },
   "contracts/api/deploy-entries-list.response.json": {
    "/properties/entries/maxItems": "page"
