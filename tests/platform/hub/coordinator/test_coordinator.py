@@ -466,6 +466,28 @@ def test_a_session_that_ended_after_its_delivered_job_gets_the_next_job_started(
     assert hub[-2:] == [review2, {**review2, "reason": "session_ended"}]
 
 
+def test_a_task_without_a_main_session_gets_its_job_and_one_start(ops: Ops) -> None:
+    """A task with the mode on and no main session (`store.gone`): the head's job is ordered at once and one main
+    session is started for it; a second pass starts no second one."""
+    now = _now(ops)
+    task, session = _on(ops)
+    other, _other_session = ops.session()
+    ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE id = %s", other, session)  # the task has no session
+    _pull(ops, task)
+    _sweep(ops, now)
+    state = _state(ops, task)
+    assert state.order is not None
+    assert state.order.kind == "review_1"
+    [started] = _main_sessions(ops, task)
+    assert started[2] == "platform_open_pull"
+    assert str(state.order.woken) == started[0]
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD}
+    assert hub[-2:] == [review1, {**review1, "reason": "session_ended"}]
+    _sweep(ops, now + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == 1  # one start per job
+
+
 def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
     """The wake only tries the task's prompt lock and row: while another transaction holds one, nothing starts and the
     next pass tries again; a task that closed meanwhile is never started."""
