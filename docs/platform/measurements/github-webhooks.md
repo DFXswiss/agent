@@ -145,7 +145,8 @@ An example payload is far below the bound of 1 MiB; a larger body comes from wha
 
 ### The route after W1, at volume
 
-`measure.py run --runs 20` on the same VM (the hub started as `agent-hub serve` starts it, its jobs running, so the relay `webhooks.relay` hands every delivery on beside the requests), on a database prepared with `--deliveries 200000 --audit 200000` (the disk of the VM holds no more; neither table is read by the route any more, and the audit's index has the same height, level 2), the rest as in [Setup](#setup), own heads.
+`measure.py run --runs 20` on the same VM: the hub started as `agent-hub serve` starts it, its jobs running, so the relay `webhooks.relay` hands every delivery on beside the requests.
+The database was prepared with `--deliveries 200000 --audit 200000` (the disk of the VM holds no more; neither table is read by the route any more, and the audit's index has the same height, level 2), the rest as in [Setup](#setup), own heads.
 The cases are those of [Setup](#setup) with 20 requests each and `workflow_job`, an event no reader of today routes, added.
 
 | Case | n | Max ms | Median ms | > 100 ms |
@@ -174,7 +175,11 @@ The cases are those of [Setup](#setup) with 20 requests each and `workflow_job`,
 - At 1 MiB the route's own work is about 21 ms (6.5 HMAC, 1.2 parse, 0.3 digest, 13.1 insert, 0.3 receive on loopback), within the 58 ms to 76 ms the route took in production before W1 removed the hand-off from it.
 - The HMACs alone pass 100 ms at 16 MiB, the pglz insert at 8 MiB; at GitHub's 25 MB the HMACs, the parse and the insert take about 500 ms with pglz and 270 ms with lz4, before the network.
   So no bound near 25 MB holds E-87 in one statement and one request on this hardware; the bound stays 1 MiB in W1 (`routes.MAX_BODY`).
-- Raising it needs, beside these figures: the HMAC against the one hook the delivery names (GitHub sends `X-GitHub-Hook-ID`) instead of all 20, lz4 for the column where the production PostgreSQL is built with it (W1 cannot confirm that from the repository, so its migration keeps the default), the body written in bounded parts above the size one insert takes within the bound, and the receipt time measured on the production hub's network.
+- Raising it needs, beside these figures:
+  - the HMAC against the one hook the delivery names (GitHub sends `X-GitHub-Hook-ID`) instead of all 20;
+  - lz4 for the column where the production PostgreSQL is built with it (W1 cannot confirm that from the repository, so its migration keeps the default);
+  - the body written in bounded parts above the size one insert takes within the bound;
+  - the receipt time measured on the production hub's network.
   Each is a step of its own after W1; until then a delivery above 1 MiB is refused `413` and stays a known gap of E-94 (KONZEPT part D).
 
 ## Reproduce
