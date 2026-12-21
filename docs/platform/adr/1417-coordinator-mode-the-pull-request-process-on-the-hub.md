@@ -68,7 +68,8 @@ It decides only while the task's newest main session has ended its turn (`idle`,
 The steps, in the order of today's process:
 
 - Step: `start`
-  - The hub: waits until the task has a pull request the hub keeps, and records why it has none with auto-merge's reasons of a link without facts (`agent_hub.automerge.reads.reason_of`): `not_tied`, `not_core`, `read_failed` with its code (for example `not_configured`), `read_throttled` or `not_read_yet`.
+  - The hub: waits until the task has a pull request the hub keeps.
+  - The hub records why it has none with auto-merge's reasons of a link without facts (`agent_hub.automerge.reads.reason_of`): `not_tied`, `not_core`, `read_failed` with its code (for example `not_configured`), `read_throttled` or `not_read_yet`.
 - Step: `observe`
   - The hub: a new head starts here; the next of the steps below that applies decides.
 - Step: `conflict`
