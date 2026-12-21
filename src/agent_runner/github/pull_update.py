@@ -9,13 +9,13 @@ rights profile, approving is no operation at all.
 2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
    replaces every label, `[]` removes them all).
-4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
-   `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
-   same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
-   `false` takes a draft out of draft only through the Ready rule (`ready_rule`, ADR-1298), checked in the pre-check
-   (`text_gate.ready_checked`) and once more here right before the mutation (`ready`): Review 1 and a clean Review 2
-   of exactly the current head, never on a repository whose A38 guard owns Ready; else `rights_denied` with
-   `ready_rule=<code>`. The mutation is sent under the rule's permit; the client refuses it without one.
+4. `draft` given and different from the current state: `true` sends GraphQL `convertPullRequestToDraft` with the
+   node id (`client.graphql`; the REST API cannot change it); the same state sends nothing. A GraphQL refusal is
+   `upstream_error`, one of type `NOT_FOUND` `not_found`. `false` sends nothing at all (WP-29b of ADR-1932): the hub
+   decided Ready at the registration from its own facts (`agent_hub.operations.readying`) and its own writer marks the
+   draft ready moments later (`agent_hub.prflow.ready`), so the result still shows the draft; without the hub's
+   acceptance (an older hub) the update is `rights_denied` with `ready_rule=hub_outdated` (`ready`,
+   `ready_target.carried_out`). The GitHub client refuses every Ready write of a runner anyway (`ready_shapes`).
 5. `GET /repos/{r}/pulls/{n}` again -> `{number, url, title, state, draft, labels}` after the change (a title beyond
    1024 characters is cut, labels outside the contract are left out; the result has no `truncated`).
 6. The labels added `ci` (any case, trimmed: `label_names.has_ci`) to a pull request that is an open draft after the
@@ -33,7 +33,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from agent_runner.github import ops, ready_rule
+from agent_runner.github import ops, ready_rule, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci
@@ -45,9 +45,6 @@ GATE = "ci-after-review-1.yml"
 NODE_ID_RE = ready_rule.NODE_ID_RE
 TEXT_FIELDS = ("title", "body")
 TO_DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
-TO_READY = (
-    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
-)
 
 
 def result_of(pull: dict[str, Any]) -> dict[str, Any]:
@@ -82,28 +79,22 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         if params["draft"]:
             await client.graphql(TO_DRAFT, {"id": node})
         else:
-            await ready(ctx, client, repo, number, current)
+            ready(ctx)
     after = ops.obj((await client.request("GET", path)).data)
     if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
         await start_gate(ctx, client, repo, number, after)
     return result_of(after)
 
 
-async def ready(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:
-    """Step 4 for `draft: false` (module docstring): the Ready rule once more, right before the mutation - the head may
-    have moved since the pre-check (`ready_rule`, ADR-1298; the rule reads the pull request again and refuses when its
-    head is no longer the one of step 1); a refusal is `rights_denied` with `ready_rule=<code>` and the log line
-    `ready_refused`. The mutation goes out under the rule's permit for exactly this pull request (`ready_rule.permit`);
-    without it the client refuses it."""
+def ready(ctx: OperationContext) -> None:
+    """Step 4 for `draft: false` on a draft (module docstring): the device writes nothing - the hub decided Ready at
+    the registration and its own writer marks the pull request ready (`ready_target.carried_out`, WP-29b of ADR-1932);
+    without the hub's acceptance `rights_denied` with `ready_rule=hub_outdated` and the log line `ready_refused`."""
     try:
-        found = await ready_rule.check(client, repo, number, pull)
-    except ready_rule.Denied as denied:
-        ops.ready_refused(ctx, denied.code)
-        raise OperationFailed(
-            "rights_denied", message=ready_rule.refusal_text(denied.code, denied.model, denied.note)
-        ) from None
-    with ready_rule.permit(found):
-        await client.graphql(TO_READY, {"id": found.node_id})
+        ready_target.carried_out(ctx.operation.checked)
+    except OperationFailed:
+        ops.ready_refused(ctx, "hub_outdated")
+        raise
 
 
 async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, number: int, pull: dict[str, Any]) -> None:

@@ -25,7 +25,7 @@ field it also fails when the hub accepts that registration from a device that an
   `params_invalid`), never `CODE`;
 - `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
   registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `merge_release`, the release merge of the
-  ADR-695 addendum of 2026-12-14);
+  ADR-695 addendum of 2026-12-14; `ready_target`, WP-29b of ADR-1932: a runner without it decides Ready itself);
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
   does not know those types and refuses them itself (its contracts), so a registration without it is a defect of the
   runner (`params_invalid`);
@@ -109,6 +109,8 @@ FACTS: dict[str, Fact] = {
     "mac_booking": Fact(OPTIONAL, "ADR-1106"),
     "dispatch_pull": Fact(WITH_TYPE, "ADR-1259"),
     "merge_release": Fact(OUTDATED, "ADR-695", types=frozenset({"github.merge"}), fallback="rights_denied"),
+    # WP-29b (ADR-1932): a runner before it decides Ready on the device, so its update of a pull request is refused
+    "ready_target": Fact(OUTDATED, "ADR-1932", types=frozenset({"github.update_pull_request"})),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),

@@ -126,10 +126,10 @@ differently on the same tip was never told.
    device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
    background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
    `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
-   Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
-   with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
-   `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
-   while the head is the ordered one), and `tell` hands the task a notice of the platform the device writes
+   Two more orders of the answer (owner decision of 2026-12-14): an older hub's `ready` is left alone (WP-29b of
+   ADR-1932: the hub marks a finished draft ready itself, this device writes no Ready), `dispatch` starts the CI
+   gate of a head without light checks with the merge account (`automerge.dispatch`, only while the head is the
+   ordered one), and `tell` hands the task a notice of the platform the device writes
    (`automerge.tell_text`: merged at the head, refused, stopped, readied, or why a finished head cannot be merged) to
    the link's session (`_told`, `_hand`), again after the next report while the session cannot take it and the link
    is assigned. The head of a notice is the one the tell names in the clear (`head_sha`, ADR-1316 P5: the device reads
@@ -1525,14 +1525,13 @@ async def answered(
     item that names the item, says `found` true and carries `auto_merge` took it (the hub answers `auto_merge` for
     every item it decided on; one it did not take, `found` false, keeps the outcome for the next report) - and an
     attempt the hub orders in such an answer is carried out now (`automerge.carry_out`); its outcome goes with the next
-    report. A finished draft the answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start
-    of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
+    report. A `ready` of an older hub's answer is left alone (WP-29b of ADR-1932: the hub marks a draft ready itself),
+    then the start of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
-    (`automerge.NOT_DISPATCHED`), of a draft it could not mark ready (`automerge.NOT_READY`) and of one its Ready rule
-    refused (`automerge.READY_REFUSED`, ADR-1298); the hub's `readied` is handed only when the device marked the draft
-    ready in this round."""
+    (`automerge.NOT_DISPATCHED`); the hub's `readied` is handed only when its answer ordered no device to mark the
+    draft (a hub of WP-29b wrote it itself)."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1557,10 +1556,13 @@ async def answered(
             await automerge.carry_out(env, _target(link), order, attempt)
         except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
-    readied = await _carried_orders(env, found["ready"], automerge.ready, found["tell"])
-    # the hub's `readied` is handed only for a draft the device did mark ready now (a failed call is told by itself)
+    # WP-29b of ADR-1932: the hub marks a draft ready itself and orders no device; an older hub's `ready` order is left
+    # alone (this device writes no Ready), and its `readied` is not handed, since nobody marked the draft
+    ordered = {link.report_key for link, _wanted in found["ready"]}
     found["tell"] = [
-        (link, tell) for link, tell in found["tell"] if _field(tell, "event") != "readied" or link.report_key in readied
+        (link, tell)
+        for link, tell in found["tell"]
+        if _field(tell, "event") != "readied" or link.report_key not in ordered
     ]
     await _carried_orders(env, found["dispatch"], automerge.dispatch, found["tell"])
     if deliverer is not None:
@@ -1570,10 +1572,10 @@ async def answered(
 async def _carried_orders(
     env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any, tells: list[tuple[Link, object]]
 ) -> set[tuple[str, int, str]]:
-    """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
-    order is out of form carries out nothing. The device's own notices of a failed call or a refusal of its Ready rule
-    (`automerge.NOT_READY`, `automerge.READY_REFUSED`, `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added
-    to `tells`; the report keys of the links whose order went through are returned."""
+    """Carry out each order of one kind (`automerge.dispatch`) with its link's order; a link whose order is out of form
+    carries out nothing. The device's own notices of a failed call (`automerge.NO_WORKFLOW`,
+    `automerge.NOT_DISPATCHED`) are added to `tells`; the report keys of the links whose order went through are
+    returned."""
     done: set[tuple[str, int, str]] = set()
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)

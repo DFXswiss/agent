@@ -1,0 +1,12 @@
+-- 20261221180000_core_pull_intent_hub: widens the mode CHECK of hub.core_pull_intent to the hub's own Ready writes (WP-29b of ADR-1932)
+-- requires: 20261218193540_core_pull_intent_run
+--
+-- A runner decides nothing about Ready and writes no Ready any more (the owner's rule of 2026-12-21, ADR-1932). The hub
+-- records a `ready` intent of the mode `hub` when it decided Ready from its own facts - for a session's
+-- `github.update_pull_request` with `draft` false (`agent_hub.operations.readying`) and for auto-merge's Ready of a
+-- finished draft (`agent_hub.automerge.store`) - and its job `prflow.ready` (`agent_hub.prflow.ready`) carries it out
+-- once with the merge executor's writer, recording its run in `hub.core_pull_intent_run` as `prflow.live` does. The
+-- CHECK of `mode` keeps `shadow` and `live` and adds `hub`; no row changes, and the table stays append-only.
+
+ALTER TABLE hub.core_pull_intent DROP CONSTRAINT core_pull_intent_mode_check;
+ALTER TABLE hub.core_pull_intent ADD CONSTRAINT core_pull_intent_mode_check CHECK (mode IN ('shadow', 'live', 'hub'));

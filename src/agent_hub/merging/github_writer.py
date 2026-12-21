@@ -23,6 +23,9 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
   waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
   enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
+- **Ready** (WP-29b of ADR-1932): `ready` takes a draft out of draft with `WRITE` (GraphQL
+  `markPullRequestReadyForReview`), for the hub's own Ready decision (`agent_hub.operations.readying`, carried out by
+  `agent_hub.prflow.ready`); no runner writes Ready any more.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
@@ -70,6 +73,8 @@ _ENQUEUE = (
     " { mergeQueueEntry { id } } }"
 )
 _DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { id } } }"
+_READY = "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { clientMutationId } }"
+"""The one Ready write of the hub (`AppWriter.ready`, WP-29b of ADR-1932): no runner writes it any more."""
 SCOPE_REFUSED = "not_found"
 """The code of a request outside the organization's known scope (`AppWriter.access`, ADR-1778): ended for good."""
 SCOPE_UNKNOWN = "scope_unknown"
@@ -274,6 +279,28 @@ class AppWriter:
         return again is None or again[1] is None
 
     # --- the write -------------------------------------------------------------------------------------------------
+
+    def ready(self, request: Pinned) -> Written:
+        """Take the pull request out of draft (WP-29b of ADR-1932, `agent_hub.prflow.ready`): GraphQL
+        `markPullRequestReadyForReview` with its node ID, with `WRITE`, only inside the organization's scope. `ready`
+        when GitHub answered without an error, `refused` (`not_found`, `ready_pull_unknown`, `graphql_error`) when it
+        refused, `unclear` when its answer did not come (the hub never writes it twice: its intent was claimed). The
+        hub decided it before from its own facts and checked the head once more; GitHub takes no expected head here,
+        so the caller reads the head right before (`agent_hub.prflow.ready`)."""
+        if not self._permitted(request):
+            if not self._known():
+                raise WriterError(SCOPE_UNKNOWN)
+            return Written("refused", code=SCOPE_REFUSED)
+        pull = self._pull(request)
+        if pull is None:
+            return Written("refused", code="ready_pull_unknown")
+        try:
+            done = self._graphql(_READY, {"id": pull[0]}, request, WRITE)
+        except WriterError as error:
+            return Written("unclear", code=error.code)
+        if done.get("errors"):
+            return Written("refused", code="graphql_error")
+        return Written("ready")
 
     def merge(self, request: Pinned, method: str) -> Written:
         if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)

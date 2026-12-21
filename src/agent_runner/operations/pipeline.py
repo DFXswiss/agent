@@ -142,7 +142,17 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import dispatch_facts, identity, label_ci, merge_release, ops, quota, reach, review_once
+from agent_runner.github import (
+    dispatch_facts,
+    identity,
+    label_ci,
+    merge_release,
+    ops,
+    quota,
+    reach,
+    ready_target,
+    review_once,
+)
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
@@ -220,6 +230,8 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
         kept[register.MAC_BOOKING] = decision.mac_booking
     if decision.dispatch_pull is not None and op.type == dispatch_facts.TYPE:
         kept[dispatch_facts.DATA] = decision.dispatch_pull
+    if decision.ready_target and op.type == ready_target.TYPE:
+        kept[ready_target.DATA] = True  # the hub marks the draft ready itself (WP-29b of ADR-1932)
     return kept
 
 
@@ -975,6 +987,7 @@ class Pipeline:
                         release_names=merge_release.release_names(self.env.desired),
                         github_api_url=self._github_api_url(),
                         dispatch_facts=dispatch_facts.hub_takes_facts(self.env.desired),
+                        ready_targets=ready_target.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1159,6 +1172,9 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
+            # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
+            text = ready_target.message(decision.ready_refused)
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

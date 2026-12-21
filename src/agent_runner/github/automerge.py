@@ -52,13 +52,9 @@ never twice for one order. A repository without that workflow (GitHub's `404` of
 (`NO_WORKFLOW`), since nothing else would show why the light checks never start; any other failed call is told as
 well, with its code (`NOT_DISPATCHED`, `failure_code`), because the hub does not order the start again for that head.
 
-**Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
-marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
-still the ordered one and the pull request still a draft, never twice for one order, and only after its own Ready rule
-passed for that head (`ready_rule`, ADR-1298; a refusal is told as `READY_REFUSED` with `ready_rule=<code>`). Its
-light checks are then started by a later `dispatch`, as for any pull request that is no draft. The hub's `readied`
-notice is handed only when the mutation went through; a failed call is told instead, with its code (`NOT_READY`):
-the pull request is still a draft and the hub does not order it again for that head.
+**Ready**: since WP-29b of ADR-1932 the hub marks a finished draft ready itself, with its own writer
+(`agent_hub.prflow.ready`); this device writes no Ready and carries out no `ready` of an answer - an older hub's order
+is left alone (`watch.answered`), and the hub's `readied` is handed to the task only when no such order came with it.
 
 **Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, readied, or the reason that holds a finished
 head) is written as a notice here, with the repository, the number and the head the tell names in the clear
@@ -138,9 +134,7 @@ from agent_runner.github import (
     merge,
     merge_release,
     ops,
-    pull_update,
     quota,
-    ready_rule,
     review_rule,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -172,15 +166,6 @@ NO_WORKFLOW = "no_workflow"
 """The device's own notice of a `dispatch` GitHub answered `404`: the repository has no such workflow (`dispatch`)."""
 NOT_DISPATCHED = "dispatch_failed"
 """The device's own notice of a `dispatch` whose call failed otherwise, with the failure's code (`dispatch`)."""
-NOT_READY = "not_ready"
-"""The device's own notice of a `ready` whose call failed, with the failure's code: the pull request is still a draft
-(`ready`)."""
-READY_REFUSED = "ready_refused"
-"""The device's own notice of a `ready` its Ready rule refused (ADR-1298), with `ready_rule=<code>`: the pull request
-is still a draft (`ready`)."""
-READY_TYPE = "github.ci_ready"
-"""The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
-`ready`)."""
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
 READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
@@ -1045,71 +1030,8 @@ async def dispatch(
     return True
 
 
-async def ready(
-    env: SessionEnv, target: Target, order: Order, wanted: object, told: list[dict[str, Any]] | None = None
-) -> bool:
-    """Mark the draft ready for review as the hub ordered in its answer (`ready {head_key}`, module docstring "Ready"):
-    with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
-    GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
-    change it), and only under the permit of the device's own Ready rule (`ready_rule.check`, ADR-1298: Review 1 and a
-    clean Review 2 comment of exactly the head read here, never where the trusted `.github/pr-guard.json` gives Ready
-    to the A38 guard), since the GitHub client refuses the mutation without one. True only when the mutation went
-    through. False when the order is out of form, names no merge account, the head moved, the pull request is no draft
-    any more, the Ready rule refuses or any call failed (nothing is tried again: the hub orders once per head); a
-    refusal of the rule adds the notice `ready_refused` with `ready_rule=<code>`, a failed call the notice `not_ready`
-    with its code (`failure_code`) to `told`, because the task would otherwise wait for a draft nobody marks ready."""
-    head_key, wanted_sha = _field(wanted, "head_key"), _field(wanted, "head_sha")
-    keyed = isinstance(head_key, str) and KEY_RE.fullmatch(head_key) is not None
-    # the head in the clear the hub names (ADR-1316 P5): the device reads no head key of its own
-    named = isinstance(wanted_sha, str) and ops.SHA_RE.fullmatch(wanted_sha) is not None
-    if order.identity_id is None or not keyed or not named:
-        return False
-    try:
-        async with merger_client(env, target, order, READY_TYPE) as (client, _settings):
-            pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
-            head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
-            if head != wanted_sha:
-                env.log(f"runner.github auto_merge ready_moved session_id={target.session_id}")
-                return False
-            if pull.get("draft") is not True:
-                return False  # a person marked it ready meanwhile: nothing to do
-            try:
-                found = await ready_rule.check(client, target.repo, target.number, pull)
-            except ready_rule.Denied as denied:  # the device's own Ready rule (ADR-1298), whatever the hub decided
-                env.log(f"runner.github auto_merge ready_refused session_id={target.session_id} code={denied.code}")
-                if told is not None:
-                    code = f"{ready_rule.PREFIX}{denied.code}"
-                    told.append(
-                        {
-                            "event": READY_REFUSED,
-                            "reason": None,
-                            "code": code,
-                            "head_key": head_key,
-                            "head_sha": wanted_sha,
-                        }
-                    )
-                return False
-            with ready_rule.permit(found):
-                await client.graphql(pull_update.TO_READY, {"id": found.node_id})
-    except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
-        env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
-        if told is not None:
-            told.append(
-                {
-                    "event": NOT_READY,
-                    "reason": None,
-                    "code": failure_code(exc),
-                    "head_key": head_key,
-                    "head_sha": wanted_sha,
-                }
-            )
-        return False
-    env.log(f"runner.github auto_merge readied session_id={target.session_id}")
-    return True
-
-
 def failure_code(exc: BaseException) -> str:
-    """The code of a failed `ready` or `dispatch` in its notice: GitHub's HTTP status (`GitHub 403`), else GitHub's
+    """The code of a failed `dispatch` in its notice: GitHub's HTTP status (`GitHub 403`), else GitHub's
     closed kind of the failure (`GitHub unreachable`), else the class name of the error (no message: it could carry a
     repository or path)."""
     if isinstance(exc, GitHubError):
@@ -1155,19 +1077,6 @@ TELL_TEXTS: Mapping[str, str] = {
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
         " this head. Ask an admin of the organization to grant the merge account `Actions: write`, or push a new head"
         " or start the checks by hand."
-    ),
-    NOT_READY: (
-        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but marking the draft"
-        " ready for review with the workgroup's merge account failed ({code}), so it is still a draft and the hub does"
-        " not try again for this head. Ask an admin of the organization to grant the merge account `Pull requests:"
-        " write` and `Contents: write`, or ask a person to mark it ready."
-    ),
-    READY_REFUSED: (
-        "The hub ordered pull request {repo}#{number} marked ready for review at head {head}, but the device's Ready"
-        " rule refused it ({code}, ADR-1298): the platform takes a pull request out of draft only with a valid Review 1"
-        " and a clean Review 2 comment of exactly its current head, and never where the A38 guard owns Ready. It is"
-        " still a draft and the hub does not try again for this head; post the missing review comment for this head or"
-        " push a new head."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""

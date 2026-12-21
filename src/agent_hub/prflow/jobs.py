@@ -44,7 +44,7 @@ from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHEST
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import handoff, live, plan, routes, store
+from . import handoff, live, plan, ready, routes, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -177,5 +177,6 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS)
-"""The shadow job of step 2 and the live job of step 5 (`live`); the hub discovers jobs only here."""
+JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS, *ready.JOBS)
+"""The shadow job of step 2, the live job of step 5 (`live`) and the hub's own Ready writes (`ready`, WP-29b of
+ADR-1932); the hub discovers jobs only here."""

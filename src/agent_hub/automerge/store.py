@@ -45,8 +45,11 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 - **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
   merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
   clean, no red check but the verdicts on A38, and every other condition holds but those only its checks or GitHub's
-  ready state can bring (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it
-  ready for review with the merge account (`ready`, the head key), audits `readied` and tells the task. A pull request
+  ready state can bring (`conditions.ready_wanted`) - the hub marks it ready for review itself once per head
+  (`readied`): it records its own `ready` intent of the mode `hub`, which its writer carries out (`_readied`,
+  `agent_hub.prflow.ready`, WP-29b of ADR-1932; no device is ordered any more, the answer's `ready` stays null), audits
+  `readied` and tells the task. When the hub cannot record it (no open draft at that head, no writer for the
+  organization now) it forgets the Ready and wants it again on the next report. A pull request
   no longer a draft then gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
@@ -1558,6 +1561,7 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
+            _readied(connection, decision, before, prefetched.kept.get(key), now)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")
@@ -1590,10 +1594,36 @@ def decide(
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "head_sha": head_sha, "workflow": DISPATCH_WORKFLOW},
-        "ready": None if decision.ready is None else {"head_key": decision.ready, "head_sha": head_sha},
+        # WP-29b of ADR-1932: the hub writes Ready itself (`_readied`), so no device is ordered to mark a draft ready
+        "ready": None,
         "tell": tell,
     }
     return answer, [event[0] for event in decision.events]
+
+
+def _readied(
+    connection: Connection, decision: Decision, before: State | None, kept: hubfacts.Kept | None, now: datetime
+) -> None:
+    """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
+    `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by
+    `agent_hub.prflow.ready`). When the hub cannot record it - no kept facts of the link, no open draft at that head in
+    the reader's row, no writer for the organization now - the decision forgets the Ready (its `readied` head and its
+    event), so the next report wants it again; a device is never ordered."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    if decision.ready is None:
+        return
+    state = cast(State, decision.state)
+    head_sha = state.head_sha
+    if (
+        kept is not None
+        and head_sha is not None
+        and readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
+    ):
+        return
+    decision.state = replace(state, readied=None if before is None else before.readied)
+    decision.events = [event for event in decision.events if event[0] != READIED]
+    decision.ready = None
 
 
 # ---------------------------------------------------------------------------------------------- the person's records

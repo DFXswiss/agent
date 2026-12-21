@@ -33,11 +33,10 @@ is refused at once (`summary_missing`). Then:
    An existing pull request whose text changed outside the platform is marked by the central watch, and its merge is
    refused (`merge`, `automerge`).
 4. Draft (ADR-1298, the owner's order of 2026-12-15): after the text, a new pull request is opened only as a draft
-   (`new_pull_draft`), and an update with `draft` false of a pull request that is a draft now passes only
-   the Ready rule (`ready_checked`, `ready_rule`): Review 1 and a clean Review 2 of exactly its current head, never on
-   a repository whose A38 guard owns Ready. Both refuse `rights_denied` with the pointer `/params/draft` and
-   `ready_rule=<code>`, a local rejection like the text rule's; a read that fails is `upstream_error`
-   (`READY_UNREADABLE`). The draft state is judged although no text is.
+   (`new_pull_draft`, `rights_denied` with the pointer `/params/draft` and `ready_rule=new_pull_not_draft`, a local
+   rejection like the text rule's). An update with `draft` false is judged by no rule of this device (WP-29b of
+   ADR-1932): `ready_checked` reads the pull request and names the target for the hub (`ready_target`), which decides
+   Ready from its own facts at the registration; a read that fails is `upstream_error` (`READY_UNREADABLE`).
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
@@ -71,6 +70,7 @@ from agent_runner.github import (
     precheck,
     pull_text,
     ready_rule,
+    ready_target,
     text_rules,
     vendor_names,
 )
@@ -91,8 +91,8 @@ FILES_UNREADABLE = (
 NO_PULL = "The pull request does not exist."
 DRAFT_POINTER = "/params/draft"
 READY_UNREADABLE = (
-    "The pull request, its review comments or its repository's trusted .github/pr-guard.json could not be read at"
-    " GitHub, and leaving draft depends on them (ADR-1298); request the operation again."
+    "The pull request could not be read at GitHub, and the hub's Ready decision needs its head (ADR-1298, ADR-1932);"
+    " request the operation again."
 )
 
 
@@ -310,29 +310,23 @@ def new_pull_draft(request: PrecheckRequest) -> None:
         )
 
 
-async def ready_checked(request: PrecheckRequest) -> None:
-    """The Ready rule (`ready_rule`, ADR-1298) for `github.update_pull_request` with `draft` false on a pull request
-    that is a draft now: `rights_denied` with `ready_rule=<code>` and the pointer `/params/draft` unless Review 1 and a
-    clean Review 2 of exactly its current head exist and its repository's guard does not own Ready. A pull request that
-    is no draft (the update sends no mutation) or that GitHub does not know (the update fails there) is not judged; a
-    read that fails is `upstream_error`, as the rest of the gate."""
-    if request.operation.type != "github.update_pull_request" or request.params.get("draft") is not False:
-        return
-    repo, number = str(request.params["repo"]), int(str(request.params["number"]))
+async def ready_checked(request: PrecheckRequest) -> dict[str, Any]:
+    """The target of a Ready for the hub (`ready_target`, WP-29b of ADR-1932) of every `github.update_pull_request`:
+    `wanted` false without `draft` false, else the pull request as GitHub answers it - `wanted` true with its head for
+    a draft. Nothing is refused here: the hub decides Ready from its own facts (`agent_hub.operations.readying`). A read
+    that fails is `upstream_error`, as the rest of the gate; empty for every other type."""
+    if request.operation.type != ready_target.TYPE:
+        return {}
+    if request.params.get("draft") is not False:
+        return {ready_target.DATA: {"wanted": False}}
     try:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
             pull = await _pull_of(client, request)
-            if pull is None or pull.get("draft") is False:
-                return
-            await ready_rule.refusal(client, repo, number, pull=pull, failure=_ready_refused)
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError:
         raise CheckFailed("upstream_error", message=READY_UNREADABLE) from None
-
-
-def _ready_refused(code: str, *, message: str) -> CheckFailed:
-    return CheckFailed(code, pointers=[DRAFT_POINTER], message=message)
+    return {ready_target.DATA: ready_target.facts_of(request.params, pull)}
 
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
@@ -345,7 +339,9 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     result = await precheck.repo_access(request)
     await judge(request, result.data)
     new_pull_draft(request)
-    await ready_checked(request)
+    target = await ready_checked(request)
     if permitted:
         result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
+    if target:
+        result = PrecheckResult(dedupe=result.dedupe, data={**result.data, **target})
     return await labelled(request, result)

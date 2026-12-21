@@ -1,0 +1,249 @@
+"""Whether a pull request may leave draft: the hub's decision (ADR-1298, WP-29b item RG-01 of ADR-1932; check H3e of
+`agent_hub.operations.register`).
+
+The owner's rule of 2026-12-21 (ADR-1932): "sowas hat nichts auf einem runner software verloren, runner sind lim vm
+runner, sie lassen eine lim vm laufen". A runner decides nothing about Ready and writes no Ready: when a session asks
+for `github.update_pull_request` with `draft` false on a pull request that is a draft, its runner names the target in
+plaintext (`ready_target`, `contracts/api/device-operations.request.json`), because the hub never sees the parameters:
+`wanted` true with the repository, the number, the head its pre-check read and the pull request's link tag
+(`crypto.pr_link_tag` under the workgroup's epoch, as `merge_target` of ADR-1905 names it). Every other
+`github.update_pull_request` names `wanted` false and passes this check.
+
+The hub decides from its own facts (`decide`, in this order; ADR-1191: indexed statements of one pull request, no
+GitHub call in the request path):
+
+- registered without `ready_target` (a runner before this change, which would decide Ready on the device):
+  `compat.CODE` (`runner_outdated`), fail closed - a device that does not know the code reads the fallback of the type
+  (`compat.fallback_for`);
+- the tag is no link of the session's own task in its workgroup under that epoch (`hub.pr_link`): `not_own`;
+- the repository is no listed, coordinated repository of the task's organization whose pull requests the hub's reader
+  keeps (`hub.core_repo`, `hub.core_pull`): `not_coordinated` - the hub has no facts of it, so it never marks it ready;
+- the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; it is no draft any
+  more: accepted, nothing to write;
+- no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
+  `facts_unavailable`;
+- the refusal of the facts (`refusal_of`): a person's draft hold `draft_hold`, Review 1 not clean `review1_missing`,
+  Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
+  with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
+- the hub cannot write for the organization now (`writes_for`: the merge executor's writer is not handed over for it,
+  `merging.policy.hands_over`, `hand_over_orgs`): `hub_writer_unavailable`.
+
+A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
+(`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
+the mode `hub` in `hub.core_pull_intent` (`record`, key `plan.intent_key` of the pull request, the head, `ready` and the
+operation), which the hub's own writer carries out outside the request path (`agent_hub.prflow.ready`), and answers
+`ready_target: {accepted: true}`. A repetition answers the same: accepted, or the reason the facts give then
+(`replayed_reason`; `replayed` when they would pass now - the refusal stands, the session asks again).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Any, Final, Literal, cast
+from uuid import UUID
+
+import psycopg
+from pydantic import Field, StringConstraints
+
+from agent_hub import compat
+from agent_hub.auth.fields import B64u32, Strict
+from agent_hub.merging import policy
+from agent_hub.prflow import plan
+from agent_hub.prflow import store as pull_store
+from agent_hub.prflow.facts import FactsAssessor
+
+Connection = psycopg.Connection[Any]
+TYPE = "github.update_pull_request"
+CODE = "rights_denied"
+FIELD = "ready_target"
+MODE = "hub"
+"""The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
+KIND: Final[Literal["ready"]] = "ready"
+REASONS = (
+    "not_own",
+    "not_coordinated",
+    "not_open",
+    "stale_head",
+    "facts_unavailable",
+    "draft_hold",
+    "review1_missing",
+    "review2_defects",
+    "review2_missing",
+    "hub_writer_unavailable",
+    "replayed",
+)
+"""Every reason of a refusal (module docstring), in the order they are checked; `replayed` only for a repetition."""
+REPLAYED = "replayed"
+PROBE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s AND task_id = %s"
+"""The tag is a link of the task (one probe of `pr_link_pkey`: `wg_id`, `epoch`, `tag`)."""
+REPO = (
+    "SELECT r.id FROM hub.core_repo r WHERE r.org_id = %s AND lower(r.full_name) = lower(%s)"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The listed, coordinated repository of the organization (`core_repo_org`: the organization's few repositories)."""
+
+
+class ReadyPull(Strict):
+    """The pull request as its link tag (as `merge_target.pull` of ADR-1905)."""
+
+    epoch: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    tag: B64u32
+
+
+class ReadyFacts(Strict):
+    """`ready_target` of a registration (module docstring)."""
+
+    wanted: bool
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")] | None = None
+    number: Annotated[int, Field(ge=1, le=2**31 - 1)] | None = None
+    head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
+    pull: ReadyPull | None = None
+
+    def complete(self) -> bool:
+        """`wanted` names every field of the target; `wanted` false names none."""
+        named = (self.repo, self.number, self.head_sha, self.pull)
+        return all(part is not None for part in named) if self.wanted else all(part is None for part in named)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The hub's decision on one Ready (module docstring): the code and reason of a refusal, or the pull request and
+    head an accepted one records its intent for (`pull` None: accepted with nothing to write)."""
+
+    code: str | None = None
+    reason: str | None = None
+    pull: pull_store.Pull | None = None
+    head_sha: str | None = None
+
+
+def refusal_of(assessment: plan.Assessment) -> str | None:
+    """The reason the hub's facts of exactly the head refuse Ready (module docstring), None when they allow it: only
+    the rule of ADR-1298 - a person's hold, Review 1 and a clean Review 2 of the head -, never a merge condition."""
+    if assessment.holds:
+        return "draft_hold"
+    if assessment.review1 != "clean":
+        return "review1_missing"
+    if assessment.review2 == "defects":
+        return "review2_defects"
+    if assessment.review2 != "clean":
+        return "review2_missing"
+    return None
+
+
+def writes_for(org: UUID) -> bool:
+    """The hub's writer can write for `org` now (module docstring), from memory only."""
+    if not policy.hands_over():
+        return False
+    found = policy.hand_over_orgs()
+    return found is None or str(org).lower() in found
+
+
+def _pull(connection: Connection, org: UUID, repo: str, number: int) -> pull_store.Pull | None:
+    row = connection.execute(REPO, (org, repo)).fetchone()
+    return None if row is None else pull_store.read_pull(connection, row[0], number)
+
+
+def decide(
+    connection: Connection, operation_type: str, facts: ReadyFacts | None, *, org: UUID, wg_id: UUID, task_id: UUID
+) -> Decision | None:
+    """The decision of check H3e (module docstring), None for every other type and for a registration that wants no
+    Ready."""
+    if operation_type != TYPE or (facts is not None and not facts.wanted):
+        return None
+    if facts is None or not facts.complete():
+        return Decision(code=compat.CODE)
+    target = (facts.repo, facts.number, facts.head_sha, facts.pull)
+    repo, number, head_sha, tag = cast(tuple[str, int, str, ReadyPull], target)  # `complete` checked them
+    if connection.execute(PROBE, (wg_id, tag.epoch, tag.tag, task_id)).fetchone() is None:
+        return Decision(code=CODE, reason="not_own")
+    pull = _pull(connection, org, repo, number)
+    reason = _reason(connection, pull, head_sha)
+    if reason == "":
+        return Decision()  # no draft any more: nothing to write
+    if reason is not None or pull is None:
+        return Decision(code=CODE, reason=reason or "not_coordinated")
+    return Decision(pull=pull, head_sha=head_sha)
+
+
+def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str) -> str | None:
+    """The reason of a refusal of the pull request at `head_sha` (module docstring), `""` for one that is no draft
+    any more (nothing to write), None when Ready passes."""
+    if pull is None:
+        return "not_coordinated"
+    moved = "not_open" if pull.view.state != "open" else "stale_head" if pull.view.head_sha != head_sha else None
+    if moved is not None or not pull.view.draft:
+        return moved or ""
+    assessment = FactsAssessor().assess(connection, pull)
+    if assessment is None or assessment.head_sha != head_sha:
+        return "facts_unavailable"
+    found = refusal_of(assessment)
+    return "hub_writer_unavailable" if found is None and not writes_for(pull.org_id) else found
+
+
+def refusal(decision: Decision | None) -> tuple[str, str] | None:
+    """The refusal of H3e as `(state, code)`, None when it passes."""
+    return None if decision is None or decision.code is None else ("rejected", decision.code)
+
+
+def record(connection: Connection, decision: Decision | None, operation: UUID, now: datetime) -> None:
+    """The `ready` intent of an accepted decision (module docstring), once per operation."""
+    if decision is None or decision.pull is None or decision.head_sha is None:
+        return
+    pull = decision.pull
+    key = plan.intent_key(pull.full_name, pull.view.number, decision.head_sha, KIND, f"operation:{operation}")
+    intent = plan.Intent(KIND, key, decision.head_sha, {"origin": "session"})
+    pull_store.record_new(connection, pull, [intent], now, mode=MODE)
+
+
+def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, head_key: str, now: datetime) -> bool:
+    """Auto-merge's Ready of a finished draft (`agent_hub.automerge.store`, "Ready"): the hub records its own `ready`
+    intent of the mode `hub` for exactly `head_sha` - once per head key -, which its writer carries out
+    (`agent_hub.prflow.ready`), instead of ordering a device. False, and nothing recorded, when the reader keeps no open
+    draft of the pull request at that head or the hub cannot write for its organization now (`writes_for`): auto-merge
+    then orders nothing and tries again on its next report."""
+    pull = pull_store.read_pull(connection, repo_id, number)
+    if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
+        return False
+    if not writes_for(pull.org_id):
+        return False
+    key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}")
+    intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
+    pull_store.record_new(connection, pull, [intent], now, mode=MODE)
+    return True
+
+
+def answer(operation_type: str, facts: ReadyFacts | None) -> dict[str, Any]:
+    """The field of an accepted answer of a registration that wanted Ready (`{"ready_target": {"accepted": true}}`),
+    empty otherwise."""
+    if operation_type != TYPE or facts is None or not facts.wanted:
+        return {}
+    return {FIELD: {"accepted": True}}
+
+
+def refused_field(decision: Decision | None) -> dict[str, Any]:
+    """The field of a refusal with its reason (`{"ready_target": {"refused": <reason>}}`), empty otherwise."""
+    if decision is None or decision.reason is None:
+        return {}
+    return {FIELD: {"refused": decision.reason}}
+
+
+def replayed_reason(
+    connection: Connection,
+    operation_type: str,
+    facts: ReadyFacts | None,
+    stored: tuple[str, str | None],
+    *,
+    org: UUID,
+    wg_id: UUID,
+    task_id: UUID,
+) -> Decision | None:
+    """The reason of a repeated registration H3e refused (`rejected` with `CODE` for a registration that wanted
+    Ready): the facts as they are now give it; when they would pass now it is `REPLAYED` - a refusal is never turned
+    into an acceptance by a repetition. None for every other registration."""
+    if operation_type != TYPE or facts is None or not facts.wanted or stored != ("rejected", CODE):
+        return None
+    found = decide(connection, operation_type, facts, org=org, wg_id=wg_id, task_id=task_id)
+    if found is not None and found.reason is not None:
+        return found
+    return Decision(code=CODE, reason=REPLAYED)

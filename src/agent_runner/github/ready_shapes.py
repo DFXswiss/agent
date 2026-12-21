@@ -2,8 +2,8 @@
 no GitHub.
 
 The owner's order of 2026-12-15 after DFXswiss/agent#1290: "sicherstellen, dass sowas nie wieder passiert". No path of
-the platform marks a pull request ready unless the Ready rule (`ready_rule`) passed for exactly that pull request at its
-current head. Three places use this module:
+a runner marks a pull request ready: the hub decides Ready and writes it (WP-29b of ADR-1932). Three places use this
+module:
 
 - the GitHub client (`client.GitHubClient.request`), for every write request (`refusal`): the backstop of every path
   of the runner, also those without a pre-check (a background job, a future executor). It raises
@@ -68,9 +68,12 @@ of pull requests so does a key `draft` with anything but `true`; a query still e
 (fail closed). The GitHub client judges the query of its path or URL and its `params`, `web.request` the query of its
 URL, with this one function.
 
-**The permit** (`PERMIT`, set only by `ready_rule.permit` after the Ready rule passed): the node id and the
-`pull_key` of exactly one pull request. A GraphQL write passes only when it names at least one id and every id it names
-is permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below.
+**The permit** (`PERMIT`): since WP-29b of ADR-1932 no runner writes Ready - the hub decides it and its own writer
+marks a pull request ready (`agent_hub.operations.readying`, `agent_hub.prflow.ready`) -, so nothing sets a permit for a
+GraphQL Ready or a REST update any more, and both are always refused: this module is only the backstop that no path of
+a runner writes Ready. A GraphQL write would pass only when it names at least one id and every id it names is
+permitted; a REST update only when its `pull_key` is permitted; a REST create only under the release permit below, the
+one permit that is still set.
 
 **The release pull requests** (`release_permit`, `release_create`): the CI controller opens the release pull requests
 of a repository's release rules (its configured `releases`, e.g. `develop` -> `staging`, `staging` -> `main`;
@@ -100,12 +103,13 @@ REVERT = "revertpullrequest"
 """The GraphQL mutation that opens a pull request reverting a merged one - as GitHub opens it, not as a draft -,
 case-folded (`names_create`)."""
 OPENING = (CREATE, REVERT)
-ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft", "markPullRequestReadyForReview"})
+ALLOWED_MUTATIONS = frozenset({"convertPullRequestToDraft"})
 """The GraphQL mutations the runner itself sends (module docstring, "The allowlist of mutations"): `TO_DRAFT`
-(`pull_update.py:47`) and `TO_READY` (`pull_update.py:48`), the latter only under the Ready rule's permit (`shape`)."""
-WEB_MUTATIONS = ALLOWED_MUTATIONS - {"markPullRequestReadyForReview"}
-"""The mutations a `web.request` to a GitHub GraphQL endpoint (`github_graphql`) may name: a request with a vault item
-never passes the Ready rule."""
+(`pull_update.py`). `markPullRequestReadyForReview` is no longer one: since WP-29b of ADR-1932 only the hub writes
+Ready (`agent_hub.prflow.ready`)."""
+WEB_MUTATIONS = ALLOWED_MUTATIONS
+"""The mutations a `web.request` to a GitHub GraphQL endpoint (`github_graphql`) may name: never one that leaves
+draft."""
 GITHUB_GRAPHQL_HOST = "api.github.com"
 """The host of GitHub's own GraphQL endpoint `/graphql` (`github_graphql`)."""
 GITHUB_GRAPHQL_PATHS = ("/graphql", "/api/graphql")
@@ -124,9 +128,9 @@ _SPACE = re.compile(r"\s+")
 PERMIT: ContextVar[frozenset[str]] = ContextVar("github_ready_permit", default=frozenset())
 """The pull requests the running block may take out of draft (module docstring, "The permit")."""
 MESSAGE = (
-    "ready_rule=ready_not_permitted: The platform takes a pull request out of draft only through the Ready rule, which"
-    " needs a valid Review 1 and a clean Review 2 comment of exactly its current head; this request did not pass it and"
-    " was not sent (ADR-1298)."
+    "ready_rule=ready_not_permitted: A runner never takes a pull request out of draft: the hub decides Ready from a"
+    " valid Review 1 and a clean Review 2 comment of exactly its current head and marks it ready itself"
+    " (github.update_pull_request with draft false asks it); this request was not sent (ADR-1298, ADR-1932)."
 )
 """The sentence of a refused request (`client.ReadyRefused`, `web_refusal`)."""
 
