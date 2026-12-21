@@ -906,9 +906,9 @@ def test_every_job_has_the_hub_s_text() -> None:
     # the platform refuses a comment that restates review results outside a marked A38 record (review_unmarked)
     assert "Review 1" not in comment
     assert "Review 2" not in comment
-    # Ready as today: nothing is requested where the repository's guard owns Ready (lifecycle.auto_ready)
+    # ADR-1905: the session takes the draft out of draft itself, also where lifecycle.auto_ready is set
     assert texts.READY in closing
-    assert "request nothing - the guard or a person marks it ready" in closing
+    assert "request github.update_pull_request with draft false" in closing
 
 
 def test_the_texts_name_a_carried_review() -> None:

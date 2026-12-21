@@ -16,6 +16,7 @@ TOOL_ONLY = {
     "mode_needs_instruction",
     "frozen",
     "not_found",
+    "not_draft",
 }
 
 

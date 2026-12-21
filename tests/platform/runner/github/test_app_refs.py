@@ -146,13 +146,10 @@ def test_the_keepers_merge_without_a_workflow_change_asks_for_no_workflows(
 # --- github.merge ------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("workflows", [True, False])
-def test_an_apps_merge_of_a_workflow_change_asks_for_workflows(
-    store_dsn: str, start_github: Any, tmp_path: Path, workflows: bool
-) -> None:
-    """Pull request #1 changes a workflow: the App merges it with `workflows: write`; an installation that does not
-    grant it is refused by GitHub (the merge fails, nothing is merged)."""
-    github = start_github(world=with_app(run10_world(), workflows=workflows))
+def test_an_apps_merge_asks_for_no_write(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """ADR-1905: `github.merge` of an App - also of a pull request that changes a workflow - is the hub's merge
+    request: the device's token asks for no write and no `workflows`, and nothing is merged by the device."""
+    github = start_github(world=with_app(run10_world()))
     head = advance(github, "feature", {WORKFLOW: "on: push\n"})
 
     async def body(r: R10) -> None:
@@ -161,30 +158,10 @@ def test_an_apps_merge_of_a_workflow_change_asks_for_workflows(
         await r.ok.settings([REPO], protected=[])
         sid = await kit.started()
         op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
-        if workflows:
-            assert op.state == "succeeded", op.answer
-            assert repo(github).pulls[1].state == "closed"
-        else:
-            assert (op.state, op.error_code) == ("failed", "upstream_error")
-            assert repo(github).pulls[1].state == "open"
-
-    run10(store_dsn, github, tmp_path, body)
-    assert asked_workflows(github) is workflows
-
-
-def test_an_apps_merge_without_a_workflow_change_asks_for_no_workflows(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    github = start_github(world=with_app(run10_world()))
-    head = repo(github).refs["refs/heads/feature"]
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        await r.ok.settings([REPO], protected=[])
-        sid = await kit.started()
-        op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
         assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["requested"] is True
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
     assert not asked_workflows(github)
@@ -425,13 +402,14 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
             gated(r, tmp_path)
         sid = await kit.started()
         op = await r.run(sid, "github.merge", {"repo": REPO, "number": 1, "head_sha": head, "github_identity": company})
-        assert op.state == "succeeded", op.answer
-        assert repo(github).pulls[1].state == "closed"
+        assert op.state == "succeeded", op.answer  # the gate read the checks; the hub's request answers
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
-    merging = {**app.CHECKS, **app.ON_BRANCH}  # the pull request, the merge, and its gate's check runs and status
-    assert {"repositories": ["hello"], "permissions": merging} in minted(github)
-    assert all(body["permissions"].get("pull_requests") != "write" for body in minted(github))
+    # the pull request and its gate's check runs and status, read only: the device writes no merge (ADR-1905)
+    reading = {**app.CHECKS, **app.META, "contents": "read", "pull_requests": "read"}
+    assert {"repositories": ["hello"], "permissions": reading} in minted(github)
+    assert all(not app.may_write(body["permissions"]) for body in minted(github))
 
 
 def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_stay_read_only(

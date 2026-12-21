@@ -273,6 +273,15 @@ def refused(op: records.Operation) -> str:
     return code
 
 
+def hub_requested(r: R10, op: records.Operation, head: str) -> None:
+    """A `github.merge` the pre-check let through: it answers the hub's merge request of exactly `head` (ADR-1905,
+    `merge_answer`, the kit's hub `OpsHub.accepted`); the device merged nothing itself."""
+    assert op.state == "succeeded", op.answer
+    assert op.result is not None
+    assert (op.result["requested"], op.result["state"], op.result["head_sha"]) == (True, "queued", head)
+    assert r.ok.hub.merged[-1]["head_sha"] == head
+
+
 class Links:
     """The hub's links of the task (`hub.pr_link`): the pull requests of `REPO` linked to the task; check H4c of the
     registration decides on them as `agent_hub.operations.dispatch.decide` does (ADR-1259 section 3: no facts

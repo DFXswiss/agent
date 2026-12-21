@@ -29,7 +29,7 @@ from agent_runner.reviews.op_prechecks import PRECHECKS as REVIEW_PRECHECKS
 from ..sessions.kit import WG
 from . import run10_kit
 from .conftest import REPO, seed
-from .run10_kit import R10, refused, run10
+from .run10_kit import R10, hub_requested, refused, run10
 
 REVIEW = {"name": "review", "operations": ["review.verdict", "github.list_reviews"], "reads": "all"}
 SUMMARY = "The change is correct."
@@ -227,11 +227,11 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
         outdated = await r.run(sid, "github.merge", merge("0" * 40))
         assert refused(outdated) == "merge_outdated"
         op = await r.run(sid, "github.merge", {**merge(head), "method": "squash"})
-        assert op.state == "succeeded", op.answer
-        assert op.result is not None
-        assert op.result["merged"] is True
-        pull = repo(github).pulls[1]
-        assert (pull.state, pull.merged_sha) == ("closed", op.result["sha"])
+        # ADR-1905: the hub's merge request of exactly the head; the device merges nothing itself
+        hub_requested(r, op, head)
+        assert repo(github).pulls[1].state == "open"
+        assert not [path for path in github.paths() if path.startswith("PUT ") and path.endswith("/merge")]
+        repo(github).pulls[1].state = "closed"  # the hub's executor merged it meanwhile
         again = await r.run(sid, "github.merge", merge(head), key="again")
         assert refused(again) == "merge_unsupported"
 
@@ -1029,10 +1029,11 @@ def test_a_rejection_blocks_and_github_refuses_a_conflict(
         blocked = await r.run(merger, "github.merge", merge(head))
         assert "rejected this head" in blocked.answer["error"]["message"]  # type: ignore[index]
         await r.ok.settings([REPO], protected=[])
+        # a conflict is no fact of the pre-check: the hub's executor refuses it before its write (ADR-1660 section 4)
         github.double.world.add_commit({"repo": REPO, "branch": "main", "commit": {"files": {"src/app.py": "x = 9\n"}}})
         conflict = await r.run(merger, "github.merge", merge(head), key="conflict")
-        assert conflict.state == "failed"
-        assert conflict.answer["error"]["code"] == "rights_denied"  # type: ignore[index]
+        hub_requested(r, conflict, head)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -1160,8 +1161,8 @@ def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
         assert "Depends on / Merge order" in message(prose)
         pull.body = KEPT_BODY
         done = await r.run(sid, "github.merge", merge(head), key="kept")
-        assert done.state == "succeeded", done.answer
-        assert repo(github).pulls[1].state == "closed"
+        hub_requested(r, done, head)
+        assert repo(github).pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body)
 

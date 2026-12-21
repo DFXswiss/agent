@@ -1014,8 +1014,9 @@ def test_a_program_is_announced_only_when_the_receipt_says_its_gate_passed_for_e
     assert ws_module.attested_runtimes(_receipt({}, gate=both), ready, source) == ()
 
 
-def test_the_receipt_of_a_build_with_the_releases_record_announces_no_program() -> None:
-    """Today's record (`images/atk-gate.json`): not passed for both programs - this release's build announces none."""
+def test_the_receipt_of_a_build_with_the_releases_record_announces_only_the_accepted_program() -> None:
+    """Today's record (`images/atk-gate.json`, ADR-1911): passed for the second program's pin, not for the third -
+    this release's build announces `agent.codex-app-server` alone."""
     source = golden.load_source()
     ready = records.GoldenRef(version="v1", lima_name="golden-v1")
     build: dict[str, Any] = {}
@@ -1025,7 +1026,7 @@ def test_the_receipt_of_a_build_with_the_releases_record_announces_no_program() 
         passed = golden.gate_passed(runtime, source)
         if passed is not None:
             gate[runtime.attestation] = passed
-    assert ws_module.attested_runtimes(_receipt(build, gate=gate), ready, source) == ()
+    assert ws_module.attested_runtimes(_receipt(build, gate=gate), ready, source) == (ws_module.CODEX_APP_SERVER,)
 
 
 def test_both_further_programs_are_announced_only_from_their_exact_attestation() -> None:

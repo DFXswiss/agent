@@ -1401,6 +1401,17 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-94](KONZEPT.md#e-94)
+  - Bearing on the key model: The hub accepts every webhook event GitHub offers and stores every delivery completely and in the clear ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), proposed): a rule on what the hub stores, not on keys.
+    Once it is built, the texts and code excerpts a delivery carries lie in the hub's database in the clear for every repository, no longer only four routed fields sealed for the platform key.
+    The pull request that builds it rewrites the hub row of section 6 ("nothing confidential"), section 7, the row of [§5 point 2](KONZEPT.md#k-5-b2) in this section, and 04-crypto.md §4.15 (the `platform-github-delivery` seal) and §7.
+    A hook's secret stays where it is today, in the hub's database only; no workgroup key, no person's key and no platform key is involved in storing a delivery.
+    Recovering failed deliveries (ADR-1937 section 4.7) lists and redelivers per hook.
+    For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
+    For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
+    No new key and no new key holder unless the owner grants that exception.
+  - Status: decision needed
+  - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
