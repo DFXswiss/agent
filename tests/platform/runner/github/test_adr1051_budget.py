@@ -216,11 +216,12 @@ def test_without_a_view_of_the_hub_a_floor_holds_to_the_reset() -> None:
     assert stale.hold("read", "s", now) == 840.0  # a view that ran out names no floor
 
 
-def test_a_view_about_to_run_out_makes_no_busy_loop_and_never_waits_past_the_reset() -> None:
+def test_a_view_about_to_run_out_ends_the_hold_with_it_and_never_waits_past_the_reset() -> None:
+    """The pipeline adds its own margin before it checks again, so a short hold makes no busy loop."""
     now = 3590.0
     budget = local(100, reset=3600.0)
     budget.shared = shared(100, reset=3600.0, until=now + 1.0, floors={"read": 500, "background": 3000})
-    assert budget.hold("read", "s", now) == quota.RECHECK_MIN_S
+    assert budget.hold("read", "s", now) == 1.0
     budget.shared = shared(100, reset=3600.0, until=now + 60.0, floors={"read": 500, "background": 3000})
     assert budget.hold("read", "s", now) == 10.0  # the reset is nearer than the view's end
     assert budget.recheck(3.0, now) == 3.0  # never longer than the wait it caps

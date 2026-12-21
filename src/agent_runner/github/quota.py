@@ -111,8 +111,6 @@ WINDOW_S = 3600.0
 DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
-RECHECK_MIN_S = 5.0
-"""The shortest wait of a request held below a floor of the hub (`Budget.recheck`)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
@@ -455,12 +453,12 @@ class Budget:
         to 5 % of the limit, the write lane's need until the reset), and the hub decides them anew every `NEXT_S`
         (ADR-1051 section 2), so a hold to the reset on one view of them could outlast them (incident of
         2026-12-21). The daemon's own floors are fixed shares of the limit while the remaining only falls in a
-        window, so their hold ends at the reset. At least `RECHECK_MIN_S`, so a view about to run out makes no busy
-        loop."""
+        window, so their hold ends at the reset. A view about to run out makes no busy loop: the pipeline adds its own
+        margin before it checks a held operation again (`operations.pipeline.QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S`)."""
         found = self.shared
         if found is None or found.until <= now or (found.reset <= now and not found.following):
             return wait
-        return min(wait, max(found.until - now, RECHECK_MIN_S))
+        return min(wait, found.until - now)
 
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
