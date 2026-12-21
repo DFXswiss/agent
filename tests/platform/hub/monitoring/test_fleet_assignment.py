@@ -1,0 +1,250 @@
+"""U-HUB-fleet (FLEET-ASSIGNMENT): `GET /v1/platform/fleet` names which VM on which device carries which CI check or
+test run of which task, what it does now, why work waits and the restriction of its cores - from the hub's database
+alone (contracts/changes/FLEET-ASSIGNMENT.md, `agent_hub.platform.fleet`)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.platform import fleet
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_fleet import admin, read, refused
+
+CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM, START_VM = (
+    "wvm-c1000001",
+    "wvm-c1000002",
+    "wvm-c1000003",
+    "wvm-c1000004",
+    "wvm-c1000005",
+    "wvm-c1000006",
+)
+SHA, OTHER_SHA = "c" * 40, "d" * 40
+
+
+def assign(watch: Watch, vm: str, session: str, role: str, *, executing: bool, age: int = 1, **check: Any) -> None:
+    """The row the outbox handler keeps for a work VM's newest assignment (`handlers_metrics.ASSIGNMENT`)."""
+    watch.desk.execute(
+        "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
+        " check_name, head_sha) VALUES (%s, %s, %s, %s, %s, 'work-2026.12.20', %s, %s, %s, %s)",
+        vm,
+        session,
+        watch.own.id,
+        watch.now() - timedelta(seconds=age),
+        role,
+        executing,
+        check.get("check_id"),
+        check.get("check_name"),
+        check.get("sha"),
+    )
+
+
+def tested(watch: Watch, vm: str, session: str, purpose: str) -> None:
+    """The row of `hub.test_vm` that makes a work VM a test VM (ADR-1836)."""
+    watch.desk.execute(
+        "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
+        " VALUES (%s, %s, %s, %s, 2, now())",
+        vm,
+        session,
+        purpose,
+        watch.own.id,
+    )
+
+
+
+def pull(watch: Watch, org: str, number: int, sha: str, name: str = "dfxswiss/agent") -> None:
+    """An open pull request with the head `sha` as the hub keeps it for the core repositories of `org` (ADR-1137)."""
+    repo = uuid7()
+    now = watch.now()
+    watch.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds)"
+        " VALUES (%s, %s, %s, 1001, %s, 'ok', 60)",
+        repo,
+        org,
+        name,
+        now,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'A change', 'someone', true, 'open', 'develop', 'feature/x', %s, %s, %s, 'conflict', true, false, false, %s,"
+        " 'reconcile')",
+        uuid7(),
+        org,
+        repo,
+        number,
+        sha,
+        now,
+        now,
+        now,
+    )
+
+
+def queue(watch: Watch, device: str, *, age: int, counts: dict[str, int], entries: list[dict[str, Any]]) -> None:
+    watch.desk.execute(
+        "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s::jsonb, %s::jsonb)",
+        device,
+        watch.now() - timedelta(seconds=age),
+        json.dumps(counts),
+        json.dumps(entries),
+    )
+
+
+def entry(kind: str, reason: str | None, since: str) -> dict[str, Any]:
+    return {"kind": kind, "task_id": None, "memory_mib": 4096, "cpus": 2, "since": since, "reason": reason, "hold": False}
+
+
+def test_every_work_ci_and_test_vm_names_what_it_carries(watch: Watch) -> None:
+    reader = admin(watch)
+    task, session = watch.session(watch.own, watch.mine.default_wg)
+    for vm in (CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM):
+        watch.sample("workvm", vm, watch.own, session=session, cpus=2)
+    watch.sample("workvm", START_VM, watch.own, session=session, state="starting", cpus=2)
+    tested(watch, CI_VM, session, "ci")
+    tested(watch, RUN_VM, session, "test_run")
+    assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    assign(watch, RUN_VM, session, "run", executing=True)
+    assign(watch, WORK_VM, session, "task", executing=False)
+    assign(watch, SILENT_VM, session, "task", executing=True, age=fleet.STALE_SECONDS + 30)
+    assign(watch, START_VM, session, "session", executing=False)
+    pull(watch, watch.mine.id, 1888, SHA)
+    found = read(reader, extensions={"contract": True})
+    vms = {item["vm_id"]: item for item in found["vms"]}
+    ci = vms[CI_VM]
+    assert (ci["device_id"], ci["kind"], ci["task_id"]) == (watch.own.id, "ci", task)
+    assert ci["assignment"] == {
+        "role": "ci",
+        "image": "work-2026.12.20",
+        "activity": "executing",
+        "reported_at": ci["assignment"]["reported_at"],
+        "ci": {"check": "light", "check_id": "ck-0123456789ab", "sha": SHA, "repo": "dfxswiss/agent", "number": 1888},
+        "cpus_max": None,
+    }
+    assert (vms[RUN_VM]["kind"], vms[RUN_VM]["assignment"]["activity"], vms[RUN_VM]["task_id"]) == (
+        "test_run",
+        "executing",
+        task,
+    )
+    assert vms[WORK_VM]["assignment"]["activity"] == "idle"
+    # an older runner reports no assignment; a report older than 60 s is not known; a VM that starts waits for it
+    assert vms[OLD_RUNNER_VM]["assignment"] | {"reported_at": None} == {
+        "role": None,
+        "image": None,
+        "activity": "unknown",
+        "reported_at": None,
+        "ci": None,
+        "cpus_max": None,
+    }
+    assert vms[SILENT_VM]["assignment"]["activity"] == "unknown"
+    assert vms[START_VM]["assignment"]["activity"] == "starting"
+    # agent and pool VMs carry no assignment and no task
+    assert all(item["assignment"] is None and item["task_id"] is None for item in found["vms"] if item["kind"] == "agent")
+    # a test never counts as work: each kind apart
+    state = found["work_state"]["vms"]
+    assert state["work"] == {"starting": 1, "executing": 0, "idle": 1, "unknown": 2}
+    assert state["ci"] == {"starting": 0, "executing": 1, "idle": 0, "unknown": 0}
+    assert state["test_run"] == {"starting": 0, "executing": 1, "idle": 0, "unknown": 0}
+
+
+def test_a_check_is_named_with_a_pull_request_of_its_own_organization_only(watch: Watch) -> None:
+    """Tenant boundary: the hub names the repository and pull request of a CI check's head only from an open pull
+    request of the organization of the VM's session; the same head in another organization's repository stays unnamed,
+    and so does a head the hub keeps no open pull request for."""
+    reader = admin(watch)
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", CI_VM, watch.own, session=session)
+    watch.sample("workvm", RUN_VM, watch.own, session=session)
+    assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    assign(watch, RUN_VM, session, "ci", executing=True, check_id="ck-0123456789ac", check_name="heavy", sha=OTHER_SHA)
+    pull(watch, watch.other.id, 7, SHA, "other/secret")
+    vms = {item["vm_id"]: item for item in read(reader)["vms"]}
+    assert vms[CI_VM]["assignment"]["ci"] == {
+        "check": "light",
+        "check_id": "ck-0123456789ab",
+        "sha": SHA,
+        "repo": None,
+        "number": None,
+    }
+    assert (vms[RUN_VM]["assignment"]["ci"]["repo"], vms[RUN_VM]["assignment"]["ci"]["number"]) == (None, None)
+    assert "other/secret" not in json.dumps(read(reader))
+
+
+def test_an_assignment_of_another_session_with_the_same_vm_id_is_not_shown(watch: Watch) -> None:
+    """The key is the VM ID and its session: a former VM of another session that drew the same random ID never lends
+    its assignment (stale rows are never read for a VM they do not belong to)."""
+    reader = admin(watch)
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    _task, former = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WORK_VM, watch.own, session=session)
+    assign(watch, WORK_VM, former, "ci", executing=True, check_id="ck-0123456789ab", check_name="light", sha=SHA)
+    vms = {item["vm_id"]: item for item in read(reader)["vms"]}
+    assert (vms[WORK_VM]["assignment"]["role"], vms[WORK_VM]["assignment"]["ci"]) == (None, None)
+
+
+def test_the_starts_that_wait_for_a_vm_and_why(watch: Watch) -> None:
+    """A device's fresh queue names how many starts wait for a VM per kind and why; a queue older than 60 s is not
+    known (null), never zero, and `work_state` counts it apart."""
+    reader = admin(watch)
+    since = (watch.now() - timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    later = (watch.now() - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    queue(
+        watch,
+        watch.own.id,
+        age=5,
+        counts={"session": 0, "work": 2, "ci": 1},
+        entries=[entry("work", "memory", since), entry("work", "cpu", later), entry("ci", None, later)],
+    )
+    queue(watch, watch.shared.id, age=fleet.STALE_SECONDS + 5, counts={"session": 1, "work": 0, "ci": 0}, entries=[])
+    found = read(reader, extensions={"contract": True})
+    devices = {item["device_id"]: item for item in found["devices"]}
+    own = devices[watch.own.id]["vm_queue"]
+    assert (own["waiting"], own["reasons"], own["oldest_since"]) == (
+        {"session": 0, "work": 2, "ci": 1},
+        {"cpu": 1, "memory": 1, "none": 1},
+        since,
+    )
+    assert devices[watch.shared.id]["vm_queue"] is None
+    state = found["work_state"]
+    assert state["waiting_for_vm"] == {"session": 0, "work": 2, "ci": 1}
+    assert state["queues_unknown"] == len(found["devices"]) - 1
+
+
+def test_the_core_cap_is_the_restriction_of_an_ordinary_work_vm_only(watch: Watch) -> None:
+    """`cpus_max` names the hub's cap of the ordinary work VMs (`work_vm_one_core`) for a VM of a capped role only; a
+    test or CI VM keeps its size and names none, and without the switch no VM names one."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WORK_VM, watch.own, session=session)
+    watch.sample("workvm", CI_VM, watch.own, session=session)
+    assign(watch, WORK_VM, session, "task", executing=True)
+    assign(watch, CI_VM, session, "ci", executing=True, check_id="ck-0123456789ab", check_name="light")
+    with watch.hub.pool.connection() as connection:
+        capped = fleet.overview(connection, watch.now(), 60, 1)
+        free = fleet.overview(connection, watch.now(), 60)
+    for answer, expected in ((capped, (1, None)), (free, (None, None))):
+        vms = {item["vm_id"]: item for item in answer["vms"]}
+        assert (vms[WORK_VM]["assignment"]["cpus_max"], vms[CI_VM]["assignment"]["cpus_max"]) == expected
+
+
+def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch: Watch) -> None:
+    watch.desk.set_capacity(watch.own, {"pool_ready": 2})
+    watch.desk.set_capacity(watch.shared, {"pool_ready": 1})
+    refused(watch.admin)  # an org admin sees no assignment of the platform
+    refused(watch.member)
+    found = read(admin(watch))
+    assert found["hardware_total"]["pool_ready"] == 3
+    assert found["work_state"]["queued"] == sum((item["work_starts"] or {}).get("waiting", 0) for item in found["devices"])
+
+
+def test_the_activity_of_a_vm() -> None:
+    """`starting` while it starts, `executing` or `idle` only from a fresh report of a running VM, else `unknown` -
+    never guessed from a size or a sample."""
+    now = datetime(2026, 12, 21, 9, tzinfo=UTC)
+    fresh, stale = now - timedelta(seconds=5), now - timedelta(seconds=fleet.STALE_SECONDS + 1)
+    assert fleet.activity_of("starting", None, None, now) == "starting"
+    assert fleet.activity_of("running", True, fresh, now) == "executing"
+    assert fleet.activity_of("running", False, fresh, now) == "idle"
+    assert fleet.activity_of("running", True, stale, now) == "unknown"
+    assert fleet.activity_of("running", None, None, now) == "unknown"
+    assert fleet.activity_of("stopped", True, fresh, now) == "unknown"

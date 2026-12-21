@@ -179,6 +179,8 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
         # the footprint as a share of the VM's configured RAM (8 GiB)
         "memory_share": 8_200_000_000 / (8 * 2**30),
         "group": "agent",
+        "task_id": None,
+        "assignment": None,
     }
     assert vms[agent]["latest"]["mem_used_bytes"] == 8_200_000_000
     assert vms[pool]["memory_share"] is None  # no sample: no share
@@ -212,14 +214,18 @@ def devices_index(found: dict[str, Any], device: str) -> int:
     return [item["device_id"] for item in found["devices"]].index(device)
 
 
-def test_no_names_and_no_tasks(watch: Watch) -> None:
-    """Operational data only: the answer carries no task ID and no field that could hold a name or a text."""
+def test_no_names_and_only_the_task_id_of_a_work_vm(watch: Watch) -> None:
+    """Operational data only: no field that could hold a name or a text; a work VM names the ID of its session's task
+    (FLEET-ASSIGNMENT), and nothing else names a task."""
     reader = admin(watch)
     task, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", WVM, watch.own, session=session)
     text = read(reader, extensions={"contract": True})
-    assert task not in str(text)
+    assert [item["task_id"] for item in text["vms"] if task in str(item)] == [task]
+    assert task not in str({key: value for key, value in text.items() if key != "vms"})
     assert {key for item in text["vms"] for key in item} == {
+        "task_id",
+        "assignment",
         "vm_id",
         "device_id",
         "kind",

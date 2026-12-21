@@ -8,6 +8,8 @@ import { pairKey } from '../../../src/core/log/state';
 import { netRates } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  assignmentOf,
+  fleetQueueOf,
   groupsOf,
   isPlatformAdmin,
   type KnownNames,
@@ -17,6 +19,7 @@ import {
   parseFleet,
   readFleet,
   runnerOutdated,
+  workStateOf,
 } from '../../../src/core/platform/fleet';
 import { selectKnownNames } from '../../../src/core/platform/fleet-names';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -298,7 +301,10 @@ describe('parseFleet', () => {
 
   it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
     const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
-    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual(total);
+    // an older hub sends no warm pool total: not known, never zero
+    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual({ ...total, pool_ready: null });
+    const warm = { ...total, pool_ready: 4 };
+    expect(parseFleet({ ...body(), hardware_total: warm }).hardware_total).toEqual(warm);
     expect(parseFleet(body()).hardware_total).toBeNull();
     for (const bad of [
       null,
@@ -311,6 +317,59 @@ describe('parseFleet', () => {
     ]) {
       expect(parseFleet({ ...body(), hardware_total: bad }).hardware_total, JSON.stringify(bad)).toBeNull();
     }
+  });
+
+  it('reads what each VM carries, why work waits and the work state; "not known" where an older hub sends none', () => {
+    const assignment = {
+      role: 'ci',
+      image: 'work-2026.12.20',
+      activity: 'executing',
+      reported_at: '2026-12-21T09:00:00.000Z',
+      ci: { check: 'light', check_id: 'ck-0123456789ab', sha: 'c'.repeat(40), repo: 'dfxswiss/agent', number: 1888 },
+      cpus_max: null,
+    };
+    const queue = {
+      waiting: { session: 0, work: 2, ci: 1 },
+      reasons: { memory: 1, cpu: 1, none: 1 },
+      oldest_since: '2026-12-21T08:57:00.000Z',
+      reported_at: '2026-12-21T09:00:00.000Z',
+    };
+    const counts = { starting: 0, executing: 1, idle: 0, unknown: 0 };
+    const workState = {
+      queued: 3,
+      waiting_for_vm: { session: 0, work: 2, ci: 1 },
+      queues_unknown: 1,
+      vms: { work: { ...counts, idle: 2 }, ci: counts, test_run: counts },
+    };
+    const fleet = parseFleet({
+      ...body(),
+      devices: [deviceJson({ vm_queue: queue }), deviceJson({ device_id: OTHER_DEVICE, vm_queue: null })],
+      vms: [vmJson('wvm-c1000001', { kind: 'ci', group: 'ci', task_id: OWNER, assignment }), vmJson('vm-1')],
+      work_state: workState,
+    });
+    expect(fleet.vms[0]).toMatchObject({ task_id: OWNER, assignment });
+    expect(fleet.vms[1]).toMatchObject({ task_id: null, assignment: null });
+    expect(fleet.devices.map((item) => item.vm_queue)).toEqual([queue, null]);
+    expect(fleet.work_state).toEqual(workState);
+    // an older hub: none of them, read as not known
+    const older = parseFleet(body());
+    expect([older.work_state, older.devices[0]!.vm_queue, older.vms[0]!.assignment]).toEqual([null, null, null]);
+    // a pull request the hub does not know: the check alone
+    const unnamed = { ...assignment, ci: { ...assignment.ci, repo: null, number: null } };
+    expect(assignmentOf(unnamed)?.ci).toEqual(unnamed.ci);
+    // a malformed one is not known, never a guess
+    for (const bad of [
+      { ...assignment, activity: 'busy' },
+      { ...assignment, role: 'other' },
+      { ...assignment, cpus_max: 0 },
+      { ...assignment, ci: { ...assignment.ci, number: 0 } },
+      { ...assignment, ci: { check: 'light' } },
+    ]) {
+      expect(assignmentOf(bad), JSON.stringify(bad)).toBeNull();
+    }
+    expect(fleetQueueOf({ ...queue, reasons: { other: 1 } })).toBeNull();
+    expect(fleetQueueOf({ ...queue, waiting: { work: 1 } })).toBeNull();
+    expect(workStateOf({ ...workState, vms: { work: counts, ci: counts } })).toBeNull();
   });
 
   it('is read with GET /v1/platform/fleet', async () => {

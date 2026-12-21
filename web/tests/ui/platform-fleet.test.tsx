@@ -671,6 +671,112 @@ describe('platform overview: one device', () => {
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/vm-0000|\brunning\b/);
   });
 
+  it('names what each CI and test VM carries, why work waits, and counts tests apart from work', async () => {
+    const w = await orgWorld();
+    role(w, 'operator');
+    setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
+    const check = { check: 'light', check_id: 'ck-0123456789ab', sha: 'c'.repeat(40) };
+    const assignment = (role: string, activity: string, ci: unknown = null) => ({
+      role,
+      image: 'work-2026.12.20',
+      activity,
+      reported_at: new Date().toISOString(),
+      ci,
+      cpus_max: role === 'task' ? 1 : null,
+    });
+    const counts = { starting: 0, executing: 0, idle: 0, unknown: 0 };
+    const body = fleetBody(w, {
+      devices: [
+        deviceJson({
+          org_ids: [w.org],
+          group_counts: { agent: 0, pool: 0, work: 1, ci: 2, test_run: 1, stopped: 0, broken: 0 },
+          vm_queue: {
+            waiting: { session: 0, work: 2, ci: 1 },
+            reasons: { memory: 2, none: 1 },
+            oldest_since: new Date().toISOString(),
+            reported_at: new Date().toISOString(),
+          },
+        }),
+      ],
+      vms: [
+        vmJson('wvm-c1000003', {
+          kind: 'work',
+          group: 'work',
+          session_id: OWNER,
+          task_id: OWNER,
+          assignment: assignment('task', 'idle'),
+        }),
+        vmJson('wvm-c1000001', {
+          kind: 'ci',
+          group: 'ci',
+          session_id: OWNER,
+          task_id: OWNER,
+          assignment: assignment('ci', 'executing', { ...check, repo: 'dfxswiss/agent', number: 1888 }),
+        }),
+        vmJson('wvm-c1000004', {
+          kind: 'ci',
+          group: 'ci',
+          session_id: OWNER,
+          task_id: OWNER,
+          assignment: assignment('ci', 'starting', { ...check, repo: null, number: null }),
+        }),
+        vmJson('wvm-c1000002', {
+          kind: 'test_run',
+          group: 'test_run',
+          session_id: OWNER,
+          task_id: OWNER,
+          assignment: assignment('run', 'executing'),
+        }),
+      ],
+      work_state: {
+        queued: 4,
+        waiting_for_vm: { session: 0, work: 2, ci: 1 },
+        queues_unknown: 0,
+        vms: {
+          work: { ...counts, idle: 1 },
+          ci: { ...counts, executing: 1, starting: 1 },
+          test_run: { ...counts, executing: 1 },
+        },
+      },
+      hardware_total: { devices: 1, cpus: 24, cpus_devices: 1, memory_total_mib: 8192, memory_devices: 1, pool_ready: 2 },
+    });
+    w.client.on(GET, () => body);
+    // the overview: queued at the hub, waiting for a VM, executing work and the tests apart, the warm pool
+    const { router } = mount(w, at, '/platform/fleet');
+    await screen.findByTestId('platform-fleet.tile.queued');
+    expect(tile('queued')).toHaveTextContent('4');
+    expect(screen.getByTestId('platform-fleet.tile.queued.hint')).toHaveTextContent(
+      'waiting for a VM: 2 work, 1 CI, 0 sessions',
+    );
+    // a test never counts as work: no executing work VM here, the two running tests apart
+    expect(tile('executing')).toHaveTextContent(/Executing work0/);
+    expect(screen.getByTestId('platform-fleet.tile.executing.hint')).toHaveTextContent('1 CI, 1 test runs');
+    expect(tile('pool-ready')).toHaveTextContent('2');
+    // the device: which VM carries which check of which pull request, and why work waits there
+    await act(() => router.navigate(`/platform/fleet/${DEVICE}`));
+    await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    expect(screen.getByTestId('platform-fleet.device.vm-queue')).toHaveTextContent(
+      '2 work, 1 CI, 0 sessions (memory 2, no reason yet 1)',
+    );
+    openGroup('ci');
+    const [running, starting] = within(group('ci')).getAllByTestId('platform-fleet.vm');
+    expect(within(running!).getByTestId('platform-fleet.vm.activity')).toHaveTextContent(/^Executing$/);
+    expect(within(running!).getByTestId('platform-fleet.vm.check')).toHaveTextContent('dfxswiss/agent #1888 · light');
+    // the hub knows no pull request with that head: the check alone, never a guess
+    expect(within(starting!).getByTestId('platform-fleet.vm.activity')).toHaveTextContent(/^Starting$/);
+    expect(within(starting!).getByTestId('platform-fleet.vm.check')).toHaveTextContent(/^Check light$/);
+    openValues(running!);
+    expect(within(running!).getByTestId('platform-fleet.vm.role')).toHaveTextContent('CI check');
+    expect(within(running!).getByTestId('platform-fleet.vm.image')).toHaveTextContent('work-2026.12.20');
+    expect(within(running!).getByTestId('platform-fleet.vm.task')).toHaveTextContent('Task');
+    openGroup('work');
+    const work = within(group('work')).getByTestId('platform-fleet.vm');
+    expect(within(work).getByTestId('platform-fleet.vm.activity')).toHaveTextContent(/^Idle$/);
+    openValues(work);
+    expect(within(work).getByTestId('platform-fleet.vm.cpus-max')).toHaveTextContent('1');
+  });
+
   it('opens a group by its address, searches the VMs and filters them by state', async () => {
     const w = await adminWorld();
     const { router } = mount(w, at, `/platform/fleet/${DEVICE}?pool=1&broken=0`);
