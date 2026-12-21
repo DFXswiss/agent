@@ -61,6 +61,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import review_child
+from agent_hub.agents.combinations import Combination
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access
@@ -117,6 +119,7 @@ def child_device(
     now: datetime,
     *,
     requested_model: str | None = None,
+    runtime: str | None = None,
 ) -> UUID | placement.Waits | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
@@ -132,7 +135,9 @@ def child_device(
         return None
     if setting and placement.outdated_for_setting(connection, parent.device_id):
         return None
-    return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
+    return placement.device_for(
+        connection, task, parent.device_id, now, binding.online_window(), setting=setting, runtime=runtime
+    )
 
 
 def create_child(
@@ -149,6 +154,7 @@ def create_child(
     agent_profile: Profile | None = None,
     requested_model: str | None = None,
     requested_by_role: bool = False,
+    combination: Combination | None = None,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
     ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for a subagent of an
@@ -207,6 +213,10 @@ def create_child(
         target=("session", child),
         on_behalf_of=triggered_by,
     )
+    if combination is not None and requested_model is not None:
+        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below;
+        # such a child never waits without a device (`placement.device_for` with `runtime`)
+        review_child.pin(connection, child, combination, requested_model, now)
     if target is not None:
         # the hub decides the model access of the child it places (ADR-818 section 1); a waiting one when it is placed
         access.decide_placed(connection, child, now, trigger=access.CHILD, effects=effects)

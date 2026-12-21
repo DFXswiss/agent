@@ -184,24 +184,33 @@ def device_for(
     online_seconds: int,
     *,
     setting: bool = False,
+    runtime: str | None = None,
 ) -> UUID | Waits | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); `Waits`
     when no usable eligible device has room for it now (it waits without a device, or - `routable` False - the request
     is denied); None whenever the parent's device does not run the task's chosen model (`outdated_parent`), for a child
     that takes the subagent setting (`setting`) has not announced `model.access_order` (`outdated_for_setting`), or
-    holds a bound child below the minimum runner version: the request is refused."""
+    holds a bound child below the minimum runner version or without the child's program: the request is refused.
+    `runtime`: the child runs another program than its task (a review subagent of the second program, ADR-1882,
+    `agent_hub.agents.review_child`) and goes only to a device that announced that program's runtime - the parent's
+    device only when it announced it; such a child never waits without a device (the sweep judges the task's program,
+    not the child's), so without a usable device with room its request is denied."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
     old = below_minimum(connection, parent_device)
+    parent_runs = runtime is None or announced(connection, parent_device, runtime)
     if _bound(connection, task):
         # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
-        # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open)
-        return None if old else parent_device
+        # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open); refused below the minimum
+        # runner version or on a parent without the child's program (ADR-1882)
+        return None if old or not parent_runs else parent_device
     # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): only its own device is usable for it
     moving = announced(connection, parent_device, CAPACITY_MOVE)
+    if not moving and not parent_runs:
+        return None  # its only usable device does not run the child's program (ADR-1882)
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
@@ -209,6 +218,7 @@ def device_for(
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
+    candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
     # lock costs nothing)
     candidates = load.refreshed(connection, candidates)
@@ -220,8 +230,9 @@ def device_for(
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
     # The child waits only where a device could ever start it: another active device of the workgroup that takes a
-    # remote child (the parent's own device never takes a child placed later, gap V5 (a)); else the request is denied
-    routable = moving and other_mover(connection, task.wg_id, parent_device)
+    # remote child (the parent's own device never takes a child placed later, gap V5 (a)), and only a child of its
+    # task's program (the sweep does not judge a child's own runtime, ADR-1882); else the request is denied
+    routable = moving and runtime is None and other_mover(connection, task.wg_id, parent_device)
     return Waits(waiting_reason(candidates, eligible, ordered, now), routable=routable)
 
 

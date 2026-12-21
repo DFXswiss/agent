@@ -1434,7 +1434,11 @@ def test_status_of_a_working_device(case: Case) -> None:
         "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct) VALUES (1, 'audit', '\\x00'),"
         " (2, 'audit', '\\x00'), (3, 'audit', '\\x00')"
     )
-    for key, value in (("pushed_origin_seq", "1"), ("hub_ws_last_connect", "2026-11-21T12:00:00Z")):
+    for key, value in (
+        ("pushed_origin_seq", "1"),
+        ("hub_ws_last_connect", "2026-11-21T12:00:00Z"),
+        ("warm_pool", "on"),
+    ):
         case.sql("INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)", key, value)
     code, out, _ = case.cli("--json", "status")
     assert code == 0
@@ -1460,8 +1464,13 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}
     ]
-    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1}]
+    # the hub's switch `warm_vm_pool` as the daemon applied it last (ADR-1824): on, the fixed pool of 1
+    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1, "warm": "on"}]
     assert "SECRET" not in out
+    case.sql("UPDATE runner.sync_state SET value = 'off' WHERE key = 'warm_pool'")
+    code, out, _ = case.cli("--json", "status")
+    pool = [fact for fact in json.loads(out)["facts"] if fact["fact"] == "runner.status.pool"]
+    assert (code, pool) == (0, [{"fact": "runner.status.pool", "size": 0, "ready": 1, "warm": "off"}])
 
 
 def _outbox(dsn: str, step: Callable[[Any, bytes], Awaitable[int | bool]]) -> int | bool:
