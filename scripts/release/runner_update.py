@@ -1055,7 +1055,7 @@ def switch(device: Device, sha: str) -> None:
     except Red as red:
         ok, reason = False, red.reason
     if ok:
-        switched(device, sha, previous, drained if ends else "unsupported", started)
+        switched(device, sha, previous, drained, started, ends)
         return
     if started_new and migrates:
         no_way_back(device, sha, previous, reason)
@@ -1066,12 +1066,13 @@ def switch(device: Device, sha: str) -> None:
     raise Red(reason, EXIT_ROLLED_BACK)
 
 
-def switched(device: Device, sha: str, previous: str, drained: str, started: float) -> None:
-    """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back."""
+def switched(device: Device, sha: str, previous: str, drained: str, started: float, ends: bool) -> None:
+    """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back.
+    `drained` is the drain of the old release (the line reports it); `ends` says whether the new release can end it."""
     pending = device.base / SWITCH_PENDING
-    # only now: nothing ran twice if the way back had come (a release from before the drain has nothing to end:
-    # `drained` is then `unsupported`, decided by `switch` before it changed anything)
-    resume(device, device.release(sha), drained)
+    # only now: nothing ran twice if the way back had come (a release from before the drain has no `operations
+    # resume`: `ends` is then false, decided by `switch` before it changed anything; the line still names the drain)
+    resume(device, device.release(sha), drained if ends else "unsupported")
     device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
     link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
     # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green

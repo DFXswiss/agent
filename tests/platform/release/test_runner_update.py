@@ -8,6 +8,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 |---|---|
 | `all` on a device that runs the previous release | prepare, drain, store clone, switch, hub connection, images; 0 |
 | a release before the drain command | `drain=unsupported`, the switch goes on |
+| a switch to a release without the drain command after a drain | the line names the drain, no `resume` |
 | busy operations at the end of the wait | named, the switch goes on |
 | the drain ends only once the new release is healthy, or after the way back | `operations resume` then |
 | drain, daemon stop, cluster stop or store clone fails | old release runs on (started again), drain ended, exit 1 |
@@ -1303,6 +1304,15 @@ def test_a_release_before_the_drain_command_and_busy_operations_do_not_stop_the_
     assert "release.drain busy executing=1 types=test.run" in device.lines
     assert "drain=busy" in line(device, f"release.switch commit={OTHER[:12]}")
     assert device.resumed == [OTHER]
+
+
+def test_a_switch_back_to_a_release_before_the_drain_reports_the_drain_that_ran(device: FakeDevice) -> None:
+    assert main(device, "prepare", "--commit", NEW) == 0
+    (device.base / "releases" / NEW / ru.DRAIN_MODULE).unlink()  # the target is a release from before the drain
+    assert main(device, "switch", "--commit", NEW) == 0
+    # the old release drained: the line names that drain, and only the resume the new release lacks is left out
+    assert f"release.switch commit={NEW[:12]} previous={OLD[:12]} drain=drained state=running" in device.lines
+    assert device.resumed == []
 
 
 def test_a_new_release_without_hub_connection_goes_back_to_the_previous_one(device: FakeDevice) -> None:
