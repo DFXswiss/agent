@@ -164,6 +164,66 @@ def test_issue_4234_a_full_session_device_places_one_and_two_core_runs_on_b(scen
     assert scene.mark(session).target is None
 
 
+def measured(scene: Moves, device: Actor, free_gib: int) -> None:
+    """`device` reports its measured disk (#1855): `free_gib` free in the container, no growth, measured 30 s ago -
+    what the hub granted there since counts against it (`diskroom.RESERVED_SQL`)."""
+    scene.desk.online(device, {**ROOM, disk.CONTAINER_FREE: free_gib * GIB, disk.CONTAINER_GROWTH: 0})
+    scene.desk.execute(
+        "UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now() - timedelta(seconds=30), device.id
+    )
+
+
+def reserved_on(scene: Moves, device: Actor) -> disk.Reserved:
+    with scene.desk.hub.pool.connection() as connection:
+        return disk.reservations(connection, [device.id], scene.now())[device.id]
+
+
+def test_a_target_whose_measured_disk_the_hub_promised_since_takes_no_run(scene: Moves) -> None:
+    """#1855 for placed runs: `B` is less occupied and its last measurement holds the run's disk, but the hub granted
+    a work VM there since that measurement; the run is judged with that reservation and goes to `A` (before: judged on
+    the stale figures alone, `B` took it and its own check refused it)."""
+    _, session = scene.task(state="working")
+    busy(scene, scene.short)
+    need = disk.need_mib(1, "M6") // GIB
+    measured(scene, scene.short, 500)
+    measured(scene, scene.room, need + 5)
+    _, other = scene.task(state="working")
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, closed_at, granted_at) VALUES (%s, %s, %s, 'work', 1, 2048, %s, %s, %s, %s, %s, %s)",
+        other,
+        f"{99:016x}",
+        scene.room.id,
+        30 * GIB,
+        scene.now(),
+        scene.now(),
+        scene.now(),
+        scene.now(),
+        scene.now() - timedelta(seconds=5),
+    )
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
+
+
+def test_a_placed_run_reserves_its_disk_on_its_target_while_it_lives(scene: Moves) -> None:
+    """The attempt's disk counts on its target - never on the source, the caller of its ticket - until the target
+    measures it, and no longer once the attempt ended (its VM is gone)."""
+    _, session = scene.task(state="working")
+    busy(scene, scene.short)
+    measured(scene, scene.short, 500)
+    measured(scene, scene.room, 500)
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["device_id"] == scene.room.id
+    ((mib,),) = scene.desk.rows("SELECT disk_mib FROM hub.run_placement WHERE session_id = %s", session)
+    assert reserved_on(scene, scene.room).work_mib == mib
+    assert reserved_on(scene, scene.short).work_mib == 0
+    refused = scene.fleet.client(scene.room).post(
+        REPORT, json={"placement_id": answer["placement_id"], "event": "refused", "reason": "disk"}
+    )
+    assert refused.json()["state"] == "refused"
+    assert reserved_on(scene, scene.room).work_mib == 0
+
+
 def test_a_size_the_source_cannot_offer_is_placed_where_a_target_offers_it(scene: Moves) -> None:
     """The targets' classes decide, never the source's: an M5 source (no 12 cores) gets a 12-core run placed on an M6
     target that offers it."""

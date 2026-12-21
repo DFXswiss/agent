@@ -76,7 +76,8 @@ def volume_rooms(
 @dataclass(frozen=True)
 class Reserved:
     """The disk the hub promised on a device that its last measurement does not hold (`reservations`), in MiB: the
-    work starts granted there (they land on the work volume and in the container), the session VMs created there and
+    work starts granted there and the live placed test runs placed there (ADR-1776; they land on the work volume and in
+    the container), the session VMs created there and
     the session VMs its placed sessions may still need (`pending`: per workgroup the disk of the new session VMs its
     placed sessions need, `pending_vms`; both the container alone)."""
 
@@ -138,10 +139,16 @@ _SINCE = (
     f" THEN to_timestamp((d.capacity->>'{MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
     " ELSE d.updated_at END)"
 )
+_LIVE_RUN = "('placed','accepted','running')"
+"""The live states of a placed test run's attempt (`hub.run_placement`, the predicate of `run_placement_target`)."""
 RESERVED_SQL = (
     "SELECT d.id::text,"
     " (SELECT coalesce(sum(w.disk_mib), 0) FROM hub.work_start w WHERE w.caller = d.id"
-    f" AND w.granted_at > {_SINCE} AND w.granted_at > %(floor)s),"
+    f" AND w.granted_at > {_SINCE} AND w.granted_at > %(floor)s)"
+    # a placed test run reserves its disk on its target, not on the caller of its ticket (ADR-1776): its live attempts
+    # placed there since the measurement (`run_placement_target`, the few live attempts of the device)
+    f" + (SELECT coalesce(sum(r.disk_mib), 0) FROM hub.run_placement r WHERE r.target = d.id AND r.state IN {_LIVE_RUN}"
+    f" AND r.created_at > {_SINCE} AND r.created_at > %(floor)s),"
     # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
     " (SELECT coalesce(sum(coalesce(v.disk_gib, 0)), 0) * 1024 FROM hub.vm v WHERE v.device_id = d.id"
     f" AND coalesce(v.taken_at, v.created_at) > {_SINCE} AND coalesce(v.taken_at, v.created_at) > %(floor)s"
@@ -163,7 +170,9 @@ RESERVED_SQL = (
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
-`work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it) and of its session VMs
+`work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it), of the live attempts of
+placed test runs on it placed since then (`hub.run_placement.created_at` by `run_placement_target`; an attempt that
+ended frees its VM's disk, ADR-1776) and of its session VMs
 created or given a workgroup since then with the disk they hold (`hub.vm.disk_gib`; `taken_at`, the time a pool VM was
 taken by a session, else `created_at`; index `vm_device_counted` of the live rows): a ready pool VM is in the
 measurement as the pool's, so once a session took it the stale `pool_ready` of that measurement still offers it, and

@@ -289,7 +289,8 @@ def _admit_run(
     `runplace.REFUSAL_HOLD` (`runplace.eligible_targets`), the caller's own device among them - is judged with the same
     checks, in the order of ADR-1452 (`judge` with the strain of point 7, the occupancy read after the placement lock):
     it offers the size in its own class and holds no other open grant (`_offering`), is not strained, holds the disk of
-    the size in its class now (`disk.judge`), and its reported RAM covers the size and everything booked on it
+    the size in its class now (`disk.judge` with the hub's reservations of #1855, read again after the placement lock;
+    a placed run reserves its disk on its target, `diskroom.RESERVED_SQL`), and its reported RAM covers the size and everything booked on it
     (`room.has_room` with `room.booked_many`: the bookings of every ranked device read at once, so the last ranked
     device is weighed exactly like the first - no device is skipped for the cost of reading it, ADR-1191). Only the
     targets' classes count: the caller's class and the sizes it offers decide nothing. The first device that passes
@@ -341,7 +342,8 @@ def _admit_run(
         if cls is None:
             continue
         target_disk = disk.need_mib(req.cpus, cls)
-        if disk.judge(item.capacity, target_disk) != disk.FITS:
+        # the measured figures less what the hub granted there since (#1855), as every other grant is judged
+        if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
             continue
         fits_somewhere = True
         if item.device_id in offering and not item.capacity.strain():
@@ -353,6 +355,8 @@ def _admit_run(
         target_need, target_disk = sizes[item.device_id]
         if not room.has_room(item, target_need, booked[item.device_id]):
             continue
+        if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
+            continue  # the reservations read again after the placement lock (`load.refreshed`): taken meanwhile
         attempt = runplace.place(
             db,
             work_start=seq,
