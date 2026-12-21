@@ -16,6 +16,7 @@ Review 1 cover the light tests a change touches, and every heavy suite, still st
 merge of the release pull request `staging` -> `main`.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision of 2026-12-21): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)

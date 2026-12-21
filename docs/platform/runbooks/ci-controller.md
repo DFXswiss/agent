@@ -205,6 +205,7 @@ The controller reads its configuration at its start, so restart it afterwards (`
 
 From then on a pull request from the repository's own `develop` (never a fork, whatever its branch is called) into
 `main` is checked whoever opened it, under the fixed task, and its checks are not held for a Review 1 comment.
+On the pull request of the rule `staging>main` the heavy checks start by themselves as well, once per head (§11, ADR-1929).
 The log
 shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=release_rule`, the audit an `accepted`
 row with basis `repository_task` and reason `release_rule`.
@@ -654,7 +655,7 @@ After that decision:
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
 
-## 11. The CI start rule and the manual start of heavy checks (ADR-889, ADR-902)
+## 11. The CI start rule and the manual start of heavy checks (ADR-889, ADR-902, ADR-1929)
 
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
@@ -692,8 +693,15 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
   rule for Ready is not held by it.
-- No heavy check starts by itself - not after a Review 1 comment, not on a release rule's head, not on a label or ready
-  for review.
+- No heavy check starts by itself - not after a Review 1 comment, not on the head of any other release rule, not on a
+  label or ready for review - with one exception (next point).
+- **The release pull request `staging` -> `main`** ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request that the release rule `staging>main` serves (the repository's own `staging`, no fork, into `main`) queues every heavy check of `main`'s `.agent/ci.json` by itself, as a command `/agent-ci run <head sha>` would.
+  Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
+  The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` when the head is accepted.
+  A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
+  A restart of the controller restores the end of such a heavy check and does not run it again; a person's new command does.
+  The release pull request `develop` -> `staging`, every other release rule and every other pull request keep the manual start.
+  A repository needs the rule `release=staging>main` in its `--repository` entry (section 2, "Release rule"); nothing else is configured.
 - A newer head ends every check of the older head in the same poll (`superseded`).
 
 **Start a heavy check by hand.**
