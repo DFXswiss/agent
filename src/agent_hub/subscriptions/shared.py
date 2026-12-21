@@ -61,15 +61,20 @@ ID) the use names, or is that organization itself (a subscription the organizati
 written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
 (ADR-788 section 1)."""
 RELEASED = (
-    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
-    " WHERE o.value = ANY(%(orgs)s::text[]) AND "
-    + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value")
+    "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT a.org FROM unnest(%(orgs)s::text[]) a(org)"
+    " WHERE u.orgs ? a.org AND "
+    + OWNER_IN_ORG.format(owner="c.owner_id", org="a.org")
     + ") FROM hub.subscription_use u"
     " JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'claude_subscription' AND NOT c.is_primary"
     " WHERE u.orgs ?| %(orgs)s::text[] OR (u.pool AND %(pooled)s)"
     " ORDER BY c.updated_at DESC, c.id DESC"
 )
-"""The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of."""
+"""The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of
+(`released_in` sorts them). The organizations of a record are found by walking the asked organizations - a handful, no
+duplicates (`released_in` asks each once) - and asking the record's use for each (`?`), not by walking the elements of
+its use: the planner estimates a hundred rows for every `jsonb_array_elements_text`, so at 1,000 released records the
+estimate of the former statement passed the JIT thresholds and JIT compiling took about 80 of its 82-140 ms; this one
+stays far below them (3-5 ms, the same rows in the same order; `test_subscription_release_timing.py`)."""
 
 
 @dataclass(frozen=True)

@@ -2192,6 +2192,15 @@ A read of another table that no index fits, found by #1382 (2026-12-16); its cos
 - Measured by #1382 on head 2633a82 through the hub's pool, N unread rows of one recipient, median of 30: 1,000 0.39 ms (index scan), 10,000 1.29 ms (bitmap heap scan), 100,000 7.50 ms (parallel seq scan).
 - In the volume test's run 5 it took 578.6 ms at 2,617,875 unread rows of one recipient, a count that came from copying the scene's template (V6); how many notifications production's users have is not known.
 
+A statement whose plan passed the JIT thresholds at volume, found by #1907 and repaired by #1930 (2026-12-21).
+
+### A11
+
+- `agent_hub.subscriptions.shared.RELEASED`, the one release statement of the shared subscriptions (ADR-788), behind `GET /v1/me/subscriptions` and its summary (`usable_by`), the device state (`store.shared_for`), the model picker and the access decision.
+- Before #1930 it walked the elements of each record's use (`jsonb_array_elements_text`), which the planner estimates at a hundred rows each: at 1,000 released records of five organizations the estimate passed the JIT thresholds, and the statement took 82 to 140 ms on a one-core work VM, about 80 ms of it JIT compiling.
+- Since #1930 it walks the asked organizations instead, with the same rows in the same order: 3.5 ms at the same volume, `released_in` 4.0 ms, `store.shared_for` 7.2 ms and `usable_by` 4.2 ms, each the slowest of 20 calls (`tests/platform/hub/models/test_release_statement_timing.py`, work VM).
+- What production holds: "a few dozen" released subscriptions (ADR-788 consequences), far below the volume where the former plan compiled.
+
 ## Candidates the owner must decide
 
 Calls that look like one of the kinds of ADR-1191 section 5 (a channel that stays open, a held request, a large transfer, a call to another system) but are not named there; listed for the owner's decision, not decided here.
