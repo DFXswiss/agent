@@ -1,7 +1,7 @@
 // The shared parts of the sub-pages of the task page (`/o/:org/t/:task/...`: WM-08's children, WM-17's watchers and
 // work logs). `TaskOfPage`: the task's row from the store, read once when a link opened the page directly; a failed read
 // is said as a failure with "Try again", never as an empty list, and belongs to the task it was for (another address
-// reads its own task). `FailedRead`: a read of the page's list that failed, in words with its retry.
+// reads its own task, without the retries of the one before and the focus they waited to give). `FailedRead`: a read of the page's list that failed, in words with its retry.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
@@ -97,6 +97,14 @@ export function TaskOfPage({
   // as before until a retry); once the task is read the page's search field takes it, after another failure the new
   // "Try again" - never the body
   const [retried, setRetried] = useState(0);
+  // the retries and the element they wait to focus belong to their task: another address starts without them
+  const [retriedFor, setRetriedFor] = useState(task);
+  if (retriedFor !== task) {
+    setRetriedFor(task);
+    setRetried(0);
+  }
+  // the element a retry waits to focus is dropped with its task: a target that names none replaces it
+  useEffect(() => () => focusAfter(() => null), [task, focusAfter]);
   const loading = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     // the line is there only while the task is read (a fast answer may come first: then the page takes the focus)

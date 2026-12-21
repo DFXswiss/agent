@@ -513,4 +513,44 @@ describe('the task of a sub-page opened directly', () => {
     await act(async () => held.open!());
     await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
   });
+
+  it('drops the retries of one task and the focus they wait to give when the address names another', async () => {
+    const { t } = await world(false);
+    const other = '0190f000-0000-7000-8000-0000000000f2';
+    let fail = true;
+    t.client.on(`GET /v1/tasks/${other}`, async () => {
+      if (fail) throw new HubError('unavailable', 503);
+      // the other task's second read never ends: its Try again still waits to give the focus
+      await new Promise<void>(() => undefined);
+    });
+    const held = { open: null as null | (() => void) };
+    t.client.on(`GET /v1/tasks/${TASK}`, async () => {
+      await new Promise<void>((resolve) => (held.open = resolve));
+      return { task: stored(t, { time }) };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    const router = createMemoryRouter([{ path: '/o/:org/t/:task/watchers', element: <WatchersScreen /> }], {
+      initialEntries: [`/o/${t.org}/t/${other}/watchers`],
+    });
+    render(
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    const retry = within(await screen.findByTestId('task.watchers.page.error')).getByRole('button');
+    fail = false;
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    expect(screen.getByTestId('task.watchers.page.loading')).toHaveFocus();
+    // another task: its loading line reads as before, no control, and nothing of the other task's retry moves the focus
+    await act(async () => router.navigate(`/o/${t.org}/t/${TASK}/watchers`));
+    expect(screen.getByTestId('task.watchers.page.loading')).not.toHaveAttribute('tabindex');
+    await waitFor(() => expect(held.open).not.toBeNull());
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    await act(async () => held.open!());
+    await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
+    expect(screen.getByRole('searchbox')).not.toHaveFocus();
+  });
 });
