@@ -18,7 +18,7 @@ from agent_hub.community import store as community_store
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.agents.own import OwnAgent, add_batch, own_agent, paired, submitted, user_uuid
-from tests.platform.hub.agents.support import gesture_client, handover, rows
+from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, gesture_client, handover, rows
 from tests.platform.hub.community.conftest import Community, Member
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.credentials.support import Desk
@@ -85,6 +85,8 @@ def test_the_confirmation_wraps_the_users_credential_key_to_the_agent(desk: Desk
     assert [(item["scope_id"], item["epoch"]) for item in listed] == [(admin.id, 1)]
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_the_agent_writes_and_rotates_its_users_records_as_their_author(desk: Desk, published: MemoryPublisher) -> None:
     hub, admin = desk.hub, desk.scene.admin
     own = admin_agent(desk)

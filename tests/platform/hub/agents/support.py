@@ -13,12 +13,25 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
+from agent_hub import features
 from agent_hub.agents.keys import key_id_of
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity
+from agent_hub.features import Switches
 from tests.platform.hub.conftest import HubHarness, SignedClient, SigningKey, uuid7
+
+STEP_CONFIRMATION_OFF = pytest.mark.parametrize(
+    "switches",
+    [Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})],
+    ids=["step-confirmation-off"],
+)
+"""Every feature on but `step_confirmation` (ADR-1750 gap G1): for the tests of a step of the person as an agent takes
+it without the person's confirmation, the built behaviour while the switch is off; with the switch on,
+`hub/stepconfirm/test_step_confirmation.py` holds the confirmation of these steps."""
 
 
 @dataclass

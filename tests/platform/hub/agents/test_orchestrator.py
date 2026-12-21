@@ -25,6 +25,7 @@ from agent_hub.sessions.transitions import apply
 from agent_hub.stream.publish import CLOSE_KEYS, MemoryPublisher
 from tests.platform.hub.agents.own import agent_actor, confirm_body, own_agent, paired, submitted
 from tests.platform.hub.agents.support import (
+    STEP_CONFIRMATION_OFF,
     TestAgent,
     agent_client,
     agent_row,
@@ -288,6 +289,8 @@ def test_the_owner_asks_and_the_device_is_hinted(scene: Scene, published: Memory
     assert len(hints(published, scene.device)) == 2
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_only_the_browser_session_of_the_task_owner_may_ask(scene: Scene, world: World) -> None:
     # the user's own agent (also an agent of an account without a passkey) is no gesture of the person
     agent = agent_client(scene.hub, scene.user_id)
@@ -647,6 +650,8 @@ def test_only_the_task_owner_confirms_while_the_session_runs(scene: Scene, world
     assert agent_row(scene.hub, agent.agent_id)["state"] == "open"  # type: ignore[index]
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_the_handover_only_from_the_owner_with_the_owners_signature(scene: Scene, world: World) -> None:
     agent = register(scene)
     path = f"/v1/agent-pairings/{agent.agent_id}/orchestrator-handover"

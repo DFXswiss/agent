@@ -72,6 +72,7 @@
   "hub/scheduler/test_runner_version_timing.py": 60.2,
   "hub/sessions/test_device_state_timing.py": 132.0,
   "hub/starts/test_volume.py": 3.4,
+  "hub/stepconfirm/test_step_confirmation_timing.py": 4.9,
   "hub/stream/test_terminal_e2e.py": 0.0,
   "hub/stream/test_ws_connect_timing.py": 2.7,
   "hub/supervision/test_supervision_timing.py": 144.8,

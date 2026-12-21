@@ -31,7 +31,7 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id, sign_proof
 from agent_hub.crypto.wrap import sign_wrap, wrap_key
 from agent_hub.invites import signals as invite_signals
-from tests.platform.hub.agents.support import TestAgent, agent_row, new_agent, rows, stored_agent
+from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, TestAgent, agent_row, new_agent, rows, stored_agent
 from tests.platform.hub.agents.test_remote import create_remote, remote_handover
 from tests.platform.hub.auth.authenticator import INVITES, FakeBrowser, new_invite, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
@@ -687,6 +687,8 @@ def test_the_agent_of_an_account_without_a_passkey_adds_a_further_agent(hub: Hub
     assert client.get("/v1/me").json()["passkeys"] == []
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_the_agent_of_an_account_with_a_passkey_cannot_confirm(hub: HubHarness) -> None:
     user = uuid7(hub.clock())
     hub.keys.session(user)  # the account has a passkey

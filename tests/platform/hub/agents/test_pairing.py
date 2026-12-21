@@ -19,6 +19,7 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.errors import HubError
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import (
+    STEP_CONFIRMATION_OFF,
     TestAgent,
     agent_row,
     gesture_client,
@@ -359,6 +360,8 @@ def test_a_new_confirmation_leaves_the_other_orchestrators(hub: HubHarness, publ
     assert rows(hub, "SELECT count(*) FROM hub.notification") == [(0,)]  # the passkey gesture notifies nobody
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_an_agent_never_confirms_a_pairing(hub: HubHarness) -> None:
     user, identity = user_with_identity(hub)
     first = stored_agent(hub, user)

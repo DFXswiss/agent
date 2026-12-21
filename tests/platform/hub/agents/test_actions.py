@@ -19,7 +19,7 @@ from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from agent_hub.push import store
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.agents.support import TestAgent, agent_row, rows, stored_agent
+from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, TestAgent, agent_row, rows, stored_agent
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, new_invite, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.credentials.support import Desk as CredentialDesk
@@ -94,6 +94,8 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
     assert notices(hub, account.user_id) == []
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_the_agent_removes_a_passkey_and_the_user_is_notified(browser: FakeBrowser, published: MemoryPublisher) -> None:
     hub = browser.hub
     account, agent = account_agent(browser)
@@ -127,6 +129,8 @@ def test_the_agent_removes_a_passkey_and_the_user_is_notified(browser: FakeBrows
     assert notices(hub, account.user_id) == [ref]
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_a_count_that_fails_after_the_commit_never_fails_the_request(
     browser: FakeBrowser, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -153,6 +157,8 @@ def test_a_count_that_fails_after_the_commit_never_fails_the_request(
     assert "the unread count could not be read" in caplog.text
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_the_agent_replaces_the_recovery_code_with_its_signed_request(
     browser: FakeBrowser, published: MemoryPublisher
 ) -> None:
@@ -175,6 +181,8 @@ def test_the_agent_replaces_the_recovery_code_with_its_signed_request(
     assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_overwriting_a_passkey_slot_notifies_writing_it_first_does_not(browser: FakeBrowser) -> None:
     hub = browser.hub
     account, agent = account_agent(browser)
