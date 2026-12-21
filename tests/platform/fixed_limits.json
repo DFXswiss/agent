@@ -1456,6 +1456,8 @@
    "MAX_POINTERS": "answer"
   },
   "src/agent_runner/github/dispatch.py": {
+   "MAX_COMMITS": "external",
+   "MAX_FILES": "external",
    "MAX_PULLS": "answer"
   },
   "src/agent_hub/operations/dispatch.py": {
