@@ -1,10 +1,10 @@
-// Where the focus goes when the words of a failed read go because "Try again" read the topics (WM-18): to the heading of
-// the page that replaced them, never to the body. The words go in the same commit that renders the new page, so the
-// heading is looked for once that commit is done (the next task), in the page's content (`CONTENT_ID` of the shell's
-// layout, else the document); a page whose heading is not there yet - a view whose chunk still loads - gets the focus on
-// its content first and on its heading once it appears, for at most `HEADING_WAIT_MS`. A focus the person moved
-// meanwhile is never taken away.
-import { CONTENT_ID } from '../../a11y/SkipLink';
+// Where the focus goes when the words of a failed read go because a reload read again (`ReadState` of
+// `ui/calm/ReadState.tsx`): to the heading of the page that replaced them, never to the body. The words go in the same
+// commit that renders the new page, so the heading is looked for once that commit is done (the next task), in the page's
+// content (`CONTENT_ID` of the shell's layout, else the document); a page whose heading is not there yet - a view whose
+// chunk still loads - gets the focus on its content first and on its heading once it appears, for at most
+// `HEADING_WAIT_MS`. A focus the person moved meanwhile is never taken away.
+import { CONTENT_ID } from './SkipLink';
 
 /** How long a page's heading is waited for. */
 export const HEADING_WAIT_MS = 5000;

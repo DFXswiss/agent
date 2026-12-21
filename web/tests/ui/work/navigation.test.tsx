@@ -148,8 +148,8 @@ describe('the list of topics', () => {
     expect(within(links[1]!).queryByTestId('topics.prefix')).toBeNull();
     expect(list).toHaveAccessibleName('Topics');
     // C3: more than ten topics, "Show all {n}" with the count of the topics the reader opened (D-906-11 (a))
-    expect(screen.getByTestId('topics.show-all')).toHaveTextContent(/^Show all 12$/);
-    fireEvent.click(screen.getByTestId('topics.show-all'));
+    expect(screen.getByTestId('topics.overview.show-all')).toHaveTextContent(/^Show all 12$/);
+    fireEvent.click(screen.getByTestId('topics.overview.show-all'));
     const rows = await screen.findByTestId('topics.page.rows');
     expect(within(rows).getAllByTestId('topics.item')).toHaveLength(ids.length);
     expect(screen.getByTestId('topics.page.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
@@ -210,19 +210,19 @@ describe('the list of topics', () => {
     const few = await world(true, 3);
     await mount(few.t, `/o/${few.t.org}/topics`);
     expect(await screen.findAllByTestId('topics.link')).toHaveLength(3);
-    expect(screen.queryByTestId('topics.show-all')).toBeNull();
+    expect(screen.queryByTestId('topics.overview.show-all')).toBeNull();
     cleanup();
     const ten = await world(true, 10);
     await mount(ten.t, `/o/${ten.t.org}/topics`);
     expect(await screen.findAllByTestId('topics.link')).toHaveLength(10);
-    expect(screen.queryByTestId('topics.show-all')).toBeNull();
+    expect(screen.queryByTestId('topics.overview.show-all')).toBeNull();
     cleanup();
     // eleven: the first ten and "Show all 11" (C3), in German as well
     const eleven = await world(true, 11);
     await mount(eleven.t, `/o/${eleven.t.org}/topics`, 'de');
     expect(await screen.findAllByTestId('topics.link')).toHaveLength(10);
-    expect(screen.getByTestId('topics.show-all')).toHaveTextContent(/^Alle 11 anzeigen$/);
-    expect(screen.getByTestId('topics.show-all')).toHaveAttribute('href', `/o/${eleven.t.org}/topics/all`);
+    expect(screen.getByTestId('topics.overview.show-all')).toHaveTextContent(/^Alle 11 anzeigen$/);
+    expect(screen.getByTestId('topics.overview.show-all')).toHaveAttribute('href', `/o/${eleven.t.org}/topics/all`);
     cleanup();
     const none = await world(true, 0);
     await mount(none.t, `/o/${none.t.org}/topics`, 'de');
@@ -230,7 +230,7 @@ describe('the list of topics', () => {
     expect(screen.getByTestId('topics.head.title')).toHaveTextContent('Themen');
   });
 
-  it('says a failed pull with "Try again", which keeps its focus while the topics are pulled again', async () => {
+  it('says a failed pull in the calm read state, and gives the focus to the heading once "Reload" read them', async () => {
     // the list and its full list, each its first read failed: the focus goes to the page's heading once it is read
     for (const [path, heading] of [
       ['', 'topics.head.title'],
@@ -238,25 +238,60 @@ describe('the list of topics', () => {
     ] as const) {
       const { t } = await world(true, 0);
       let fail = true;
+      const waiting: (() => void)[] = [];
       t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
         if (fail) throw new HubError('unavailable', 503);
-        return { events: [], next_before: null };
+        return new Promise((resolve) => waiting.push(() => resolve({ events: [], next_before: null })));
       });
       await mount(t, `/o/${t.org}/topics${path}`);
-      expect(await screen.findByTestId('topics.failed')).toHaveTextContent('The topics could not be loaded');
-      expect(screen.getByTestId('topics.failed')).toHaveAttribute('data-kept', 'false');
-      const retry = screen.getByTestId('topics.failed.retry');
-      retry.focus();
+      const failed = await screen.findByTestId('topics.failed');
+      expect(failed).toHaveTextContent('The topics could not be loaded: Service unavailable');
+      expect(failed).toHaveAttribute('data-code', 'unavailable');
+      expect(failed).toHaveAttribute('role', 'alert');
+      const reload = screen.getByTestId('topics.reload');
+      expect(reload).toHaveTextContent('Reload');
+      reload.focus();
       fail = false;
-      fireEvent.click(retry);
-      expect(screen.getByTestId('topics.failed.retry')).toHaveAttribute('aria-disabled', 'true');
-      expect(screen.getByTestId('topics.failed.retry')).toHaveFocus();
-      fireEvent.click(screen.getByTestId('topics.failed.retry'));
+      fireEvent.click(reload);
+      // the visit's read starts anew: the page says it loads, and is not marked read
+      expect(await screen.findByTestId('topics.loading')).toHaveTextContent('Loading the topics');
+      await act(async () => waiting.forEach((release) => release()));
       expect(await screen.findByTestId('topics.empty')).toBeInTheDocument();
       await waitFor(() => expect(screen.getByTestId(heading)).toHaveFocus());
       expect(topicPulls(t)).toBe(2);
       cleanup();
     }
+  });
+
+  it('orders the full list by name and by key prefix, a topic without a prefix last, in German as well', async () => {
+    const { t, ids } = await world(true, 5);
+    // 00 has SEC, 01 none, 02 AAA, 03 none, 04 TTT: by key AAA, SEC, TTT, then the two without a prefix in the order
+    // of their names
+    putSealed(t.store, t.org, [
+      sealed(t.org, 910, 'topic.key', ids[2]!, { key: 'AAA', former_keys: [] }),
+      sealed(t.org, 911, 'topic.key', ids[4]!, { key: 'TTT', former_keys: [] }),
+    ]);
+    const router = await mount(t, `/o/${t.org}/topics/all`, 'de');
+    const rows = await screen.findByTestId('topics.page.rows');
+    const order = () =>
+      within(rows)
+        .getAllByTestId('topics.item')
+        .map((row) => row.getAttribute('data-topic'));
+    await waitFor(() => expect(order()).toEqual(ids));
+    const sort = screen.getByTestId('topics.page.sort');
+    expect(
+      within(sort)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Name', 'Schlüssel']);
+    expect(sort).toHaveValue('name');
+    fireEvent.change(sort, { target: { value: 'key' } });
+    await waitFor(() => expect(order()).toEqual([ids[2], ids[0], ids[4], ids[1], ids[3]]));
+    expect(router.state.location.search).toBe('?sort=key');
+    // the default order leaves the address as it is
+    fireEvent.change(sort, { target: { value: 'name' } });
+    await waitFor(() => expect(order()).toEqual(ids));
+    expect(router.state.location.search).toBe('');
   });
 
   it('says a failed read of this visit above the topics of an earlier read, never as the current state', async () => {
@@ -268,22 +303,21 @@ describe('the list of topics', () => {
         return { events: [], next_before: null };
       });
       await mount(t, `/o/${t.org}/topics${path}`);
-      const stale = await screen.findByTestId('topics.stale');
-      expect(stale).toHaveAttribute('data-kept', 'true');
+      const stale = await screen.findByTestId('topics.stale.failed');
       expect(stale).toHaveAttribute('role', 'alert');
-      expect(screen.getByTestId('topics.stale.text')).toHaveTextContent(
+      expect(stale).toHaveTextContent(
         'The topics could not be read again: Service unavailable. What you see is from the last read',
       );
       // the rows of the earlier read stay, the page is not marked read
       expect(screen.getAllByTestId(path === '' ? 'topics.link' : 'topics.item').length).toBeGreaterThan(0);
       const mark = path === '' ? screen.getByTestId('topics') : screen.getByTestId('topics.page.read');
       expect(mark).toHaveAttribute('data-read', 'false');
-      const retry = screen.getByTestId('topics.stale.retry');
-      retry.focus();
+      const reload = screen.getByTestId('topics.stale.reload');
+      reload.focus();
       fail = false;
-      fireEvent.click(retry);
-      await waitFor(() => expect(screen.queryByTestId('topics.stale')).toBeNull());
-      expect(mark).toHaveAttribute('data-read', 'true');
+      fireEvent.click(reload);
+      await waitFor(() => expect(screen.queryByTestId('topics.stale.failed')).toBeNull());
+      await waitFor(() => expect(mark).toHaveAttribute('data-read', 'true'));
       await waitFor(() =>
         expect(screen.getByTestId(path === '' ? 'topics.head.title' : 'topics.page.title')).toHaveFocus(),
       );
@@ -333,7 +367,7 @@ describe('the shell of a topic', () => {
     expect(screen.getByTestId('topic.shell.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
   });
 
-  it('says a failed pull with "Try again", which keeps its focus, and opens the topic once it is read', async () => {
+  it('says a failed pull in the calm read state, and opens the topic once "Reload" read it', async () => {
     const t = await workWorld();
     named(t);
     let fail = true;
@@ -344,15 +378,13 @@ describe('the shell of a topic', () => {
     });
     await mount(t, `/o/${t.org}/topics/${TOPIC}`);
     expect(await screen.findByTestId('topic.shell.failed')).toHaveAttribute('data-code', 'unavailable');
-    expect(screen.getByTestId('topic.shell.failure.text')).toHaveTextContent('The topics could not be loaded');
+    expect(screen.getByTestId('topic.shell.failure.failed')).toHaveTextContent('The topics could not be loaded');
     expect(screen.getByTestId('topic.shell.back')).toHaveAttribute('href', `/o/${t.org}/topics`);
-    screen.getByTestId('topic.shell.failure.retry').focus();
+    screen.getByTestId('topic.shell.failure.reload').focus();
     fail = false;
-    fireEvent.click(screen.getByTestId('topic.shell.failure.retry'));
-    expect(screen.getByTestId('topic.shell.failure.retry')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByTestId('topic.shell.failure.retry')).toHaveFocus();
-    // a press while the pull runs starts no second one
-    fireEvent.click(screen.getByTestId('topic.shell.failure.retry'));
+    fireEvent.click(screen.getByTestId('topic.shell.failure.reload'));
+    // the visit's read starts anew: the shell shows its loading frame meanwhile
+    await waitFor(() => expect(screen.queryByTestId('topic.shell.failed')).toBeNull());
     expect(topicPulls(t)).toBe(2);
     await act(async () => {
       topics(t, 1);
@@ -389,10 +421,10 @@ describe('the shell of a topic', () => {
       { container: content },
     );
     expect(await screen.findByTestId('topic.shell.failed')).toBeInTheDocument();
-    screen.getByTestId('topic.shell.failure.retry').focus();
+    screen.getByTestId('topic.shell.failure.reload').focus();
     fail = false;
     // the read comes back with no such topic first: the page has no heading, so the content takes the focus
-    fireEvent.click(screen.getByTestId('topic.shell.failure.retry'));
+    fireEvent.click(screen.getByTestId('topic.shell.failure.reload'));
     expect(await screen.findByTestId('topic.shell.unknown')).toBeInTheDocument();
     await waitFor(() => expect(content).toHaveFocus());
     // the topic arrives later: its heading takes the focus from the content
@@ -429,17 +461,16 @@ describe('the shell of a topic', () => {
       return { events: [], next_before: null };
     });
     await mount(t, `/o/${t.org}/topics/${TOPIC}`);
-    const stale = await screen.findByTestId('topic.shell.stale');
-    expect(stale).toHaveAttribute('data-kept', 'true');
-    expect(screen.getByTestId('topic.shell.stale.text')).toHaveTextContent('may be out of date');
+    const stale = await screen.findByTestId('topic.shell.stale.failed');
+    expect(stale).toHaveTextContent('may be out of date');
     // the topic of the earlier read stays, its view below; the shell is not marked read
     expect(screen.getByTestId('topic.summary')).toBeInTheDocument();
     expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'false');
-    screen.getByTestId('topic.shell.stale.retry').focus();
+    screen.getByTestId('topic.shell.stale.reload').focus();
     fail = false;
-    fireEvent.click(screen.getByTestId('topic.shell.stale.retry'));
+    fireEvent.click(screen.getByTestId('topic.shell.stale.reload'));
     await waitFor(() => expect(screen.getByTestId('topic.shell')).toHaveAttribute('data-read', 'true'));
-    expect(screen.queryByTestId('topic.shell.stale')).toBeNull();
+    expect(screen.queryByTestId('topic.shell.stale.failed')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('topic.summary.head.title')).toHaveFocus());
   });
 

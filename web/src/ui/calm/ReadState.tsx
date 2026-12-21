@@ -1,8 +1,12 @@
 // The state of a hub read while its answer is not there, and a failed re-read beside the answer a page still shows
 // (06-web.md section 9): "Loading", or the failure with its reason in words (`useReason`, never the raw code) and the
-// error page's "Reload". Shared by the pages that read one answer at a time - the cost monitoring and the device
-// capacity charts of the monitoring page; each names the sentence of its failure, its loading text and the prefix of
-// the test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
+// error page's "Reload". Shared by the pages that read one answer at a time - the cost monitoring, the device
+// capacity charts of the monitoring page and the topics of work management (WM-18); each names the sentence of its
+// failure, its loading text and the prefix of the test IDs (`<prefix>.failed`, `<prefix>.reload`, `<prefix>.loading`).
+// When "Reload" read again and the failure goes while the focus is in it, the focus moves to the heading of the page
+// that replaced it (`focusHeadingAfter`), never to the body.
+import { useLayoutEffect, useRef } from 'react';
+import { focusHeadingAfter } from '../a11y/focusHeading';
 import { useI18n } from '../i18n';
 import { useReason } from '../settings/sections/github/reason';
 
@@ -29,16 +33,7 @@ export interface ReadStateProps {
  *  re-read the same way (above what the page still shows), else nothing. */
 export function ReadState({ read, failed, loading, testId }: ReadStateProps) {
   const { t } = useI18n();
-  const reason = useReason();
-  if (read.error !== null)
-    return (
-      <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={read.error}>
-        {t(failed, { reason: reason(read.error) })}{' '}
-        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${testId}.reload`}>
-          {t('app.error.reload')}
-        </button>
-      </p>
-    );
+  if (read.error !== null) return <Failed read={read} code={read.error} failed={failed} testId={testId} />;
   if (read.answer === null)
     return (
       <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
@@ -46,6 +41,37 @@ export function ReadState({ read, failed, loading, testId }: ReadStateProps) {
       </p>
     );
   return null;
+}
+
+/** The failure with its reason and "Reload" (module comment: the focus when it goes). */
+function Failed({
+  read,
+  code,
+  failed,
+  testId,
+}: {
+  readonly read: HubReadView;
+  readonly code: string;
+  readonly failed: string;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const box = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const node = box.current!;
+    return () => {
+      if (node.contains(document.activeElement)) focusHeadingAfter();
+    };
+  }, []);
+  return (
+    <p ref={box} role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={code}>
+      {t(failed, { reason: reason(code) })}{' '}
+      <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${testId}.reload`}>
+        {t('app.error.reload')}
+      </button>
+    </p>
+  );
 }
 
 /** A failed read beside the answer a page still shows (an automatic re-read, or a further page): its reason and

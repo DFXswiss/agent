@@ -8,6 +8,8 @@
   "topics.all": "All topics",
   "topics.back": "Back to the topics",
   "topics.search": "Search by name or key",
+  "topics.sort.name": "Name",
+  "topics.sort.key": "Key",
   "topics.loading": "Loading the topics …",
   "topics.empty": "There is no topic yet. Choose \"New topic …\" in the topic field when you capture a task.",
   "topics.failed": "The topics could not be loaded: {reason}",

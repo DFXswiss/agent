@@ -1,7 +1,8 @@
-// U-WEB-work-navigation (WM-18): where the focus goes when the words of a failed read go - the page's heading after the
-// commit that rendered it, the content while the heading is not there yet, never a focus the person moved meanwhile.
+// U-WEB-calm-read-state (06-web.md section 9; WM-18): where the focus goes when the words of a failed read go - the
+// page's heading after the commit that rendered it, the content while the heading is not there yet, never a focus the
+// person moved meanwhile.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { focusHeadingAfter, HEADING_WAIT_MS } from '../../../src/ui/screens/topics/focusHeading';
+import { focusHeadingAfter, HEADING_WAIT_MS } from '../../../src/ui/a11y/focusHeading';
 
 afterEach(() => {
   vi.useRealTimers();

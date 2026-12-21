@@ -7,14 +7,16 @@
 //
 // Calm (E-70): while the topics are pulled the page shows its frame (`ScreenLoading`), never an empty page; a topic the
 // reader's organization does not hold - an unknown ID, a mistyped address - is said in words with the way to the list
-// of topics, and a failed read is said with "Try again", never as "no such topic"; a failed read while the topic is known
-// from an earlier read is said above the view, whose topic stays (`ReadFailed`). Each topic is a visit of its own: going
+// of topics, and a failed read is said with its reason and "Reload" (`ReadState`), never as "no such topic"; a failed
+// read while the topic is known from an earlier read is said above the view, whose topic stays (`StaleFailure`). Each
+// topic is a visit of its own: going
 // from one topic to another reads the topics again. A reader who cannot open the organization's sealed events has no
 // topic (invariant 16) and is told that the organization has no such topic.
 import { useRef } from 'react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 import { featureCheck } from '../../../core/work/features';
 import { Page } from '../../calm/Page';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ScreenLoading } from '../../lazy/screen';
@@ -22,8 +24,7 @@ import { useAppEnv } from '../../shell/context';
 import { currentView, servedViews, topicPath, topicViews, type TopicView } from '../../work/topicViews';
 import { SCROLL_CUE, TONES, useScrollCue } from '../task/Tabs';
 import type { TopicViewContext } from './context';
-import { usePrefixes, useTopicList } from './hooks';
-import { ReadFailed, useFailure } from './ReadFailed';
+import { readView, usePrefixes, useTopicList } from './hooks';
 import '../../../core/i18n/lazy/worknav';
 
 const VIEWS = topicViews();
@@ -81,7 +82,7 @@ export function TopicShell() {
 function TopicPage({ org, topic }: { readonly org: string; readonly topic: string }) {
   const { t } = useI18n();
   const list = useTopicList(org, true, topic);
-  const failure = useFailure(list);
+  const read = readView(list);
   const prefixes = usePrefixes(org);
   const views = useServedViews();
   const found = list.topics.find((item) => item.id === topic) ?? null;
@@ -97,9 +98,14 @@ function TopicPage({ org, topic }: { readonly org: string; readonly topic: strin
       >
         <TopicViewsBar context={context} views={views} />
         {/* a failed read of this visit: the topic of the earlier read stays, said as such */}
-        {failure.failed !== null && (
+        {read.error !== null && (
           <div className="px-4 pt-4 md:px-6 lg:px-8">
-            <ReadFailed failure={failure} kept testId="topic.shell.stale" />
+            <StaleFailure
+              read={read}
+              failed="worknav.topics.stale"
+              loading="worknav.topics.loading"
+              testId="topic.shell.stale"
+            />
           </div>
         )}
         <Outlet context={context} />
@@ -116,10 +122,15 @@ function TopicPage({ org, topic }: { readonly org: string; readonly topic: strin
       {t('worknav.topic.back')}
     </Link>
   );
-  if (failure.failed !== null) {
+  if (read.error !== null) {
     return (
-      <Page testId="topic.shell.failed" data={{ 'data-code': failure.failed }}>
-        <ReadFailed failure={failure} kept={false} testId="topic.shell.failure" />
+      <Page testId="topic.shell.failed" data={{ 'data-code': read.error }}>
+        <ReadState
+          read={read}
+          failed="worknav.topics.failed"
+          loading="worknav.topics.loading"
+          testId="topic.shell.failure"
+        />
         {back}
       </Page>
     );

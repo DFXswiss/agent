@@ -16,21 +16,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { loadTopics, readTopics, selectTopics, type Topic } from '../../../core/tasks/tickets';
 import { orgScope, readTopicKeys } from '../../../core/work/names';
+import type { HubReadView } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { useWorkNames } from '../../work/hooks';
 
-/** The topics of an organization and the state of their pull: `loading` until the first pull answered. */
+/** The topics of an organization and the state of their pull: `loading` until the pull of this visit answered (also
+ *  again after "Reload"). */
 export type TopicList =
   | { readonly status: 'loading'; readonly topics: readonly Topic[] }
   | { readonly status: 'ready'; readonly topics: readonly Topic[] }
-  | {
-      readonly status: 'error';
-      readonly code: string;
-      readonly topics: readonly Topic[];
-      /** "Try again" reads anew: the failure stays said until that read is back. */
-      readonly busy: boolean;
-    };
+  | { readonly status: 'error'; readonly code: string; readonly topics: readonly Topic[] };
 
 const NO_TOPICS: readonly Topic[] = [];
 
@@ -40,11 +36,7 @@ export function useTopicList(org: string, fresh = false, visit = ''): TopicList 
   const { app } = useAppEnv();
   const scope = useStore(orgScope(org), app.store);
   const key = `${org} ${visit}`;
-  const [pulled, setPulled] = useState<{
-    readonly key: string;
-    readonly code: string | null;
-    readonly busy?: boolean;
-  } | null>(null);
+  const [pulled, setPulled] = useState<{ readonly key: string; readonly code: string | null } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (scope !== 'readable') return;
@@ -63,15 +55,25 @@ export function useTopicList(org: string, fresh = false, visit = ''): TopicList 
   const select = useMemo(() => selectTopics(org), [org]);
   const topics = useStore(select, app.store);
   const mine = pulled?.key === key ? pulled : null;
-  // offered only with a failure (`ReadFailed`, which ignores a press while the read runs): the failure stays said
+  // "Reload" of a failure (`ReadState`): the visit's read starts anew, so the page is loading again until it is back
   const retry = () => {
-    setPulled({ ...mine!, busy: true });
+    setPulled(null);
     setRound((value) => value + 1);
   };
   if (scope === 'none') return { status: 'ready', topics: NO_TOPICS, retry };
   if (mine === null) return { status: 'loading', topics, retry };
-  if (mine.code !== null) return { status: 'error', code: mine.code, busy: mine.busy === true, topics, retry };
+  if (mine.code !== null) return { status: 'error', code: mine.code, topics, retry };
   return { status: 'ready', topics, retry };
+}
+
+/** The read of `list` as the calm read state takes it (`ReadState`, `StaleFailure` of `ui/calm/ReadState.tsx`): no
+ *  answer while it is loading, the failure's code, and "Reload". */
+export function readView(list: TopicList & { readonly retry: () => void }): HubReadView {
+  return {
+    answer: list.status === 'loading' ? null : list.topics,
+    error: list.status === 'error' ? list.code : null,
+    reload: list.retry,
+  };
 }
 
 /** The key prefix of each topic of `org` the reader opened (empty while none is read or for a reader without them). */

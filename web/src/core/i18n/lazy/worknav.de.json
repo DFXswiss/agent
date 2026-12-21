@@ -8,6 +8,8 @@
   "topics.all": "Alle Themen",
   "topics.back": "Zurück zu den Themen",
   "topics.search": "Nach Name oder Schlüssel suchen",
+  "topics.sort.name": "Name",
+  "topics.sort.key": "Schlüssel",
   "topics.loading": "Die Themen werden geladen …",
   "topics.empty": "Es gibt noch kein Thema. Wähle beim Erfassen eines Tasks im Feld Thema \"Neues Thema …\".",
   "topics.failed": "Die Themen konnten nicht geladen werden: {reason}",

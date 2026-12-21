@@ -17,7 +17,7 @@ test('route:/o/:org/topics', async ({ volume }, info) => {
     id: 'route:/o/:org/topics',
     path: orgPath(volume.data, '/topics'),
     ready: (page) => page.getByTestId('topics.list.item').first(),
-    primary: (page) => page.getByTestId('topics.show-all'),
+    primary: (page) => page.getByTestId('topics.overview.show-all'),
   });
 });
 
