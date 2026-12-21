@@ -512,6 +512,9 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = []
     for workvm_id, device_id, session_id in view.workvms:
         latest = workvm_latest[workvm_id]  # the work VM was found by a sample within the grace
+        if latest["state"] == ENDED:
+            # its `deleted` sample committed after `org_view` read the list (each statement sees its own snapshot)
+            continue
         task_id, wg_id = of_session[session_id]
         workvms.append(
             {
