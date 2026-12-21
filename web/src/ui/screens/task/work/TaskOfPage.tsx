@@ -2,7 +2,7 @@
 // work logs). `TaskOfPage`: the task's row from the store, read once when a link opened the page directly; a failed read
 // is said as a failure with "Try again", never as an empty list, and belongs to the task it was for (another address
 // reads its own task). `FailedRead`: a read of the page's list that failed, in words with its retry.
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
@@ -76,8 +76,16 @@ export function TaskOfPage({
   // the failure of a read belongs to its task: another address shows its own task's read, never this failure
   const [failure, setFailure] = useState<{ readonly task: string; readonly code: string } | null>(null);
   const failed = failure !== null && failure.task === task ? failure.code : null;
+  // the page's task now: a late answer for a task the address no longer names changes nothing of this page
+  const current = useRef(task);
+  useEffect(() => {
+    current.current = task;
+  }, [task]);
   const load = useCallback(
-    () => loadTask(app.tasks, task).catch((thrown: unknown) => setFailure({ task, code: sendErrorCode(thrown) })),
+    () =>
+      loadTask(app.tasks, task).catch((thrown: unknown) => {
+        if (current.current === task) setFailure({ task, code: sendErrorCode(thrown) });
+      }),
     [app, task],
   );
   const known = row !== null;
@@ -85,6 +93,15 @@ export function TaskOfPage({
     if (!known) void load();
   }, [known, load]);
   const focusAfter = useFocusAfter();
+  // after "Try again" the line that says the task is read takes the focus at once (focusable only then: the page reads
+  // as before until a retry); once the task is read the page's search field takes it, after another failure the new
+  // "Try again" - never the body
+  const [retried, setRetried] = useState(0);
+  const loading = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // the line is there only while the task is read (a fast answer may come first: then the page takes the focus)
+    if (retried > 0) loading.current?.focus();
+  }, [retried]);
   if (row !== null) return <>{children(row)}</>;
   if (failed !== null)
     return (
@@ -93,8 +110,7 @@ export function TaskOfPage({
         testId={`${testId}.error`}
         retry={() => {
           setFailure(null);
-          // "Try again" goes while the task is read again: once it is read, the page's search field takes the focus,
-          // after another failure the new "Try again" - never the body
+          setRetried((was) => was + 1);
           focusAfter(
             () =>
               document.querySelector<HTMLElement>('[data-testid="load-error.retry"]') ??
@@ -105,7 +121,7 @@ export function TaskOfPage({
       />
     );
   return (
-    <p className="p-4" data-testid={`${testId}.loading`}>
+    <p ref={loading} className="p-4" data-testid={`${testId}.loading`} {...(retried > 0 && { tabIndex: -1 })}>
       {t('task.loading')}
     </p>
   );

@@ -423,6 +423,65 @@ describe('the task of a sub-page opened directly', () => {
     await waitFor(() => expect(screen.getByTestId('task.watchers.page.empty')).toBeInTheDocument());
   });
 
+  it('keeps the focus off the body while the task is read again after Try again, then gives it to the search', async () => {
+    const { t } = await world(false);
+    let fail = true;
+    const answer = { open: null as null | (() => void) };
+    t.client.on(`GET /v1/tasks/${TASK}`, async () => {
+      if (fail) throw new HubError('unavailable', 503);
+      await new Promise<void>((resolve) => (answer.open = resolve));
+      return { task: stored(t, { time }) };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, () => ({ watchers: [], next_before: null, total: 0 }));
+    mountPage(t, 'watchers');
+    // the page reads as before: its loading line is no control
+    expect(screen.getByTestId('task.watchers.page.loading')).not.toHaveAttribute('tabindex');
+    const retry = within(await screen.findByTestId('task.watchers.page.error')).getByRole('button');
+    fail = false;
+    act(() => retry.focus());
+    fireEvent.click(retry);
+    // while the task is read the line that says so holds the focus
+    const loading = screen.getByTestId('task.watchers.page.loading');
+    expect(loading).toHaveFocus();
+    await waitFor(() => expect(answer.open).not.toBeNull());
+    expect(loading).toHaveFocus();
+    await act(async () => answer.open!());
+    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus());
+  });
+
+  it("keeps this task's failed read when a late failure of another task's read arrives", async () => {
+    const { t } = await world(false);
+    const other = '0190f000-0000-7000-8000-0000000000f2';
+    const late = { fail: null as null | (() => void) };
+    t.client.on(`GET /v1/tasks/${other}`, async () => {
+      await new Promise<void>((resolve) => (late.fail = resolve));
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const router = createMemoryRouter([{ path: '/o/:org/t/:task/watchers', element: <WatchersScreen /> }], {
+      initialEntries: [`/o/${t.org}/t/${other}/watchers`],
+    });
+    render(
+      <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    await waitFor(() => expect(late.fail).not.toBeNull());
+    // the address names this task: its own read fails
+    await act(async () => router.navigate(`/o/${t.org}/t/${TASK}/watchers`));
+    const error = await screen.findByTestId('task.watchers.page.error');
+    expect(error).toHaveTextContent('Service unavailable');
+    // the other task's read fails late: this task's failure stays as it is, never replaced or lost
+    await act(async () => late.fail!());
+    expect(screen.getByTestId('task.watchers.page.error')).toBe(error);
+    expect(error).toHaveTextContent('Service unavailable');
+    expect(screen.queryByTestId('task.watchers.page.loading')).toBeNull();
+  });
+
   it("forgets a failed read of one task when the address names another, and reads that task's own", async () => {
     const { t } = await world(false);
     const other = '0190f000-0000-7000-8000-0000000000f2';
