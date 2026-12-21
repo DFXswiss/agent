@@ -21,7 +21,7 @@ import pytest
 from agent_hub.reports import projection, view
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.orgs.support import World
-from tests.platform.hub.reports.support import burndown, burnup, created, flow, later, velocity
+from tests.platform.hub.reports.support import burndown, burnup, created, flow, later, report, velocity
 from tests.platform.hub.sprints.support import act, fields, get, in_topic, ok, planned, scrum, second_wg, sprint_of
 from tests.platform.hub.tasks.support import Desk
 
@@ -102,9 +102,10 @@ def test_no_report_tells_of_unseen_tasks(world: World) -> None:
 
 def test_the_freshness_tells_nothing_of_unseen_activity(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """k = 0, 1 and 50 unseen tasks enter the topic after the job stood at the head; one step of at most 5 applied rows
-    leaves the job behind those of k = 50 alone - and the answers, `projected_at` and `current` included, are the same
-    for every k."""
+    among at most 5 scanned ones (`APPLY_ROWS`, `SCAN_ROWS`) leaves the job behind those of k = 50 - and the answers,
+    `projected_at` and `current` included, are the same for every k."""
     monkeypatch.setattr(projection, "APPLY_ROWS", 5)
+    monkeypatch.setattr(projection, "SCAN_ROWS", 5)
     found = []
     for k in (*COUNTS[:2], 50):
         world.hub.clock._now = FIXED_NOW
@@ -126,10 +127,15 @@ def test_the_freshness_tells_nothing_of_unseen_activity(world: World, monkeypatc
     assert found[0][:2] == ("2026-11-21T12:00:10.123Z", True)
 
 
-def test_a_step_between_the_scope_and_the_rows_is_not_seen(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("route", ["cumulative-flow", "created-resolved", "burndown", "burnup"])
+def test_a_step_between_the_scope_and_the_rows_is_not_seen(
+    world: World, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
     """The workgroups of the scope and the rows summed over them come from one snapshot: a step of the job that commits
     the first row of a workgroup the reader cannot read right after the reader's workgroups were read changes nothing
-    of the answer (without the snapshot the summed row of all workgroups would be read, with the unseen task)."""
+    of the answer (without the snapshot the summed row of all workgroups would be read, with the unseen task). Each of
+    the four routes that read a scope's rows, each on a scope that held the reader's workgroup alone; the velocity sums
+    the rows of the reader's workgroups and reads no row of all workgroups."""
     desk = Desk.build(world)
     reader, admin = desk.scene.writer, desk.scene.admin
     board, topic_id = scrum(desk, unit="points")
@@ -137,8 +143,11 @@ def test_a_step_between_the_scope_and_the_rows_is_not_seen(world: World, monkeyp
     own = in_topic(desk, topic_id, 1)
     planned(desk, own[0], sprint, points=2)
     ok(act(desk, sprint, "start", start_date="2026-11-21", end_date="2026-11-27"))
-    before_flow = created(desk, topic_id, reader, **WINDOW)  # projected: the scope holds the reader's workgroup alone
-    before_burnup = burnup(desk, sprint, reader)
+    on_topic = route in ("cumulative-flow", "created-resolved")
+    scope = topic_id if on_topic else sprint
+    path = f"/topics/{topic_id}/reports/{route}" if on_topic else f"/sprints/{sprint}/reports/{route}"
+    params = WINDOW if on_topic else {}
+    before = report(desk, path, reader, **params)  # projected: the scope holds the reader's workgroup alone
     original = view._scope_wgs
 
     def between(*args: Any) -> Any:
@@ -150,16 +159,10 @@ def test_a_step_between_the_scope_and_the_rows_is_not_seen(world: World, monkeyp
 
     monkeypatch.setattr(view, "_scope_wgs", between)
     in_scope = "SELECT count(*) FROM hub.report_scope_wg WHERE scope_id = %s"
-    # the topic: an unseen task enters it, and its first row is committed between the two statements
-    hidden = second_wg(desk)
-    unseen = in_topic(desk, topic_id, 1, wg=hidden, actor=admin)
-    during_flow = ok(get(desk, f"/topics/{topic_id}/reports/created-resolved", reader, **WINDOW))["report"]
-    assert desk.rows(in_scope, topic_id) == [(2,)]  # the step did commit the unseen workgroup's first row
-    assert during_flow["figures"] == before_flow["figures"] == {"created": 1, "resolved": 0, "net": 1}
-    assert _normal(during_flow["days"]) == _normal(before_flow["days"])
-    # the sprint: the unseen task is planned into it, likewise
-    planned(desk, unseen[0], sprint, admin, points=7)
-    during_burnup = ok(get(desk, f"/sprints/{sprint}/reports/burnup", reader))["report"]
-    assert desk.rows(in_scope, sprint) == [(2,)]
-    assert during_burnup["figures"] == before_burnup["figures"] == {"scope": 2, "completed": 0}
-    assert _normal(during_burnup["days"]) == _normal(before_burnup["days"])
+    # an unseen task enters the topic and the sprint; its first rows are committed between the two statements
+    (unseen,) = in_topic(desk, topic_id, 1, wg=second_wg(desk), actor=admin)
+    planned(desk, unseen, sprint, admin, points=7)
+    during = ok(get(desk, path, reader, **params))["report"]
+    assert desk.rows(in_scope, scope) == [(2,)]  # the step did commit the unseen workgroup's first row
+    assert during["figures"] == before["figures"]
+    assert _normal(during["days"]) == _normal(before["days"])

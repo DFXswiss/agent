@@ -15,7 +15,18 @@ from agent_hub.reports import projection
 from agent_hub.reports.projection import ALL, Row, TaskState, bucket_of, changed
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.reports.support import burnup, later, project
-from tests.platform.hub.sprints.support import act, capture, fields, in_topic, ok, planned, scrum, sprint_of, topic
+from tests.platform.hub.sprints.support import (
+    act,
+    capture,
+    fields,
+    in_topic,
+    ok,
+    planned,
+    scrum,
+    sprint_of,
+    task_of,
+    topic,
+)
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, move, status
 
@@ -307,6 +318,39 @@ def test_a_move_between_two_topics_of_one_workflow_keeps_the_own_status(desk: De
     project(desk)
     assert desk.rows("SELECT status_id FROM hub.task WHERE id = %s", task) == [(None,)]
     assert (bands(second), bands(third)) == ({}, {"inProgress": 1})
+    kept = _tables(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        projection.rebuild(connection)
+    assert _tables(desk) == kept
+
+
+def test_a_sub_task_that_follows_its_parent_keeps_its_own_status(desk: Desk) -> None:
+    """A sub-task follows its parent to the other topic (the trigger `task_subtask_topic`) and keeps its own status
+    there as the hub does (`Place.keeps`); its audit row of the move (`cause` `parent_moved`) names that status, so the
+    projection - and a rebuild from the audit - keeps it too."""
+    review = new_id()
+    flow = Flow(desk, statuses=[status(review, "inProgress")])
+    flow.transitions = [move(new_id(), None, review)]
+    flow.saved()
+    first, second = topic(desk), topic(desk)
+    for each in (first, second):
+        assert assign(desk, each, flow.id).status_code == 200
+    story = task_of(desk, "story")
+    assert fields(desk, story, {"topic_id": first}).status_code == 200
+    sub = task_of(desk, "subtask", story)
+    assert fields(desk, sub, {"status_id": review}).status_code == 200
+    assert fields(desk, story, {"topic_id": second}).status_code == 200
+    assert desk.rows("SELECT topic_id::text, status, status_id::text FROM hub.task WHERE id = %s", sub) == [
+        (second, "inProgress", review)
+    ]
+    moved = desk.rows(
+        "SELECT detail FROM hub.audit WHERE task_id = %s AND action = 'task.fields' ORDER BY seq DESC LIMIT 1", sub
+    )
+    assert moved[0][0]["cause"] == "parent_moved"
+    assert moved[0][0]["status_id"] == review
+    project(desk)
+    projected = "SELECT topic_id::text, category, status_id::text FROM hub.report_task WHERE task_id = %s"
+    assert desk.rows(projected, sub) == [(second, "inProgress", review)]
     kept = _tables(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
         projection.rebuild(connection)
