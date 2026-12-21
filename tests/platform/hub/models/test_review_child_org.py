@@ -11,8 +11,10 @@ device state are the hub's own code against PostgreSQL.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -245,6 +247,83 @@ def test_a_main_session_on_the_organizations_subscription_is_no_session_of_the_f
     assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [
         ("shared", record)
     ]
+
+
+def test_two_sessions_of_one_organization_read_its_record_once_in_a_pass(keys: Keys) -> None:
+    """ADR-1191 section 4: a pass of `access.decide_again` reads the organization's record of the family once for
+    every session of the organization pinned to the second program (`org_record` with the pass's kept reads)."""
+    from agent_hub.scheduler import settings  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    first, record = _pinned_main(keys)
+    _task, second = _desk(keys).started()
+    assert _order(keys, second)[:3] == ("subscription", "shared", record)
+    reads: list[bool] = []
+    real = access.org_record
+
+    def counted(connection: Any, org: Any, kind: str, kept: dict[Any, Any] | None = None) -> Any:
+        reads.append(kept is None or ("org_record", org, kind) not in kept)
+        return real(connection, org, kind, kept)
+
+    settings.bind(keys.hub.config)
+    try:
+        hub = keys.hub
+        with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
+            patch.setattr(access, "org_record", counted)
+            with connection.transaction(force_rollback=True):
+                access.decide_again(
+                    connection, [UUID(first), UUID(second)], hub.clock(), trigger=access.TIMER, effects=Effects()
+                )
+    finally:
+        settings.unbind()
+    assert len(reads) >= 2  # both sessions asked
+    assert reads.count(True) == 1  # one read of the statement for the pass
+
+
+def _facts(keys: Keys, session: str) -> Any:
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        facts = access.facts_of(connection, session, hub.clock(), hub.config.platform_root_key)
+    assert facts is not None
+    return facts
+
+
+def _kept(keys: Keys, facts: Any, current: tuple[Any, ...]) -> bool:
+    """`access._holds` of the current order `current` with an order that gives no access, for `facts`."""
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        reader = access.Reader(connection, facts, hub.config.model_catalog, facts.org)
+        return access._holds((*current, None, True, None), access.Order(reason=access.UNAVAILABLE), reader)
+
+
+def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(keys: Keys) -> None:
+    """Every case of `access._holds_organization` but the hold itself (tested above): no further family, a relayed
+    family, an API key pin and a task that read production logs never hold; nor does a record that is missing, used up
+    rather than refused (the fallback or the wait decides), or replaced by a new login (another ID than the order's)."""
+    from agent_hub.agents import combinations  # noqa: PLC0415
+
+    session, record = _pinned_main(keys)
+    current = ("subscription", "shared", record)
+    facts = _facts(keys, session)
+    _block(keys, record, session)
+    assert _kept(keys, facts, current) is True
+    for pinned in (
+        None,
+        combinations.find("claude-code", "claude", "subscription"),
+        combinations.find("antigravity-cli", "google", "api_key"),
+        combinations.find("codex-app-server", "openai", "api_key"),
+    ):
+        assert _kept(keys, dataclasses.replace(facts, pinned=pinned), current) is False, pinned
+    assert _kept(keys, dataclasses.replace(facts, logs=True), current) is False
+    # a new login of the organization replaced the record: the order names another one
+    assert _kept(keys, facts, ("subscription", "shared", str(new_id()))) is False
+    # used up rather than refused
+    keys.execute("UPDATE hub.access_limit SET kind = 'exhausted', until = %s WHERE access_key = %s",
+                 _desk(keys).hub.clock() + timedelta(hours=1), record)  # fmt: skip
+    assert _kept(keys, facts, current) is False
+    # the organization's record removed
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    assert _kept(keys, facts, current) is False
 
 
 def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(

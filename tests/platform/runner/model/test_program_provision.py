@@ -359,15 +359,22 @@ def test_the_organizations_record_opens_only_as_the_ordered_one(monkeypatch: pyt
     async def session(_pool: Any) -> Any:
         yield None
 
-    async def row(_conn: Any, owner: str, _kind: str) -> tuple[int, dict[str, Any]]:
+    rows: list[tuple[int, dict[str, Any]] | None] = [(2, {"header": {"id": ORG_RECORD}})]
+
+    async def row(_conn: Any, owner: str, _kind: str) -> tuple[int, dict[str, Any]] | None:
         assert owner == desired().org_id
-        return 2, {"header": {"id": ORG_RECORD}}
+        return rows[0]
 
     monkeypatch.setattr(access, "_opened", opened)
     monkeypatch.setattr(access, "store_session", session)
     monkeypatch.setattr(cache, "cached", row)
     env = SimpleNamespace(context=SimpleNamespace(pool=None))
     org = desired().org_id
+    # a cached row that is gone or names no header after the opening: no access of the order
+    for gone in (None, (2, {"header": "sealed"})):
+        rows[0] = gone
+        assert asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD)) == access.MISSING
+    rows[0] = (2, {"header": {"id": ORG_RECORD}})
     found = asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD))
     assert isinstance(found, access.Opened)
     assert found.version == 2
@@ -376,6 +383,35 @@ def test_the_organizations_record_opens_only_as_the_ordered_one(monkeypatch: pyt
     assert asyncio.run(access.org_opened(SimpleNamespace(context=None), org, "openai_subscription", ORG_RECORD)) == (
         access.MISSING
     )
+
+    # a record that is missing or does not open on this device is answered as the owner's own record is
+    for state in (access.MISSING, access.UNUSABLE):
+
+        async def closed(_env: Any, _owner: str, _kind: str, state: str = state) -> str:
+            return state
+
+        monkeypatch.setattr(access, "_opened", closed)
+        assert asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD)) == state
+
+
+def test_a_renewal_without_the_hubs_entry_or_program_keeps_the_gateways_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`gateways._organization_target` without the hub's entry of the session, or with an entry that names no program
+    (no allow-list of the family to provision with): `KEEP` - nothing is opened, and never the owner's own record."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    async def never(*_args: Any) -> Any:
+        raise AssertionError("nothing is opened")
+
+    monkeypatch.setattr(access, "org_opened", never)
+    monkeypatch.setattr(access, "owner_opened", never)
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    given = orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    for wanted in (None, desired(with_program=False)):
+        found = asyncio.run(gateways._organization_target(env, session, wanted, given, None))  # type: ignore[arg-type]
+        assert found == gateways.KEEP
 
 
 def test_a_relay_only_program_has_no_direct_path(provide: Any) -> None:

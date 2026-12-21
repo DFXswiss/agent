@@ -566,7 +566,7 @@ def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
     assert failed.message == "The model is not in the model catalog of any model access."
 
 
-def test_a_review_subagent_of_the_decided_preferred_model_is_left_to_the_hub() -> None:
+def test_a_review_subagent_of_the_decided_preferred_model_is_left_to_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1882 decision 4 (ADR-820): the preferred Review 2 model of an accepted program is no model of the first
     program's catalog, so the device's check lets a `subagent.request` of the profile `review` for exactly the model the
     hub's decision names for a base pass, and the hub places the reviewer or refuses it. Another profile, another model
@@ -591,6 +591,13 @@ def test_a_review_subagent_of_the_decided_preferred_model_is_left_to_the_hub() -
         assert refused("subagent.request", plain, session=other).code == "model_not_allowed"
         another = with_("subagent.request", model_id="gpt-5.2-codex", profile="review")
         assert refused("subagent.request", another, session=other).code == "model_not_allowed"
+
+        def broken(path: Any = None) -> Any:
+            raise approval_policy.PolicyInvalid("policy is no JSON")
+
+        # a policy that does not load names no preferred model, whatever the device state says
+        monkeypatch.setattr(approval_policy, "load", broken)
+        assert refused("subagent.request", review, session=other).code == "model_not_allowed"
     finally:
         review2_decision.forget()
 
