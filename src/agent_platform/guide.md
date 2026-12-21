@@ -2404,7 +2404,7 @@ agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/n
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform deploy pending [--wg=<wg>]                        # open production deploy requests and their signatures
-agent-platform deploy sign <request_id> --key=<private key file>  # checks, shows the text, asks; your user confirms
+agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
