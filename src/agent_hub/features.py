@@ -223,6 +223,12 @@ changes and removes the organization's subscriptions, sees their cases waiting f
 subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
+PULLS_ONE_PAGE = "pulls_one_page"
+"""The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
+the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
+hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
+person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
+of the route and the pages are as before; nothing is recorded behind the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -261,6 +267,7 @@ FEATURES = (
     MERGE_CRITERIA_HUB,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
+    PULLS_ONE_PAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

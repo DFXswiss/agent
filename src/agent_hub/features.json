@@ -296,6 +296,14 @@
         "prd": true,
         "local": true
       }
+    },
+    "pulls_one_page": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

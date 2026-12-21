@@ -302,6 +302,10 @@
         "warm_vm_pool": {
           "type": "boolean",
           "description": "ADR-1824: on, the devices keep their warm reserve VMs (the warm session VM and the warm work VMs) before any demand; off, the device state names warm_pool false and a device creates a VM only for a request and gives back its ready reserve VMs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_one_page": {
+          "type": "boolean",
+          "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

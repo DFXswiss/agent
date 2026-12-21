@@ -520,10 +520,12 @@ def _pr_links(
     cursor: str | None,
     limit: int,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
+        person_id = None if person is None else UUID(person)
         return store.list_links(
             connection,
             wg,
@@ -535,6 +537,7 @@ def _pr_links(
             open_only=state == "open",
             obligation_only=state == "obligation",
             by_person=_by_person(context),
+            person=person_id,
         )
 
 
@@ -544,7 +547,13 @@ def _by_person(context: HubContext) -> bool:
     return context.config.features.enabled(features.PULLS_STALE_BY_PERSON)
 
 
-@router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
+@router.get(
+    "/v1/workgroups/{wg}/pr-links",
+    auth="browser",
+    right="wg:read",
+    read_resource="workgroup.pr_links",
+    query_features={"person": features.PULLS_ONE_PAGE},
+)
 async def get_pr_links(
     context: Context,
     principal: CurrentPrincipal,
@@ -554,13 +563,24 @@ async def get_pr_links(
     cursor: str | None = None,
     limit: str | None = None,
     state: str | None = None,
+    person: str | None = None,
 ) -> dict[str, Any]:
+    """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
+    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
-    found_state = _query("state", state, STATE_RE)
+    found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
-        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, state=found_state
+        _pr_links,
+        context,
+        user,
+        wg_id,
+        task=found_task,
+        cursor=found_cursor,
+        limit=count,
+        state=found_state,
+        person=found_person,
     )
     return await asyncio.to_thread(work)
 
