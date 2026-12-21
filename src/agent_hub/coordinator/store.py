@@ -254,7 +254,7 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
-        wait=wait_of(connection, task_id, kept) if ci == "pending" else machine.NO_WHY,
+        wait=wait_of(connection, task_id, kept, triage) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
 
@@ -295,15 +295,25 @@ def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     return reason, None if code is None else str(code), read
 
 
-def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None) -> machine.Why:
+def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None, triage: bool = False) -> machine.Why:
     """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
     may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
     (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
-    `light_missing` while a light workflow of the lifecycle has no run on the head, or `checks_pending`."""
+    `light_missing` while a light workflow of the lifecycle has no run on the head; else `checks_held` when the checks
+    of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
+    verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
+    goes (`going`, ADR-1467); else `checks_pending`."""
     if kept is None:
         return start_reason_of(connection, task_id)
     if kept.get("light_missing") is not False:
         return machine.LIGHT_MISSING, None, ()
+    judged = kept.get("triage") if triage else None
+    if isinstance(judged, dict):
+        state, going = judged.get("checks"), judged.get("going") is True
+    else:
+        state, going = kept.get("checks"), False
+    if state == "failure" and not going:
+        return machine.CHECKS_HELD, None, ()
     return machine.CHECKS_PENDING, None, ()
 
 

@@ -106,16 +106,17 @@ ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 """Why the machine asks the person (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
-CHECKS_PENDING, LIGHT_MISSING = "checks_pending", "light_missing"
+CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
-WAITS = (CHECKS_PENDING, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN)
+WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN)
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
-head still run or have not started; `light_missing` - a light workflow the lifecycle requires has no run on the head;
-`auto_fix` - auto-fix (ADR-1088) orders the fix of the conflict; `conflict_list` - the hub's list of the files of both
-sides is not built yet (ADR-1469); `rerun_pending` - the re-run of the job `rerun` has not shown yet (ADR-1467);
-`turn_open` - the session's turn runs, so the machine decides nothing (point 3) and the reason of the wait before it may
-no longer hold."""
+head still run or have not started; `checks_held` - no check of the head is red, yet the checks are not green (a failed
+A38 verdict status, a skipped or neutral run, the gate's hold), so nothing turns green by itself; `light_missing` - a
+light workflow the lifecycle requires has no run on the head; `auto_fix` - auto-fix (ADR-1088) orders the fix of the
+conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
+the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
+decides nothing (point 3) and the reason of the wait before it may no longer hold."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)

@@ -605,6 +605,19 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     ]
 
 
+def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
+    """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
+    re-run still goes is pending, one without is held (Review 2 of #1944)."""
+    nothing = cast(Any, None)  # fresh facts: no statement runs
+    task = UUID(int=1)
+    held = {"checks": "success", "light_missing": False, "triage": {"checks": "failure", "going": False}}
+    assert store.wait_of(nothing, task, held, triage=True) == (machine.CHECKS_HELD, None, ())
+    going = {**held, "triage": {"checks": "failure", "going": True}}
+    assert store.wait_of(nothing, task, going, triage=True) == (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, task, held) == (machine.CHECKS_PENDING, None, ())  # without the triage: `checks`
+    assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
+
+
 def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None:
     """Item 6b of the second live test (the driver sat 4 hours in `checks`): the facts the hub may not decide on name
     auto-merge's read reason, fresh facts name `light_missing` or `checks_pending`; each new reason is audited once."""
@@ -627,6 +640,11 @@ def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None
     _checks(ops, repo, "pending", built=later, light_missing=True)
     _sweep(ops, later)
     assert _state(ops, task).wait_reason == "light_missing"
+    # failure without a red check (a failed verdict status, a skipped run): held, nothing turns green (#1944, Review 2)
+    # - no check runs any more
+    _checks(ops, repo, "failure", built=later + timedelta(seconds=30))
+    _sweep(ops, later + timedelta(seconds=30))
+    assert _state(ops, task).wait_reason == "checks_held"
     _checks(ops, repo, "pending", built=later + timedelta(minutes=1))
     _sweep(ops, later + timedelta(minutes=1))
     assert _state(ops, task).wait_reason == "checks_pending"
@@ -641,11 +659,12 @@ def test_a_wait_in_checks_names_why_and_audits_each_new_reason(ops: Ops) -> None
     assert (state.step, state.order.kind, state.wait_reason) == ("closing", "closing", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     checks = {"mode": "coordinator", "step": "checks"}
-    assert hub[-7:] == [
+    assert hub[-8:] == [
         checks,  # the entry into `checks` is a step row of its own, the measurement counts it (Review 1 of #1944)
         {**checks, "reason": "not_read_yet"},
         {**checks, "reason": "read_failed", "read_code": "not_configured"},
         {**checks, "reason": "light_missing"},
+        {**checks, "reason": "checks_held"},
         {**checks, "reason": "checks_pending"},
         {**checks, "reason": "turn_open"},
         {"mode": "coordinator", "step": "closing", "job": "closing", "head": HEAD},

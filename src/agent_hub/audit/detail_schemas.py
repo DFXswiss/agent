@@ -4377,6 +4377,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "undelivered",
                         "session_ended",
                         "checks_pending",
+                        "checks_held",
                         "light_missing",
                         "auto_fix",
                         "conflict_list",

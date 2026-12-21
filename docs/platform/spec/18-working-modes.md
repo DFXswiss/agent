@@ -93,7 +93,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
-  While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`,
+  While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
   `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
   failed read; ADR-1417, addendum "Every silent wait names its reason").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
