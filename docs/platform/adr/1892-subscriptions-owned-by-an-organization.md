@@ -100,7 +100,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 ### 6. Quota and measurement
 
 - Readings, limits, usage and history stay keyed by the record ID, which the transfer keeps, so summaries, pools and the usage of the past stay correct.
-- The use mirror keeps its organizations; the release rule names the organization as owner, so sessions of DFX keep using the moved subscriptions.
+- The use mirror keeps its organizations; the release rule names the organization as owner, so sessions of DFX keep using the moved subscriptions (on which device: amended 2026-12-21 below).
 - The election of the measuring device (`agent_hub.usage.polling`) takes an organization as an owner: its devices are those that hold `OCK` now (`eligibility.ORG_KEY_HOLDER`: its active devices assigned to one of its workgroups with a wrap of the current epoch), the central executors among them first as for a user; the release of a subscription to a device (`eligible_owners`) reads the same rule.
   Deviation: the election reads the hub's tables, `holds` and `writes_for` the verified log (`org_cred_readers`, without the devices `PlatformState.excluded` names).
   A device the log no longer names a reader - a platform device certified again with new keys, or one of an organization that lost its platform access - keeps its wrap of the current epoch and so stays a candidate.
@@ -116,11 +116,14 @@ This replaces the election above and the sentence of section 2 that the organiza
   While none is elected, nobody measures or renews them; no device takes the duty back (ADR-092 section 2).
 - Among devices, only the devices named by a valid central certificate are readers of `OCK` (rule W2 of an organization's `cred` scope); the admins and their agents stay readers.
   A device that held an earlier epoch keeps it until the next rotation (`rotation_due`, `agent-platform subscriptions org-rotate`), which wraps the new epoch for no runner device.
-- The organization's company GitHub records under `OCK` follow the same rule: their device readers are the central executors, so after the rotation a GitHub operation with a company identity runs only where the central executor executes operations (ADR-538 section 4b; central-executor.md section 13.7).
+- The release of an organization's subscription to a session (`eligible_owners`, first bullets of this section) no longer needs the session's own device to hold `OCK`: it is released to a session whose model requests go through the relay of a central executor that holds `OCK`.
+  Without that, no session of the organization gets one of its subscriptions once no runner device holds the key; the sentence above that the release reads the election's rule is replaced by this one.
+- The organization's company GitHub records under `OCK` follow the same rule: their device readers are the central executors.
+  The executor executes no operation type yet (ADR-538 section 4b point 8), so after the rotation every GitHub operation with a company identity of the organization fails until it does; the rotation runs only on the owner's decision to accept that (central-executor.md section 13.1, gate 4).
 - This amends KM-35 of the key model for an organization's `cred` scope.
 - Persons' subscriptions: once a central executor takes the measurement, no other device measures or renews them either (ADR-538, amendment of 2026-12-21); their `CK` sealed for the platform key leaves the runner devices only with ADR-538 P5 and P6, which are not built (central-executor.md section 13.11).
 - The deviation above (a device the log no longer names a reader stays a candidate) is narrowed to central executors.
-- The activation in production is central-executor.md section 13; the code is in the pull requests of the same task that that section names as its gate 3.
+- The activation in production is central-executor.md section 13; its gate 3 names the code (election, key rule, release rule).
 
 ### 7. Performance
 
