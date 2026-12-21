@@ -21,7 +21,7 @@ import psycopg
 
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import ADMIN_PRIVATE_ACCESSES, ORG_SUBSCRIPTIONS
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
@@ -52,7 +52,6 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 root_key=root,
                 online_seconds=context.config.device_online_seconds,
                 read_log=context.read_log,
-                org_admins=context.config.features.enabled(ORG_SUBSCRIPTIONS),
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
             )
 

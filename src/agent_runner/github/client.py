@@ -665,7 +665,8 @@ class GitHubClient:
 
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
-        `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
+        `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
+        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the keeper
         skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()

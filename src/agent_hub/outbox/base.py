@@ -65,9 +65,6 @@ class PushContext:
     read_log: ReadLog | None = None
     """The hub's read log (`agent_hub.http.readlog`): the read rows of `audit` items go through its windows
     (`agent_hub.outbox.handlers_audit`); without it (a push processed outside the route) every read is appended."""
-    org_admins: bool = False
-    """The switch `org_subscriptions` (ADR-1892): whether a `wrap` item of an organization's `cred` scope for a person
-    is stored (`agent_hub.wraps.rules.store_wraps`)."""
     admin: bool = False
     """The switch `admin_private_accesses` (ADR-1907): whether the use of a session of an admin's private organization
     on a subscription of an organization its owner is an active admin of is kept (`agent_hub.subscriptions.outbox`)."""

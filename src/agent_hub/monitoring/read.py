@@ -17,6 +17,8 @@ minutes after its last sample; the newest sample of each is read from `hub.metri
 sampled them, with the session's task and workgroup. An ended
 session is kept by the sample of a starting or running work VM only: a runner reports stopped work VMs too (with
 their sizes, for the platform overview `agent_hub.platform.fleet`), which would otherwise keep it for good.
+A work VM whose newest sample has the state `ENDED` - the one sample a runner sends for a work VM whose deletion it
+confirmed - is no work VM any more and is listed no more at once (`overview`).
 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
@@ -96,6 +98,10 @@ from agent_hub.workgroups.read import device_window, org_devices
 Connection = psycopg.Connection[Any]
 STALE_SECONDS = 60
 SESSION_GRACE = timedelta(minutes=15)
+ENDED = "deleted"
+"""The state of the one sample a runner sends for a work VM whose deletion it confirmed (`agent_runner.metrics.workvm`;
+ADR-1836 for test and CI VMs, every work VM since task 01a297b9): such a VM is listed no more, here and in the platform
+overview (`agent_hub.platform.fleet`), at once instead of after `SESSION_GRACE`."""
 SESSIONS_MAX = 2000
 RAW_MIN_STEP = 15
 ROLLUP_MIN_STEP = BUCKET_SECONDS
@@ -510,6 +516,10 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = []
     for workvm_id, device_id, session_id in view.workvms:
         latest = workvm_latest[workvm_id]  # the work VM was found by a sample within the grace
+        if latest["state"] == ENDED:
+            # its runner confirmed its deletion (module docstring), also when its `deleted` sample committed after
+            # `org_view` read the list (each statement sees its own snapshot)
+            continue
         task_id, wg_id = of_session[session_id]
         workvms.append(
             {
