@@ -4529,6 +4529,9 @@
    "/properties/approvals/maximum": "external",
    "/properties/read_status/maximum": "external"
   },
+  "contracts/audit/task.mode_driver.json": {
+   "/properties/read_status/maximum": "external"
+  },
   "contracts/audit/pr.auto_merge_setting.json": {
    "/properties/quiet_minutes/maximum": "setting",
    "/properties/checks/maximum": "setting",
