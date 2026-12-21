@@ -23,7 +23,7 @@ from agent_doubles.atk import catalog, extended, program_run, session_client
 from agent_doubles.atk.evidence import RunEvidence
 from agent_doubles.model.responses import ResponsesDouble
 from agent_doubles.model.scenario import packaged_scenario
-from agent_guest import relay_gateway, wires
+from agent_guest import gateway_credentials, relay_gateway, wires
 from agent_guest.control import ControlContext
 from agent_guest.gateway_credentials import Credential, parse_credential
 from agent_guest.state import Session
@@ -124,7 +124,21 @@ def test_the_counterpart_passes_on_the_guests_gateway_contract(
     forwarded = [x for x in double.exchanges if program_run.conformance_label(x) is not None]
     assert [program_run.conformance_label(x) for x in forwarded] == ["conform", "query"]
     assert all(x["observed"] == {"credential": True, "query": False, "foreign_credential": False} for x in forwarded)
-    assert SESSION_TOKEN not in json.dumps(double.exchanges)  # the session's token never reached the provider
+
+
+def test_the_counterpart_names_a_gateway_that_forwards_the_sessions_own_credential(
+    api_port: int, session: Session, context: ControlContext, double: ResponsesDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The direct form with the session's own ``Authorization`` no longer stripped: the provider gets it before the
+    injected one; the double accepts the request (its last value is the key) but observes the second header."""
+    monkeypatch.setattr(
+        gateway_credentials, "STRIPPED_HEADERS", gateway_credentials.STRIPPED_HEADERS - {"authorization"}
+    )
+    found = conformance(program_run.DIRECT_FORM, api_port, context, double, monkeypatch)
+    assert found == [
+        "conform: the provider did not get exactly the provisioned credential",
+        "query: the provider did not get exactly the provisioned credential",
+    ]
 
 
 def test_the_counterpart_names_a_gateway_that_passes_a_query_on(

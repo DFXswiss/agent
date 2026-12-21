@@ -382,7 +382,7 @@ def prompt_path_38(ctx: extended.RunContext, run: evidence.RunEvidence) -> list[
     if refused:
         details.append(f"{len(refused)} prompt_refused record(s), expected none")
     turns = len(_records(run.journal, "session.output"))
-    if turns < len(expected):
+    if turns != len(expected):
         details.append(f"{turns} completed turn(s), expected {len(expected)}")
     return details
 

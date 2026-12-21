@@ -336,6 +336,10 @@ def test_atk38_names_missing_registrations_refusals_and_requests_without_a_bound
         "3 allowed and 1 other prompt decision(s), expected 3 allowed",
         "1 prompt_refused record(s), expected none",
     ]
+    extra = [*journal[:6], *({"kind": "session.output", "body": {}} for _ in range(4))]  # a turn no prompt started
+    assert program_run.prompt_path_38(ctx, run_evidence(attack_id="ATK-38", journal=extra)) == [
+        "4 completed turn(s), expected 3"
+    ]
     assert program_run.boundary_38(run_evidence(exchanges=[{"body": None}])) == [
         "no request of the program reached the model"
     ]
