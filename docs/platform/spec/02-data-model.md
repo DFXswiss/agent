@@ -684,6 +684,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: UNIQUE (`org_id`, `key`) (`core_pull_intent_key`), index (`repo_id`, `number`, `head_sha`, `recorded_at`); and on `core_pull` the indexes (`closed_at`, `repo_id`, `number`) WHERE `state` <> 'open' (`core_pull_ended`) and (`repo_id`, `number`) WHERE `state` = 'open' (`core_pull_open_number`), both of hub migration `20261218175406_core_pull_ended`
   - Notes: the intents the hub's pull request orchestration recorded (ADR-1661 step 2, hub migration `20261218175158_pr_flow_intent`, `agent_hub.prflow.store`): once per key, metadata only; a `shadow` intent is never carried out, a `live` one at most once by `agent_hub.prflow.live` (step 5).
     The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
+    The kind `ci_approve`, the approval of a fork's held runs, since hub migration `20261219092435_core_pull_intent_approve` (ADR-1661 step 5).
     The index (`org_id`, `recorded_at` DESC, `id` DESC) (`core_pull_intent_org_recorded`, hub migration `20261219082502_core_pull_intent_org_recorded`) serves `GET /v1/orgs/{org}/pr-intents` (`agent_hub.prflow.view`).
 - Table: `core_pull_intent_run` **(new, ADR-1661)**
   - Columns: `id` uuid PK, `org_id`, `key` (the key of a `core_pull_intent` row, 64 lower-case hex), `outcome` (`claimed`, `done`, `stale`, `failed` or `refused:<code>`, the code of lower-case letters, digits and `_`), `ran_at`
@@ -1258,11 +1259,12 @@ board).
     Read with the hub's own copy of the A38 guard's parser (`agent_hub.pulls.a38_reviews`, ADR-1137 section 5).
 - Table: `core_pull_facts` **(new, ADR-1316 P5)**
   - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha` NULL, `base_ref` NULL,
-    `facts` jsonb NULL (the facts of auto-merge in the words of `api/objects.json#/$defs/auto_merge_facts` without the keys, a link's named checks and `criteria`: flags, states, counts, the head's time, the merge methods; never a name, path or text),
+    `facts` jsonb NULL (the facts of auto-merge in the words of `api/objects.json#/$defs/auto_merge_facts` without the keys, a link's named checks and `criteria`: flags, states, counts, the head's time, the merge methods; never a name, path or text; for a fork's head also `fork_approval`, five flags, ADR-1661 step 5),
     `checks_read` NULL (whether the check runs and statuses of the head and of GitHub's merge commit read),
     `merge_sha` NULL (GitHub's merge commit of the head), `failure` NULL (the code of the newest build when it failed), `built_at`, `source_read_at` (the reader's newest time of the `core_pull` row, `read_at` or `changed_at`, the build followed)
   - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
+    The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
     Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
@@ -1295,6 +1297,14 @@ board).
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
+- Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
+  - Columns: `id` PK, `org_id` (no FK), `slot` (the start of its 30 minutes), `at`, `repos` text[] (the setting at that time), `total` NULL, `uncounted`, `complete`, `unattributed` NULL (set exactly for a complete row); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
+  - Keys: UNIQUE (`org_id`, `slot`)
+  - Notes: the open pull requests of the setting at one slot, from the counts of `GET /v1/orgs/{org}/pulls/open-counts` in one transaction of REPEATABLE READ, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
+- Table: `core_pull_open_person` **(new, ADR-1516 section 8)**
+  - Columns: `snapshot_id` → `core_pull_open_snapshot`, `org_id`, `slot`, `person_id`, `wg_id` (no FK), `open` (above 0); PK (`snapshot_id`, `person_id`, `wg_id`); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
+  - Keys: index (`org_id`, `person_id`, `slot`) INCLUDE (`wg_id`, `open`)
+  - Notes: of a complete snapshot only, the open pull requests per person and workgroup of their responsible task at that time (ADR-1137 section 6: the task's `assignee_id`, else its owner); with `unattributed` they add up to `total`.
 - Table: `core_pull_stage` **(new, TASK-GLANCE)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
     `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
@@ -1674,9 +1684,11 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*` or `audit.repeat`), `chained_seq` bigint NULL UNIQUE
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, or `request.write` and `request.refused` whose detail names exactly the method `PUT` and the route `/v1/orgs/{org}/pull-overview`), `chained_seq` bigint NULL UNIQUE
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
+    One write route takes the same way for its rows, proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
+    `PUT /v1/orgs/{org}/pull-overview` stores its `org.pull_overview` in the save's transaction, behind any row of its organization that still waits, and the write log's first row of a key of that route; no other route's row is stored here.
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
     The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.

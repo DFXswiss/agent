@@ -2960,6 +2960,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
+  Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
 
 <a id="e-71"></a>
 
@@ -4141,7 +4143,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die zurückgezogene Weitergabe über eine Kopie des Arbeitsverzeichnisses am Hub bleibt zurückgezogen ([E-67](#e-67)).
   Ändert die Bindung der VMs einer Session an deren Gerät ([ADR-059](adr/059-work-vm-on-request.md) Entscheid 11, [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) „required affinity“) von einer Eigenschaft zu einer Lücke.
   Gilt neben [E-90](#e-90) (vier Umgebungen) und [E-91](#e-91).
-- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V9, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
+- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V10, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
 
 <a id="e-93"></a>
 
@@ -4527,7 +4529,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
-  - Schließt: die Lücken V1 bis V9 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben
+    `AGENTS.md` nennt die Regel noch nicht.
+  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
   - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.

@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -857,6 +858,174 @@ def test_a_stop_whose_final_write_fails_names_the_repeats_lost(
         with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
             worker.submit(asyncio.run, log.stop()).result(timeout=10)
     assert "final write failed; the repeats of 1 windows are lost" in caplog.text
+
+
+ORG_A = UUID("01a297c4-0000-7000-8000-0000000000a1")
+ORG_B = UUID("01a297c4-0000-7000-8000-0000000000b2")
+
+
+def overview_row(org: UUID, before: int, count: int) -> AuditRow:
+    """The audit row of a save of the pull overview (`agent_hub.pulls.overview.put`)."""
+    return AuditRow(
+        at=FIXED_NOW,
+        actor_kind="hub",
+        action="org.pull_overview",
+        result="ok",
+        org_id=org,
+        target_kind="org",
+        target_id=str(org),
+        detail={"before_count": before, "count": count},
+    )
+
+
+def recorded(pool: Pool, row: AuditRow) -> int | None:
+    """`readwait.record` in a transaction of its own, as the save's transaction runs it."""
+    with transaction(pool) as connection:
+        return readwait.record(connection, row)
+
+
+def test_the_overview_row_is_appended_at_once_while_the_lock_is_free(hub_pool: Pool) -> None:
+    assert recorded(hub_pool, overview_row(ORG_A, 0, 8)) is None
+    assert [item.row.action for item in stored(hub_pool)] == ["org.pull_overview"]
+    assert waiting_rows(hub_pool) == []
+
+
+def test_the_overview_rows_of_one_organization_reach_the_chain_in_the_order_of_their_saves(hub_pool: Pool) -> None:
+    """ADR-1191 V51: while the lock is held a save stores its row to wait, without waiting; a later save of the same
+    organization stores its row behind it even when the lock is free by then, so no row overtakes an earlier one, while
+    another organization's save appends at once. A pass appends the waiting rows in their order; the chain verifies."""
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        first = worker.submit(recorded, hub_pool, overview_row(ORG_A, 0, 8)).result(timeout=10)
+    assert first is not None
+    second = recorded(hub_pool, overview_row(ORG_A, 8, 9))  # the lock is free, but the first row waits
+    assert second is not None
+    assert second > first
+    assert recorded(hub_pool, overview_row(ORG_B, 0, 1)) is None  # another organization is not held up
+    assert [item.row.org_id for item in stored(hub_pool)] == [ORG_B]
+    assert status(hub_pool)["waiting"] == 2
+    readwait.chain_all(hub_pool)
+    saves = [
+        (item.row.org_id, item.row.detail["before_count"], item.row.detail["count"])
+        for item in stored(hub_pool)
+        if item.row.action == "org.pull_overview"
+    ]
+    assert saves == [(ORG_B, 0, 1), (ORG_A, 0, 8), (ORG_A, 8, 9)]
+    assert recorded(hub_pool, overview_row(ORG_A, 9, 8)) is None  # nothing waits any more: at once again
+    with hub_pool.connection() as connection:
+        assert verify_chain(connection).ok
+
+
+def test_a_waiting_overview_row_of_a_stopped_process_is_appended_by_any_pass(hub_pool: Pool) -> None:
+    """Recovery: the row is committed with the save; the process that stored it may stop before any pass. Another
+    process's pass appends it once, with its acting agent and time as stored, and never twice."""
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        ident = worker.submit(recorded, hub_pool, overview_row(ORG_A, 0, 8)).result(timeout=10)
+    assert ident is not None
+    other_process = ReadLog(hub_pool)
+    assert other_process.flush() == 0  # its sweep appends the waiting row first
+    [(waited, action, seq)] = waiting_rows(hub_pool)
+    assert (waited, action) == (ident, "org.pull_overview")
+    assert [item.seq for item in stored(hub_pool)] == [seq]
+    assert readwait.chain_all(hub_pool) == {}
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
+
+
+def test_record_takes_the_rows_of_the_ordered_route_only(hub_pool: Pool) -> None:
+    """Only the route of `ORDERED` writes its row this way; every other write route appends as before."""
+    with hub_pool.connection() as connection, pytest.raises(ValueError, match=r"org\.pull_overview"):
+        readwait.record(connection, make_row())
+    assert waiting_rows(hub_pool) == []
+    assert readlog.DEFERRABLE == "read."  # the write log's rows are appended as before
+
+
+def write_row(
+    method: str = "PUT", route: str = readwait.ROUTE[1], action: str = "request.write", status: int = 200
+) -> AuditRow:
+    """A write log row (`agent_hub.http.writelog.guard_row`) of `method` and `route`."""
+    refused = action == "request.refused"
+    return AuditRow(
+        at=FIXED_NOW,
+        actor_kind="hub",
+        action=action,
+        result="rejected" if refused else "ok",
+        detail={
+            "method": method,
+            "route": route,
+            "status": 400 if refused else status,
+            "code": "params_invalid" if refused else "ok",
+        },
+    )
+
+
+@pytest.mark.parametrize("action", ["request.write", "request.refused"])
+def test_the_write_log_rows_of_the_overview_save_wait_durably_and_are_counted_and_chained(
+    hub_pool: Pool, action: str
+) -> None:
+    """ADR-1191 V51, for `PUT /v1/orgs/{org}/pull-overview` only: while the lock is held the write log's first row of a
+    key of that route is stored to wait and committed before `admit` returns (the answer waits for `admit`); a repeat
+    in its window only counts. A sweep of another process (recovery after a stop) appends the row and then the repeat
+    row with its place; every count exact, the chain verifies."""
+    log = ReadLog(hub_pool)
+    row = write_row(action=action)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        worker.submit(log.admit, row).result(timeout=10)  # a regression waits for the lock here
+        worker.submit(log.admit, row).result(timeout=10)
+        [(_ident, stored_action, chained_seq)] = waiting_rows(hub_pool)  # committed, outside the chain
+        assert (stored_action, chained_seq) == (action, None)
+        assert waiting(hub_pool) == 0
+        assert worker.submit(log.flush, final=True).result(timeout=10) == 1  # the stop: the repeat waits too
+    assert stored(hub_pool) == []
+    assert ReadLog(hub_pool).flush() == 0  # the next process's sweep appends both
+    first, repeat = stored(hub_pool)
+    assert (first.row.action, dict(first.row.detail)) == (action, dict(row.detail))
+    assert dict(repeat.row.detail) == {"action": action, "repeats": 1, "first_seq": first.seq, "window_s": 300}
+    assert status(hub_pool) == {"waiting": 0, "more": False, "oldest_at": None}
+    all_placed(hub_pool)
+
+
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [
+        ("POST", readwait.ROUTE[1]),  # the same template, another method
+        ("PUT", "/v1/orgs/{org}/pull-overview/other"),
+        ("PUT", "/v1/orgs/{org}/handling"),
+        ("PUT", "/v1/orgs/" + str(ORG_A) + "/pull-overview"),  # a path, never the route template
+    ],
+)
+def test_every_other_routes_write_log_row_is_appended_as_before(hub_pool: Pool, method: str, route: str) -> None:
+    """Every other route keeps the behaviour of ADR-063 section 3: its write log row waits for the audit lock in the
+    request's thread and is appended under it, never stored to wait."""
+    log = ReadLog(hub_pool)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with audit_lock_held(hub_pool):
+            admitted = worker.submit(log.admit, write_row(method=method, route=route))
+            until_waiting(hub_pool, what="the write log's append")
+            assert not admitted.done()
+        admitted.result(timeout=10)
+    assert waiting_rows(hub_pool) == []
+    assert [item.row.action for item in stored(hub_pool)] == ["request.write"]
+
+
+def test_the_table_admits_the_write_log_rows_of_the_overview_save_only(hub_pool: Pool) -> None:
+    """The check of `hub.audit_read_wait` (migration `20261221090500_audit_wait_writes`): a write log row waits only
+    with exactly the method `PUT` and the route template of the overview save."""
+    with hub_pool.connection() as connection:
+        readwait.store(connection, write_row())
+        readwait.store(connection, write_row(action="request.refused"))
+        for row in (write_row(method="POST"), write_row(route="/v1/orgs/{org}/handling")):
+            with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+                readwait.store(connection, row)
+    assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused"]
+
+
+def test_a_pass_leaves_out_a_write_log_row_of_another_route(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass appends a waiting write log row only while it names the route of `readwait.ROUTE` (the second guard
+    beside the table's check): any other is logged and left out of this process's passes."""
+    monkeypatch.setattr(readwait, "_skipped", set())
+    other = write_row(route="/v1/orgs/{org}/handling")
+    assert readwait._accepted(7, other) is None
+    assert readwait._skipped == {7}
+    assert readwait._accepted(8, write_row()) == write_row()
 
 
 def test_a_stop_after_every_row_found_its_place_names_nothing(hub_pool: Pool, caplog: pytest.LogCaptureFixture) -> None:

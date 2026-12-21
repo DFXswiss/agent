@@ -298,6 +298,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " removed with its task (cascade)",
         ),
         "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
+        "session_combination": (
+            "entity",
+            "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
