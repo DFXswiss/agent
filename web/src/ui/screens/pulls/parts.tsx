@@ -1,8 +1,8 @@
 // What the pull-request pages of a workgroup share (KOR-48, ADR-084; calm pages WP-6): the landing page
-// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`), its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`), every
-// responsible person of its pull requests older than 24 hours `/o/:org/pulls/people` (`/o/:org/w/:wg/pulls/people`,
-// PR-STALE-BY-PERSON) and its list of the merged pull requests whose reviews or fixes are pending
-// `/o/:org/pulls/obligations` (`/o/:org/w/:wg/pulls/obligations`, ADR-1153).
+// `/o/:org/w/:wg/pulls`, its full list `/o/:org/w/:wg/pulls/all`, every responsible person of its pull requests older
+// than 24 hours `/o/:org/w/:wg/pulls/people` (PR-STALE-BY-PERSON) and its list of the merged pull requests whose
+// reviews or fixes are pending `/o/:org/w/:wg/pulls/obligations` (ADR-1153); the default workgroup's former addresses
+// below `/o/:org/pulls` lead to these (ADR-1516 section 6).
 //
 // - `usePullsScope`: the route's organization and workgroup (the default workgroup without `:wg`), whether the user may
 //   read it (a workgroup the user cannot read is "not found": existence is not revealed, 03-api.md section 1), whether

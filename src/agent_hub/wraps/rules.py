@@ -26,7 +26,7 @@ from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
-from agent_hub.log.state import ORG, WG
+from agent_hub.log.state import DEVICE, ORG, WG
 from agent_hub.log.verify import VerifiedLog
 from agent_hub.log.wraps import CRED, WRAP_KEYS, WrapSlot, check_cred_wrap, check_wrap, cred_readers
 from agent_hub.orgs import logs
@@ -112,12 +112,19 @@ def check_one(connection: Connection, loaded: _Logs, wrap: object, wrapper: str)
     return check_wrap(wrap, wrapper, log, loaded.excluded(log), require_active=True, roster=roster)
 
 
-def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes) -> frozenset[str]:
+def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes, *, admins: bool = False) -> frozenset[str]:
     """The readers of the org's own `cred` scope in the hub's verified log: its active devices assigned to a
-    workgroup of it, decertified platform devices left out (KM-35)."""
+    workgroup of it, decertified platform devices left out (KM-35), and - with `admins`, while the switch
+    `org_subscriptions` is on (ADR-1892) - its active admins and their agents that are not revoked."""
     loaded = _Logs(connection, root_key, {})
     log = loaded.of(org_id)
-    return cred_readers([log.state], str(org_id), loaded.excluded(log))
+    readers = cred_readers([log.state], str(org_id), loaded.excluded(log))
+    return readers if admins else frozenset(reader for reader in readers if _is_device(log, reader))
+
+
+def _is_device(log: VerifiedLog, principal: str) -> bool:
+    found = log.state.principals.get(principal)
+    return found is not None and found.kind == DEVICE
 
 
 def store_wraps(
@@ -130,7 +137,10 @@ def store_wraps(
     known: Mapping[UUID, VerifiedLog] | None = None,
 ) -> Stored:
     """Check every wrap (W3) and store the new ones; refusals as `HubError`. `known` maps an org to its verified log
-    appended in the same transaction (used instead of the stored log, which is not cached before the commit)."""
+    appended in the same transaction (used instead of the stored log, which is not cached before the commit). A wrap of
+    an org's `cred` scope for an active admin or an admin's agent is stored like one for a device (KM-35 as amended by
+    ADR-1892), whatever the switch `org_subscriptions`: `ignored` counts only wraps that exist already, so a runner that
+    takes it for done never misses a wrap the hub dropped."""
     loaded = _Logs(connection, root_key, known or {})
     try:
         slots = [check_one(connection, loaded, wrap, wrapper) for wrap in wraps]

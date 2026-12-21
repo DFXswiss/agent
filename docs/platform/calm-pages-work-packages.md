@@ -473,7 +473,9 @@ Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:o
 
 ### `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
 
-- **Converted:** both routes are landing pages that meet the criteria and are off the allow-list; their full lists are the sub-pages `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all` in the sub-page shell ([spec/06-web.md §5.6](spec/06-web.md#56-pull-requests-and-fix-conflicts-kor-48-adr-084)).
+- **Since 2026-12-19:** `/o/:org/pulls` is the organization's open pull request overview, the landing page of the one entry "Pull Requests" ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 5).
+  The converted workgroup pages below stand at `/o/:org/w/:wg/pulls`, and the default workgroup's former `/o/:org/pulls/all`, `/people` and `/obligations` lead there.
+- **Converted:** both routes are landing pages that meet the criteria and are off the allow-list; their full lists are the sub-pages `/o/:org/w/:wg/pulls/all` (until 2026-12-19 also `/o/:org/pulls/all`) in the sub-page shell ([spec/06-web.md §5.6](spec/06-web.md#56-pull-requests-and-fix-conflicts-kor-48-adr-084)).
 - **Defects (measured, both alike):** 15 screens and 123 buttons; the list begins at 754 px, below the form "link a
   pull request"; a select field lists every task of the workgroup with raw first lines of prompts as titles; each
   pull request stacks state, conflict, several lines of migration findings, verdict, account and buttons; the
@@ -714,7 +716,7 @@ packages change one file:
   - Waits for: –
   - Parallel with: –
 - Package: converted (WP-6, the pull requests)
-  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`, `/o/:org/pulls/people`, `/o/:org/w/:wg/pulls/people`
+  - Routes: `/o/:org/w/:wg/pulls` and its sub-pages `/o/:org/w/:wg/pulls/all` and `/o/:org/w/:wg/pulls/people`; `/o/:org/pulls` is since 2026-12-19 the organization's overview of ADR-1516, and the default workgroup's former sub-pages there lead to these
   - Waits for: –
   - Parallel with: –
 

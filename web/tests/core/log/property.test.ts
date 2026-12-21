@@ -478,20 +478,27 @@ function mayWrapDef(
   );
 }
 
-/** `credReaders` without the shortcuts: the owner, its active agent unless revoked, and its devices. */
+/** `credReaders` without the shortcuts: the owner, its active agent unless revoked, and its devices; for an organization its devices, admins and their agents. */
 function credReadersDef(states: Iterable<OrgState>, owner: string, excluded: Iterable<string> = []): Set<string> {
   const skip = new Set(excluded);
   const list = [...states];
   const org = list.find((state) => state.org === owner);
+  const revoked = revokedAgentsDef(list);
   if (org !== undefined) {
-    return new Set(
+    const readers = new Set(
       [...org.principals.values()]
         .filter((device) => device.kind === 'device' && !skip.has(device.id) && deviceWgsDef(org, device.id).length > 0)
         .map((device) => device.id),
     );
+    // every active admin and its agents unless revoked (ADR-1892)
+    for (const user of org.principals.values()) {
+      if (user.kind !== 'user' || org.member(user.id) === null || !org.isAdmin(user.id)) continue;
+      readers.add(user.id);
+      for (const agent of activeAgentsDef(org, user.id)) if (!revoked.has(agent.id)) readers.add(agent.id);
+    }
+    return readers;
   }
   const found = new Set([owner]);
-  const revoked = revokedAgentsDef(list);
   for (const state of list) {
     const user = state.member(owner);
     if (user === null) continue;

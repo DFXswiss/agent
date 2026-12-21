@@ -1,0 +1,232 @@
+"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6), ADR-1892: the routes of an organization's
+subscriptions answer within 100 ms for each call at the most an organization holds - 200 subscriptions
+(`MAX_SUBSCRIPTIONS`), a transfer job of 200 items and 20 jobs -, and the attention count of an admin, which reads the
+cases of the organization's subscriptions, stays within it too. Each call is measured through the hub's application,
+from the request to the last byte of its answer (`slowest`, every single call). The volume is the bound of the
+records, not a reading of production."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
+from tests.platform.hub.github.support import Studio
+from tests.platform.hub.subscriptions.test_org_owned import KIND, _body, _first_key, _key_epoch, _online
+
+COUNT = 200
+JOBS = 20
+
+
+def _seed(studio: Studio) -> tuple[str, list[str]]:
+    """`COUNT` subscriptions of the organization (sealed under epoch 1, inserted as the hub stores them), a job of
+    `COUNT` pending items and `JOBS - 1` finished ones."""
+    admin, now = studio.scene.admin, studio.hub.clock()
+    ids = []
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(COUNT):
+            rid = uuid7()
+            record = studio.desk.record(
+                studio.org_actor, KIND, record_id=rid, epoch=1, author=admin, key=studio.org_key(1), body=_body()
+            )
+            connection.execute(
+                "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
+                (rid, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
+            )
+            ids.append(rid)
+        job = uuid7()
+        for index in range(JOBS):
+            found = job if index == 0 else uuid7()
+            items = COUNT if index == 0 else 1
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'domain=example.com', %s, %s, 0, %s, %s)",
+                (found, studio.org, admin.id, items, 0 if index == 0 else 1, now, now),
+            )
+        for rid in ids:
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
+                (job, rid, admin.id, studio.org, now),
+            )
+    return job, ids
+
+
+SAMPLES = 90 * 96
+"""The history samples of one record: 90 days at one per 15 minutes; a transfer leaves them as they are."""
+
+
+def _mirrors(studio: Studio, rid: str, owner: str) -> None:
+    """Every row that names the owner next to the record (`orgowned.MIRRORS`) and 90 days of history samples: the
+    worst case of a moved record."""
+    now = studio.hub.clock()
+    device = studio.scene.device.id
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+            " VALUES (%s, %s, '[]'::jsonb, false, %s, %s)",
+            (rid, owner, now, device),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            (rid, owner, f'["{studio.org}"]', now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+            " VALUES (%s, %s, md5(%s) || md5(%s), %s, 'measured')",
+            (rid, owner, rid, owner, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+            " VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
+            (rid, owner, now, now, device),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+            " SELECT %s, %s, b, b, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb"
+            " FROM generate_series(%s - interval '90 days', %s, interval '15 minutes') AS b LIMIT %s",
+            (rid, owner, now, now, SAMPLES),
+        )
+
+
+def _header_text(record: dict[str, Any]) -> str:
+    return canonical(record["header"]).decode("ascii")
+
+
+def _raw(text: str) -> bytes:
+    return b64u_decode(text)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(desk: Any) -> None:
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    job, ids = _seed(studio)
+    base = f"/v1/orgs/{studio.org}"
+    figures = {
+        "GET /v1/orgs/{org}/subscriptions": slowest(lambda: status(admin.browser.get(f"{base}/subscriptions"), 200)),
+        "GET /v1/orgs/{org}/subscription-transfers": slowest(
+            lambda: status(admin.browser.get(f"{base}/subscription-transfers"), 200)
+        ),
+        "GET /v1/orgs/{org}/subscription-transfers/{id}": slowest(
+            lambda: status(admin.browser.get(f"{base}/subscription-transfers/{job}"), 200)
+        ),
+        "GET /v1/me/attention/summary": slowest(lambda: status(admin.browser.get("/v1/me/attention/summary"), 200)),
+        "GET /v1/subscriptions/{id}": slowest(lambda: status(admin.browser.get(f"/v1/subscriptions/{ids[0]}"), 200)),
+    }
+    # one item each: the write of a record under its new owner (the records start under the organization here, so the
+    # job's items are moved to the organization again with the next version)
+    pending = iter(ids)
+    worst = 0.0
+    for _ in range(20):
+        rid = next(pending)
+        moved = studio.desk.record(
+            studio.org_actor, KIND, record_id=rid, version=2, epoch=1, author=admin, key=studio.org_key(1), body=_body()
+        )
+        studio.execute("UPDATE hub.credential SET owner_id = %s, owner_kind = 'user' WHERE id = %s", admin.id, rid)
+        _mirrors(studio, rid, admin.id)
+        studio.execute(
+            "UPDATE hub.subscription_transfer_item SET from_owner = %s WHERE credential_id = %s", admin.id, rid
+        )
+        url = f"{base}/subscription-transfers/{job}/items/{rid}"
+        worst = max(
+            worst,
+            slowest_once(
+                lambda u=url, m=moved: status(admin.browser.put(u, json={"record": m, "expected_version": 1}), 200)
+            ),
+        )
+    figures["PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}"] = worst
+    # the rotation with every record of the organization sealed again
+    records = []
+    for rid in ids:
+        version = 2 if rid in ids[:20] else 1
+        records.append(
+            studio.desk.record(
+                studio.org_actor,
+                KIND,
+                record_id=rid,
+                version=version + 1,
+                epoch=2,
+                author=admin,
+                key=studio.org_key(2),
+                body=_body(),
+            )
+        )
+    scene = studio.scene
+    figures["POST /v1/orgs/{org}/credentials/rotate"] = slowest_once(
+        lambda: status(_key_epoch(studio, 2, [scene.device, scene.other_device, admin], records), 200)
+    )
+    figures.update(_rollback_job(studio, ids))
+    figures.update(_extended_routes(desk, studio, ids))
+    report(figures)
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _rollback_job(studio: Studio, ids: list[str]) -> dict[str, float]:
+    """`POST /v1/orgs/{org}/subscription-transfers` with the most items a job holds: the rollback of every record of
+    the organization, whose condition reads the done items of the jobs that moved them (`_MOVED_BY`)."""
+    admin = studio.scene.admin
+    studio.execute("UPDATE hub.subscription_transfer_item SET state = 'done' WHERE to_owner = %s", studio.org)
+    body = {"id": uuid7(), "direction": "to_user", "filter": "rollback", "subscriptions": ids}
+    url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    found = {
+        "POST /v1/orgs/{org}/subscription-transfers": slowest_once(
+            lambda: status(admin.browser.post(url, json=body), 200)
+        )
+    }
+    studio.execute("UPDATE hub.subscription_transfer_item SET state = 'failed' WHERE to_owner = %s", admin.id)
+    return found
+
+
+def _extended_routes(desk: Any, studio: Studio, ids: list[str]) -> dict[str, float]:
+    """The routes before ADR-1892 whose statements it extends, on a record of an organization that holds `COUNT`:
+    the limits, a change and a removal by an admin, a renewal by the measuring device of the organization and an
+    admin's login request for it."""
+    scene, admin = studio.scene, studio.scene.admin
+    rid, removed = ids[25], ids[26]
+
+    def record(version: int, author: Any) -> dict[str, Any]:
+        key = studio.org_key(2)
+        return studio.desk.record(
+            studio.org_actor, KIND, record_id=rid, version=version, epoch=2, author=author, key=key, body=_body()
+        )
+
+    found = {
+        "GET /v1/subscriptions/{id}/limits": slowest(
+            lambda: status(admin.browser.get(f"/v1/subscriptions/{rid}/limits"), 200)
+        )
+    }
+    changed = {"record": record(3, admin), "expected_version": 2}
+    found["PUT /v1/subscriptions/{id}"] = slowest_once(
+        lambda: status(admin.browser.put(f"/v1/subscriptions/{rid}", json=changed), 200)
+    )
+    _online(studio, scene.device)
+    renewed = {"owner_id": studio.org, "record": record(4, scene.device), "expected_version": 3}
+    client = desk.client(scene.device)
+    found["PUT /v1/device/subscriptions/{id}"] = slowest_once(
+        lambda: status(client.put(f"/v1/device/subscriptions/{rid}", json=renewed), 200)
+    )
+    envelope = desk.request(admin, scene.device, "claude.login", body={"mode": "automatic", "subscription_id": rid})
+    sent = {"envelope": envelope, "org_id": studio.org}
+    found["POST /v1/device-requests"] = slowest_once(
+        lambda: status(admin.browser.post("/v1/device-requests", json=sent), 200)
+    )
+    found["DELETE /v1/subscriptions/{id}"] = slowest_once(
+        lambda: status(admin.browser.delete(f"/v1/subscriptions/{removed}"), 200)
+    )
+    return found
+
+
+def slowest_once(call: Any) -> float:
+    """One call, measured on its own (a write that cannot be repeated with the same body)."""
+    started = time.perf_counter()
+    call()
+    return time.perf_counter() - started

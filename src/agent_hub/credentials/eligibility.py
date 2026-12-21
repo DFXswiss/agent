@@ -97,14 +97,35 @@ def is_eligible(connection: Connection, device_id: UUID | str, user_id: UUID | s
     return connection.execute(query, {"user": user_id, "device": device_id}).fetchone() is not None
 
 
+_ORG_OWNERS = (
+    "SELECT DISTINCT w.org_id FROM hub.wg_device d"
+    " JOIN hub.wg w ON w.id = d.wg_id"
+    " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
+    " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE d.unassigned_seq IS NULL AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
+    " UNION SELECT m.org_id FROM hub.org_member m"
+    " JOIN hub.device dv ON dv.id = m.principal_id AND dv.kind = 'platform' AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE m.principal_id = %(device)s AND m.removed_seq IS NULL AND m.org_id = ANY(%(users)s::uuid[])"
+    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap c WHERE c.user_id = m.org_id)"
+)
+"""The organizations among some whose credential key the device holds (ADR-1892): a device assigned to one of the
+organization's workgroups (the device readers of its `cred` scope, KM-35), or a platform device of the organization
+once the organization's key is sealed for the platform key (`holds`)."""
+
+
 def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
-    """The users among `users` for whom the device is eligible: `is_eligible` of each, in one statement (a decision
-    over many further subscriptions asks it for each of their owners, `agent_hub.models.access`)."""
+    """The owners among `users` whose records the device opens: users for whom the device is eligible (`is_eligible`
+    of each, in one statement; a decision over many further subscriptions asks it for each of their owners,
+    `agent_hub.models.access`), and organizations whose credential key it holds (`_ORG_OWNERS`, ADR-1892: the
+    subscriptions an organization owns)."""
     wanted = sorted({str(user) for user in users})
     if not wanted:
         return set()
     found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
-    return {UUID(str(row[0])) for row in found}
+    orgs = connection.execute(_ORG_OWNERS, {"users": wanted, "device": device_id}).fetchall()
+    return {UUID(str(row[0])) for row in [*found, *orgs]}
 
 
 def is_org(connection: Connection, owner_id: UUID | str) -> bool:
@@ -124,14 +145,27 @@ def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) ->
     every active platform device sharing an organization with the user once the user's `CK` is sealed for the platform
     key (ADR-470), so they get the change notices of the user's records like the eligible devices."""
     if is_org(connection, owner_id):
-        return org_device_ids(connection, owner_id, root_key)
+        return org_device_ids(connection, owner_id, root_key) | platform_holders(connection, owner_id, org=True)
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
 def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
     (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
-    the user's `CK` sealed for the platform key. Writes keep the eligibility rule (`is_eligible`)."""
+    the user's `CK` sealed for the platform key - for an organization's records (ADR-1892) an active platform device
+    that is a member of the organization, once the organization's key is sealed for the platform key. Writes keep the
+    eligibility rule (`is_eligible`, `writes_for`)."""
     if is_org(connection, owner_id):
-        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
+        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key) or readable_for_platform(
+            connection, device_id, owner_id, org=True
+        )
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
+
+
+def writes_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
+    """The device may write a record of the owner: eligible for a user's `CK` (`is_eligible`), or, for an
+    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`) - the
+    platform device that renews it opens and seals it with the key sealed for the platform key."""
+    if is_org(connection, owner_id):
+        return holds(connection, device_id, owner_id, root_key)
+    return is_eligible(connection, device_id, owner_id)
