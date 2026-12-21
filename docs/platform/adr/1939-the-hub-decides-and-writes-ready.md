@@ -27,7 +27,6 @@ A runner of this change announces the feature `ready.hub` (`agent_hub.device.fea
 The hub decides in the registration's transaction (`agent_hub.operations.readying.decide`, a few indexed statements, no GitHub call, ADR-1191):
 the tag is a link of the session's own task (`not_own`), the repository is one whose pull requests the hub's reader keeps (`not_coordinated`), the hub's own record links the pull request to that task (`hub.core_pull_task`, `not_own`), the pull request is open (`not_open`) at exactly that head (`stale_head`) and a draft in the reader's row as the runner read it (`facts_unavailable`), the hub has fresh facts of exactly that head and base (`facts_unavailable`), the trusted guard file does not give Ready to the A38 guard (`guard_owns_ready`; kept facts that do not name it `guard_unreadable`, and a file that does not read built no facts), a person's draft hold reads exactly `none` (`held`: `draft_hold`, `pending` or `unavailable`: `facts_unavailable`, as auto-merge's own rule), Review 1 clean (`review1_missing`), Review 2 clean with the decided model (`review2_defects`, `review2_missing`), and the hub's writer can write for the organization now (`hub_writer_unavailable`).
 A refusal is `rejected` with `rights_denied` and answers its reason (`ready_target: {refused}`); the session reads `ready_rule=<reason>`.
-A pull request that is no draft any more is accepted with nothing to write.
 Merge conditions (light checks, the text, protected paths) never decide Ready.
 The guard's ownership of Ready is kept as develop has it; the open #1905 withdraws it, and drops it here once both are merged.
 An accepted answer always comes with a recorded intent.
@@ -48,6 +47,7 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 `ready_rule.check`, `need_of`, `guard_owns`, `refusal`, `permit` and `automerge.ready` are removed; `ready_rule` keeps only the texts of the codes a device still gives (`new_pull_not_draft`, `ready_not_permitted`).
 `ready_shapes` stays as the backstop: no permit for a Ready write is ever set, and `markPullRequestReadyForReview` left the allowlist of mutations, so the GitHub client refuses every Ready write of a runner.
+
 ### 5. Any release order (ADR-1932)
 
 The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS` `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce `ready.hub` - versions 6 and 7 - is decided exactly as before, never refused and never `runner_outdated`; such a runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of this change removes.

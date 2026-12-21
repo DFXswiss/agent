@@ -2,6 +2,6 @@
   "state": "rejected",
   "error_code": "rights_denied",
   "ready_target": {
-    "refused": "guard_owns_ready"
+    "refused": "review_head_mismatch"
   }
 }
