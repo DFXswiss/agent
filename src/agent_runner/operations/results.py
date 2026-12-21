@@ -246,24 +246,36 @@ async def _attested(
 VERDICT_TYPE = "review.verdict"
 
 
-async def task_verdicts(
-    context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes
-) -> list[AttestedResult]:
+@dataclass(frozen=True)
+class TaskVerdicts:
+    """The verdicts of a task on every device (`task_verdicts`) and whether every one the hub registered was read."""
+
+    found: list[AttestedResult]
+    complete: bool
+    """False when the hub could not be read or a verdict it registered did not open with its signed result: the list
+    may lack a verdict, and `github.list_reviews` says so (`truncated`), never silently."""
+
+
+async def task_verdicts(context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes) -> TaskVerdicts:
     """The succeeded `review.verdict` operations of the task that ran on any device of its workgroup, as the hub
-    registered them (`queries.device_api.succeeded_operations`), each with its signed result (`verdict_id`, `repo`,
+    registered them (`queries.device_api.task_operations`), each with its signed result (`verdict_id`, `repo`,
     `number`, `head_sha`, `outcome`, `profile`) and the session and time of its signed header, oldest first.
     `github.list_reviews` read only this device's rows, so a verdict of a review subagent the hub placed on another
     device (ADR-631 section 7) or of an earlier session of the task on another device was missing from its answer
-    (second live test of the coordinator mode, 2026-12-21: two verdicts of head `bf04fbf` not listed). A hub that does
-    not answer adds nothing (fail closed: the answer keeps this device's verdicts)."""
-    attested = await device_api.succeeded_operations(context, task_id, (VERDICT_TYPE,))
+    (second live test of the coordinator mode, 2026-12-21: two verdicts of head `bf04fbf` not listed). A hub that
+    cannot be read, or a registered verdict whose signed result this device cannot fetch or open, adds nothing and
+    makes the answer incomplete (`TaskVerdicts.complete` False), which the caller shows."""
+    attested = await device_api.task_operations(context, task_id, (VERDICT_TYPE,))
+    if attested is None:
+        return TaskVerdicts([], complete=False)
     if not attested:
-        return []
+        return TaskVerdicts([], complete=True)
     await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
-        return await _attested(
+        found = await _attested(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(VERDICT_TYPE,)
         )
+    return TaskVerdicts(found, complete=len(found) == len({item.operation_id for item in attested}))
 
 
 async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[str, str | None]) -> None:

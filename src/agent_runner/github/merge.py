@@ -6,7 +6,8 @@
   task for reach `task`, its workgroup otherwise; `reviews.store`), and every verdict of the session's task for the pull
   request that ran on another device of its workgroup (`results.task_verdicts`, from the hub's registration of the
   task's operations and their signed results: a review subagent placed on another device, an earlier session of the
-  task elsewhere), each once.
+  task elsewhere), each once; `truncated` also when such verdicts could not all be read (the hub did not answer, or a
+  registered verdict did not open), so a missing verdict is never silent.
 - `github.get_checks`: `GET …/commits/{ref}/check-runs` (every page, up to `CHECKS_SHOWN` runs; a commit with more is
   an `invalid_response`, so no run beyond the first page is ever missed, ADR-692) and `GET …/commits/{ref}/status` of
   the commit `ref` names: every check run `{name, status, conclusion}` and the newest status per context
@@ -273,23 +274,28 @@ async def checks_of(github: GitHubClient, repo: str, ref: str, *, suites: bool =
 
 async def _with_task_verdicts(
     ctx: OperationContext, local: list[store.Verdict], repo: str, number: int
-) -> list[store.Verdict]:
+) -> tuple[list[store.Verdict], bool]:
     """`local` with the verdicts of the session's task for the pull request that ran on another device of its workgroup
     (`results.task_verdicts`: a review subagent placed elsewhere, an earlier session of the task on another device),
-    each once (by its operation), oldest first; a hub that does not answer leaves `local`."""
+    each once (by its operation), oldest first, and whether every verdict could be read: False when the hub could not be
+    read, a registered verdict did not open, or one names no time in its signed header - the answer says so
+    (`truncated`) instead of leaving out a verdict silently."""
     session = ctx.session
     known = {verdict.verdict_id for verdict in local}
     found = list(local)
-    for item in await results.task_verdicts(
+    remote = await results.task_verdicts(
         ctx.context, ctx.context.pool, session.task_id, wg_id=session.wg_id, storage_key=ctx.env.storage_key
-    ):
+    )
+    complete = remote.complete
+    for item in remote.found:
         result = item.result
         if item.operation_id in known or str(result["repo"]).lower() != repo.lower() or result["number"] != number:
             continue
         try:
             at = datetime.fromisoformat(item.at.replace("Z", "+00:00"))
         except ValueError:
-            continue  # a signed header always names its time (`crypto.event`); none is no verdict to list
+            complete = False  # a signed header always names its time (`crypto.event`): one without is not listed
+            continue
         profile = result["profile"]
         found.append(
             store.Verdict(
@@ -303,7 +309,7 @@ async def _with_task_verdicts(
             )
         )
         known.add(item.operation_id)
-    return sorted(found, key=lambda verdict: (verdict.created_at, verdict.verdict_id))
+    return sorted(found, key=lambda verdict: (verdict.created_at, verdict.verdict_id)), complete
 
 
 async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
@@ -315,13 +321,13 @@ async def list_reviews(ctx: OperationContext, github: GitHubClient) -> dict[str,
         verdicts = await store.verdicts(
             conn, ctx.session.wg_id, repo, number, ctx.session.task_id if reach == "task" else None
         )
-    verdicts = await _with_task_verdicts(ctx, verdicts, repo, number)
+    verdicts, complete = await _with_task_verdicts(ctx, verdicts, repo, number)
     return {
         "number": number,
         "head_sha": pull["head_sha"],
         "reviews": found[-REVIEWS_SHOWN:],
         "verdicts": [verdict.as_json(_time(verdict.created_at)) for verdict in verdicts[-VERDICTS_SHOWN:]],
-        "truncated": len(found) > REVIEWS_SHOWN or len(verdicts) > VERDICTS_SHOWN,
+        "truncated": len(found) > REVIEWS_SHOWN or len(verdicts) > VERDICTS_SHOWN or not complete,
     }
 
 

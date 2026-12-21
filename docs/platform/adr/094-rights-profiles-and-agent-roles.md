@@ -190,7 +190,7 @@ type falls into the roles by its class without a list being edited:
   - Runner checks: allow-list, number ≥ 1
   - Dedupe: –
   - Result: `{number, head_sha, reviews:[{id, author, state, commit_id, submitted_at, body}], verdicts:[{verdict_id, session_id, profile, outcome, head_sha, created_at}]}` – GitHub's reviews (newest 100) and the platform verdicts of §5 the device knows for the pull request
-    - Amended by the ADR-1417 addendum of 2026-12-21: the verdicts also hold every verdict of the session's task for the pull request from another device of its workgroup (`results.task_verdicts`), each once, oldest first.
+    - Amended by the ADR-1417 addendum of 2026-12-21: the verdicts also hold every verdict of the session's task for the pull request from another device of its workgroup (`results.task_verdicts`), each once, oldest first; `truncated` says when they could not all be read.
 - Type: `github.get_checks`
   - Class: read
   - Params: `{repo, ref, github_identity?}` (`ref` a sha or branch)

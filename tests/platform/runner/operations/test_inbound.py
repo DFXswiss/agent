@@ -850,7 +850,8 @@ def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeyp
     """Second live test of the coordinator mode (2026-12-21): `github.list_reviews` listed no verdict of head `bf04fbf`
     although two were recorded - by review subagents on another device. The task's verdicts of any device come from
     the hub's registration and the kept signed results, with the session and time of their headers; a result of
-    another shape, of another task or a failed one counts for nothing, and a hub that answers nothing adds nothing."""
+    another shape, of another task or a failed one counts for nothing and makes the list incomplete, as a hub that
+    cannot be read does (Review 1 of #1947 on 429f29c: never a silent gap); a hub that registered none is complete."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
@@ -865,14 +866,16 @@ def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeyp
             for op in (second, first, other, relabelled, failed)
         ]
         asked: list[tuple[str, tuple[str, ...]]] = []
+        answer: list[list[records.Attested] | None] = [attested]
 
-        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested]:
+        async def hub(_context: Any, task_id: str, types: Any) -> list[records.Attested] | None:
             asked.append((task_id, tuple(types)))
-            return attested
+            return answer[0]
 
-        monkeypatch.setattr(device_api, "succeeded_operations", hub)
+        monkeypatch.setattr(device_api, "task_operations", hub)
         key = env.sync.storage_key
-        found = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        verdicts = await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key)
+        found = verdicts.found
         assert asked == [(TASK, ("review.verdict",))]
         assert sorted(item.operation_id for item in found) == sorted([first, second])
         assert [(item.at, item.operation_id) for item in found] == sorted(
@@ -881,8 +884,17 @@ def test_task_verdicts_come_from_every_device_of_the_workgroup(rig: Rig, monkeyp
         outcomes = {item.operation_id: (item.result["head_sha"], item.result["outcome"]) for item in found}
         assert outcomes == {first: ("a" * 40, "passed"), second: ("a" * 40, "rejected")}
         assert all(item.type == "review.verdict" and item.at for item in found)
-        attested.clear()  # the hub answers nothing (unreachable, refused): no verdict of another device
-        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == []
+        assert not verdicts.complete  # three registered verdicts did not open as the task's verdicts
+        answer[0] = attested[:2]  # only the two that open: complete
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == results.TaskVerdicts(
+            found, complete=True
+        )
+        answer[0] = []  # the hub registered none: complete and empty
+        empty = results.TaskVerdicts([], complete=True)
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == empty
+        answer[0] = None  # the hub cannot be read (unreachable, refused): empty and incomplete, never silent
+        unread = results.TaskVerdicts([], complete=False)
+        assert await results.task_verdicts(None, env.pool, TASK, wg_id=WG, storage_key=key) == unread
 
     run(rig, body)
 

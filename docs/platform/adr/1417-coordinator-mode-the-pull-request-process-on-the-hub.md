@@ -181,6 +181,7 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   The review subagents ran on another device (ADR-631 section 7), so their rows were elsewhere.
   It now also lists every verdict of the session's task that ran on another device of its workgroup, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`), as `github.push` and `github.rerun` attribute commits and pull requests.
   A verdict of another task on another device stays out of the answer, as before.
+  When the hub cannot be read or a registered verdict does not open, the answer says so with `truncated`, never as a silent gap.
 - The hub still cannot start the review subagents itself (section 6, "Review runs"; section "Later").
   A child session starts only from a `subagent.request` whose prompt is the parent device's sealed `operation.params` event, which the hub cannot write (end-to-end encryption).
   The child's device (`agent_runner.subagents.remote.placed`) starts only from such an event.

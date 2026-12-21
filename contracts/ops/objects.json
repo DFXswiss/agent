@@ -3642,7 +3642,7 @@
     },
     "result_github_list_reviews": {
       "type": "object",
-      "description": "GitHub's reviews of the pull request (newest 100) and the platform verdicts the device knows for it within the session's reach, with every verdict of the session's task for it from another device of its workgroup, each once, oldest first",
+      "description": "GitHub's reviews of the pull request (newest 100) and the platform verdicts the device knows for it within the session's reach, with every verdict of the session's task for it from another device of its workgroup, each once, oldest first; truncated also when those could not all be read",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
