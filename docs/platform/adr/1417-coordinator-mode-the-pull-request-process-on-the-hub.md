@@ -177,6 +177,7 @@ The second live test of the mode (2026-12-21, #1880) found three defects of Revi
   A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
   A row written before the column has no model until the reader reads its pull request again; until then the machine orders Review 2 once more (fail closed).
   The hub's supervision of unfinished pull-request work (ADR-1490) counts a Review 2 the same way (`supervision.facts.review2_of`), so a head with only a Review 2 of another model stays unfinished there too.
+  The reader's runs of a core pull request count it the same way (`pulls.store.counted_review`), so `review2_result`, `merge_ready` and the overview no longer show such a head as ready to merge.
 - `github.list_reviews` showed no verdict of head `bf04fbf`, although two were recorded: it read only the `review.verdict` rows of the device that ran it.
   The review subagents ran on another device (ADR-631 section 7), so their rows were elsewhere.
   It now also lists every verdict of the session's task that ran on another device of its workgroup, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`), as `github.push` and `github.rerun` attribute commits and pull requests.

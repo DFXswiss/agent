@@ -83,6 +83,9 @@ def frames() -> Iterator[MemoryPublisher]:
 @pytest.fixture(autouse=True)
 def entries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(core_repos, "load", lambda path=core_repos.PATH: (CORE, DOCS, ALIAS))
+    # the invented repositories match the policy's `DFXswiss/*`: the reading is tested without its Review 2 model, which
+    # `test_a_review_2_of_another_model_than_the_policy_s_makes_no_head_ready` sets
+    monkeypatch.setattr(store, "review2_model", lambda repo, base: None)
 
 
 def review(run: int, head: str = HEAD, **change: Any) -> str:
@@ -181,6 +184,30 @@ class Scene:
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any], pool: Any, key: rsa.RSAPrivateKey, frames: MemoryPublisher) -> Scene:
     return Scene(writer, pool, key, world())
+
+
+def test_a_review_2_of_another_model_than_the_policy_s_makes_no_head_ready(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1947 on e1d3b14: the clean Review 2 of the ready pull request names the fixture's model; where the
+    policy requires another one for the base it is no Review 2 of the head (ADR-1153 decision 3), so the head is not
+    `merge_ready`, while `hub.core_review` keeps the comment with its model."""
+    asked: list[tuple[str | None, str]] = []
+
+    def other(repo: str | None, base: str) -> str:
+        asked.append((repo, base))
+        return "another-model"
+
+    monkeypatch.setattr(store, "review2_model", other)
+    scene.run()
+    assert (NAME, "develop") in [(repo.lower() if repo else repo, base) for repo, base in asked]
+    assert scene.pull(11, "class, merge_ready, review2_result") == ("waiting", False, None)
+    models = scene.writer.execute(
+        "SELECT v.model FROM hub.core_review v JOIN hub.core_repo r ON r.id = v.repo_id"
+        " WHERE r.full_name = %s AND v.number = 11 AND v.run = 2",
+        (NAME,),
+    ).fetchall()
+    assert models == [(reviews.NUMBER,)]
 
 
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:

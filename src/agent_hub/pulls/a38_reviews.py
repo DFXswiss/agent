@@ -52,6 +52,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 
+from agent_hub.operations.reviews import MODEL_PATTERN
+
 REVIEW_BEGIN = "<!-- A38-REVIEW:v1 -->"
 REVIEW_END = "<!-- /A38-REVIEW:v1 -->"
 RUNS = (
@@ -97,7 +99,7 @@ class Review:
     policy requires for the base (`agent_hub.coordinator.store.facts`, ADR-1153 decision 3)."""
 
 
-MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
+MODEL = re.compile(MODEL_PATTERN)
 """A model number as `hub.core_review.model` keeps it (`agent_hub.operations.reviews.MODEL_PATTERN`)."""
 
 
