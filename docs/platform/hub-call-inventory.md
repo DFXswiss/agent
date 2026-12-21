@@ -1232,6 +1232,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Run 6's single request over 100 ms (a `COMMIT` of 163.7 ms during a checkpoint, on code before the merge of develop) did not recur in run 8.
 - Beside the job of the reports (#1834, WM-12; method and scene of [V58](#v58)), status and points, 500 requests each, median / p99 / slowest in ms: at 100,000 tasks without the job 6.1 / 8.5 / 12.6, with the job stepping beside it 7.0 / 9.5 / 13.4; at 500,000 tasks 6.1 / 8.5 / 14.1 and 6.8 / 10.1 / 14.5 (2026-12-19).
 - Cells over 100 ms by #1834, the status writes every 10 ms beside the reports' reads and the job (2026-12-20): 1 of 2,323 at 100,000 tasks, 214.6 ms, its `COMMIT` 199.1 ms in the stall of the disk's flush that [V58](#v58) names; 0 of 2,339 at 500,000 tasks (slowest 48.1 ms); during the job's catch-up of 2,000,000 audit rows 0 of 7,989 (slowest 48.5 ms).
+- The moves whose audit row #1834 changes (it names a kept own status of the task and of the sub-tasks that follow, `agent_hub.tasks.fields._kept_status`, `agent_hub.workitems.task_fields._followed`), measured on #1834's head 514adab8 and on develop 874d6cd5 on the same work VM (1 core, 2 GiB, PostgreSQL 16), 2026-12-21.
+  - Method: the hub app of the test harness served by uvicorn on its origin, signed requests over HTTP one at a time, every request judged by its `hub.request` line; 100,000 tasks grown in SQL into the source topic, then `VACUUM (ANALYZE)` and a `CHECKPOINT`; the first 3 and 1,000 warm requests per cell, moving back and forth between two topics of one workflow.
+  - A task with an own status the target workflow keeps: head median / p99 / slowest 4.5 / 6.3 / 51.9 ms (first 9.9, 7.7, 7.6), develop 3.9 / 5.5 / 44.7 ms (first 11.8, 7.8, 5.9); 0 of 1,003 over 100 ms on both; 35 statements per request on both.
+  - A story whose 500 sub-tasks (the most, `CHILDREN_MAX`) follow it, each with a kept own status: head 500.4 / 674.3 / 839.2 ms, develop 489.2 / 659.8 / 746.5 ms; 1,003 of 1,003 over 100 ms on both; 2,532 statements per request on both.
+  - #1834 adds no statement to either move; its change is one more key in each audit row's detail (develop's sub-task row names no `status_id`); the medians differ by 0.6 ms and 11.2 ms in one run each, not separated from the spread of a single run.
+  - The story's move with 500 sub-tasks is over 100 ms on develop as well, five statements per sub-task; #1834 does not repair it.
 
 ### V40
 
