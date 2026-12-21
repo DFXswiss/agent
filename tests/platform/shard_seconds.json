@@ -678,6 +678,7 @@
   "hub/models/test_quotas.py": 7.8,
   "hub/models/test_recheck.py": 3.0,
   "hub/models/test_refusal_history.py": 10.6,
+  "hub/models/test_release_statement_timing.py": 0.0,
   "hub/models/test_reported.py": 6.7,
   "hub/models/test_review_child.py": 4.8,
   "hub/models/test_review_child_timing.py": 0.0,
