@@ -130,6 +130,16 @@ export function mentionText(name: string, user: string): string {
   return `@[${clean}](user:${user})`;
 }
 
+/** Where a clip of `text` at `limit` ends without cutting a mention in half: a mention the limit falls into is kept
+ *  whole (the clip ends after it), so a clipped prompt never shows a mention's raw form or a part of its ID. */
+export function mentionClip(text: string, limit: number): number {
+  for (const match of text.matchAll(MENTION_RE)) {
+    const end = match.index + match[0].length;
+    if (match.index < limit && limit < end) return end;
+  }
+  return limit;
+}
+
 /** The people `text` mentions, in their first order, each once, at most `MENTION_MAX`. */
 export function mentionedIn(text: string): string[] {
   const found: string[] = [];

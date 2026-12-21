@@ -25,6 +25,7 @@ import { useAppEnv } from '../../shell/context';
 import { usePeople } from '../people';
 import { Branch, LINE_BUTTON, PromptBar } from '../terminal/look';
 import { CLAUDE } from '../terminal/theme';
+import { MentionText } from './MentionText';
 import type { Look } from './Timeline';
 import '../../../core/i18n/lazy/claude';
 
@@ -117,7 +118,8 @@ function ClaudeQueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
   return (
     <>
       <PromptBar dim testId="chat.queue.text">
-        {texts.get(prompt.eventId) ?? ''}
+        {/* a mention reads as `@<name>` as in the chat (WM-17); with the switch off the text as before */}
+        <MentionText text={texts.get(prompt.eventId) ?? ''} />
       </PromptBar>
       <Branch color={CLAUDE.inactive}>
         {`${t('claude.queued')} · `}

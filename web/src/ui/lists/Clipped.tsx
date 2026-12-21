@@ -31,15 +31,20 @@ export interface ClipOptions {
   readonly controls: string;
   /** File name of "Download". */
   readonly file?: string;
+  /** Where the clip at a limit ends instead (a unit of the text a clip must not cut, a mention of a prompt). */
+  readonly boundary?: (text: string, limit: number) => number;
 }
+
+const AT_LIMIT = (_text: string, limit: number): number => limit;
 
 /** `text` cut to the current limit, and while there is more the "Show more" and "Download" buttons. */
 export function useClipped(
   text: string,
-  { controls, file = 'text.txt' }: ClipOptions,
+  { controls, file = 'text.txt', boundary = AT_LIMIT }: ClipOptions,
 ): { readonly shown: string; readonly more: JSX.Element | null } {
   const { t, locale } = useI18n();
-  const [limit, setLimit] = useState(CLIP_CHARS);
+  const [shownLimit, setLimit] = useState(CLIP_CHARS);
+  const limit = boundary(text, shownLimit);
   return {
     shown: clip(text, limit),
     more:

@@ -17,7 +17,8 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useClipped } from '../lists/Clipped';
 import { useAppEnv } from '../shell/context';
-import { LinkedText } from '../task-tabs/chat/LinkedText';
+import { mentionClip } from '../../core/work/watchers';
+import { MentionText } from '../task-tabs/chat/MentionText';
 import { Branch, Meta, PromptBar } from '../task-tabs/terminal/look';
 import { CLAUDE } from '../task-tabs/terminal/theme';
 
@@ -28,14 +29,16 @@ export function ClaudePrompt({ item }: ChatItemProps) {
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const name = useAuthorName(author);
   const channel = promptChannel(body, authorKind);
+  // a clip never cuts a mention in half (`mentionClip`), and a mention reads as `@<name>` as in the chat (WM-17)
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
+    boundary: mentionClip,
   });
   return (
     <div data-testid="claude.prompt" data-withdrawal={withdrawal ?? undefined} data-channel={channel ?? undefined}>
       <Meta at={at} who={channel === null ? name : `${name} · ${t(`channel.via.${channel}`)}`} />
       <PromptBar testId="chat.prompt.text">
-        <LinkedText text={shown} />
+        <MentionText text={shown} />
       </PromptBar>
       {more}
       <PromptAttachments seq={seq} body={body} />
