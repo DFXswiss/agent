@@ -20,7 +20,7 @@ more, and the authorization is the last one written. Synthetic data only.
 The hold is the one of the overview's lock test of #1889 (500 ms, 20 ms apart), so both routes are measured alike.
 The route's rows take the route-specific way of `agent_hub.audit.readwait` (`ORDERED` and `ROUTES`, migration
 `20261221113000_audit_wait_head_read`); without it the route waits for the hold and this test fails, as measured for
-`docs/platform/hub-call-inventory.md` V58."""
+`docs/platform/hub-call-inventory.md` V59."""
 
 from __future__ import annotations
 

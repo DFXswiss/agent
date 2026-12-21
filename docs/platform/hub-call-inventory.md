@@ -1702,7 +1702,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Each run sent its requests into one or two holds of 500 ms, because the requests no longer wait for them.
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
-- #1890 named this entry V58, which #1900 took on develop first; the ID is V59.
 
 ## Held
 
