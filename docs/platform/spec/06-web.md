@@ -5216,9 +5216,10 @@ and nothing of it is read.
   without a second capture.
   The dialog ignores Escape while the capture is on its way or a prepared request is kept.
   After a lost answer the task may be captured already: "Cancel" first says so ("Try again" sends the same request,
-  "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed; opened again, the
-  dialog says that the last capture may have gone through and the form finishes it with the same task ID, or "Start a
-  new task" lets it go.
+  "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one per organization
+  (never offered in another, kept across a visit there); opened again, the dialog says that the last capture may have
+  gone through and the form finishes it with the same task ID and the handling it was sealed with, or "Start a new
+  task" lets it go.
   After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
   the focus to the first field of the new form.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is

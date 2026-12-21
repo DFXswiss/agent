@@ -2607,8 +2607,10 @@ of work management").
      The dialog of "Create" ignores Escape while a capture is on its way or a prepared request is kept, and "Create
      another" gives the focus to the first field of the new form.
      A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
-     same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, so the
-     dialog opened again offers to finish it with the same task ID ("Start a new task" lets it go, said truthfully).
+     same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
+     per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
+     finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
+     truthfully).
      A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
      hanging read is said as failed, so none is invented here.
 - *The switch* (invariants 10 and 11).
@@ -2991,7 +2993,7 @@ three; a package that adds another names it in its pull request.
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:60`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:73`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
