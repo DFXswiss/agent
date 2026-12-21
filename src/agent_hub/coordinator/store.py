@@ -249,8 +249,8 @@ def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     `read_throttled` while the reader cannot read it, `not_read_yet` before it read it."""
     row = connection.execute(_WHY, (task_id,)).fetchone()
     reason, detail = reads.reason_of(reads.NOT_TIED if row is None else reads.Read(True, *row))
-    code = detail.get("code")
-    return reason, None if code is None else str(code)
+    code = detail.get("code")  # kept only for `read_failed` (`State.start_code`)
+    return reason, None if code is None or reason != "read_failed" else str(code)
 
 
 def in_ms(now: datetime) -> datetime:

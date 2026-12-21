@@ -208,7 +208,16 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
     _sweep(ops, _now(ops))
     assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_failed", "not_configured")
     ops.desk.execute(
-        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, coordinated = false WHERE id = %s", repo
+        "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), read_failure = 'rate_limited',"
+        " read_failure_at = now() WHERE id = %s",
+        repo,
+    )
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("read_throttled", None)  # no code
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL, read_failure = NULL,"
+        " read_failure_at = NULL, coordinated = false WHERE id = %s",
+        repo,
     )
     _sweep(ops, _now(ops))
     assert (_state(ops, task).start_reason, _state(ops, task).start_code) == ("not_core", None)
@@ -220,6 +229,7 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
     assert audited == [
         {"mode": "coordinator", "step": "start", "reason": "not_read_yet"},
         {"mode": "coordinator", "step": "start", "reason": "read_failed", "read_code": "not_configured"},
+        {"mode": "coordinator", "step": "start", "reason": "read_throttled"},
         {"mode": "coordinator", "step": "start", "reason": "not_core"},
         {"mode": "coordinator", "step": "observe"},
     ]
