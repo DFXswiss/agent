@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
-from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.subscriptions.test_org_owned import KIND, _body, _first_key, _key_epoch
+from tests.platform.hub.subscriptions.test_org_owned import KIND, _body, _first_key, _key_epoch, _online
 
 COUNT = 200
 JOBS = 20
@@ -164,8 +164,103 @@ def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(desk:
     figures["POST /v1/orgs/{org}/credentials/rotate"] = slowest_once(
         lambda: status(_key_epoch(studio, 2, [scene.device, scene.other_device, admin], records), 200)
     )
+    figures.update(_rollback_job(studio, ids))
+    figures.update(_extended_routes(desk, studio, ids))
     report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+def _rollback_job(studio: Studio, ids: list[str]) -> dict[str, float]:
+    """`POST /v1/orgs/{org}/subscription-transfers` with the most items a job holds: the rollback of every record of
+    the organization, whose condition reads the done items of the jobs that moved them (`_MOVED_BY`)."""
+    admin = studio.scene.admin
+    studio.execute("UPDATE hub.subscription_transfer_item SET state = 'done' WHERE to_owner = %s", studio.org)
+    body = {"id": uuid7(), "direction": "to_user", "filter": "rollback", "subscriptions": ids}
+    url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    found = {
+        "POST /v1/orgs/{org}/subscription-transfers": slowest_once(
+            lambda: status(admin.browser.post(url, json=body), 200)
+        )
+    }
+    studio.execute("UPDATE hub.subscription_transfer_item SET state = 'failed' WHERE to_owner = %s", admin.id)
+    return found
+
+
+def _extended_routes(desk: Any, studio: Studio, ids: list[str]) -> dict[str, float]:
+    """The routes before ADR-1892 whose statements it extends, on a record of an organization that holds `COUNT`:
+    the limits, a change and a removal by an admin, a renewal by the measuring device of the organization and an
+    admin's login request for it."""
+    scene, admin = studio.scene, studio.scene.admin
+    rid, removed = ids[25], ids[26]
+
+    def record(version: int, author: Any) -> dict[str, Any]:
+        key = studio.org_key(2)
+        return studio.desk.record(
+            studio.org_actor, KIND, record_id=rid, version=version, epoch=2, author=author, key=key, body=_body()
+        )
+
+    found = {
+        "GET /v1/subscriptions/{id}/limits": slowest(
+            lambda: status(admin.browser.get(f"/v1/subscriptions/{rid}/limits"), 200)
+        )
+    }
+    changed = {"record": record(3, admin), "expected_version": 2}
+    found["PUT /v1/subscriptions/{id}"] = slowest_once(
+        lambda: status(admin.browser.put(f"/v1/subscriptions/{rid}", json=changed), 200)
+    )
+    _online(studio, scene.device)
+    renewed = {"owner_id": studio.org, "record": record(4, scene.device), "expected_version": 3}
+    client = desk.client(scene.device)
+    found["PUT /v1/device/subscriptions/{id}"] = slowest_once(
+        lambda: status(client.put(f"/v1/device/subscriptions/{rid}", json=renewed), 200)
+    )
+    envelope = desk.request(admin, scene.device, "claude.login", body={"mode": "automatic", "subscription_id": rid})
+    sent = {"envelope": envelope, "org_id": studio.org}
+    found["POST /v1/device-requests"] = slowest_once(
+        lambda: status(admin.browser.post("/v1/device-requests", json=sent), 200)
+    )
+    found.update(_device_routes(desk, studio, ids, envelope["header"]["id"]))
+    found["DELETE /v1/subscriptions/{id}"] = slowest_once(
+        lambda: status(admin.browser.delete(f"/v1/subscriptions/{removed}"), 200)
+    )
+    return found
+
+
+def _device_routes(desk: Any, studio: Studio, ids: list[str], request_id: str) -> dict[str, float]:
+    """The device routes whose statements ADR-1892 extends, with the device holding an admin's open login request for
+    each further subscription of the organization (one open root per device, kind and subscription: the most a device
+    holds): its state (`_serves` per request, the organization's branch of the election), the fetch of a request, the
+    list of the organization's records and a `quota` item of the organization from the elected device."""
+    scene, admin = studio.scene, studio.scene.admin
+    device = scene.device
+    for rid in ids[27:]:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": rid})
+        status(admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org}), 200)
+    client = desk.client(device)
+    found = {
+        "GET /v1/device/state": slowest(lambda: status(client.get("/v1/device/state"), 200)),
+        "GET /v1/device/requests/{id}": slowest(lambda: status(client.get(f"/v1/device/requests/{request_id}"), 200)),
+        "GET /v1/device/subscriptions (an organization)": slowest(
+            lambda: status(client.get(f"/v1/device/subscriptions?owner_id={studio.org}"), 200)
+        ),
+    }
+    studio.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", studio.org, device.id)
+    worst = 0.0
+    for seq in range(1, 21):
+        studio.hub.clock.advance(0.3)
+        fetched = format_time(studio.hub.clock())
+        windows = [{"window": "five_hour", "used_percent": 10.0, "resets_at": None, "severity": None}]
+        body = {"owner_id": studio.org, "subscription_id": ids[27], "windows": windows, "fetched_at": fetched}
+        item = {"origin_seq": seq, "item_kind": "quota", "body": body}
+
+        def push(sent: dict[str, Any] = item) -> None:
+            answer = client.post("/v1/device/outbox", json={"items": [sent]})
+            status(answer, 200)
+            assert answer.json()["results"][0]["status"] == "ok", answer.text
+
+        worst = max(worst, slowest_once(push))
+    found["POST /v1/device/outbox (a quota item of an organization)"] = worst
+    return found
 
 
 def slowest_once(call: Any) -> float:

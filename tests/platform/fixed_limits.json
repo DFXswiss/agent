@@ -2167,9 +2167,6 @@
   "src/agent_runner/github/label_names.py": {
    "MAX_DEPTH": "structure"
   },
-  "src/agent_runner/github/merge.py": {
-   "limits": "answer"
-  },
   "src/agent_hub/central/secretformat.py": {
    "MAX_APP_ID": "integer",
    "MAX_VERSION": "integer"
@@ -2829,7 +2826,8 @@
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/comment_id/maximum": "integer",
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/items/properties/defects/anyOf/0/maximum": "integer",
    "/oneOf/0/properties/review_once/properties/posted/anyOf/0/maxItems": "answer",
-   "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer"
+   "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
+   "/oneOf/0/properties/merge_target/properties/number/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
@@ -4522,6 +4520,9 @@
   },
   "contracts/audit/pr.auto_merge.json": {
    "/properties/approvals/maximum": "external",
+   "/properties/read_status/maximum": "external"
+  },
+  "contracts/audit/task.mode_driver.json": {
    "/properties/read_status/maximum": "external"
   },
   "contracts/audit/pr.auto_merge_setting.json": {

@@ -8,16 +8,21 @@ none of it exists."""
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import httpx
 
-from agent_hub.credentials import records
+from agent_hub.credentials import eligibility, records
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
+from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import store as requests_store
 from agent_hub.subscriptions import store
+from agent_hub.usage import polling
+from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
@@ -273,6 +278,282 @@ def test_the_organizations_sessions_keep_using_its_subscription(desk: Any) -> No
     assert stranger == []
 
 
+def _online(studio: Studio, device: Actor) -> None:
+    """The device's live channel with a fresh heartbeat (the hub's own fact of its presence)."""
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id)"
+        " DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
+        device.id,
+        now,
+        now,
+    )
+
+
+def test_the_organizations_device_measures_and_renews_its_subscription(desk: Any) -> None:
+    """The election of the measuring device takes an organization as an owner (`polling.poll_owners`): its online
+    device that holds the organization's key measures its subscriptions, and renews one without a request
+    (`renewal.may_renew`); a device that is not elected and did not write the stored version does not."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    _online(studio, scene.device)
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection:
+        assert UUID(studio.org) in polling.poll_owners(connection, scene.device.id, now, 30)
+        assert UUID(studio.org) not in polling.poll_owners(connection, scene.other_device.id, now, 30)
+        assert polling.poll_owners(connection, desk.stranger_device().id, now, 30) == []
+    refused = _org_record(studio, record_id, 2, scene.other_device, _body(token="other"))
+    body = {"owner_id": studio.org, "record": refused, "expected_version": 1}
+    other = desk.client(scene.other_device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert other.status_code == 403
+    renewed = _org_record(studio, record_id, 2, scene.device, _body(token="renewed"))
+    body = {"owner_id": studio.org, "record": renewed, "expected_version": 1}
+    response = desk.client(scene.device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+
+
+FORMER = polling._POLL.format(eligible=polling._ELIGIBLE_OWNERS.format(owner="%(owner)s::uuid IS NULL"))
+"""The election over every owner of every device (`test_poll_candidates`), against which the candidates are checked."""
+
+
+def _eligible(studio: Studio, central: list[str] | None = None) -> set[str]:
+    """The devices the election takes for the organization (online or not)."""
+    params = {**polling._params(studio.hub.clock(), 30, studio.org, central or []), "device": None}
+    query = polling._ELIGIBLE_OWNERS.format(owner=polling.ONE_OWNER)
+    with studio.hub.pool.connection() as connection:
+        return {str(row[1]) for row in connection.execute(query, params).fetchall()}
+
+
+def test_the_election_of_an_organization_takes_the_devices_that_hold_its_key(desk: Any) -> None:
+    """The measuring election of an organization owner takes exactly the devices that hold its key now
+    (`eligibility.ORG_KEY_HOLDER`): its assigned devices with a wrap of the current epoch - the devices `holds` answers
+    for, never a platform device outside its workgroups - and its candidates equal the former election over every
+    owner; after a rotation without a wrap for a device, that device is no candidate any more."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    record_id = _created(studio)
+    stranger = desk.stranger_device()
+    platform, _ = desk.fleet.platform_device()
+    studio.execute(  # a member platform device of the organization outside its workgroups
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)",
+        studio.org,
+        platform.id,
+    )
+    for device in (scene.device, scene.other_device, stranger, platform):
+        _online(studio, device)
+    with studio.hub.pool.connection() as connection:
+        holders = {
+            device.id
+            for device in (scene.device, scene.other_device, stranger, platform)
+            if eligibility.holds(connection, device.id, studio.org, root_public())
+        }
+    assert _eligible(studio) == holders == {scene.device.id, scene.other_device.id}
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection:
+        for device in (scene.device, scene.other_device, stranger, platform):
+            params = {**polling._params(now, 30, None, []), "device": device.id}
+            former = [UUID(str(row[0])) for row in connection.execute(FORMER, params).fetchall()]
+            assert polling.poll_owners(connection, device.id, now, 30) == former, device
+        # a central executor outside the organization's workgroups measures nothing of it, and does not take the duty
+        # from the organization's own devices
+        central = [platform.id]
+        assert polling.poll_owners(connection, platform.id, now, 30, central=central) == []
+        lowest = min(scene.device.id, scene.other_device.id)
+        assert UUID(studio.org) in polling.poll_owners(connection, lowest, now, 30, central=central)
+    # a device without a wrap of the current epoch (one the hub never stored for it) is no candidate after a rotation
+    records = [_org_record_at(studio, record_id, 2, 2)]
+    response = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin], records)
+    assert response.status_code == 200, response.text
+    studio.execute(
+        "DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND epoch = 2 AND recipient_id = %s",
+        studio.org,
+        scene.other_device.id,
+    )
+    assert _eligible(studio) == {scene.device.id}
+
+
+def _org_record_at(studio: Studio, record_id: str, version: int, epoch: int) -> Json:
+    admin = studio.scene.admin
+    return studio.desk.record(
+        studio.org_actor,
+        KIND,
+        record_id=record_id,
+        version=version,
+        epoch=epoch,
+        author=admin,
+        key=studio.org_key(epoch),
+        body=_body(),
+    )
+
+
+@switched_off
+def test_switched_off_the_elected_device_still_writes_its_renewal(desk: Any) -> None:
+    """With the switch off after an organization's subscription exists, its elected device still renews it at the
+    provider (the election takes the stored record), so the hub writes the renewal of the stored record whatever the
+    switch - a refused write would leave a dead login -, while a new record of the organization stays refused."""
+    studio = _studio(desk)
+    device = studio.scene.device
+    studio.created_company()  # the organization's key of epoch 1 with its device wraps
+    record_id = uuid7()
+    record = _org_record_at(studio, record_id, 1, 1)
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, now(), 'org', now(), false)",
+        record_id,
+        studio.org,
+        KIND,
+        canonical(record["header"]).decode("ascii"),
+        b64u_decode(record["ct"]),
+        b64u_decode(record["sig"]),
+    )
+    _online(studio, device)
+    key = studio.org_key(1)
+    renewed = studio.desk.record(
+        studio.org_actor, KIND, record_id=record_id, version=2, epoch=1, author=device, key=key, body=_body()
+    )
+    body = {"owner_id": studio.org, "record": renewed, "expected_version": 1}
+    response = desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+    # an admin's login request the hub took while the switch was on: answering it with a new record of the
+    # organization is what only the switch refuses (the device and the request would admit it)
+    fresh_id = uuid7()
+    envelope = desk.request(
+        studio.scene.admin, device, "claude.login", body={"mode": "automatic", "subscription_id": fresh_id}
+    )
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at,"
+        " org_id) VALUES (%s, %s, %s, 'claude.login', 'pending', %s, %s, %s, %s)",
+        envelope["header"]["id"],
+        studio.scene.admin.id,
+        device.id,
+        canonical(envelope).decode("ascii"),
+        now,
+        now + timedelta(minutes=10),
+        studio.org,
+    )
+    answer = _new_login(studio, fresh_id, envelope)
+    refused = desk.client(device).put(f"/v1/device/subscriptions/{fresh_id}", json=answer)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+
+
+def _new_login(studio: Studio, record_id: str, envelope: Json) -> Json:
+    """The device's answer to an admin's login request: a new record of the organization (version 1)."""
+    device = studio.scene.device
+    record = studio.desk.record(
+        studio.org_actor, KIND, record_id=record_id, epoch=1, author=device, key=studio.org_key(1), body=_body()
+    )
+    return {"owner_id": studio.org, "record": record, "expected_version": 0, "request_id": envelope["header"]["id"]}
+
+
+def test_a_device_answers_an_admins_login_with_a_new_record_of_the_organization(desk: Any) -> None:
+    """Switched on, the answer the switch refuses (`test_switched_off_the_elected_device_still_writes_its_renewal`)
+    is written: a new record of the organization for an admin's login request."""
+    studio = _studio(desk)
+    device = studio.scene.device
+    _first_key(studio)
+    fresh_id = uuid7()
+    envelope = desk.request(
+        studio.scene.admin, device, "claude.login", body={"mode": "automatic", "subscription_id": fresh_id}
+    )
+    sent = studio.scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    answer = _new_login(studio, fresh_id, envelope)
+    written = desk.client(device).put(f"/v1/device/subscriptions/{fresh_id}", json=answer)
+    assert (written.status_code, written.json()) == (200, {"version": 1})
+    assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", fresh_id) == [("org",)]
+
+
+def test_a_follow_up_keeps_the_organization_of_its_root(desk: Any) -> None:
+    """A follow-up of an admin's login request for an organization's subscription names the root's organization:
+    without one it is `params_invalid` at `/envelope/header/follows`, with the root's organization it is admitted."""
+    studio = _studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    _first_key(studio)
+    record_id = _created(studio)
+    body = {"mode": "automatic", "subscription_id": record_id}
+    root = desk.request(admin, device, "claude.login", body=body)
+    sent = admin.browser.post("/v1/device-requests", json={"envelope": root, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    follows = root["header"]["id"]
+    alone = desk.request(admin, device, "claude.login", follows=follows, body=body)
+    refused = admin.browser.post("/v1/device-requests", json={"envelope": alone})
+    pointers = {"pointers": ["/envelope/header/follows"]}
+    assert (refused.json()["error"], refused.json()["detail"]) == ("params_invalid", pointers)
+    named = desk.request(admin, device, "claude.login", follows=follows, body=body)
+    admitted = admin.browser.post("/v1/device-requests", json={"envelope": named, "org_id": studio.org})
+    assert admitted.status_code == 200, admitted.text
+
+
+def test_a_device_the_log_excludes_but_that_holds_a_wrap_is_still_a_candidate(desk: Any) -> None:
+    """The declared deviation of ADR-1892 section 6: the election reads `eligibility.ORG_KEY_HOLDER` from the hub's
+    tables, `holds` the verified log. A device the log does not name a reader (here one the tables alone assign,
+    standing for a re-certified device or one of an organization that lost platform access) that still holds a wrap of
+    the current epoch stays a candidate of the election while `holds` refuses it, until the organization's key
+    rotates (`rotation_due`)."""
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    _created(studio)
+    outsider, _ = desk.fleet.platform_device()
+    studio.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)",
+        studio.org,
+        outsider.id,
+    )
+    studio.execute(
+        "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", scene.wg, outsider.id
+    )
+    studio.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, now())",
+        studio.org,
+        outsider.id,
+        b"\x00" * 80,
+        scene.admin.id,
+        b"\x00" * 64,
+    )
+    assert outsider.id in _eligible(studio)
+    with studio.hub.pool.connection() as connection:
+        assert not eligibility.holds(connection, outsider.id, studio.org, root_public())
+
+
+def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: Any) -> None:
+    """A login request of an admin for an organization's subscription is admitted, listed, delivered and kept by one
+    rule - the device holds the organization's key while the sender is an active admin -, not by the admin's own
+    `CK`: an admin without own access to the device's workgroup is served like any other admin."""
+    studio = _studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _created(studio)
+    envelope = desk.request(second, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+    sent = second.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    request_id = envelope["header"]["id"]
+    # the admin's own access to the workgroups ends: the device is no longer eligible for the admin's `CK`
+    studio.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL", second.id)
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        root = root_public()
+        listed = requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root)
+        assert {"request_id": request_id} in listed
+        assert requests_store.fail_ineligible(connection, studio.hub.clock(), root) == 0
+    assert desk.client(device).get(f"/v1/device/requests/{request_id}").status_code == 200
+    # a demoted sender's request is no longer served
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, second.id
+    )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        root = root_public()
+        assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
+
+
 def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:
     studio = _studio(desk)
     admin = studio.scene.admin
@@ -321,16 +602,19 @@ def test_the_rotation_takes_every_reader_and_every_record(desk: Any) -> None:
 
 @switched_off
 def test_switched_off_nothing_of_it_exists(desk: Any) -> None:
+    """Switched off, no route of an organization's subscriptions exists; the key rule itself holds already: a catch-up
+    wrap of the organization's key for an admin is stored (never counted as one that exists while dropped, so a runner
+    that takes `ignored` for done misses none when the switch comes on)."""
     studio = _studio(desk)
     admin = studio.scene.admin
     studio.created_company()  # the organization's key exists (a company record)
-    ignored = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, admin)]})
-    assert ignored.status_code == 200
+    stored = admin.browser.post("/v1/wraps", json={"wraps": [studio.wrap(admin, 1, admin)]})
+    assert (stored.status_code, stored.json()) == (200, {"stored": 1, "ignored": 0})
     assert studio.rows(
         "SELECT count(*) FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
         studio.org,
         admin.id,
-    ) == [(0,)]
+    ) == [(1,)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").status_code == 404
     rotate = {"epoch": 2, "wraps": [studio.wrap(admin, 2, studio.scene.device)], "records": []}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/credentials/rotate", json=rotate).status_code == 404

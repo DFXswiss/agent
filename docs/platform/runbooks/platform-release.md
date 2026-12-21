@@ -281,7 +281,8 @@ finishes it on that device alone).
 ### 1.2 A release that raises the runner version
 
 The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
-A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release whose commit raises `MINIMUM` (`src/agent_hub/device/runner_version.py`, the first one is #1299; since [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) only for VM operation) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release that raises only `RUNNER_VERSION` keeps the usual order: its hub accepts the older runners.
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
 The order an operator follows:
@@ -303,6 +304,8 @@ Together with #1284, which needs its hub with or before its runners: #1284 first
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
 `images`, `cleanup` or `all`.
+The central executor on the hub host is updated with the same script and the same phases, with the runner devices: on Linux it reads the executor's systemd unit instead of a LaunchDaemon, and builds no image there ([central-executor.md §12](central-executor.md#12-update-with-every-release), which also names the steps by hand until the release command lists the hub host).
+Its setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` (`--set`, any other form is `conf_invalid`) names the login container image of a release that changes the login extra's Playwright version; only the hub host reads it, a Mac ignores it.
 Every `agent-runner` command (among them `doctor`, `status` and the drain) and every
 program from the daemon's `PATH` (`pg_ctl`, `claude`) that a step runs as the runner account runs with the daemon's
 environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's

@@ -171,7 +171,10 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
     expected = json.loads(_written(watch))
-    assert found.values == {key: expected[key] for key in ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms")}
+    read_keys = ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
+    assert found.values == {key: expected[key] for key in read_keys}
+    # the free disk of a device (#1909) is the same from a written sample as from the hub's own
+    assert fleet.disk_free(fleet.view(found)) == fleet.disk_free(expected)
     _insert(watch, {"memory": None}, age=2)
     bare = fleet.sample_of(_newest(watch))
     assert isinstance(bare, fleet.Latest)
