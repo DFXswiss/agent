@@ -17,6 +17,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useClipped } from '../lists/Clipped';
 import { useAppEnv } from '../shell/context';
+import { workManagementOn } from '../../core/work/features';
 import { mentionClip } from '../../core/work/watchers';
 import { MentionText } from '../task-tabs/chat/MentionText';
 import { Branch, Meta, PromptBar } from '../task-tabs/terminal/look';
@@ -29,10 +30,12 @@ export function ClaudePrompt({ item }: ChatItemProps) {
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const name = useAuthorName(author);
   const channel = promptChannel(body, authorKind);
-  // a clip never cuts a mention in half (`mentionClip`), and a mention reads as `@<name>` as in the chat (WM-17)
+  // while work management is on a clip never cuts a mention in half (`mentionClip`), and a mention reads as `@<name>`
+  // as in the chat (WM-17); off, the clip and the text of before
+  const mentions = useStore(workManagementOn, app.store);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
-    boundary: mentionClip,
+    ...(mentions && { boundary: mentionClip }),
   });
   return (
     <div data-testid="claude.prompt" data-withdrawal={withdrawal ?? undefined} data-channel={channel ?? undefined}>

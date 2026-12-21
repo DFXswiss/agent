@@ -13,6 +13,7 @@ import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import { selectWithdrawal } from '../../core/store/slices/queue';
 import { selectDirectory } from '../../core/tasks/directory';
+import { workManagementOn } from '../../core/work/features';
 import { mentionClip } from '../../core/work/watchers';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useStore } from '../hooks/useStore';
@@ -58,10 +59,11 @@ export function Prompt({ item }: ChatItemProps) {
   const withdrawal = useStore(selectWithdrawal(eventId!), app.store);
   const { name, me, support } = useAuthor(author);
   const channel = promptChannel(body, authorKind);
-  // a clip never cuts a mention in half (`mentionClip`, WM-17)
+  // while work management is on a clip never cuts a mention in half (`mentionClip`, WM-17); off, the clip of before
+  const mentions = useStore(workManagementOn, app.store);
   const { shown, more } = useClipped(isRecord(body) && typeof body.text === 'string' ? body.text : '', {
     controls: 'chat',
-    boundary: mentionClip,
+    ...(mentions && { boundary: mentionClip }),
   });
   // the round mark of the design: "You" for the reader, "Su" for support, else the person's initials
   const sign = me ? t('task.chat.mark.you') : support ? t('task.chat.mark.support') : initials(name);
