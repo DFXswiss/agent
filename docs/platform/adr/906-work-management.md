@@ -3043,7 +3043,7 @@ three; a package that adds another names it in its pull request.
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:113`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:123`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
@@ -3086,9 +3086,9 @@ three; a package that adds another names it in its pull request.
   - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
 - Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
   - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
-- Changed: the one capture form keeps a request whose answer was lost with its owner: `CaptureDraft` (`web/src/ui/screens/tasks/CaptureForm.tsx:89`), handed over the moment the request goes, its outcome reaching the owner also after the form went (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:113`, its `onKeep`)
-  - For: the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:290`) offers it again when its dialog opens, in the organization it was made in
-- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:342`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:33`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:94`, `:108`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:123`)
+  - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:290`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:353`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:37`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
 - Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
 - Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
 - New beside an existing element: the header search
