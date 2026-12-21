@@ -5294,7 +5294,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid"
@@ -5313,7 +5313,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid"
@@ -5332,7 +5332,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid"
@@ -5351,7 +5351,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid",
@@ -5371,7 +5371,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid",
@@ -5392,7 +5392,7 @@
       "section": "4.8",
       "auth": "browser",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid"
