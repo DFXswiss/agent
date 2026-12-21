@@ -44,7 +44,7 @@ class FamilyModel:
 
 
 FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
-    OPENAI: (FamilyModel("gpt-5.2-codex", 400_000),),
+    OPENAI: (FamilyModel("gpt-5.2-codex", 400_000), FamilyModel("gpt-6.3-astra", 1_050_000)),
     GOOGLE: (
         FamilyModel("gemini-4-neon-low", 524_288),
         FamilyModel("gemini-4-neon-medium", 524_288),
@@ -53,7 +53,9 @@ FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
     ),
 }
 """The models of each relayed family (module docstring). `gemini-4-neon-medium` is the third program's own default
-(ADR-1027 section 12 e); the context window of the family is up to 512K (ADR-1027, "Sources")."""
+(ADR-1027 section 12 e); the context window of the family is up to 512K (ADR-1027, "Sources"). `gpt-6.3-astra` is the
+preferred Review 2 model of `develop` (ADR-1882), with the context window its provider documents (1,050,000 tokens);
+listing it lets a session of the family name it, it grants no access and changes no default (`FAMILY_DEFAULTS`)."""
 
 FAMILY_DEFAULTS: dict[str, str | None] = {OPENAI: "gpt-5.2-codex", GOOGLE: None}
 """The model a session of a family runs when its task names none (module docstring): one of `FAMILY_MODELS`, or None
