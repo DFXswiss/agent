@@ -13,7 +13,8 @@ sessions) and `truncated` (ADR-086 section 2). The devices are those of the org'
 `devices_truncated` when it cut them) without the retired ones (ADR-1006: `retired` of the list).
 Work VMs (KOR-29): the work VMs of those sessions
 with a sample within `SESSION_GRACE` (the hub keeps no row per work VM; a work VM that was torn down disappears 15
-minutes after its last sample), under the device that sampled them, with the session's task and workgroup. An ended
+minutes after its last sample; the newest sample of each is read from `hub.metric_latest`, V57), under the device that
+sampled them, with the session's task and workgroup. An ended
 session is kept by the sample of a starting or running work VM only: a runner reports stopped work VMs too (with
 their sizes, for the platform overview `agent_hub.platform.fleet`), which would otherwise keep it for good.
 
@@ -396,22 +397,23 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %(limit)s",
         {**params, "limit": SESSIONS_MAX},
     ).fetchall()
-    # the work VMs of every visible session (not only the listed ones) whose newest sample is fresh and raised an alarm
+    # the work VMs of every visible session (not only the listed ones) whose newest sample is fresh and raised an alarm:
+    # the newest sample of each from `hub.metric_latest`, its alarms by the sample's key (V57)
     alarms = connection.execute(
-        "SELECT count(*) FROM (SELECT DISTINCT entity_id FROM hub.metric_sample WHERE entity_kind = 'workvm'"
-        f" AND ts > %(grace)s AND session_id IN (SELECT s.id FROM hub.session s WHERE {_VISIBLE_SESSION})) w"
-        " WHERE EXISTS (SELECT 1 FROM (SELECT m.ts, m.mem_alarms FROM hub.metric_sample m"
-        " WHERE m.entity_kind = 'workvm' AND m.entity_id = w.entity_id ORDER BY m.ts DESC LIMIT 1) n"
-        " WHERE n.ts >= %(fresh)s AND cardinality(n.mem_alarms) > 0)",
+        "SELECT count(*) FROM hub.metric_latest l JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind"
+        " AND m.entity_id = l.entity_id AND m.ts = l.ts WHERE l.entity_kind = 'workvm' AND l.ts >= %(fresh)s"
+        f" AND l.session_id IN (SELECT s.id FROM hub.session s WHERE {_VISIBLE_SESSION})"
+        " AND cardinality(m.mem_alarms) > 0",
         params,
     ).fetchone()
     # an aggregate always answers one row
     assert alarms is not None
+    # the newest sample of each work VM from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox
+    # handler in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57)
     workvms = connection.execute(
-        "SELECT entity_id, device_id, session_id FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id,"
-        " ts FROM hub.metric_sample WHERE entity_kind = 'workvm' AND session_id = ANY(%s::uuid[]) AND ts > %s"
-        " ORDER BY entity_id, ts DESC) w ORDER BY ts DESC, entity_id",
-        ([str(row[0]) for row in sessions], now - SESSION_GRACE),
+        "SELECT entity_id, device_id, session_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND ts > %s"
+        " AND session_id = ANY(%s::uuid[]) ORDER BY ts DESC, entity_id",
+        (now - SESSION_GRACE, [str(row[0]) for row in sessions]),
     ).fetchall()
     return OrgView(
         devices=devices,

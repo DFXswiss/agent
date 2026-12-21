@@ -49,6 +49,7 @@
   "hub/modes/test_driver_timing.py": 24.1,
   "hub/monitoring/test_capacity_timing.py": 32.9,
   "hub/monitoring/test_fleet_timing.py": 66.5,
+  "hub/monitoring/test_overview_workvm_timing.py": 10.0,
   "hub/monitoring/test_test_vm_timing.py": 12.2,
   "hub/monitorops/test_held_prompts_timing.py": 24.0,
   "hub/monitorops/test_notices_timing.py": 126.3,
